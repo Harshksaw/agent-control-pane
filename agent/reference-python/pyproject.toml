@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "acp-agent"
+version = "0.1.0"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx==0.28.1",
+    "websockets==15.0.1",
+    "psutil==7.0.0",
+]
+
+[project.scripts]
+acp-agent = "acp_agent.main:cli"
+
+[tool.setuptools]
+packages = ["acp_agent"]
