@@ -77,7 +77,6 @@ Two independent mechanisms, because either alone is weak:
    previous hash plus the canonical JSON of the row's fields. Anyone with owner
    access can still delete rows, but the break is detectable:
    `GET /api/v1/audit/verify` returns the sequence number where the chain fails.
-
 3. **Serialised appends.** `services/audit.acquire_chain_lock` takes
    `pg_advisory_xact_lock` before reading the chain tip. Without it, two
    concurrent transactions read the same `prev_hash` and fork the chain —
@@ -121,6 +120,3 @@ verbs and intervention semantics are in `docs/execution-model.md`.
 - Sandbox host isolation depends on an iptables rule that must be applied
   manually (`make sandbox-isolate`), because it modifies firewall state on a
   machine that runs production workloads.
-- `make test` runs against the live development database. This blocks lease
-  work: concurrency code that cannot be tested in isolation is concurrency code
-  we do not have.

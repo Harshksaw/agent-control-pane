@@ -32,8 +32,6 @@ the foundation is real, and it has not been exercised yet.
 
 Known gaps carried into Phase 2:
 
-- `make test` runs against the live development database and leaves test rows
-  behind. It needs its own database before anyone else runs it.
 - `make sandbox-isolate` is manual and does not survive a reboot.
 - No disk quota on the sandbox workspace volume.
 - No rate limiting on `/devices/enroll` or the WebSocket endpoint.
@@ -47,7 +45,9 @@ Known gaps carried into Phase 2:
 
 Foundation repair, all of it blocking Phase 3:
 
-- Test database isolation. Leases are concurrency code.
+- [x] Test database isolation — each run creates and drops its own database
+- [x] Audit chain append serialised with an advisory lock
+- [x] Service layer extracted from the routers (MVC)
 - Restore onto a fresh machine from `backups/` alone (the unticked box above)
 - Rate limiting on `/devices/enroll` and the WebSocket endpoint
 - `make sandbox-isolate` persists across reboot
