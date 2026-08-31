@@ -1,12 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from pythonjsonlogger import json as jsonlogger
 
 from app.config import get_settings
 from app.db import dispose_engine
 from app.routers import devices, health, ws
+from app.services.errors import ServiceError
 
 
 def configure_logging(level: str) -> None:
@@ -31,6 +33,10 @@ def create_app() -> FastAPI:
         version=settings.version,
         lifespan=lifespan,
     )
+    @app.exception_handler(ServiceError)
+    async def handle_service_error(request: Request, exc: ServiceError) -> JSONResponse:
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+
     app.include_router(health.router, prefix=settings.api_prefix)
     app.include_router(devices.router, prefix=settings.api_prefix)
     app.include_router(ws.router, prefix=settings.api_prefix)

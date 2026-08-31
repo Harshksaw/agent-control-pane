@@ -1,15 +1,10 @@
-from datetime import datetime, timedelta, timezone
-
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app import audit, events
 from app.config import get_settings
 from app.db import get_session
 from app.deps import require_admin
-from app.ids import new_id
-from app.models import Device, EnrollmentToken, Principal
+from app.models import Device
 from app.schemas import (
     AuditChainResponse,
     DeviceEnrollRequest,
@@ -18,7 +13,9 @@ from app.schemas import (
     EnrollmentTokenCreate,
     EnrollmentTokenResponse,
 )
-from app.security import generate_secret, hash_secret
+from app.services import audit
+from app.services import devices as device_service
+from app.services import enrollment
 
 router = APIRouter(tags=["devices"])
 
@@ -30,25 +27,9 @@ async def create_enrollment_token(
     session: AsyncSession = Depends(get_session),
 ) -> EnrollmentTokenResponse:
     settings = get_settings()
-    ttl = body.ttl_minutes or settings.enrollment_token_ttl_minutes
-    token = generate_secret()
-    record = EnrollmentToken(
-        id=new_id("enrollment_token"),
-        token_hash=hash_secret(token),
-        created_by=admin,
-        labels=body.labels,
-        expires_at=datetime.now(timezone.utc) + timedelta(minutes=ttl),
+    record, token = await enrollment.create_token(
+        session, admin_id=admin, labels=body.labels, ttl_minutes=body.ttl_minutes
     )
-    session.add(record)
-    await audit.record(
-        session,
-        actor_type="user",
-        actor_id=admin,
-        action="enrollment_token.created",
-        target=record.id,
-        payload={"labels": body.labels, "ttl_minutes": ttl},
-    )
-    await session.commit()
     return EnrollmentTokenResponse(
         id=record.id,
         token=token,
@@ -62,63 +43,11 @@ async def enroll_device(
     body: DeviceEnrollRequest,
     session: AsyncSession = Depends(get_session),
 ) -> DeviceEnrollResponse:
-    settings = get_settings()
-    result = await session.execute(
-        select(EnrollmentToken)
-        .where(EnrollmentToken.token_hash == hash_secret(body.enrollment_token))
-        .with_for_update()
-    )
-    token = result.scalar_one_or_none()
-    if token is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="invalid token")
-    if token.used_at is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="token already used")
-    if token.expires_at <= datetime.now(timezone.utc):
-        raise HTTPException(status_code=status.HTTP_410_GONE, detail="token expired")
-
-    principal = Principal(id=new_id("principal"), kind="device", name=body.name)
-    session.add(principal)
-    await session.flush()
-
-    secret = generate_secret()
-    device = Device(
-        id=new_id("device"),
-        principal_id=principal.id,
-        name=body.name,
-        hostname=body.hostname,
-        os=body.os,
-        arch=body.arch,
-        agent_version=body.agent_version,
-        secret_hash=hash_secret(secret),
-        status="enrolled",
-        labels=token.labels,
-    )
-    session.add(device)
-
-    token.used_at = datetime.now(timezone.utc)
-    token.used_by_device_id = device.id
-
-    await events.emit(
-        session,
-        type="device.enrolled",
-        source="hub",
-        device_id=device.id,
-        payload={"hostname": body.hostname, "arch": body.arch},
-    )
-    await audit.record(
-        session,
-        actor_type="device",
-        actor_id=device.id,
-        action="device.enrolled",
-        target=device.id,
-        reason="enrollment token redeemed",
-        payload={"token_id": token.id, "hostname": body.hostname},
-    )
-    await session.commit()
+    device, secret = await enrollment.enroll(session, **body.model_dump())
     return DeviceEnrollResponse(
         device_id=device.id,
         device_secret=secret,
-        heartbeat_interval_seconds=max(10, settings.heartbeat_timeout_seconds // 3),
+        heartbeat_interval_seconds=device_service.heartbeat_interval_seconds(),
     )
 
 
@@ -127,8 +56,7 @@ async def list_devices(
     admin: str = Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ) -> list[Device]:
-    result = await session.execute(select(Device).order_by(Device.created_at.desc()))
-    return list(result.scalars())
+    return await device_service.list_all(session)
 
 
 @router.post("/devices/{device_id}/revoke", response_model=DeviceResponse)
@@ -137,19 +65,7 @@ async def revoke_device(
     admin: str = Depends(require_admin),
     session: AsyncSession = Depends(get_session),
 ) -> Device:
-    device = await session.get(Device, device_id)
-    if device is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="device not found")
-    device.status = "revoked"
-    await audit.record(
-        session,
-        actor_type="user",
-        actor_id=admin,
-        action="device.revoked",
-        target=device.id,
-    )
-    await session.commit()
-    return device
+    return await device_service.revoke(session, admin_id=admin, device_id=device_id)
 
 
 @router.get("/audit/verify", response_model=AuditChainResponse)
