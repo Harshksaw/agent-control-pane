@@ -1,7 +1,7 @@
 import hashlib
 import json
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ids import new_id
@@ -9,10 +9,28 @@ from app.models import AuditEvent
 
 GENESIS_HASH = "0" * 64
 
+# Stable key for pg_advisory_xact_lock. Derived from a string so it is
+# self-documenting and will not collide with locks added later.
+CHAIN_LOCK_KEY = int.from_bytes(
+    hashlib.sha256(b"acp:audit_chain").digest()[:8], "big", signed=True
+)
+
 
 def _digest(prev_hash: str, core: dict) -> str:
     canonical = json.dumps(core, sort_keys=True, separators=(",", ":"), default=str)
     return hashlib.sha256(f"{prev_hash}{canonical}".encode("utf-8")).hexdigest()
+
+
+async def acquire_chain_lock(session: AsyncSession) -> None:
+    """Serialise chain appends across every hub process.
+
+    Held until the caller commits or rolls back, so reading the tip and
+    inserting the new row cannot interleave with another transaction.
+    Named so tests can disable it and observe the chain fork.
+    """
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(:key)"), {"key": CHAIN_LOCK_KEY}
+    )
 
 
 async def record(
@@ -25,6 +43,8 @@ async def record(
     reason: str | None = None,
     payload: dict | None = None,
 ) -> AuditEvent:
+    await acquire_chain_lock(session)
+
     result = await session.execute(
         select(AuditEvent.hash).order_by(AuditEvent.seq.desc()).limit(1)
     )

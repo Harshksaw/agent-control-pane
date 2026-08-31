@@ -78,6 +78,15 @@ Two independent mechanisms, because either alone is weak:
    access can still delete rows, but the break is detectable:
    `GET /api/v1/audit/verify` returns the sequence number where the chain fails.
 
+3. **Serialised appends.** `services/audit.acquire_chain_lock` takes
+   `pg_advisory_xact_lock` before reading the chain tip. Without it, two
+   concurrent transactions read the same `prev_hash` and fork the chain —
+   measured at 8 concurrent appends producing 4 distinct `prev_hash` values.
+   That matters more here than for ordinary data: a fork caused by a race and a
+   fork caused by tampering are indistinguishable, so a chain that breaks under
+   normal load makes `verify` meaningless. The lock is transaction scoped, so a
+   crash releases it rather than wedging every future write.
+
 ## State model: reconcile, do not just listen
 
 Webhooks drop, arrive out of order, and lie after a restart. Devices therefore
