@@ -82,8 +82,11 @@ make test
 
 ## Design
 
+- `docs/product.md` — what this is for, and the rule that decides what gets built
 - `docs/architecture.md` — what is core, what is a plugin, and why the original
   milestone order was changed
+- `docs/execution-model.md` — how the hub gets work done on a machine it does
+  not own: projects, runs, approvals, reconcile, cancel
 - `docs/protocol.md` — the device protocol, which is the actual product
 - `docs/threat-model.md` — assets, boundaries, mitigations, and open risks
 

@@ -94,17 +94,67 @@ stale socket is closed with `4400`. This makes agent restarts safe.
 
 ## 4. Reserved for the next version
 
-These message types are named now so SDK authors can plan for them, and are
-**not** implemented in v0.1:
+Named now so SDK authors can plan for them. **Not** implemented in v0.1.
+Naming a message costs nothing; changing the protocol after other people's SDKs
+exist is expensive.
+
+### Task assignment
 
 ```
-task.assign      hub  -> device
-task.accept      device -> hub
-task.progress    device -> hub
-task.result      device -> hub
-action.propose   device -> hub
-action.approved  hub  -> device
+task.assign      hub    -> device    goal, budget, policy, project
+task.accept      device -> hub       lease claimed
+task.progress    device -> hub       tool calls, tokens, cost, output
+task.result      device -> hub       status, diff, summary, usage
 ```
 
-Task execution will use leases (`claimed_by`, `lease_expires_at`) so that a
-dead executor releases its work automatically rather than stranding it.
+`status` on `task.result` is one of `succeeded`, `failed`, `cancelled`.
+
+### Approval
+
+```
+action.propose   device -> hub       verb, arguments, rationale
+action.approved  hub    -> device
+action.denied    hub    -> device    reason
+```
+
+The hub evaluates policy first and only escalates to a human when policy says
+to ask. A control plane that pages the operator for every action is a control
+plane the operator turns off.
+
+### Intervention
+
+```
+run.cancel       hub    -> device    stop now, release lease         (v1)
+run.pause        hub    -> device    freeze, keep workspace          (later)
+run.resume       hub    -> device                                    (later)
+run.steer        hub    -> device    inject instruction mid-run      (later)
+```
+
+`run.cancel` is required in the first version that executes anything. A
+supervision tool without a stop button is not a supervision tool.
+
+Cancel semantics:
+
+- Idempotent, and always succeeds from the operator's view. The hub records the
+  intent immediately; the device converges to it.
+- The device kills the **process group**, not the PID. Agents spawn children.
+- The worktree and branch are **preserved**, never deleted on cancel.
+- Partial work is reported via `task.result` with `status: cancelled`.
+- If the device never acknowledges, the lease expires and the hub marks the run
+  cancelled anyway. The hub never blocks on a machine that is gone.
+- Valid from every state, including mid tool call and while blocked awaiting an
+  approval.
+
+A budget breach is an internally triggered cancel, sharing the same path so it
+is exercised continuously rather than only in emergencies.
+
+There is deliberately no `run.reset`: it composes as cancel, discard branch,
+open a fresh converge run.
+
+See `docs/execution-model.md` for how these fit together.
+
+## 5. Lease discipline
+
+Task execution uses leases (`claimed_by`, `lease_expires_at`) so that a dead
+executor releases its work automatically rather than stranding it. The device
+heartbeats the lease for the life of the run; the hub reclaims on expiry.

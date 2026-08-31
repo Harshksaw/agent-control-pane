@@ -10,10 +10,16 @@ CORE                                    PLUGINS (optional, off by default)
   hub       central brain                 coder        browser workspaces
   agent     runs on any machine           portainer    docker management
   protocol  the contract between them     prometheus   metrics
-  dashboard supervision UI                openhands    coding agents
-                                          meshcentral  break-glass access
-                                          cloudflare   zero-trust ingress
+  runner    claude-code / openhands       meshcentral  break-glass access
+  policy    budgets and approvals         cloudflare   zero-trust ingress
+  dashboard supervision UI
 ```
+
+`runner` and `policy` were moved into the core deliberately once the product
+wedge was settled as agent supervision rather than fleet management (see
+`docs/product.md`). Portainer and MeshCentral remain plugins because they are
+fleet-management features. This is exactly the kind of decision the rule below
+says must be deliberate rather than drift.
 
 Rule: a new user must get a working hub and one connected device with **zero
 plugins installed**. If a plugin becomes required, it has moved into the core
@@ -79,11 +85,33 @@ report `observed_state` on every heartbeat, and the hub stores `desired_state`
 separately. Convergence is level-triggered: compare, then act. Events are an
 optimisation that makes reconciliation run sooner, never the only signal.
 
+## Where execution happens
+
+The hub sends a goal and a budget. The device runs the agent. The hub never
+touches the code. Full reasoning, the `project` noun, the reconcile loop, ops
+verbs and intervention semantics are in `docs/execution-model.md`.
+
+## Settled decisions
+
+| Question | Decision | Reason |
+|----------|----------|--------|
+| Product wedge | Agent supervision, not fleet management | Enrollment and heartbeat are commodity; budgets, approvals and provenance are not. `docs/product.md` |
+| Dashboard | Vite + React SPA, static, served by the hub | Removes a Node container from every self-hosted install; worth more than SSR here |
+| Sandbox isolation | gVisor (`runsc`) as the default, Firecracker documented | `cap_drop: ALL` is not a claim worth standing behind when inviting strangers to run autonomous agents |
+| Durable execution | PostgreSQL `SKIP LOCKED` + lease table + `LISTEN/NOTIFY` | One source of truth, one backup. No Redis |
+| Live run views | SSE for logs, WSS stays for device control | Unidirectional, free reconnect, far simpler through Cloudflare |
+| Device credentials | Ed25519 keypair + signed challenge, short-lived session token | Once devices receive work, a stolen `device_secret` means executing tasks, not just faking metrics |
+
 ## Known gaps in this milestone
 
 - No task execution yet. The protocol reserves the message names; the lease
   table is not built.
+- No `project` model, so the hub knows machines exist but not what is supposed
+  to be true on them.
 - No dashboard. The API is the interface for now.
 - Sandbox host isolation depends on an iptables rule that must be applied
   manually (`make sandbox-isolate`), because it modifies firewall state on a
   machine that runs production workloads.
+- `make test` runs against the live development database. This blocks lease
+  work: concurrency code that cannot be tested in isolation is concurrency code
+  we do not have.
