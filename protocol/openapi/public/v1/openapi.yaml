@@ -1,0 +1,177 @@
+openapi: 3.1.0
+info:
+  title: Remote Orchestrator Public API
+  version: 0.1.0
+  description: |
+    Public REST API of the control plane, used by the web app, the `ro` CLI and
+    integrations.
+
+    Versioning: resource routes live under `/api/v1/`. Additive changes (new
+    fields, new routes) stay in v1; clients must ignore unknown fields. A
+    breaking change introduces `/api/v2/` alongside v1.
+
+    `/health` and `/ready` are operational endpoints and are not versioned.
+
+    Errors use RFC 9457 problem details (`application/problem+json`).
+
+    Reserved and not implemented (return 501): `/api/v1/projects`,
+    `/api/v1/objectives`, `/api/v1/executions`, `/api/v1/approvals`.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local development
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Liveness. The process is serving; dependencies are not checked.
+      responses:
+        "200":
+          description: Alive
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+  /ready:
+    get:
+      operationId: getReady
+      summary: Readiness. Dependencies required to serve traffic are reachable.
+      responses:
+        "200":
+          description: Ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ready" }
+        "503":
+          description: Not ready
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Ready" }
+  /api/v1/system/status:
+    get:
+      operationId: getSystemStatus
+      summary: Aggregate status of the control plane and what it depends on.
+      responses:
+        "200":
+          description: Status. Always 200 when the control plane is up; inspect fields.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SystemStatus" }
+  /api/v1/workers:
+    get:
+      operationId: listWorkers
+      summary: All registered workers with derived online/offline status.
+      responses:
+        "200":
+          description: Workers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [workers]
+                properties:
+                  workers:
+                    type: array
+                    items: { $ref: "#/components/schemas/Worker" }
+  /api/v1/workers/{id}:
+    get:
+      operationId: getWorker
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      responses:
+        "200":
+          description: Worker
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Worker" }
+        "404":
+          description: No such worker
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+components:
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok] }
+    Ready:
+      type: object
+      required: [status, checks]
+      properties:
+        status: { type: string, enum: [ready, not_ready] }
+        checks:
+          type: object
+          additionalProperties: { type: string }
+    ComponentStatus:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [ok, unavailable] }
+        version: { type: string }
+    SystemStatus:
+      type: object
+      required: [control_plane, database, context_engine, workers]
+      properties:
+        control_plane: { $ref: "#/components/schemas/ComponentStatus" }
+        database: { $ref: "#/components/schemas/ComponentStatus" }
+        context_engine: { $ref: "#/components/schemas/ComponentStatus" }
+        workers:
+          type: object
+          required: [total, online]
+          properties:
+            total: { type: integer, minimum: 0 }
+            online: { type: integer, minimum: 0 }
+    WorkerStatus:
+      type: string
+      enum: [online, offline]
+      description: |
+        Derived, never stored: online iff the latest session is open and its
+        last heartbeat is within the session timeout.
+    Worker:
+      type: object
+      required:
+        [id, display_name, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
+      properties:
+        id: { type: string, description: "Opaque, stable. Never a hostname." }
+        display_name: { type: string, description: "Descriptive only." }
+        status: { $ref: "#/components/schemas/WorkerStatus" }
+        os: { type: string }
+        architecture: { type: string }
+        worker_version: { type: string }
+        capabilities:
+          type: object
+          required: [agents, features, cpu_count, memory_bytes]
+          properties:
+            agents: { type: array, items: { type: string } }
+            features: { type: array, items: { type: string } }
+            cpu_count: { type: integer, minimum: 0 }
+            memory_bytes: { type: integer, minimum: 0, description: "0 when unknown" }
+        first_seen_at: { type: string, format: date-time }
+        last_connected_at: { type: string, format: date-time }
+        session:
+          oneOf:
+            - $ref: "#/components/schemas/WorkerSession"
+            - type: "null"
+    WorkerSession:
+      type: object
+      required: [id, protocol_version, started_at, last_heartbeat_at, ended_at]
+      properties:
+        id: { type: string }
+        protocol_version: { type: string }
+        started_at: { type: string, format: date-time }
+        last_heartbeat_at: { type: string, format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+        end_reason:
+          type: string
+          enum: [closed_by_worker, disconnected, heartbeat_timeout, superseded, control_plane_restart]
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
