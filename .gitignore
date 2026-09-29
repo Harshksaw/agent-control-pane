@@ -1,18 +1,39 @@
+# Secrets and local config
 .env
 .env.*
 !.env.example
-*.sql.gz
-backups/
+
+# Go
+/bin/
+/go/bin/
+*.test
+coverage.out
+
+# Python
 __pycache__/
 *.py[cod]
 .venv/
-venv/
 .pytest_cache/
 .ruff_cache/
-node_modules/
-.DS_Store
-identity.json
-*.log
+.mypy_cache/
 *.egg-info/
-build/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+.turbo/
+
+# Build output
 dist/
+build/
+
+# Tooling
+.task/
+.DS_Store
+*.log
+
+# ro-worker state when run with a repo-local state dir
+.ro-worker/

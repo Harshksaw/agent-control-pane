@@ -1,0 +1,17 @@
+[project]
+name = "context-engine"
+version = "0.0.0"
+description = "Remote Orchestrator context and intelligence engine."
+requires-python = ">=3.13"
+dependencies = [
+    "context-core",
+    "fastapi>=0.120",
+    "uvicorn>=0.38",
+]
+
+[project.scripts]
+context-engine = "context_engine.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"

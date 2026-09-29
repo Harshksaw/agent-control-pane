@@ -1,0 +1,14 @@
+[project]
+name = "ro-protocol"
+version = "0.0.0"
+description = "Generated Python bindings for the orchestrator protobuf contracts. Do not edit; run `task proto:generate`."
+requires-python = ">=3.13"
+dependencies = ["protobuf>=6.33.1"]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "orchestrator"
+namespace = true
