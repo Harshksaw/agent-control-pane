@@ -86,7 +86,8 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL), Log: log})
-	mux.Handle("GET "+gateway.Path, gateway.New(svc, cfg.SessionTimeout, log))
+	gw := gateway.New(svc, cfg.SessionTimeout, log)
+	mux.Handle("GET "+gateway.Path, gw)
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -113,11 +114,13 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	log.Info("control plane shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// Worker WebSockets are hijacked connections that Shutdown does not wait
-	// for; they close when ctx (their BaseContext) is cancelled, and each
-	// records its session end.
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	// Worker connections close when ctx (their BaseContext) is cancelled;
+	// wait for each to record its session end before the store closes.
+	if err := gw.Drain(shutdownCtx); err != nil {
+		log.Warn("worker connections did not drain; the next start will end their sessions", slog.Any("error", err))
 	}
 	return nil
 }

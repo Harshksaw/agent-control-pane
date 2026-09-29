@@ -15,6 +15,7 @@ package workerws
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"time"
 
 	"github.com/coder/websocket"
@@ -43,20 +44,17 @@ const (
 // expected type.
 var ErrBadFrame = errors.New("workerws: malformed frame")
 
-// ErrTimeout means no frame arrived within the read timeout.
-var ErrTimeout = errors.New("workerws: read timeout")
-
 const writeTimeout = 5 * time.Second
 
-// Read reads one frame into msg, waiting at most timeout.
-func Read(ctx context.Context, conn *websocket.Conn, timeout time.Duration, msg proto.Message) error {
-	rctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	typ, data, err := conn.Read(rctx)
+// Read reads one frame into msg.
+//
+// Read deliberately takes no timeout: cancelling a read context makes the
+// websocket library drop the connection without a close frame, which would
+// hide the reason from the peer. Use a Watchdog to bound silence instead, and
+// pass a context that lives as long as the connection.
+func Read(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
+	typ, data, err := conn.Read(ctx)
 	if err != nil {
-		if ctx.Err() == nil && rctx.Err() == context.DeadlineExceeded {
-			return ErrTimeout
-		}
 		return err
 	}
 	if typ != websocket.MessageBinary {
@@ -78,3 +76,35 @@ func Write(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
 	defer cancel()
 	return conn.Write(wctx, websocket.MessageBinary, data)
 }
+
+// Watchdog closes a connection with a given code if it is not kicked within
+// its timeout. Closing (rather than cancelling a read) sends a proper close
+// frame, so the peer learns why.
+type Watchdog struct {
+	timer   *time.Timer
+	timeout time.Duration
+	fired   atomic.Bool
+}
+
+// NewWatchdog starts a watchdog on conn.
+func NewWatchdog(conn *websocket.Conn, timeout time.Duration, code websocket.StatusCode, reason string) *Watchdog {
+	w := &Watchdog{timeout: timeout}
+	w.timer = time.AfterFunc(timeout, func() {
+		w.fired.Store(true)
+		_ = conn.Close(code, reason)
+	})
+	return w
+}
+
+// Kick restarts the timeout. It has no effect once the watchdog has fired.
+func (w *Watchdog) Kick() {
+	if !w.fired.Load() {
+		w.timer.Reset(w.timeout)
+	}
+}
+
+// Stop disarms the watchdog.
+func (w *Watchdog) Stop() { w.timer.Stop() }
+
+// Fired reports whether the watchdog closed the connection.
+func (w *Watchdog) Fired() bool { return w.fired.Load() }

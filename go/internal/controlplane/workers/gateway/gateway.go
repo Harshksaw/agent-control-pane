@@ -21,6 +21,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -40,6 +41,7 @@ const helloTimeout = 10 * time.Second
 
 // Handler accepts worker connections.
 type Handler struct {
+	conns          sync.WaitGroup
 	svc            *workers.Service
 	sessionTimeout time.Duration
 	log            *slog.Logger
@@ -60,19 +62,55 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.log.Warn("worker websocket upgrade failed", slog.Any("error", err))
 		return
 	}
+	h.conns.Add(1)
+	defer h.conns.Done()
+	defer conn.CloseNow()
 	conn.SetReadLimit(workerws.MaxFrameBytes)
-	// The request context ends when the handler returns; the connection is
-	// ours until then.
-	h.serve(r.Context(), conn)
+
+	// r.Context() is cancelled when the server shuts down. Reads use a
+	// connection-scoped context instead so that shutdown can send a proper
+	// close frame rather than dropping the socket.
+	connCtx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
+	defer cancel()
+	stopShutdownWatch := context.AfterFunc(r.Context(), func() {
+		_ = conn.Close(websocket.StatusGoingAway, "control plane shutting down")
+	})
+	defer stopShutdownWatch()
+
+	h.serve(connCtx, r.Context(), conn)
 }
 
-func (h *Handler) serve(ctx context.Context, conn *websocket.Conn) {
-	hello, err := h.readHello(ctx, conn)
+// Drain waits until every connection has finished and recorded its session
+// end, or ctx expires. http.Server.Shutdown does not wait for WebSockets
+// (they are hijacked), so the control plane calls this after it.
+func (h *Handler) Drain(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() { h.conns.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// serve runs one connection. serverCtx reports control-plane shutdown.
+func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
+	wd := workerws.NewWatchdog(conn, helloTimeout, workerws.CloseProtocolViolation, "expected WorkerHello")
+	defer wd.Stop()
+
+	var first workerv1.WorkerMessage
+	err := workerws.Read(ctx, conn, &first)
+	if err == nil && first.GetHello() == nil {
+		err = workerws.ErrBadFrame
+	}
 	if err != nil {
 		h.log.Info("worker connection closed before hello", slog.Any("error", err))
 		_ = conn.Close(workerws.CloseProtocolViolation, "expected WorkerHello")
 		return
 	}
+	hello := first.GetHello()
+	wd.Stop()
 
 	welcome, err := h.svc.Open(ctx, helloFromProto(hello))
 	if err != nil {
@@ -90,28 +128,28 @@ func (h *Handler) serve(ctx context.Context, conn *websocket.Conn) {
 		return
 	}
 
-	reason := h.loop(ctx, conn, welcome.SessionID, log)
+	reason := h.loop(ctx, serverCtx, conn, welcome.SessionID, log)
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
 // loop handles frames until the connection ends and says why it ended.
-func (h *Handler) loop(ctx context.Context, conn *websocket.Conn, sessionID string, log *slog.Logger) worker.EndReason {
+func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, sessionID string, log *slog.Logger) worker.EndReason {
+	wd := workerws.NewWatchdog(conn, h.sessionTimeout, workerws.CloseSessionEnded, "heartbeat timeout")
+	defer wd.Stop()
 	for {
 		var msg workerv1.WorkerMessage
-		err := workerws.Read(ctx, conn, h.sessionTimeout, &msg)
+		err := workerws.Read(ctx, conn, &msg)
 		switch {
 		case err == nil:
+		case wd.Fired():
+			return worker.EndHeartbeatTimeout
+		case serverCtx.Err() != nil:
+			return worker.EndControlPlaneRestart
 		case websocket.CloseStatus(err) == websocket.StatusNormalClosure || websocket.CloseStatus(err) == websocket.StatusGoingAway:
 			return worker.EndClosedByWorker
-		case errors.Is(err, workerws.ErrTimeout):
-			_ = conn.Close(workerws.CloseSessionEnded, "heartbeat timeout")
-			return worker.EndHeartbeatTimeout
 		case errors.Is(err, workerws.ErrBadFrame):
 			_ = conn.Close(workerws.CloseProtocolViolation, "malformed frame")
 			return worker.EndDisconnected
-		case ctx.Err() != nil:
-			_ = conn.Close(websocket.StatusGoingAway, "control plane shutting down")
-			return worker.EndControlPlaneRestart
 		default:
 			return worker.EndDisconnected
 		}
@@ -128,12 +166,13 @@ func (h *Handler) loop(ctx context.Context, conn *websocket.Conn, sessionID stri
 		switch err := h.svc.Heartbeat(ctx, sessionID, hb.GetSequence()); {
 		case errors.Is(err, workers.ErrSessionEnded):
 			_ = conn.Close(workerws.CloseSessionEnded, "session ended; reconnect")
-			return worker.EndDisconnected // already ended; Close below is a no-op
+			return worker.EndDisconnected // already ended; closeSession is a no-op
 		case err != nil:
 			log.Error("record heartbeat", slog.Any("error", err))
 			_ = conn.Close(websocket.StatusInternalError, "internal error")
 			return worker.EndDisconnected
 		}
+		wd.Kick()
 		log.Debug("heartbeat received", slog.Uint64("sequence", hb.GetSequence()))
 		if err := workerws.Write(ctx, conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeartbeatAck{
 			HeartbeatAck: &workerv1.WorkerHeartbeatAck{Sequence: hb.GetSequence()},
@@ -144,25 +183,12 @@ func (h *Handler) loop(ctx context.Context, conn *websocket.Conn, sessionID stri
 }
 
 func (h *Handler) closeSession(log *slog.Logger, sessionID string, reason worker.EndReason) {
-	// The request context may already be cancelled; recording the end must
-	// still happen.
+	// Recording the end must happen even during shutdown.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := h.svc.Close(ctx, sessionID, reason); err != nil {
 		log.Error("record worker session end", slog.Any("error", err))
 	}
-}
-
-func (h *Handler) readHello(ctx context.Context, conn *websocket.Conn) (*workerv1.WorkerHello, error) {
-	var msg workerv1.WorkerMessage
-	if err := workerws.Read(ctx, conn, helloTimeout, &msg); err != nil {
-		return nil, err
-	}
-	hello := msg.GetHello()
-	if hello == nil {
-		return nil, workerws.ErrBadFrame
-	}
-	return hello, nil
 }
 
 func (h *Handler) reject(ctx context.Context, conn *websocket.Conn, err error) {

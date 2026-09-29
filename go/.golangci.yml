@@ -1,0 +1,86 @@
+# golangci-lint v2. depguard rules encode the architecture's dependency
+# direction so a boundary violation fails CI instead of relying on review.
+version: "2"
+
+linters:
+  enable:
+    - depguard
+    - errorlint
+    - misspell
+    - revive
+    - unconvert
+  settings:
+    errcheck:
+      # Best-effort cleanup on paths that are already returning.
+      exclude-functions:
+        - (*github.com/coder/websocket.Conn).CloseNow
+        - (*database/sql.DB).Close
+        - (*os.File).Close
+        - (io.Closer).Close
+        - os.Remove
+        - fmt.Fprintf
+        - fmt.Fprintln
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+    depguard:
+      rules:
+        domain-is-pure:
+          # Domain types must not know about storage, transport, generated
+          # wire types, or the modules that use them.
+          files: ["**/internal/domain/**"]
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: domain must not depend on PostgreSQL
+            - pkg: database/sql
+              desc: domain must not depend on a database
+            - pkg: net/http
+              desc: domain must not depend on HTTP
+            - pkg: github.com/coder/websocket
+              desc: domain must not depend on a transport
+            - pkg: google.golang.org/protobuf
+              desc: domain must not depend on wire formats
+            - pkg: github.com/Harshksaw/agent-control-pane/go/gen
+              desc: translate generated protocol types at the edge, not in the domain
+            - pkg: github.com/Harshksaw/agent-control-pane/go/internal/controlplane
+              desc: domain must not depend on the control plane
+            - pkg: github.com/Harshksaw/agent-control-pane/go/internal/worker
+              desc: domain must not depend on the worker
+        worker-has-no-database:
+          # Invariant 6: workers report to the control plane; they never
+          # write authoritative state themselves.
+          files: ["**/internal/worker/**", "**/cmd/ro-worker/**", "**/cmd/ro/**"]
+          deny:
+            - pkg: github.com/jackc/pgx
+              desc: workers and the CLI must not access PostgreSQL (ADR 0002)
+            - pkg: database/sql
+              desc: workers and the CLI must not access a database (ADR 0002)
+            - pkg: github.com/pressly/goose
+              desc: workers and the CLI must not run migrations
+            - pkg: github.com/Harshksaw/agent-control-pane/go/internal/controlplane
+              desc: talk to the control plane over its protocol, not its code
+        controlplane-does-not-import-worker:
+          files: ["**/internal/controlplane/**", "**/cmd/control-plane/**", "!$test"]
+          deny:
+            - pkg: github.com/Harshksaw/agent-control-pane/go/internal/worker
+              desc: the control plane must not depend on worker internals
+  exclusions:
+    paths:
+      - gen/
+    rules:
+      # The binding test deliberately wires both ends together.
+      - path: internal/transport/workerws/.*_test\.go
+        linters: [depguard]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/Harshksaw/agent-control-pane/go
+  exclusions:
+    paths:
+      - gen/
