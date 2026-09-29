@@ -1,0 +1,196 @@
+// Package memory is an in-process Store for tests. It implements the same
+// contract as store/postgres (see store/storetest) with a single lock, and
+// gives transactions all-or-nothing semantics by working on a copy.
+package memory
+
+import (
+	"context"
+	"fmt"
+	"maps"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
+)
+
+// Store is an in-memory store.Store.
+type Store struct {
+	mu    sync.Mutex
+	state state
+}
+
+type state struct {
+	workers  map[string]worker.Worker
+	sessions map[string]worker.Session
+	order    []string // session IDs in insertion order
+	events   []events.Event
+}
+
+// New returns an empty store.
+func New() *Store {
+	return &Store{state: state{
+		workers:  map[string]worker.Worker{},
+		sessions: map[string]worker.Session{},
+	}}
+}
+
+func (s state) clone() state {
+	return state{
+		workers:  maps.Clone(s.workers),
+		sessions: maps.Clone(s.sessions),
+		order:    slices.Clone(s.order),
+		events:   slices.Clone(s.events),
+	}
+}
+
+// InTx implements store.Store.
+func (m *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	tx := &tx{state: m.state.clone()}
+	if err := fn(tx); err != nil {
+		return err
+	}
+	m.state = tx.state
+	return nil
+}
+
+// ListWorkers implements store.Store.
+func (m *Store) ListWorkers(context.Context) ([]store.WorkerRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]store.WorkerRecord, 0, len(m.state.workers))
+	for _, id := range slices.Sorted(maps.Keys(m.state.workers)) {
+		out = append(out, m.record(id))
+	}
+	return out, nil
+}
+
+// GetWorker implements store.Store.
+func (m *Store) GetWorker(_ context.Context, id string) (store.WorkerRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.state.workers[id]; !ok {
+		return store.WorkerRecord{}, store.ErrNotFound
+	}
+	return m.record(id), nil
+}
+
+func (m *Store) record(id string) store.WorkerRecord {
+	r := store.WorkerRecord{Worker: m.state.workers[id]}
+	for i := len(m.state.order) - 1; i >= 0; i-- {
+		if s := m.state.sessions[m.state.order[i]]; s.WorkerID == id {
+			r.LatestSession = &s
+			break
+		}
+	}
+	return r
+}
+
+// ListEvents implements store.Store.
+func (m *Store) ListEvents(_ context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []events.Event
+	for _, e := range m.state.events {
+		if e.SubjectKind == kind && e.SubjectID == subjectID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// Ping implements store.Store.
+func (m *Store) Ping(context.Context) error { return nil }
+
+type tx struct{ state state }
+
+func (t *tx) UpsertWorker(_ context.Context, w worker.Worker) (bool, error) {
+	existing, ok := t.state.workers[w.ID]
+	if ok {
+		w.FirstSeenAt = existing.FirstSeenAt
+	}
+	t.state.workers[w.ID] = w
+	return !ok, nil
+}
+
+func (t *tx) EndOpenSessions(_ context.Context, workerID string, reason worker.EndReason, at time.Time) ([]worker.Session, error) {
+	var ended []worker.Session
+	for _, id := range t.state.order {
+		s := t.state.sessions[id]
+		if s.WorkerID == workerID && s.Open() {
+			ended = append(ended, s)
+			t.end(&s, reason, at)
+		}
+	}
+	return ended, nil
+}
+
+func (t *tx) InsertSession(_ context.Context, s worker.Session) error {
+	if _, ok := t.state.workers[s.WorkerID]; !ok {
+		return fmt.Errorf("insert session %s: unknown worker %s", s.ID, s.WorkerID)
+	}
+	if _, ok := t.state.sessions[s.ID]; ok {
+		return fmt.Errorf("insert session %s: duplicate id", s.ID)
+	}
+	for _, other := range t.state.sessions {
+		if other.WorkerID == s.WorkerID && other.Open() {
+			return fmt.Errorf("insert session %s: worker %s already has open session %s", s.ID, s.WorkerID, other.ID)
+		}
+	}
+	t.state.sessions[s.ID] = s
+	t.state.order = append(t.state.order, s.ID)
+	return nil
+}
+
+func (t *tx) GetSessionForUpdate(_ context.Context, id string) (worker.Session, error) {
+	s, ok := t.state.sessions[id]
+	if !ok {
+		return worker.Session{}, store.ErrNotFound
+	}
+	return s, nil
+}
+
+func (t *tx) RecordHeartbeat(_ context.Context, id string, seq uint64, at time.Time) error {
+	s, ok := t.state.sessions[id]
+	if !ok || !s.Open() {
+		return fmt.Errorf("record heartbeat: session %s is not open", id)
+	}
+	s.LastSequence = seq
+	s.LastHeartbeatAt = at
+	t.state.sessions[id] = s
+	return nil
+}
+
+func (t *tx) EndSession(_ context.Context, id string, reason worker.EndReason, at time.Time) error {
+	s, ok := t.state.sessions[id]
+	if !ok || !s.Open() {
+		return fmt.Errorf("end session: session %s is not open", id)
+	}
+	t.end(&s, reason, at)
+	return nil
+}
+
+func (t *tx) end(s *worker.Session, reason worker.EndReason, at time.Time) {
+	s.EndedAt = &at
+	s.EndReason = reason
+	t.state.sessions[s.ID] = *s
+}
+
+func (t *tx) OpenSessionsHeartbeatBefore(_ context.Context, cutoff time.Time) ([]worker.Session, error) {
+	var out []worker.Session
+	for _, id := range t.state.order {
+		if s := t.state.sessions[id]; s.Open() && s.LastHeartbeatAt.Before(cutoff) {
+			out = append(out, s)
+		}
+	}
+	return out, nil
+}
+
+func (t *tx) AppendEvents(_ context.Context, evts ...events.Event) error {
+	t.state.events = append(t.state.events, evts...)
+	return nil
+}

@@ -1,0 +1,151 @@
+// Package app is the control plane's composition root: it loads
+// configuration, builds the modules, wires them together and runs the HTTP
+// server. It is the only control-plane package that knows about every other.
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/config"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/observability"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
+)
+
+// Config is the control plane's configuration. See .env.example.
+type Config struct {
+	Env               string
+	LogLevel          string
+	LogFormat         string
+	Addr              string
+	DatabaseURL       string
+	AutoMigrate       bool
+	ContextEngineURL  string
+	HeartbeatInterval time.Duration
+	SessionTimeout    time.Duration
+}
+
+// LoadConfig reads configuration from env.
+func LoadConfig(e *config.Env) (Config, error) {
+	c := Config{
+		Env:               e.String("RO_ENV", "development"),
+		LogLevel:          e.String("RO_LOG_LEVEL", "info"),
+		LogFormat:         e.String("RO_LOG_FORMAT", "json"),
+		Addr:              e.String("RO_CONTROL_PLANE_ADDR", "127.0.0.1:8080"),
+		DatabaseURL:       e.Required("RO_DATABASE_URL"),
+		ContextEngineURL:  e.String("RO_CONTEXT_ENGINE_URL", "http://127.0.0.1:8090"),
+		HeartbeatInterval: e.Duration("RO_WORKER_HEARTBEAT_INTERVAL", 10*time.Second),
+		SessionTimeout:    e.Duration("RO_WORKER_SESSION_TIMEOUT", 30*time.Second),
+	}
+	// Auto-migration is convenient locally and surprising in production.
+	c.AutoMigrate = e.Bool("RO_DATABASE_AUTO_MIGRATE", c.Env == "development")
+	if c.HeartbeatInterval%time.Second != 0 {
+		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
+	}
+	return c, e.Err()
+}
+
+// Serve runs the control plane until ctx is cancelled.
+func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
+	shutdownTelemetry := observability.Setup(ctx, log)
+	defer func() { _ = shutdownTelemetry(context.Background()) }()
+
+	db, err := postgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if cfg.AutoMigrate {
+		if err := db.Migrate(ctx, log); err != nil {
+			return err
+		}
+	}
+
+	svc, err := workers.NewService(db, clock.Real{}, workers.Config{
+		HeartbeatInterval: cfg.HeartbeatInterval, SessionTimeout: cfg.SessionTimeout,
+	}, log)
+	if err != nil {
+		return err
+	}
+	if n, err := svc.RecoverAfterRestart(ctx); err != nil {
+		return fmt.Errorf("recover worker sessions: %w", err)
+	} else if n > 0 {
+		log.Info("ended worker sessions left open by previous run", slog.Int("count", n))
+	}
+
+	mux := http.NewServeMux()
+	api.Routes(mux, api.Deps{Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL), Log: log})
+	mux.Handle("GET "+gateway.Path, gateway.New(svc, cfg.SessionTimeout, log))
+
+	srv := &http.Server{
+		Addr:              cfg.Addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+
+	go svc.RunExpiry(ctx)
+	errc := make(chan error, 1)
+	go func() { errc <- srv.Serve(ln) }()
+	log.Info("control plane listening", slog.String("addr", ln.Addr().String()),
+		slog.String("version", version.Version), slog.String("env", cfg.Env))
+
+	select {
+	case err := <-errc:
+		return err
+	case <-ctx.Done():
+	}
+	log.Info("control plane shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	// Worker WebSockets are hijacked connections that Shutdown does not wait
+	// for; they close when ctx (their BaseContext) is cancelled, and each
+	// records its session end.
+	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Migrate applies (up) or reports (status) database migrations.
+func Migrate(ctx context.Context, cfg Config, log *slog.Logger, cmd string) error {
+	db, err := postgres.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	switch cmd {
+	case "up":
+		return db.Migrate(ctx, log)
+	case "status":
+		st, err := db.MigrationStatus(ctx)
+		if err != nil {
+			return err
+		}
+		for _, m := range st {
+			state := "pending"
+			if m.Applied {
+				state = "applied " + m.AppliedAt.Format(time.RFC3339)
+			}
+			fmt.Printf("%05d  %-45s %s\n", m.Version, m.Source, state)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown migrate command %q (want up or status)", cmd)
+	}
+}

@@ -1,0 +1,101 @@
+syntax = "proto3";
+
+// Worker <-> control-plane session protocol, version 1.
+//
+// Transport (v1): the worker dials the control plane over an outbound
+// WebSocket and exchanges binary-encoded WorkerMessage / ControlPlaneMessage
+// frames. The transport is not part of this contract; these messages are.
+//
+// Compatibility rules:
+//   - Never renumber or reuse a field number. Reserve removed fields.
+//   - New fields must be optional in meaning: an old peer that ignores them
+//     must still behave correctly.
+//   - A change that cannot satisfy the above goes into orchestrator.worker.v2.
+package orchestrator.worker.v1;
+
+// Every frame a worker sends.
+message WorkerMessage {
+  oneof body {
+    WorkerHello hello = 1;
+    WorkerHeartbeat heartbeat = 2;
+  }
+}
+
+// Every frame the control plane sends to a worker.
+message ControlPlaneMessage {
+  oneof body {
+    WorkerWelcome welcome = 1;
+    WorkerRejected rejected = 2;
+    WorkerHeartbeatAck heartbeat_ack = 3;
+  }
+}
+
+// First frame on every connection. Opens a new worker session.
+message WorkerHello {
+  // Stable opaque identifier ("worker_..."). Generated once and persisted by
+  // the worker. Hostnames are descriptive only and never used as identity.
+  string worker_id = 1;
+  // Semantic version of the ro-worker binary.
+  string worker_version = 2;
+  // Protocol versions this worker can speak, e.g. "orchestrator.worker.v1".
+  repeated string supported_protocol_versions = 3;
+  // runtime.GOOS style: "linux", "darwin", "windows".
+  string os = 4;
+  // runtime.GOARCH style: "amd64", "arm64".
+  string architecture = 5;
+  WorkerCapabilities capabilities = 6;
+  // Human-friendly label (hostname by default). Not an identifier.
+  string display_name = 7;
+}
+
+// What a worker can do and what it has. Reported, not trusted: the control
+// plane treats capabilities as a claim for scheduling, not as authorization.
+message WorkerCapabilities {
+  // Agent adapters installed on this worker, e.g. "claude-code".
+  repeated string agents = 1;
+  // Feature flags the worker supports, e.g. "pty", "git".
+  repeated string features = 2;
+  WorkerResources resources = 3;
+}
+
+message WorkerResources {
+  uint32 cpu_count = 1;
+  // Zero when unknown.
+  uint64 memory_bytes = 2;
+}
+
+// Control plane accepted the hello; a worker session now exists.
+message WorkerWelcome {
+  // Opaque session identifier ("wsess_..."). A new one per connection.
+  // Future leases are bound to a session, not to a worker, so work owned by a
+  // dead session can be fenced off when the worker reconnects.
+  string worker_session_id = 1;
+  string server_version = 2;
+  string selected_protocol_version = 3;
+  // How often the worker must send WorkerHeartbeat. Missing roughly three
+  // intervals marks the session as lost.
+  uint32 heartbeat_interval_seconds = 4;
+}
+
+// Control plane refused the hello. The connection closes after this frame.
+message WorkerRejected {
+  Reason reason = 1;
+  string detail = 2;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    REASON_UNSUPPORTED_PROTOCOL_VERSION = 1;
+    REASON_INVALID_HELLO = 2;
+  }
+}
+
+message WorkerHeartbeat {
+  string worker_session_id = 1;
+  // Monotonic per session, starting at 1. Lets the control plane detect
+  // duplicates and gaps without trusting worker clocks.
+  uint64 sequence = 2;
+}
+
+message WorkerHeartbeatAck {
+  uint64 sequence = 1;
+}

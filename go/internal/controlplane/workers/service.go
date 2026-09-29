@@ -1,0 +1,297 @@
+// Package workers is the control-plane module that owns worker registration,
+// sessions and liveness. It is transport-agnostic: the WebSocket gateway (see
+// workers/gateway) and tests both drive it through Service.
+package workers
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
+)
+
+// ErrSessionEnded means the session no longer exists as a live session. The
+// worker must reconnect and open a new one; it must not assume anything it
+// owned through the old session is still its own.
+var ErrSessionEnded = errors.New("worker session has ended")
+
+// SupportedProtocols lists protocol versions in server preference order.
+var SupportedProtocols = []string{worker.ProtocolV1}
+
+// Config tunes liveness detection.
+type Config struct {
+	// HeartbeatInterval is how often workers are told to heartbeat.
+	HeartbeatInterval time.Duration
+	// SessionTimeout is how long a session may go without a heartbeat before
+	// it is considered lost. Should be a few heartbeat intervals.
+	SessionTimeout time.Duration
+}
+
+// Service implements worker lifecycle rules.
+type Service struct {
+	store store.Store
+	clock clock.Clock
+	cfg   Config
+	log   *slog.Logger
+}
+
+// NewService returns a Service.
+func NewService(st store.Store, clk clock.Clock, cfg Config, log *slog.Logger) (*Service, error) {
+	if cfg.HeartbeatInterval <= 0 || cfg.SessionTimeout <= cfg.HeartbeatInterval {
+		return nil, fmt.Errorf("session timeout (%v) must exceed heartbeat interval (%v)", cfg.SessionTimeout, cfg.HeartbeatInterval)
+	}
+	return &Service{store: st, clock: clk, cfg: cfg, log: log}, nil
+}
+
+// Welcome is the result of a successful Open.
+type Welcome struct {
+	SessionID         string
+	ProtocolVersion   string
+	HeartbeatInterval time.Duration
+}
+
+// Open validates a hello and opens a new session for the worker, ending any
+// session it still had open (a reconnect supersedes the old connection).
+func (s *Service) Open(ctx context.Context, h worker.Hello) (Welcome, error) {
+	protocol, err := h.Validate(SupportedProtocols)
+	if err != nil {
+		return Welcome{}, err
+	}
+	now := s.clock.Now()
+	sess := worker.Session{
+		ID: ids.NewAt(ids.WorkerSession, now), WorkerID: h.WorkerID, ProtocolVersion: protocol,
+		WorkerVersion: h.WorkerVersion, StartedAt: now, LastHeartbeatAt: now,
+	}
+	w := worker.Worker{
+		ID: h.WorkerID, DisplayName: h.DisplayName, OS: h.OS, Architecture: h.Architecture,
+		WorkerVersion: h.WorkerVersion, Capabilities: h.Capabilities,
+		FirstSeenAt: now, LastConnectedAt: now,
+	}
+
+	var superseded []worker.Session
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		created, err := tx.UpsertWorker(ctx, w)
+		if err != nil {
+			return err
+		}
+		superseded, err = tx.EndOpenSessions(ctx, w.ID, worker.EndSuperseded, now)
+		if err != nil {
+			return err
+		}
+		if err := tx.InsertSession(ctx, sess); err != nil {
+			return err
+		}
+		var evts []events.Event
+		if created {
+			evts = append(evts, events.New(events.WorkerRegistered, events.SubjectWorker, w.ID, now, map[string]any{
+				"os": w.OS, "architecture": w.Architecture, "worker_version": w.WorkerVersion,
+			}))
+		}
+		for _, old := range superseded {
+			evts = append(evts, sessionEnded(old, worker.EndSuperseded, now))
+		}
+		evts = append(evts, events.New(events.WorkerSessionOpened, events.SubjectWorker, w.ID, now, map[string]any{
+			"worker_session_id": sess.ID, "protocol_version": protocol, "worker_version": w.WorkerVersion,
+		}))
+		return tx.AppendEvents(ctx, evts...)
+	})
+	if err != nil {
+		return Welcome{}, fmt.Errorf("open worker session: %w", err)
+	}
+
+	log := s.log.With(slog.String(logging.WorkerID, w.ID), slog.String(logging.WorkerSessionID, sess.ID))
+	for _, old := range superseded {
+		log.Info("worker session superseded", slog.String("superseded_session_id", old.ID))
+	}
+	log.Info("worker session opened", slog.String("protocol_version", protocol))
+	return Welcome{SessionID: sess.ID, ProtocolVersion: protocol, HeartbeatInterval: s.cfg.HeartbeatInterval}, nil
+}
+
+// Heartbeat records liveness for a session.
+//
+// Duplicate or out-of-order sequence numbers are accepted without effect, so
+// a retransmitted heartbeat is harmless. A heartbeat for a session that has
+// ended, or that arrives after the session already timed out, returns
+// ErrSessionEnded: an expired session is never revived, because work it owned
+// may already have moved elsewhere.
+func (s *Service) Heartbeat(ctx context.Context, sessionID string, seq uint64) error {
+	now := s.clock.Now()
+	var expired *worker.Session
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		sess, err := tx.GetSessionForUpdate(ctx, sessionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrSessionEnded
+		}
+		if err != nil {
+			return err
+		}
+		if !sess.Open() {
+			return ErrSessionEnded
+		}
+		if now.Sub(sess.LastHeartbeatAt) > s.cfg.SessionTimeout {
+			if err := s.end(ctx, tx, sess, worker.EndHeartbeatTimeout, now); err != nil {
+				return err
+			}
+			expired = &sess
+			return nil
+		}
+		if seq <= sess.LastSequence {
+			return nil
+		}
+		return tx.RecordHeartbeat(ctx, sessionID, seq, now)
+	})
+	if err != nil {
+		return err
+	}
+	if expired != nil {
+		s.logEnded(*expired, worker.EndHeartbeatTimeout)
+		return ErrSessionEnded
+	}
+	return nil
+}
+
+// Close ends a session because its connection went away. Closing a session
+// that has already ended is a no-op.
+func (s *Service) Close(ctx context.Context, sessionID string, reason worker.EndReason) error {
+	now := s.clock.Now()
+	var closed *worker.Session
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		sess, err := tx.GetSessionForUpdate(ctx, sessionID)
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil || !sess.Open() {
+			return err
+		}
+		closed = &sess
+		return s.end(ctx, tx, sess, reason, now)
+	})
+	if err == nil && closed != nil {
+		s.logEnded(*closed, reason)
+	}
+	return err
+}
+
+// ExpireStale ends every open session whose last heartbeat is older than the
+// session timeout. It returns the number of sessions ended.
+func (s *Service) ExpireStale(ctx context.Context) (int, error) {
+	now := s.clock.Now()
+	return s.endWhere(ctx, now.Add(-s.cfg.SessionTimeout), worker.EndHeartbeatTimeout, now)
+}
+
+// RecoverAfterRestart ends every open session. Called once at startup: a
+// single control-plane instance holds all worker connections, so after a
+// restart none of the recorded sessions can still be connected. Workers
+// reconnect and open new sessions.
+//
+// This assumption must be revisited before running more than one
+// control-plane instance (see docs/architecture/failure-model.md).
+func (s *Service) RecoverAfterRestart(ctx context.Context) (int, error) {
+	now := s.clock.Now()
+	return s.endWhere(ctx, endOfTime, worker.EndControlPlaneRestart, now)
+}
+
+// endOfTime is later than any heartbeat, so a cutoff at it selects every open session.
+var endOfTime = time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+
+func (s *Service) endWhere(ctx context.Context, cutoff time.Time, reason worker.EndReason, now time.Time) (int, error) {
+	var ended []worker.Session
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		stale, err := tx.OpenSessionsHeartbeatBefore(ctx, cutoff)
+		if err != nil {
+			return err
+		}
+		for _, sess := range stale {
+			if err := s.end(ctx, tx, sess, reason, now); err != nil {
+				return err
+			}
+		}
+		ended = stale
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	for _, sess := range ended {
+		s.logEnded(sess, reason)
+	}
+	return len(ended), nil
+}
+
+// RunExpiry calls ExpireStale every heartbeat interval until ctx ends.
+func (s *Service) RunExpiry(ctx context.Context) {
+	t := time.NewTicker(s.cfg.HeartbeatInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			if _, err := s.ExpireStale(ctx); err != nil && ctx.Err() == nil {
+				s.log.Error("expire stale worker sessions", slog.Any("error", err))
+			}
+		}
+	}
+}
+
+func (s *Service) end(ctx context.Context, tx store.Tx, sess worker.Session, reason worker.EndReason, now time.Time) error {
+	if err := tx.EndSession(ctx, sess.ID, reason, now); err != nil {
+		return err
+	}
+	return tx.AppendEvents(ctx, sessionEnded(sess, reason, now))
+}
+
+func (s *Service) logEnded(sess worker.Session, reason worker.EndReason) {
+	s.log.Info("worker session ended",
+		slog.String(logging.WorkerID, sess.WorkerID),
+		slog.String(logging.WorkerSessionID, sess.ID),
+		slog.String("reason", string(reason)))
+}
+
+func sessionEnded(sess worker.Session, reason worker.EndReason, at time.Time) events.Event {
+	return events.New(events.WorkerSessionEnded, events.SubjectWorker, sess.WorkerID, at, map[string]any{
+		"worker_session_id": sess.ID, "reason": string(reason),
+	})
+}
+
+// View is a worker as reported to API clients.
+type View struct {
+	Worker  worker.Worker
+	Status  worker.Status
+	Session *worker.Session // most recent session, open or not
+}
+
+// List returns all workers with derived status.
+func (s *Service) List(ctx context.Context) ([]View, error) {
+	recs, err := s.store.ListWorkers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	now := s.clock.Now()
+	out := make([]View, len(recs))
+	for i, r := range recs {
+		out[i] = s.view(r, now)
+	}
+	return out, nil
+}
+
+// Get returns one worker with derived status, or store.ErrNotFound.
+func (s *Service) Get(ctx context.Context, id string) (View, error) {
+	r, err := s.store.GetWorker(ctx, id)
+	if err != nil {
+		return View{}, err
+	}
+	return s.view(r, s.clock.Now()), nil
+}
+
+func (s *Service) view(r store.WorkerRecord, now time.Time) View {
+	return View{Worker: r.Worker, Session: r.LatestSession, Status: worker.StatusAt(r.LatestSession, now, s.cfg.SessionTimeout)}
+}
