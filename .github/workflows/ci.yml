@@ -48,11 +48,11 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Install golangci-lint
-        # Unpinned: pin this to the exact tag once the first green run reports
-        # which version it resolved.
+        # Pinned: a new release must not turn an unrelated pull request red.
+        # Bump deliberately, and expect new lints to need fixing when you do.
         run: |
           curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
-            | sh -s -- -b "$(go env GOPATH)/bin" latest
+            | sh -s -- -b "$(go env GOPATH)/bin" v2.14.0
       - name: Create .env
         # Task loads .env. .env.example holds no secrets and its URLs already
         # point at 127.0.0.1:5432, which is where the service container is.
