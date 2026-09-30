@@ -1,0 +1,243 @@
+// Package api is the control plane's public REST API (OpenAPI contract:
+// protocol/openapi/public/v1/openapi.yaml).
+//
+// Routes:
+//
+//	GET /health                 liveness: the process is serving
+//	GET /ready                  readiness: dependencies needed to serve are up
+//	GET /api/v1/system/status   aggregate status for the UI and `ro status`
+//	GET /api/v1/workers         workers with derived online/offline status
+//	GET /api/v1/workers/{id}
+//
+// Reserved (501 until implemented): projects, objectives, executions,
+// approvals. Versioning is by path prefix; a breaking change is /api/v2.
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
+)
+
+// Pinger reports whether a dependency is reachable.
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// HealthChecker reports whether an optional peer service is healthy.
+type HealthChecker interface {
+	Health(ctx context.Context) error
+}
+
+// Deps are the collaborators the API needs.
+type Deps struct {
+	Database      Pinger
+	Workers       *workers.Service
+	ContextEngine HealthChecker
+	Log           *slog.Logger
+}
+
+// Routes registers the public API on mux.
+func Routes(mux *http.ServeMux, d Deps) {
+	h := &handlers{d}
+	mux.HandleFunc("GET /health", h.health)
+	mux.HandleFunc("GET /ready", h.ready)
+	mux.HandleFunc("GET /api/v1/system/status", h.systemStatus)
+	mux.HandleFunc("GET /api/v1/workers", h.listWorkers)
+	mux.HandleFunc("GET /api/v1/workers/{id}", h.getWorker)
+	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
+		mux.HandleFunc("/api/v1/"+p, notImplemented)
+		mux.HandleFunc("/api/v1/"+p+"/", notImplemented)
+	}
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		problem(w, http.StatusNotFound, "Not Found", "no such API route")
+	})
+}
+
+type handlers struct{ Deps }
+
+type healthResponse struct {
+	Status string `json:"status"`
+}
+
+func (h *handlers) health(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, healthResponse{Status: "ok"})
+}
+
+type readyResponse struct {
+	Status string            `json:"status"`
+	Checks map[string]string `json:"checks"`
+}
+
+func (h *handlers) ready(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+	resp := readyResponse{Status: "ready", Checks: map[string]string{"database": "ok"}}
+	code := http.StatusOK
+	if err := h.Database.Ping(ctx); err != nil {
+		h.Log.Warn("readiness: database unavailable", slog.Any("error", err))
+		resp.Status, resp.Checks["database"], code = "not_ready", "unavailable", http.StatusServiceUnavailable
+	}
+	writeJSON(w, code, resp)
+}
+
+type componentStatus struct {
+	Status  string `json:"status"` // "ok" or "unavailable"
+	Version string `json:"version,omitempty"`
+}
+
+type workerCounts struct {
+	Total  int `json:"total"`
+	Online int `json:"online"`
+}
+
+type systemStatusResponse struct {
+	ControlPlane  componentStatus `json:"control_plane"`
+	Database      componentStatus `json:"database"`
+	ContextEngine componentStatus `json:"context_engine"`
+	Workers       workerCounts    `json:"workers"`
+}
+
+func (h *handlers) systemStatus(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+	defer cancel()
+	resp := systemStatusResponse{
+		ControlPlane:  componentStatus{Status: "ok", Version: version.Version},
+		Database:      componentStatus{Status: "ok"},
+		ContextEngine: componentStatus{Status: "ok"},
+	}
+	if err := h.Database.Ping(ctx); err != nil {
+		resp.Database.Status = "unavailable"
+	}
+	if err := h.ContextEngine.Health(ctx); err != nil {
+		resp.ContextEngine.Status = "unavailable"
+	}
+	if resp.Database.Status == "ok" {
+		views, err := h.Workers.List(ctx)
+		if err != nil {
+			h.Log.Error("system status: list workers", slog.Any("error", err))
+		}
+		resp.Workers.Total = len(views)
+		for _, v := range views {
+			if v.Status == worker.StatusOnline {
+				resp.Workers.Online++
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+// workerJSON is the public representation of a worker. It is a separate type
+// so API shape can evolve independently of the domain model.
+type workerJSON struct {
+	ID              string       `json:"id"`
+	DisplayName     string       `json:"display_name"`
+	Status          string       `json:"status"`
+	OS              string       `json:"os"`
+	Architecture    string       `json:"architecture"`
+	WorkerVersion   string       `json:"worker_version"`
+	Capabilities    capsJSON     `json:"capabilities"`
+	FirstSeenAt     time.Time    `json:"first_seen_at"`
+	LastConnectedAt time.Time    `json:"last_connected_at"`
+	Session         *sessionJSON `json:"session"`
+}
+
+type capsJSON struct {
+	Agents      []string `json:"agents"`
+	Features    []string `json:"features"`
+	CPUCount    uint32   `json:"cpu_count"`
+	MemoryBytes uint64   `json:"memory_bytes"`
+}
+
+type sessionJSON struct {
+	ID              string     `json:"id"`
+	ProtocolVersion string     `json:"protocol_version"`
+	StartedAt       time.Time  `json:"started_at"`
+	LastHeartbeatAt time.Time  `json:"last_heartbeat_at"`
+	EndedAt         *time.Time `json:"ended_at"`
+	EndReason       string     `json:"end_reason,omitempty"`
+}
+
+func toJSON(v workers.View) workerJSON {
+	c := v.Worker.Capabilities
+	out := workerJSON{
+		ID: v.Worker.ID, DisplayName: v.Worker.DisplayName, Status: string(v.Status),
+		OS: v.Worker.OS, Architecture: v.Worker.Architecture, WorkerVersion: v.Worker.WorkerVersion,
+		Capabilities: capsJSON{Agents: nonNil(c.Agents), Features: nonNil(c.Features), CPUCount: c.CPUCount, MemoryBytes: c.MemoryBytes},
+		FirstSeenAt:  v.Worker.FirstSeenAt, LastConnectedAt: v.Worker.LastConnectedAt,
+	}
+	if s := v.Session; s != nil {
+		out.Session = &sessionJSON{
+			ID: s.ID, ProtocolVersion: s.ProtocolVersion, StartedAt: s.StartedAt,
+			LastHeartbeatAt: s.LastHeartbeatAt, EndedAt: s.EndedAt, EndReason: string(s.EndReason),
+		}
+	}
+	return out
+}
+
+type listWorkersResponse struct {
+	Workers []workerJSON `json:"workers"`
+}
+
+func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
+	views, err := h.Workers.List(r.Context())
+	if err != nil {
+		h.internalError(w, "list workers", err)
+		return
+	}
+	resp := listWorkersResponse{Workers: make([]workerJSON, len(views))}
+	for i, v := range views {
+		resp.Workers[i] = toJSON(v)
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
+	v, err := h.Workers.Get(r.Context(), r.PathValue("id"))
+	if errors.Is(err, store.ErrNotFound) {
+		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
+		return
+	}
+	if err != nil {
+		h.internalError(w, "get worker", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, toJSON(v))
+}
+
+func notImplemented(w http.ResponseWriter, _ *http.Request) {
+	problem(w, http.StatusNotImplemented, "Not Implemented", "this API is reserved and not implemented yet")
+}
+
+func (h *handlers) internalError(w http.ResponseWriter, op string, err error) {
+	h.Log.Error(op, slog.Any("error", err))
+	problem(w, http.StatusInternalServerError, "Internal Server Error", "")
+}
+
+// problem writes an RFC 9457 problem details response.
+func problem(w http.ResponseWriter, code int, title, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": title, "status": code, "detail": detail})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

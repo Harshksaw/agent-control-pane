@@ -1,0 +1,18 @@
+# Prettier covers TypeScript/JS/CSS/JSON in the TS workspace only.
+# Other ecosystems use their own formatters (gofmt, ruff, buf).
+go/
+python/
+protocol/
+infra/
+docs/
+specs/
+tests/
+experiments/
+integrations/
+**/src/gen/
+**/schema.gen.ts
+pnpm-lock.yaml
+.next/
+*.md
+*.yaml
+*.yml

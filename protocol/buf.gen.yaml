@@ -1,0 +1,20 @@
+# Generated code is committed so that building a component never requires buf.
+# CI regenerates and fails if the committed output drifts.
+version: v2
+clean: true
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/Harshksaw/agent-control-pane/go/gen
+plugins:
+  - remote: buf.build/protocolbuffers/go:v1.36.11
+    out: ../go/gen
+    opt: paths=source_relative
+  - remote: buf.build/protocolbuffers/python:v33.1
+    out: ../python/packages/ro_protocol/src
+  - remote: buf.build/protocolbuffers/pyi:v33.1
+    out: ../python/packages/ro_protocol/src
+  - remote: buf.build/bufbuild/es:v2.10.1
+    out: ../packages/ts/protocol/src/gen
+    opt: target=ts

@@ -1,0 +1,21 @@
+{
+  "name": "remote-orchestrator",
+  "private": true,
+  "packageManager": "pnpm@12.3.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "pnpm -r --if-present build",
+    "lint": "pnpm -r --if-present lint",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "test": "pnpm -r --if-present test",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "prettier": "@ro/config/prettier",
+  "devDependencies": {
+    "@ro/config": "workspace:*",
+    "prettier": "^3.9.9"
+  }
+}

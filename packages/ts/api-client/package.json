@@ -1,0 +1,23 @@
+{
+  "name": "@ro/api-client",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Typed client for the control plane public REST API. Types are generated from protocol/openapi/public/v1/openapi.yaml.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "generate": "openapi-typescript ../../../protocol/openapi/public/v1/openapi.yaml -o src/schema.gen.ts",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@ro/config": "workspace:*",
+    "eslint": "^9.39.5",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "~5.9.3",
+    "vitest": "^4.1.11"
+  }
+}

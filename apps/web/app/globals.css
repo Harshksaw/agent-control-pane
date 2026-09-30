@@ -1,0 +1,3 @@
+@import "tailwindcss";
+/* Shared components live outside this app; tell Tailwind to scan them. */
+@source "../../../packages/ts/ui/src";

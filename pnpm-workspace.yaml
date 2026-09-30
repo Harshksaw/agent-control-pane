@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/ts/*
+
+# Build scripts are denied unless listed. unrs-resolver ships prebuilt
+# binaries; its postinstall is not needed.
+allowBuilds:
+  unrs-resolver: false

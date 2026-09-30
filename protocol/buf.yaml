@@ -1,0 +1,12 @@
+# Buf workspace for all wire contracts.
+# Packages are versioned (orchestrator.<area>.v1). A breaking change means a new
+# package version (v2), never an in-place edit of v1.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - WIRE_JSON

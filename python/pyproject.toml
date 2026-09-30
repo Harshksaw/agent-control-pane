@@ -1,0 +1,65 @@
+# uv workspace for all Python code. One lockfile, one virtualenv.
+[project]
+name = "remote-orchestrator-python"
+version = "0.0.0"
+requires-python = ">=3.13"
+description = "Workspace root (not a distributable package)."
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["services/*", "packages/*"]
+
+[tool.uv.sources]
+context-core = { workspace = true }
+retrieval = { workspace = true }
+belief-engine = { workspace = true }
+evals = { workspace = true }
+ro-protocol = { workspace = true }
+context-engine = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "context-engine",
+    "context-core",
+    "retrieval",
+    "belief-engine",
+    "evals",
+    "ro-protocol",
+    "httpx>=0.28",
+    "mypy>=1.18",
+    "pytest>=8.4",
+    "ruff>=0.14",
+    "types-protobuf>=6.30",
+]
+
+[tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-ra"]
+testpaths = ["services", "packages"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py313"
+extend-exclude = ["packages/ro_protocol/src"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "TID", "RUF"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["context_core", "context_engine", "retrieval", "belief_engine", "evals", "orchestrator"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+# ADR 0002: the context engine proposes; the control plane commits. No Python
+# code writes authoritative state to PostgreSQL directly.
+"psycopg".msg = "Python services must not access PostgreSQL; call the control plane API (ADR 0002)."
+"psycopg2".msg = "Python services must not access PostgreSQL; call the control plane API (ADR 0002)."
+"asyncpg".msg = "Python services must not access PostgreSQL; call the control plane API (ADR 0002)."
+"sqlalchemy".msg = "Python services must not access PostgreSQL; call the control plane API (ADR 0002)."
+
+[tool.mypy]
+strict = true
+python_version = "3.13"
+# Checked from the installed workspace packages; generated protobuf code is
+# covered by its .pyi stubs.
+packages = ["context_core", "context_engine", "retrieval", "belief_engine", "evals"]
