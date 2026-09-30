@@ -1,96 +1,174 @@
-# Agentic Control Plane
+# Remote Orchestrator
 
-A self-hosted hub for a personal fleet of machines. Devices join with a
-one-time token, dial home over an outbound WebSocket, and are supervised from
-one place. Browser-first, so a locked-down laptop is enough to use it.
+A self-hosted control plane for running coding agents across your own machines.
+A worker daemon on each machine dials home over an outbound WebSocket, so
+nothing needs an inbound port. The control plane owns all durable state and is
+the only component that talks to the database.
 
-Working name. Early. Not yet open sourced.
+Working name, early, not yet open sourced. The repository is
+`agent-control-pane`; everything inside it is named `remote-orchestrator` /
+`ro`.
 
-## What exists today
+## Shape
 
 ```
-hub        FastAPI + PostgreSQL: devices, enrollment, events, tamper-evident audit
-protocol   enroll over HTTPS, connect over WSS, heartbeat, revoke  (docs/protocol.md)
-agent      reference implementation in Python
-sandbox    code-server + Claude Code in a resource-limited, network-isolated container
+              Next.js web (3000)
+                     |
+                     v
+          Go control plane (8080)  ---->  Python context engine (8090)
+           authoritative state             advisory, no database access
+                     |
+                     v
+               PostgreSQL (5432)
+                     ^
+                     | outbound WebSocket + protobuf
+                     |
+              Go worker (ro-worker)
 ```
 
-No dashboard yet. No task execution yet. See `docs/milestones.md`.
+The direction of every arrow is enforced by linters, not just convention:
+`go/.golangci.yml` denies the imports that would let a worker, the CLI or the
+domain model reach the database or a transport, and `python/pyproject.toml`
+bans `psycopg`, `asyncpg` and `sqlalchemy` outright.
+
+## What works today
+
+One vertical slice: a machine can become a worker and the system can tell you
+whether it is alive.
+
+- Stable worker identity, generated on first run and persisted in the worker
+  state directory.
+- Registration and session lifecycle over the worker protocol (protobuf over
+  WebSocket at `/worker/v1/connect`), with version and capability negotiation.
+- Heartbeats, session timeout, and superseded sessions when a worker
+  reconnects. A worker is a durable machine; a session is one disposable
+  connection.
+- Reconnection with capped exponential backoff and full jitter, surviving
+  control-plane restarts.
+- PostgreSQL persistence for `workers`, `worker_sessions` and `events`, with a
+  shared contract suite that runs against both the Postgres and in-memory
+  stores.
+- An append-oriented event ledger alongside normal tables — history and audit
+  without full event sourcing.
+- Read-only REST API, a `ro` CLI, and a web page that polls system status.
+
+## What does not exist yet
+
+Projects, objectives, work units, agent runs, executions, leases, checkpoints,
+approvals, scheduling, artifacts and knowledge are **design placeholders**.
+Most are a `doc.go` stating the intended invariants with no implementation
+behind them, and their API routes return `501`. The conceptual hierarchy they
+will model is Project > Objective > WorkUnit > AgentRun > Execution.
+
+On the Python side, `context_core` and the `context_engine` service are real
+but thin; `retrieval`, `belief_engine` and `evals` are placeholders.
+
+So today the system can answer *which machines are connected*, but not yet
+*run this objective on that machine*.
+
+## Not authenticated
+
+There is no authentication anywhere yet — neither on the worker WebSocket nor
+on the REST API. Any client that can reach the port can register a worker or
+read the API. Everything therefore binds to `127.0.0.1` by default.
+
+**Do not expose this to a network you do not control.** Worker enrollment and
+user auth are prerequisites for any hosted deployment.
 
 ## Requirements
 
+- Go 1.26+
+- Node 22+ with pnpm 12 (`corepack enable`)
+- Python 3.13+ with [uv](https://docs.astral.sh/uv/)
 - Docker with the Compose plugin
-- `make`, `curl`, `openssl`
-- Linux (tested on aarch64); the agent also runs on macOS
+- [Task](https://taskfile.dev) to drive the above
+- golangci-lint v2 for `task lint`, and [buf](https://buf.build) only if you
+  regenerate protocol bindings
 
 ## Quick start
 
 ```bash
-make install          # writes .env with generated secrets, chmod 600
-make up               # builds and starts postgres + hub, applies migrations
-make health           # should print RESULT: healthy
+task setup      # .env from .env.example, then pnpm/uv/go dependencies
+task infra:up   # PostgreSQL via docker compose, waits for healthy
+task dev        # control plane + context engine + web, Ctrl-C stops all
 ```
 
-The hub binds to `127.0.0.1:8080` only. Nothing is publicly reachable until
-Phase 2 puts it behind Cloudflare Access.
-
-## Connect your first device
+Then open <http://127.0.0.1:3000>, or:
 
 ```bash
-make token
+go -C go run ./cmd/ro status
 ```
 
-Copy the `token` value, then on the machine you want to enrol:
+Migrations are applied automatically on control-plane start when
+`RO_ENV=development`; otherwise run `task db:migrate`.
+
+To attach a worker, in a second terminal:
 
 ```bash
-cd agent/reference-python
-pip install .
-acp-agent enroll --hub-url http://127.0.0.1:8080 --token <token>
+task dev:worker
+go -C go run ./cmd/ro worker status
 ```
-
-Confirm it landed:
-
-```bash
-make devices          # status: online
-make audit-verify     # {"valid": true, "broken_at_seq": null}
-```
-
-## Start the agent sandbox
-
-```bash
-make sandbox-up
-sudo make sandbox-isolate
-```
-
-`sandbox-isolate` inserts an iptables rule blocking the sandbox subnet from
-reaching services on the host. Without it the sandbox can reach any host port
-the `INPUT` chain permits, which on a stock Oracle image includes SSH.
-**The rule does not survive a reboot yet.**
-
-code-server is then at `http://127.0.0.1:8443`; the password is
-`SANDBOX_PASSWORD` in `.env`. Claude Code is installed inside; set
-`ANTHROPIC_API_KEY` in `.env` before starting to have it available.
 
 ## Everyday commands
 
 ```bash
-make status logs restart down
-make backup                            # gzipped pg_dump into backups/
-make restore FILE=backups/acp-....sql.gz
-make test
+task test          # go test -race, vitest, pytest
+task lint          # golangci-lint, eslint/tsc/prettier, ruff/mypy, buf
+task fmt           # format everything in place
+task build         # binaries into ./bin, web build, python dists
+task generate      # regenerate protobuf bindings and OpenAPI types
+task db:status     # migration status
+task infra:down    # stop PostgreSQL (add -- -v to delete the volume)
 ```
 
-## Design
+`task test:go` only runs the PostgreSQL contract tests when
+`RO_TEST_DATABASE_URL` is set; the local Postgres init script creates that
+database for you.
 
-- `docs/architecture.md` — what is core, what is a plugin, and why the original
-  milestone order was changed
-- `docs/protocol.md` — the device protocol, which is the actual product
-- `docs/threat-model.md` — assets, boundaries, mitigations, and open risks
+## HTTP surface
 
-## Backup caveat
+Control plane, `127.0.0.1:8080`:
 
-`make backup` dumps PostgreSQL, which is consistent. It does **not** snapshot
-Docker volumes. Once plugins with embedded databases are added (Grafana,
-Portainer, MeshCentral all use SQLite or BoltDB), tarring their volumes while
-running produces torn backups. Stop those services first, or snapshot at the
-filesystem layer.
+```
+GET /health                     liveness, does not touch the database
+GET /ready                      readiness
+GET /api/v1/system/status       control plane, database, context engine, worker counts
+GET /api/v1/workers             registered workers with derived online state
+GET /api/v1/workers/{id}        one worker and its current session
+GET /worker/v1/connect          worker WebSocket (protobuf frames)
+```
+
+`/api/v1/{projects,objectives,executions,approvals}` are routed but return
+`501 Not Implemented`. The spec lives in `protocol/openapi/public/v1/openapi.yaml`
+and generates `@ro/api-client`.
+
+Context engine, `127.0.0.1:8090`: `GET /health`, `GET /ready`.
+
+## Layout
+
+```
+go/           control plane, ro-worker daemon, ro CLI
+  cmd/        entry points
+  internal/   controlplane/, domain/ (pure), worker/, platform/, transport/
+  gen/        generated protobuf bindings — do not edit
+python/       uv workspace: context_engine service, shared packages
+apps/web/     Next.js dashboard
+packages/ts/  @ro/api-client, @ro/protocol, @ro/ui, @ro/config
+protocol/     buf-managed .proto and the public OpenAPI spec
+infra/        local environment assets (PostgreSQL init)
+tests/        cross-language contract fixtures
+```
+
+Configuration is environment variables only, all prefixed `RO_`. See
+`.env.example`, which documents every variable each component reads.
+
+## Caveats
+
+- Restarting the control plane ends every open worker session and relies on
+  workers reconnecting. That is correct for exactly one control-plane instance,
+  which is the only supported topology right now.
+- The worker daemon is structured to run unattended under systemd, launchd or a
+  Windows service, but the packaging to install it that way does not exist yet.
+- Several code comments cite ADR numbers and `docs/` paths. Those documents have
+  not been written; the rules they name are the ones encoded in
+  `go/.golangci.yml` and `python/pyproject.toml`.
