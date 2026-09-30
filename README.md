@@ -162,6 +162,18 @@ tests/        cross-language contract fixtures
 Configuration is environment variables only, all prefixed `RO_`. See
 `.env.example`, which documents every variable each component reads.
 
+## Design
+
+- [`docs/product.md`](docs/product.md) — what this is for, who it is for, and
+  the rule that decides what gets built: a feature that kills none of the four
+  fears is a plugin.
+- [`docs/execution-model.md`](docs/execution-model.md) — how work is proposed to
+  reach a machine the control plane does not own. A proposal, not a description;
+  nothing in it is implemented.
+
+Both predate the current architecture and were recovered from an unmerged
+branch. They carry a note saying so.
+
 ## Caveats
 
 - Restarting the control plane ends every open worker session and relies on
@@ -169,6 +181,6 @@ Configuration is environment variables only, all prefixed `RO_`. See
   which is the only supported topology right now.
 - The worker daemon is structured to run unattended under systemd, launchd or a
   Windows service, but the packaging to install it that way does not exist yet.
-- Several code comments cite ADR numbers and `docs/` paths. Those documents have
-  not been written; the rules they name are the ones encoded in
-  `go/.golangci.yml` and `python/pyproject.toml`.
+- Several code comments cite ADR numbers and paths under `docs/architecture/`.
+  Those documents have not been written; the rules they name are the ones
+  encoded in `go/.golangci.yml` and `python/pyproject.toml`.
