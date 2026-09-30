@@ -1,0 +1,147 @@
+# CI calls Task rather than re-spelling each ecosystem's commands, so the
+# Taskfile stays the single definition of what "lint" and "test" mean and a
+# change there cannot silently diverge from what CI enforces.
+#
+# One job per ecosystem: a red check names the thing that broke without anyone
+# reading a log.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    name: Go
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # Matches compose.yaml. The contract tests create and drop a schema per
+        # store, so they need a real PostgreSQL and not a stand-in.
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: ro
+          POSTGRES_PASSWORD: ro_dev_password
+          POSTGRES_DB: remote_orchestrator
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U ro -d remote_orchestrator"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+      - uses: go-task/setup-task@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install golangci-lint
+        # Pinned: a new release must not turn an unrelated pull request red.
+        # Bump deliberately, and expect new lints to need fixing when you do.
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh \
+            | sh -s -- -b "$(go env GOPATH)/bin" v2.14.0
+      - name: Create .env
+        # Task loads .env. .env.example holds no secrets and its URLs already
+        # point at 127.0.0.1:5432, which is where the service container is.
+        run: cp .env.example .env
+      - name: Create the test database
+        # Same script compose runs on first volume creation, so the two paths
+        # cannot drift.
+        run: psql "$DATABASE_URL" -f infra/environments/local/postgres/init/01-test-database.sql
+        env:
+          DATABASE_URL: postgres://ro:ro_dev_password@127.0.0.1:5432/remote_orchestrator?sslmode=disable
+      - run: task lint:go
+      - run: task test:go
+
+  web:
+    name: TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: go-task/setup-task@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: cp .env.example .env
+      - run: pnpm install --frozen-lockfile
+      - run: task lint:web
+      - run: task test:web
+
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - uses: go-task/setup-task@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: cp .env.example .env
+      - run: uv sync --locked --directory python
+      - run: task lint:python
+      - run: task test:python
+
+  proto:
+    name: Protocol
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # buf breaking compares against main, which needs real history.
+          fetch-depth: 0
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: go-task/setup-task@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: cp .env.example .env
+      - run: task proto:lint
+      - name: Fetch main for the breaking-change comparison
+        if: github.event_name == 'pull_request'
+        run: git fetch origin main:main
+      - name: Check for wire-breaking changes
+        if: github.event_name == 'pull_request'
+        run: task proto:breaking
+
+  codegen:
+    name: Generated code
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: bufbuild/buf-setup-action@v1
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: go-task/setup-task@v1
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+      - run: cp .env.example .env
+      - run: pnpm install --frozen-lockfile
+      - run: task generate
+      - name: Fail if generated code drifted from its source
+        # buf.gen.yaml claims CI catches drift. This is that claim.
+        run: git diff --exit-code
