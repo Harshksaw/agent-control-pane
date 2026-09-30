@@ -1,0 +1,237 @@
+# Task is an orchestration layer only: each task calls the ecosystem's own
+# tool (go, uv, pnpm, buf, docker compose). Build logic lives in those tools'
+# configuration, not here. Run `task --list` for descriptions.
+version: "3"
+
+dotenv: [".env"]
+
+vars:
+  GO: go
+  PY: python
+  PROTO: protocol
+
+tasks:
+  # ---- tool checks ---------------------------------------------------------
+  _need:go:
+    internal: true
+    preconditions:
+      - sh: command -v go
+        msg: "go not found. Install Go 1.26+: https://go.dev/dl/"
+  _need:uv:
+    internal: true
+    preconditions:
+      - sh: command -v uv
+        msg: "uv not found. Install: https://docs.astral.sh/uv/getting-started/installation/"
+  _need:pnpm:
+    internal: true
+    preconditions:
+      - sh: command -v pnpm
+        msg: "pnpm not found. Install Node 22+ then: corepack enable (or https://pnpm.io/installation)"
+  _need:buf:
+    internal: true
+    preconditions:
+      - sh: command -v buf
+        msg: "buf not found. Install: https://buf.build/docs/installation (or: go install github.com/bufbuild/buf/cmd/buf@latest)"
+  _need:docker:
+    internal: true
+    preconditions:
+      - sh: docker compose version
+        msg: "docker compose not available. Install Docker with the Compose plugin and make sure the daemon is running."
+  _need:golangci:
+    internal: true
+    preconditions:
+      - sh: command -v golangci-lint
+        msg: "golangci-lint not found. Install v2: https://golangci-lint.run/welcome/install/"
+
+  # ---- setup -----------------------------------------------------------------
+  setup:
+    desc: Install dependencies for every ecosystem and create .env
+    deps: [_need:go, _need:uv, _need:pnpm, _need:docker]
+    cmds:
+      - cmd: test -f .env || (cp .env.example .env && echo "created .env from .env.example")
+        silent: true
+      - pnpm install --frozen-lockfile
+      - uv sync --locked --directory {{.PY}}
+      - go -C {{.GO}} mod download
+      - echo "setup complete. Next — task infra:up, then task dev"
+
+  # ---- infrastructure --------------------------------------------------------
+  infra:up:
+    desc: Start PostgreSQL (docker compose) and wait until healthy
+    deps: [_need:docker]
+    cmds:
+      - docker compose up -d --wait
+
+  infra:down:
+    desc: Stop local infrastructure (data is kept; add -- -v to delete it)
+    deps: [_need:docker]
+    cmds:
+      - docker compose down {{.CLI_ARGS}}
+
+  # ---- development -----------------------------------------------------------
+  dev:
+    desc: Start PostgreSQL, then control plane, context engine and web together (Ctrl-C stops all)
+    cmds:
+      - task: infra:up
+      - task: _dev:services
+
+  _dev:services:
+    internal: true
+    deps: [dev:control-plane, dev:context, dev:web]
+
+  dev:control-plane:
+    desc: Run the Go control plane
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} run ./cmd/control-plane
+
+  dev:worker:
+    desc: Run ro-worker against the local control plane
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} run ./cmd/ro-worker
+
+  dev:context:
+    desc: Run the Python context engine
+    deps: [_need:uv]
+    cmds:
+      - uv run --directory {{.PY}} context-engine
+
+  dev:web:
+    desc: Run the Next.js web app
+    deps: [_need:pnpm]
+    cmds:
+      - pnpm --filter @ro/web dev
+
+  # ---- build -----------------------------------------------------------------
+  build:
+    desc: Build every deployable
+    deps: [build:go, build:web, build:python]
+
+  build:go:
+    desc: Build control-plane, ro-worker and ro into ./bin
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} build -trimpath -o ../bin/ ./cmd/...
+
+  build:web:
+    desc: Production build of the web app
+    deps: [_need:pnpm]
+    cmds:
+      - pnpm build
+
+  build:python:
+    desc: Build Python distributions into python/dist
+    deps: [_need:uv]
+    cmds:
+      - uv build --all-packages --directory {{.PY}} --out-dir dist
+
+  # ---- test ------------------------------------------------------------------
+  test:
+    desc: Run every test suite
+    deps: [test:go, test:web, test:python]
+
+  test:go:
+    desc: Go tests (PostgreSQL contract tests run when RO_TEST_DATABASE_URL is set)
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} test -race ./... {{.CLI_ARGS}}
+
+  test:web:
+    desc: TypeScript tests
+    deps: [_need:pnpm]
+    cmds:
+      - pnpm test
+
+  test:python:
+    desc: Python tests
+    deps: [_need:uv]
+    cmds:
+      - uv run --directory {{.PY}} pytest {{.CLI_ARGS}}
+
+  # ---- lint ------------------------------------------------------------------
+  lint:
+    desc: Run every linter, formatter check and type checker
+    deps: [lint:go, lint:web, lint:python, proto:lint]
+
+  lint:go:
+    desc: gofmt/goimports, go vet, golangci-lint (includes architecture boundary rules)
+    deps: [_need:go, _need:golangci]
+    dir: "{{.GO}}"
+    cmds:
+      - golangci-lint fmt --diff
+      - go vet ./...
+      - golangci-lint run ./...
+
+  lint:web:
+    desc: ESLint, tsc and Prettier
+    deps: [_need:pnpm]
+    cmds:
+      - pnpm lint
+      - pnpm typecheck
+      - pnpm format:check
+
+  lint:python:
+    desc: ruff and mypy
+    deps: [_need:uv]
+    dir: "{{.PY}}"
+    cmds:
+      - uv run ruff check
+      - uv run ruff format --check
+      - uv run mypy
+
+  fmt:
+    desc: Format all code in place
+    cmds:
+      - cd {{.GO}} && golangci-lint fmt
+      - uv run --directory {{.PY}} ruff format
+      - pnpm format
+      - buf format -w {{.PROTO}}
+
+  # ---- contracts ---------------------------------------------------------------
+  proto:lint:
+    desc: Lint and format-check protobuf definitions
+    deps: [_need:buf]
+    dir: "{{.PROTO}}"
+    cmds:
+      - buf lint
+      - buf format --diff --exit-code
+
+  proto:breaking:
+    desc: Check protobuf changes for wire-breaking changes against main
+    deps: [_need:buf]
+    dir: "{{.PROTO}}"
+    cmds:
+      - buf breaking --against '../.git#branch=main,subdir={{.PROTO}}'
+
+  proto:generate:
+    desc: Regenerate Go, Python and TypeScript protobuf bindings (uses Buf remote plugins)
+    deps: [_need:buf]
+    dir: "{{.PROTO}}"
+    cmds:
+      - buf generate
+
+  api:generate:
+    desc: Regenerate TypeScript API types from the OpenAPI spec
+    deps: [_need:pnpm]
+    cmds:
+      - pnpm --filter @ro/api-client generate
+
+  generate:
+    desc: Regenerate all generated code (protobuf bindings and API types)
+    cmds:
+      - task: proto:generate
+      - task: api:generate
+
+  # ---- database ----------------------------------------------------------------
+  db:migrate:
+    desc: Apply database migrations
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} run ./cmd/control-plane migrate up
+
+  db:status:
+    desc: Show database migration status
+    deps: [_need:go]
+    cmds:
+      - go -C {{.GO}} run ./cmd/control-plane migrate status
