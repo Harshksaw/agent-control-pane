@@ -1,0 +1,43 @@
+# State model
+
+This document records the entities the control plane persists, and which it
+does not yet. The bootstrap migration gates new tables on this file, so an
+entity appears here before it appears in SQL.
+
+## Persisted today
+
+### Worker
+
+A machine that can run agents. Identity is a stable opaque `worker_...` id,
+generated once and persisted by the worker itself. Hostnames are descriptive
+and never identifying.
+
+### WorkerSession
+
+One connection from a worker, `wsess_...`. A worker has at most one open
+session, enforced by a partial unique index. Sessions carry heartbeats and end
+with a reason. Their history is kept because it answers "where was this
+worker, and when".
+
+### ClaudeSession
+
+One long-lived interactive agent session on a worker, `csess_...`. It is named
+by a tmux session name and runs in a workspace directory. A ClaudeSession
+outlives both the WorkerSession and the control plane: tmux owns the process,
+and the row records that the session exists, not that anyone is watching it.
+
+At most one live ClaudeSession may exist per `(worker_id, tmux_name)`,
+enforced by a partial unique index, mirroring WorkerSession.
+
+Terminal output is **not** state. It is never stored; tmux's scrollback is the
+only history, read on demand with `capture-pane`. Terminal input is not stored
+either — only the number of bytes sent, in the event ledger.
+
+## Not designed yet
+
+Objective, WorkUnit, AgentRun, Execution, Lease, Checkpoint, Artifact and
+Knowledge are named in `go/internal/domain` as empty packages. They remain
+undesigned, and no table may be added for them on the strength of this
+document. They need their own state model, covering at minimum: how an
+Objective relates to the machine that runs it, and how lease generations fence
+a stale worker.

@@ -29,6 +29,7 @@ const (
 	Execution     Prefix = "exec"
 	Worker        Prefix = "worker"
 	WorkerSession Prefix = "wsess"
+	ClaudeSession Prefix = "csess"
 	Lease         Prefix = "lease"
 	Checkpoint    Prefix = "cp"
 	Artifact      Prefix = "art"
