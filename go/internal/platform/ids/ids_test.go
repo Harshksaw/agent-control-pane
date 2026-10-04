@@ -1,6 +1,7 @@
 package ids
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -43,5 +44,18 @@ func TestValidRejects(t *testing.T) {
 		if Valid(Worker, id) {
 			t.Errorf("%s: Valid(%q) = true", name, id)
 		}
+	}
+}
+
+func TestClaudeSessionPrefix(t *testing.T) {
+	id := New(ClaudeSession)
+	if !strings.HasPrefix(id, "csess_") {
+		t.Fatalf("got %q, want csess_ prefix", id)
+	}
+	if !Valid(ClaudeSession, id) {
+		t.Fatalf("%q should be valid", id)
+	}
+	if Valid(Worker, id) {
+		t.Fatalf("%q must not validate as a worker id", id)
 	}
 }
