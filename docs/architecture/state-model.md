@@ -6,7 +6,9 @@ entity appears here before it appears in SQL.
 
 ## Implemented and persisted
 
-These have tables in `00001_workers_sessions_events.sql` and run today.
+Worker, WorkerSession and Event have tables in
+`00001_workers_sessions_events.sql`; TerminalSession has its table in
+`00002_terminal_sessions.sql`.
 
 ### Worker
 
@@ -27,11 +29,6 @@ One entry in the append-oriented ledger, `evt_...`. Each records a typed,
 versioned fact about a subject (`subject_kind`, `subject_id`) with a JSON
 payload. Events sit alongside the normal tables as history and audit; they are
 not the source of truth for current state.
-
-## Approved, not yet implemented
-
-The design below is settled, so it meets the migration gate, but no table
-exists yet. Task 2 of the Phase 1 plan adds it.
 
 ### TerminalSession
 

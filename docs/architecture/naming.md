@@ -29,7 +29,7 @@ define it as a Go constant in the owning package.
 | Machine | `worker.Worker` | `worker_` | `workers` | `worker.registered` |
 | One worker connection | `WorkerSession` | `wsess_` | `worker_sessions` | `worker.session_opened`, `worker.session_ended` |
 | Ledger entry | `events.Event` | `evt_` | `events` | — |
-| Interactive terminal on a worker | `TerminalSession` | `tsess_` | `terminal_sessions` (Task 2) | `terminal_session.started`, `.exited`, `.input_sent` |
+| Interactive terminal on a worker | `TerminalSession` | `tsess_` | `terminal_sessions` | `terminal_session.started`, `.exited`, `.input_sent` |
 
 Agent types: `claude-code`, `codex`, `shell`.
 

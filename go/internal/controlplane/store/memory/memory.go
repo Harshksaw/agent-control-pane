@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,6 +27,7 @@ type state struct {
 	workers  map[string]worker.Worker
 	sessions map[string]worker.Session
 	order    []string // session IDs in insertion order
+	terms    map[string]store.TerminalSessionRecord
 	events   []events.Event
 }
 
@@ -34,6 +36,7 @@ func New() *Store {
 	return &Store{state: state{
 		workers:  map[string]worker.Worker{},
 		sessions: map[string]worker.Session{},
+		terms:    map[string]store.TerminalSessionRecord{},
 	}}
 }
 
@@ -42,6 +45,7 @@ func (s state) clone() state {
 		workers:  maps.Clone(s.workers),
 		sessions: maps.Clone(s.sessions),
 		order:    slices.Clone(s.order),
+		terms:    maps.Clone(s.terms),
 		events:   slices.Clone(s.events),
 	}
 }
@@ -88,6 +92,37 @@ func (m *Store) record(id string) store.WorkerRecord {
 		}
 	}
 	return r
+}
+
+// GetTerminalSession implements store.Store.
+func (m *Store) GetTerminalSession(_ context.Context, id string) (store.TerminalSessionRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.state.terms[id]
+	if !ok {
+		return store.TerminalSessionRecord{}, store.ErrNotFound
+	}
+	return r, nil
+}
+
+// ListTerminalSessions implements store.Store.
+func (m *Store) ListTerminalSessions(_ context.Context, workerID string) ([]store.TerminalSessionRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []store.TerminalSessionRecord
+	for _, r := range m.state.terms {
+		if r.WorkerID == workerID {
+			out = append(out, r)
+		}
+	}
+	// Newest first, ties broken by id descending, matching store/postgres.
+	slices.SortFunc(out, func(a, b store.TerminalSessionRecord) int {
+		if c := b.StartedAt.Compare(a.StartedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(b.ID, a.ID)
+	})
+	return out, nil
 }
 
 // ListEvents implements store.Store.
@@ -188,6 +223,32 @@ func (t *tx) OpenSessionsHeartbeatBefore(_ context.Context, cutoff time.Time) ([
 		}
 	}
 	return out, nil
+}
+
+func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRecord) (store.TerminalSessionRecord, bool, error) {
+	if _, ok := t.state.workers[cs.WorkerID]; !ok {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: unknown worker %s", cs.ID, cs.WorkerID)
+	}
+	for _, r := range t.state.terms {
+		if r.WorkerID == cs.WorkerID && r.TmuxName == cs.TmuxName && r.Live() {
+			return r, false, nil
+		}
+	}
+	if _, ok := t.state.terms[cs.ID]; ok {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: duplicate id", cs.ID)
+	}
+	t.state.terms[cs.ID] = cs
+	return cs, true, nil
+}
+
+func (t *tx) EndTerminalSession(_ context.Context, id string, at time.Time) error {
+	r, ok := t.state.terms[id]
+	if !ok || !r.Live() {
+		return fmt.Errorf("terminal session %s: %w or already ended", id, store.ErrNotFound)
+	}
+	r.EndedAt = &at
+	t.state.terms[id] = r
+	return nil
 }
 
 func (t *tx) AppendEvents(_ context.Context, evts ...events.Event) error {

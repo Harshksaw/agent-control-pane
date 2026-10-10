@@ -5,12 +5,14 @@ Last updated: 2026-10-10 (evening)
 ## Where we are
 
 - **Working:** worker registration, heartbeats, and reconnect. Postgres has
-  three tables: `workers`, `worker_sessions`, `events`.
+  `workers`, `worker_sessions` and `events`; `terminal_sessions` is added by
+  the open Task 2 PR.
 - **Current goal:** Phase 1, a browser terminal for one agent session on the
   VPS. The design and the 11-task plan are written; see `AGENTS.md` for
   their paths.
-- **Phase 1 progress:** Task 1 (state model and id prefix) is done. The plan
-  was revised on 2026-10-10 to 13 tasks (D-008). Tasks 2–13 are not started.
+- **Phase 1 progress:** Task 1 is done. Task 2 (the `terminal_sessions`
+  table) is done on branch `phase1/task2-terminal-sessions`, in review. The
+  plan has 13 tasks (D-008); Tasks 3–13 are not started.
 
 ## Open work
 
@@ -18,7 +20,7 @@ Last updated: 2026-10-10 (evening)
 |---|---|---|
 | PR #5 `phase1/terminal-session-rename` | Rename to `TerminalSession` / `tsess_`, `agent_type`, state model split | Merged |
 | PR #6 `docs/agent-context` | `AGENTS.md`, `CLAUDE.md`, `docs/context/` | Merged |
-| commit `02cbadb` on `phase1/terminal-session-rename` | `naming.md` and the naming guards (D-007) | Not merged; needs its own PR |
+| `phase1/task2-terminal-sessions` | Task 2 (`terminal_sessions` table, store methods, contract tests) plus the naming guards (D-007) | PR open, in review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 | PR #7 `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | Merged |
@@ -34,11 +36,9 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 
 ## Next steps, in order
 
-1. **Task 2:** migration `00002` for `terminal_sessions` (with `agent_type`),
-   store methods including `ListTerminalSessions` in the Postgres and memory
-   stores, and contract tests. Fold in the unmerged naming commit `02cbadb`
+1. **Review and merge the Task 2 PR.** It also carries the naming guards
    (`naming.md`, `ids.Known()`, `TestMigrationIDPrefixesAreKnown`,
-   `task lint:names`) on the same branch. Open the PR once Task 2 is solid.
+   `task lint:names`) that missed PR #5.
 2. **Tasks 3–13** of the revised plan. Task 9 (gateway registry, queue and
    router) and Task 13 (end-to-end across a reconnect) are new. At the end,
    Claude Code runs on the VPS and appears in a browser tab (single-user, over

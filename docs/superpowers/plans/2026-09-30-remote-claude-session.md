@@ -191,7 +191,7 @@ git commit -m "Add the state model and a claude session id prefix"
   - `Store.ListTerminalSessions(ctx context.Context, workerID string) ([]store.TerminalSessionRecord, error)`, newest first, live and ended
   - `events.SubjectTerminalSession SubjectKind = "terminal_session"`, `events.TerminalSessionStarted`, `events.TerminalSessionExited`, `events.TerminalSessionInputSent`
 
-- [ ] **Step 1: Write the failing contract test**
+- [x] **Step 1: Write the failing contract test**
 
 Append to `go/internal/controlplane/store/storetest/storetest.go`, and call it from the suite's top-level runner alongside the existing worker cases:
 
@@ -294,12 +294,12 @@ func testTerminalSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/controlplane/store/... -run TestContract -v`
 Expected: compile error, `EnsureTerminalSession` undefined on `store.Tx`.
 
-- [ ] **Step 3: Extend the store interface**
+- [x] **Step 3: Extend the store interface**
 
 In `go/internal/controlplane/store/store.go` add the record type, matching the file's existing comment style:
 
@@ -340,7 +340,7 @@ On `Tx`:
 	EndTerminalSession(ctx context.Context, id string, at time.Time) error
 ```
 
-- [ ] **Step 4: Write the migration**
+- [x] **Step 4: Write the migration**
 
 Create `go/internal/controlplane/store/postgres/migrations/00002_terminal_sessions.sql`:
 
@@ -374,7 +374,7 @@ CREATE INDEX terminal_sessions_by_worker
 DROP TABLE terminal_sessions;
 ```
 
-- [ ] **Step 5: Implement in the PostgreSQL store**
+- [x] **Step 5: Implement in the PostgreSQL store**
 
 In `store/postgres/postgres.go`, following the file's existing query style. `EnsureTerminalSession` takes a transaction-scoped advisory lock keyed on the pair so concurrent ensures serialise, then selects the live row, then inserts if absent:
 
@@ -425,11 +425,11 @@ func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) er
 
 Add `GetTerminalSession` and `ListTerminalSessions` (ordered by `started_at DESC`, using the `terminal_sessions_by_worker` index) on the store type, and a `scanTerminalSession` helper that maps a nullable `ended_at` to `*time.Time`. Every query selects the same column list, `agent_type` included.
 
-- [ ] **Step 6: Implement in the memory store**
+- [x] **Step 6: Implement in the memory store**
 
 In `store/memory/memory.go`, mirror the semantics exactly: a map keyed by id, a lookup over values for a live `(workerID, tmuxName)`, the same `ErrNotFound` behaviour on ending an already-ended session, and `ListTerminalSessions` sorted newest first. The existing mutex covers serialisation.
 
-- [ ] **Step 7: Add the event types**
+- [x] **Step 7: Add the event types**
 
 In `go/internal/controlplane/events/events.go`, extend the `Type` const block:
 
@@ -445,12 +445,12 @@ and the subject kinds:
 	SubjectTerminalSession SubjectKind = "terminal_session"
 ```
 
-- [ ] **Step 8: Run both store suites**
+- [x] **Step 8: Run both store suites**
 
 Run: `go -C go test -race ./internal/controlplane/store/...`
 Expected: memory PASS. PostgreSQL PASS when `RO_TEST_DATABASE_URL` is set, SKIP otherwise. To run it locally, start Docker and `docker compose up -d postgres`, then re-run.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add go/internal/controlplane/store go/internal/controlplane/events
