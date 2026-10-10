@@ -282,7 +282,7 @@ type TerminalSessionRecord struct {
 	ID           string
 	WorkerID     string
 	TmuxName     string
-	AgentType    string // stable provider id, e.g. "anthropic/claude-code"
+	AgentType    string // adapter name, same value as RO_AGENT, e.g. "claude-code"
 	WorkspaceDir string
 	Status       string
 	StartedAt    time.Time
