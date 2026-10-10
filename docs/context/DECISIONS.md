@@ -36,7 +36,7 @@ is the same string as `RO_AGENT`: `claude-code`, `codex`, `shell`.
 is found whose `agent_type` differs from the worker's configured agent, that
 is an error, not a reuse. The check lands with Task 8.
 
-## D-005 · 2026-10-10 · Session handshake and routing (to design)
+## D-005 · 2026-10-10 · Session handshake and routing
 
 The Phase 1 plan has gaps that must be closed before Task 2:
 
@@ -62,7 +62,7 @@ The Phase 1 plan has gaps that must be closed before Task 2:
 - Discovery uses `GET /api/v1/workers/{worker_id}/sessions`.
 
 That gives 8 protocol messages, all added as new fields.
-**Status:** the direction is agreed; the spec and plan aren't updated yet.
+**Status:** completed by D-008.
 
 ## D-006 · 2026-10-10 · Shared context lives in the repo
 
@@ -83,3 +83,74 @@ names are banned by `task lint:names`. The map of what is defined where is
 generate Go, TypeScript and Python code, with drift checks in CI; a second
 generator would overlap with them. **Rules out:** retyping a shared name in
 another language.
+
+## D-008 · 2026-10-10 · Session wiring: four choices settled (completes D-005)
+
+Reading `gateway.go` and `connection.go` turned up three more gaps on top of
+the D-005 list:
+
+- **G6:** the control plane would also have two writers on one worker
+  connection (heartbeat acks and forwarded keystrokes). The plan only fixed
+  this on the worker side.
+- **G7:** both sides close the connection on any message type they don't
+  expect, so a new worker sending `SessionAnnounce` to an older control plane
+  would disconnect and reconnect forever.
+- The `controlplane/realtime` doc comment says the package "reads; it never
+  writes", but a terminal writes keystrokes.
+
+Decided by the owner:
+
+1. **The control plane mints `tsess_` ids**, through
+   `SessionAnnounce` → `SessionAssigned`. It owns the database, so it is the
+   only place that can tell an existing `(worker_id, tmux_name)` from a new
+   one. This matches how `wsess_` ids are minted.
+2. **`WorkerWelcome` gets a `features` list**, which includes
+   `terminal_sessions`. The worker sends session messages only when it sees
+   that feature. Both sides also log and ignore unknown message types instead
+   of closing the connection. Closes G7.
+3. **Terminal code lives in a new `controlplane/terminals` package**: the
+   session service, the viewer hub, the stream endpoint and the discovery
+   endpoint. `realtime` keeps its read-only job.
+4. **A browser tab survives a worker disconnect.** The control plane sends it
+   a "worker offline" notice and keeps it registered; when the worker
+   re-announces, the tab is re-attached automatically.
+
+Each worker connection gets one outbound queue on both sides (closes G6). The
+full walkthrough is in the guide page
+https://claude.ai/artifact/QkBAqfLyMBTG8e8fKDqcSZ (private to the owner).
+**Next:** write this into the Phase 1 spec and plan, before Task 2.
+
+## D-009 · 2026-10-10 · Accounts, login and worker joining
+
+The product is multi-user. Each user has an account and sees only their own
+workers and sessions. This replaces the Phase 1 spec's position that the
+network (Tailscale, loopback) is the security boundary. Network limits remain
+an extra layer, not the only one.
+
+- **Ownership chain:** account → worker → terminal session. A session belongs
+  to whoever owns its worker, so `terminal_sessions` needs no owner column
+  and Task 2 isn't blocked. `workers` gains an owner column when the accounts
+  table arrives.
+- **User login:** email and password first, so it works fully self-hosted.
+  GitHub or Google sign-in can be added later.
+- **Worker joining:** a one-time join code. The dashboard shows
+  `ro-worker join --code XXXX-XXXX`; the worker exchanges the code for its own
+  long-term secret, stores it on the machine, and presents it on every
+  connection. Unknown or revoked secrets are refused. This resolves the
+  `TODO(auth)` in `workers/gateway/gateway.go`.
+- **Every request is checked:** the browser stream and REST reads verify that
+  the session's worker belongs to the logged-in user.
+- **Timing:** built right after the Phase 1 terminal, and before anyone else
+  uses the system or it is exposed beyond a private network. Until then the
+  terminal is single-user over Tailscale.
+- **First run stays quick** (`docs/product.md`): first setup creates the
+  account and joins the local worker automatically.
+
+## D-010 · 2026-10-10 · Session lifetime options (future idea)
+
+An idea from the owner, not scheduled: let each session choose how long it
+lives. The options: keep running (today's behaviour), stop when the agent
+exits, stop after a period of no output, or stop after a maximum time. The
+policy is enforced by the worker, because it runs on the machine, and
+reported to the control plane as the reason the session ended. No current
+design blocks this.

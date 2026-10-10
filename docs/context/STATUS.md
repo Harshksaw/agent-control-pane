@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-10
+Last updated: 2026-10-10 (evening)
 
 ## Where we are
 
@@ -16,10 +16,12 @@ Last updated: 2026-10-10
 
 | Branch / PR | What | State |
 |---|---|---|
-| `phase1/terminal-session-rename`, PR #5 | `csess_` → `tsess_`, `ClaudeSession` → `TerminalSession`, adds `agent_type`, splits the state model into persisted and approved, adds `naming.md` and the naming guards (D-007) | Open, ready to review |
+| PR #5 `phase1/terminal-session-rename` | Rename to `TerminalSession` / `tsess_`, `agent_type`, state model split | Merged |
+| PR #6 `docs/agent-context` | `AGENTS.md`, `CLAUDE.md`, `docs/context/` | Merged |
+| commit `02cbadb` on `phase1/terminal-session-rename` | `naming.md` and the naming guards (D-007) | Not merged; needs its own PR |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
-| `docs/agent-context` | This shared context (`AGENTS.md`, `docs/context/`) | New |
+| `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | New |
 
 Branch cleanup: the old PR #1 branch is archived as tag
 `archive/service-layer-python-hub`. These deletes are still pending and need
@@ -32,15 +34,23 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 
 ## Next steps, in order
 
-1. **Merge PR #5.** The rename has to land before any session table exists.
-2. **Design the session handshake and routing** (see D-005 in
-   `DECISIONS.md`). The plan doesn't yet say how the worker learns its
-   session id, how the control plane reaches a connected worker, where
-   incoming worker messages go, or how the browser finds the session id.
-   Update the spec and the plan before writing code.
-3. **Task 2:** migration `00002` for `terminal_sessions`, with store methods in
+1. **Write the wiring design into the spec and plan** (D-008): the handshake,
+   the connection registry, one outbound queue per connection on both sides,
+   the message routers, the `features` list in the welcome, the `terminals`
+   package, and the failure table. Fix Tasks 3, 6, 7, 8 and 9 to match, and
+   add an end-to-end test task.
+2. **Task 2:** migration `00002` for `terminal_sessions`, with store methods in
    the Postgres and memory stores and contract tests.
-4. Tasks 3–11, following the plan.
+3. **Tasks 3–11**, following the updated plan. At the end, Claude Code runs on
+   the VPS and appears in a browser tab (single-user, over Tailscale).
+4. **Accounts and worker joining** (D-009): email and password login, one-time
+   join codes, worker secrets, ownership checks. Must ship before anyone else
+   uses the system.
+
+Not merged yet: the naming guard work (`naming.md`, `ids.Known()`,
+`TestMigrationIDPrefixesAreKnown`, `task lint:names`) is commit `02cbadb` on
+`phase1/terminal-session-rename`. It landed after PR #5 had already been
+merged, so it needs its own PR.
 
 ## Status page
 
