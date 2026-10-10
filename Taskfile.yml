@@ -152,7 +152,16 @@ tasks:
   # ---- lint ------------------------------------------------------------------
   lint:
     desc: Run every linter, formatter check and type checker
-    deps: [lint:go, lint:web, lint:python, proto:lint]
+    deps: [lint:go, lint:web, lint:python, proto:lint, lint:names]
+
+  lint:names:
+    desc: Fail if a retired name returns to code (see docs/architecture/naming.md)
+    cmds:
+      - |
+        if git grep -nIE 'csess|ClaudeSession|claude_session' -- ':!docs' ':!Taskfile.yml'; then
+          echo "Retired session names found above; use tsess / TerminalSession / terminal_session." >&2
+          exit 1
+        fi
 
   lint:go:
     desc: gofmt/goimports, go vet, golangci-lint (includes architecture boundary rules)
