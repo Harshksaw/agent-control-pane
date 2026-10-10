@@ -17,7 +17,7 @@
 - `workerws.MaxFrameBytes` is `64 << 10` (64 KiB). Output and snapshot payloads are capped at **32 KiB** per frame.
 - Protobuf changes are **additive only**: never renumber or reuse a field number. `buf breaking` runs in CI against `main`.
 - Generated code must not drift: CI runs `task generate` then `git diff --exit-code`.
-- Entity IDs follow `<prefix>_<26 lowercase base32 chars>`, minted by `platform/ids`. New prefix for this work: `csess`.
+- Entity IDs follow `<prefix>_<26 lowercase base32 chars>`, minted by `platform/ids`. New prefix for this work: `tsess`.
 - Event types are past tense, `<subject>.<verb-ed>`, written in the same transaction as the state change they describe.
 - Only the control plane writes to PostgreSQL. The worker never does.
 - Terminal input bytes are never persisted. Only byte counts are recorded.
@@ -32,14 +32,14 @@
 
 | Path | Responsibility |
 | --- | --- |
-| `docs/architecture/state-model.md` | Defines Worker, WorkerSession, ClaudeSession; unblocks the migration gate |
-| `go/internal/controlplane/store/postgres/migrations/00002_claude_sessions.sql` | `claude_sessions` table |
+| `docs/architecture/state-model.md` | Defines Worker, WorkerSession, TerminalSession; unblocks the migration gate |
+| `go/internal/controlplane/store/postgres/migrations/00002_terminal_sessions.sql` | `terminal_sessions` table |
 | `go/internal/worker/pty/pty.go` | PTY lifecycle, resize, read/write |
 | `go/internal/worker/pty/tmux.go` | tmux command construction, `capture-pane`, `status off` |
 | `go/internal/worker/agents/agents.go` | Adapter interface + registry |
 | `go/internal/worker/agents/claudecode.go` | Claude Code adapter |
 | `go/internal/worker/session/session.go` | Worker-side runtime: chunking, seq, backpressure, status |
-| `go/internal/controlplane/sessions/sessions.go` | `claude_sessions` lifecycle + events |
+| `go/internal/controlplane/sessions/sessions.go` | `terminal_sessions` lifecycle + events |
 | `go/internal/controlplane/realtime/hub.go` | Viewer registry and fan-out |
 | `go/internal/controlplane/realtime/wire.go` | Browser frame encoding/decoding |
 | `go/internal/controlplane/realtime/handler.go` | Browser WebSocket endpoint |
@@ -61,19 +61,19 @@ The `00001` migration states that further tables wait until the state model is a
 
 **Interfaces:**
 - Consumes: nothing.
-- Produces: `ids.ClaudeSession Prefix = "csess"`, usable as `ids.New(ids.ClaudeSession)` and `ids.Valid(ids.ClaudeSession, s)`.
+- Produces: `ids.TerminalSession Prefix = "tsess"`, usable as `ids.New(ids.TerminalSession)` and `ids.Valid(ids.TerminalSession, s)`.
 
 - [ ] **Step 1: Write the failing test**
 
 Append to `go/internal/platform/ids/ids_test.go`:
 
 ```go
-func TestClaudeSessionPrefix(t *testing.T) {
-	id := ids.New(ids.ClaudeSession)
-	if !strings.HasPrefix(id, "csess_") {
-		t.Fatalf("got %q, want csess_ prefix", id)
+func TestTerminalSessionPrefix(t *testing.T) {
+	id := ids.New(ids.TerminalSession)
+	if !strings.HasPrefix(id, "tsess_") {
+		t.Fatalf("got %q, want tsess_ prefix", id)
 	}
-	if !ids.Valid(ids.ClaudeSession, id) {
+	if !ids.Valid(ids.TerminalSession, id) {
 		t.Fatalf("%q should be valid", id)
 	}
 	if ids.Valid(ids.Worker, id) {
@@ -84,15 +84,15 @@ func TestClaudeSessionPrefix(t *testing.T) {
 
 - [ ] **Step 2: Run it and confirm it fails**
 
-Run: `go -C go test ./internal/platform/ids/ -run TestClaudeSessionPrefix -v`
-Expected: compile error, `undefined: ids.ClaudeSession`.
+Run: `go -C go test ./internal/platform/ids/ -run TestTerminalSessionPrefix -v`
+Expected: compile error, `undefined: ids.TerminalSession`.
 
 - [ ] **Step 3: Add the prefix**
 
 In `go/internal/platform/ids/ids.go`, add to the `Prefix` const block, keeping the existing grouping:
 
 ```go
-	ClaudeSession Prefix = "csess"
+	TerminalSession Prefix = "tsess"
 ```
 
 - [ ] **Step 4: Run it and confirm it passes**
@@ -126,14 +126,14 @@ session, enforced by a partial unique index. Sessions carry heartbeats and end
 with a reason. Their history is kept because it answers "where was this
 worker, and when".
 
-### ClaudeSession
+### TerminalSession
 
-One long-lived interactive agent session on a worker, `csess_...`. It is named
-by a tmux session name and runs in a workspace directory. A ClaudeSession
+One long-lived interactive agent session on a worker, `tsess_...`. It is named
+by a tmux session name and runs in a workspace directory. A TerminalSession
 outlives both the WorkerSession and the control plane: tmux owns the process,
 and the row records that the session exists, not that anyone is watching it.
 
-At most one live ClaudeSession may exist per `(worker_id, tmux_name)`,
+At most one live TerminalSession may exist per `(worker_id, tmux_name)`,
 enforced by a partial unique index, mirroring WorkerSession.
 
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
@@ -159,28 +159,28 @@ git commit -m "Add the state model and a claude session id prefix"
 
 ---
 
-## Task 2: Persist claude_sessions
+## Task 2: Persist terminal_sessions
 
 **Files:**
-- Create: `go/internal/controlplane/store/postgres/migrations/00002_claude_sessions.sql`
+- Create: `go/internal/controlplane/store/postgres/migrations/00002_terminal_sessions.sql`
 - Modify: `go/internal/controlplane/store/store.go`, `store/memory/memory.go`, `store/postgres/postgres.go`, `store/storetest/storetest.go`, `go/internal/controlplane/events/events.go`
 - Test: the shared contract suite in `storetest`, exercised by `store/memory/memory_test.go` and `store/postgres/postgres_test.go`
 
 **Interfaces:**
-- Consumes: `ids.ClaudeSession` (Task 1).
+- Consumes: `ids.TerminalSession` (Task 1).
 - Produces:
-  - `store.ClaudeSessionRecord{ID, WorkerID, TmuxName, WorkspaceDir, Status string; StartedAt time.Time; EndedAt *time.Time}`
-  - `Tx.EnsureClaudeSession(ctx context.Context, cs store.ClaudeSessionRecord) (store.ClaudeSessionRecord, bool, error)` — returns the existing live row for `(WorkerID, TmuxName)` with `created=false`, or inserts `cs` and returns `created=true`.
-  - `Tx.EndClaudeSession(ctx context.Context, id string, at time.Time) error`
-  - `Store.GetClaudeSession(ctx context.Context, id string) (store.ClaudeSessionRecord, error)`
-  - `events.SubjectClaudeSession SubjectKind = "claude_session"`, `events.ClaudeSessionStarted`, `events.ClaudeSessionExited`, `events.ClaudeSessionInputSent`
+  - `store.TerminalSessionRecord{ID, WorkerID, TmuxName, WorkspaceDir, Status string; StartedAt time.Time; EndedAt *time.Time}`
+  - `Tx.EnsureTerminalSession(ctx context.Context, cs store.TerminalSessionRecord) (store.TerminalSessionRecord, bool, error)` — returns the existing live row for `(WorkerID, TmuxName)` with `created=false`, or inserts `cs` and returns `created=true`.
+  - `Tx.EndTerminalSession(ctx context.Context, id string, at time.Time) error`
+  - `Store.GetTerminalSession(ctx context.Context, id string) (store.TerminalSessionRecord, error)`
+  - `events.SubjectTerminalSession SubjectKind = "terminal_session"`, `events.TerminalSessionStarted`, `events.TerminalSessionExited`, `events.TerminalSessionInputSent`
 
 - [ ] **Step 1: Write the failing contract test**
 
 Append to `go/internal/controlplane/store/storetest/storetest.go`, and call it from the suite's top-level runner alongside the existing worker cases:
 
 ```go
-func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
+func testTerminalSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 	t.Helper()
 	ctx := context.Background()
 	s := newStore(t)
@@ -197,19 +197,19 @@ func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 		t.Fatalf("seed worker: %v", err)
 	}
 
-	want := store.ClaudeSessionRecord{
-		ID: ids.New(ids.ClaudeSession), WorkerID: w.ID, TmuxName: "ro-main",
+	want := store.TerminalSessionRecord{
+		ID: ids.New(ids.TerminalSession), WorkerID: w.ID, TmuxName: "ro-main",
 		WorkspaceDir: "/srv/project", Status: "running", StartedAt: at,
 	}
 
-	var first store.ClaudeSessionRecord
+	var first store.TerminalSessionRecord
 	if err := s.InTx(ctx, func(tx store.Tx) error {
-		got, created, err := tx.EnsureClaudeSession(ctx, want)
+		got, created, err := tx.EnsureTerminalSession(ctx, want)
 		if err != nil {
 			return err
 		}
 		if !created {
-			t.Fatalf("first EnsureClaudeSession: created=false, want true")
+			t.Fatalf("first EnsureTerminalSession: created=false, want true")
 		}
 		first = got
 		return nil
@@ -219,14 +219,14 @@ func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 
 	// Ensuring again with a different candidate id returns the live row.
 	second := want
-	second.ID = ids.New(ids.ClaudeSession)
+	second.ID = ids.New(ids.TerminalSession)
 	if err := s.InTx(ctx, func(tx store.Tx) error {
-		got, created, err := tx.EnsureClaudeSession(ctx, second)
+		got, created, err := tx.EnsureTerminalSession(ctx, second)
 		if err != nil {
 			return err
 		}
 		if created {
-			t.Fatalf("second EnsureClaudeSession: created=true, want false")
+			t.Fatalf("second EnsureTerminalSession: created=true, want false")
 		}
 		if got.ID != first.ID {
 			t.Fatalf("got id %q, want the live row %q", got.ID, first.ID)
@@ -238,12 +238,12 @@ func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 
 	endedAt := at.Add(time.Hour)
 	if err := s.InTx(ctx, func(tx store.Tx) error {
-		return tx.EndClaudeSession(ctx, first.ID, endedAt)
+		return tx.EndTerminalSession(ctx, first.ID, endedAt)
 	}); err != nil {
 		t.Fatalf("end: %v", err)
 	}
 
-	got, err := s.GetClaudeSession(ctx, first.ID)
+	got, err := s.GetTerminalSession(ctx, first.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -253,7 +253,7 @@ func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 
 	// With the first ended, a new ensure creates a fresh row.
 	if err := s.InTx(ctx, func(tx store.Tx) error {
-		_, created, err := tx.EnsureClaudeSession(ctx, second)
+		_, created, err := tx.EnsureTerminalSession(ctx, second)
 		if err != nil {
 			return err
 		}
@@ -270,18 +270,19 @@ func testClaudeSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 - [ ] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/controlplane/store/... -run TestContract -v`
-Expected: compile error, `EnsureClaudeSession` undefined on `store.Tx`.
+Expected: compile error, `EnsureTerminalSession` undefined on `store.Tx`.
 
 - [ ] **Step 3: Extend the store interface**
 
 In `go/internal/controlplane/store/store.go` add the record type, matching the file's existing comment style:
 
 ```go
-// ClaudeSessionRecord is one interactive agent session on a worker.
-type ClaudeSessionRecord struct {
+// TerminalSessionRecord is one interactive agent session on a worker.
+type TerminalSessionRecord struct {
 	ID           string
 	WorkerID     string
 	TmuxName     string
+	AgentType    string // adapter name, same value as RO_AGENT, e.g. "claude-code"
 	WorkspaceDir string
 	Status       string
 	StartedAt    time.Time
@@ -292,26 +293,26 @@ type ClaudeSessionRecord struct {
 On `Store`:
 
 ```go
-	// GetClaudeSession returns one session by id.
-	GetClaudeSession(ctx context.Context, id string) (ClaudeSessionRecord, error)
+	// GetTerminalSession returns one session by id.
+	GetTerminalSession(ctx context.Context, id string) (TerminalSessionRecord, error)
 ```
 
 On `Tx`:
 
 ```go
-	// EnsureClaudeSession returns the live session for cs.WorkerID and
+	// EnsureTerminalSession returns the live session for cs.WorkerID and
 	// cs.TmuxName if one exists, otherwise inserts cs. It reports whether a
 	// row was created. Implementations must serialise concurrent calls for the
 	// same (worker, tmux name) until the transaction ends.
-	EnsureClaudeSession(ctx context.Context, cs ClaudeSessionRecord) (ClaudeSessionRecord, bool, error)
-	// EndClaudeSession marks a live session ended. Ending an ended session is
+	EnsureTerminalSession(ctx context.Context, cs TerminalSessionRecord) (TerminalSessionRecord, bool, error)
+	// EndTerminalSession marks a live session ended. Ending an ended session is
 	// an error.
-	EndClaudeSession(ctx context.Context, id string, at time.Time) error
+	EndTerminalSession(ctx context.Context, id string, at time.Time) error
 ```
 
 - [ ] **Step 4: Write the migration**
 
-Create `go/internal/controlplane/store/postgres/migrations/00002_claude_sessions.sql`:
+Create `go/internal/controlplane/store/postgres/migrations/00002_terminal_sessions.sql`:
 
 ```sql
 -- One long-lived interactive agent session per worker and tmux name. Approved
@@ -320,10 +321,11 @@ Create `go/internal/controlplane/store/postgres/migrations/00002_claude_sessions
 
 -- +goose Up
 
-CREATE TABLE claude_sessions (
-    id            text PRIMARY KEY CHECK (id ~ '^csess_[0-9a-z]{26}$'),
+CREATE TABLE terminal_sessions (
+    id            text PRIMARY KEY CHECK (id ~ '^tsess_[0-9a-z]{26}$'),
     worker_id     text        NOT NULL REFERENCES workers (id),
     tmux_name     text        NOT NULL,
+    agent_type    text        NOT NULL,
     workspace_dir text        NOT NULL,
     status        text        NOT NULL,
     started_at    timestamptz NOT NULL,
@@ -331,67 +333,67 @@ CREATE TABLE claude_sessions (
 );
 
 -- Mirrors worker_sessions_one_open_per_worker: one live session per name.
-CREATE UNIQUE INDEX claude_sessions_one_live_per_name
-    ON claude_sessions (worker_id, tmux_name) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX terminal_sessions_one_live_per_name
+    ON terminal_sessions (worker_id, tmux_name) WHERE ended_at IS NULL;
 
-CREATE INDEX claude_sessions_by_worker
-    ON claude_sessions (worker_id, started_at DESC);
+CREATE INDEX terminal_sessions_by_worker
+    ON terminal_sessions (worker_id, started_at DESC);
 
 -- +goose Down
 
-DROP TABLE claude_sessions;
+DROP TABLE terminal_sessions;
 ```
 
 - [ ] **Step 5: Implement in the PostgreSQL store**
 
-In `store/postgres/postgres.go`, following the file's existing query style. `EnsureClaudeSession` takes a transaction-scoped advisory lock keyed on the pair so concurrent ensures serialise, then selects the live row, then inserts if absent:
+In `store/postgres/postgres.go`, following the file's existing query style. `EnsureTerminalSession` takes a transaction-scoped advisory lock keyed on the pair so concurrent ensures serialise, then selects the live row, then inserts if absent:
 
 ```go
-func (t *tx) EnsureClaudeSession(ctx context.Context, cs store.ClaudeSessionRecord) (store.ClaudeSessionRecord, bool, error) {
+func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSessionRecord) (store.TerminalSessionRecord, bool, error) {
 	if _, err := t.c.Exec(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended($1, 0), hashtextextended($2, 0))`,
 		cs.WorkerID, cs.TmuxName); err != nil {
-		return store.ClaudeSessionRecord{}, false, err
+		return store.TerminalSessionRecord{}, false, err
 	}
 
-	got, err := scanClaudeSession(t.c.QueryRow(ctx,
+	got, err := scanTerminalSession(t.c.QueryRow(ctx,
 		`SELECT id, worker_id, tmux_name, workspace_dir, status, started_at, ended_at
-		   FROM claude_sessions
+		   FROM terminal_sessions
 		  WHERE worker_id = $1 AND tmux_name = $2 AND ended_at IS NULL`,
 		cs.WorkerID, cs.TmuxName))
 	switch {
 	case err == nil:
 		return got, false, nil
 	case !errors.Is(err, pgx.ErrNoRows):
-		return store.ClaudeSessionRecord{}, false, err
+		return store.TerminalSessionRecord{}, false, err
 	}
 
 	if _, err := t.c.Exec(ctx,
-		`INSERT INTO claude_sessions
+		`INSERT INTO terminal_sessions
 		   (id, worker_id, tmux_name, workspace_dir, status, started_at)
 		 VALUES ($1, $2, $3, $4, $5, $6)`,
 		cs.ID, cs.WorkerID, cs.TmuxName, cs.WorkspaceDir, cs.Status, cs.StartedAt,
 	); err != nil {
-		return store.ClaudeSessionRecord{}, false, err
+		return store.TerminalSessionRecord{}, false, err
 	}
 	return cs, true, nil
 }
 
-func (t *tx) EndClaudeSession(ctx context.Context, id string, at time.Time) error {
+func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) error {
 	tag, err := t.c.Exec(ctx,
-		`UPDATE claude_sessions SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`,
+		`UPDATE terminal_sessions SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`,
 		id, at)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
-		return fmt.Errorf("claude session %s: %w or already ended", id, store.ErrNotFound)
+		return fmt.Errorf("terminal session %s: %w or already ended", id, store.ErrNotFound)
 	}
 	return nil
 }
 ```
 
-Add `GetClaudeSession` on the store type and a `scanClaudeSession` helper that maps a nullable `ended_at` to `*time.Time`.
+Add `GetTerminalSession` on the store type and a `scanTerminalSession` helper that maps a nullable `ended_at` to `*time.Time`.
 
 - [ ] **Step 6: Implement in the memory store**
 
@@ -402,15 +404,15 @@ In `store/memory/memory.go`, mirror the semantics exactly: a map keyed by id, a 
 In `go/internal/controlplane/events/events.go`, extend the `Type` const block:
 
 ```go
-	ClaudeSessionStarted   Type = "claude_session.started"
-	ClaudeSessionExited    Type = "claude_session.exited"
-	ClaudeSessionInputSent Type = "claude_session.input_sent"
+	TerminalSessionStarted   Type = "terminal_session.started"
+	TerminalSessionExited    Type = "terminal_session.exited"
+	TerminalSessionInputSent Type = "terminal_session.input_sent"
 ```
 
 and the subject kinds:
 
 ```go
-	SubjectClaudeSession SubjectKind = "claude_session"
+	SubjectTerminalSession SubjectKind = "terminal_session"
 ```
 
 - [ ] **Step 8: Run both store suites**
@@ -422,7 +424,7 @@ Expected: memory PASS. PostgreSQL PASS when `RO_TEST_DATABASE_URL` is set, SKIP 
 
 ```bash
 git add go/internal/controlplane/store go/internal/controlplane/events
-git commit -m "Persist claude sessions"
+git commit -m "Persist terminal sessions"
 ```
 
 ---
@@ -535,7 +537,7 @@ Expected: new types appear under `go/gen/`, `packages/ts/protocol/src/gen/`, and
 
 - [ ] **Step 4: Add a cross-language fixture**
 
-Follow the existing pattern in `tests/contract/fixtures`: add a fixture holding a serialised `WorkerMessage` carrying a `SessionOutput` with `session_id` `csess_00000000000000000000000000`, `seq` 1, and `data` of the bytes `hi`. Extend the Go, TypeScript and Python contract tests that already read the fixtures directory so each decodes it and asserts those three values.
+Follow the existing pattern in `tests/contract/fixtures`: add a fixture holding a serialised `WorkerMessage` carrying a `SessionOutput` with `session_id` `tsess_00000000000000000000000000`, `seq` 1, and `data` of the bytes `hi`. Extend the Go, TypeScript and Python contract tests that already read the fixtures directory so each decodes it and asserts those three values.
 
 - [ ] **Step 5: Run every contract test**
 
@@ -716,7 +718,7 @@ func testTmux(t *testing.T) pty.Tmux {
 	if err := (pty.Tmux{}).Available(); err != nil {
 		t.Skipf("tmux not installed: %v", err)
 	}
-	tm := pty.Tmux{Socket: "ro_test_" + ids.New(ids.ClaudeSession), Session: "probe"}
+	tm := pty.Tmux{Socket: "ro_test_" + ids.New(ids.TerminalSession), Session: "probe"}
 	t.Cleanup(func() {
 		_ = exec.Command("tmux", "-L", tm.Socket, "kill-server").Run()
 	})
@@ -1046,7 +1048,7 @@ func TestConcurrentSendsAreSerialised(t *testing.T) {
 			for j := 0; j < 10; j++ {
 				send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionOutput{
 					SessionOutput: &workerv1.SessionOutput{
-						SessionId: "csess_00000000000000000000000000",
+						SessionId: "tsess_00000000000000000000000000",
 						Seq:       uint64(i*10 + j),
 						Data:      []byte("x"),
 					}}})
@@ -1400,10 +1402,10 @@ git commit -m "Run an agent in tmux and stream its terminal from the worker"
 - Test: `go/internal/controlplane/sessions/sessions_test.go`
 
 **Interfaces:**
-- Consumes: `store.Store`, `store.ClaudeSessionRecord`, `events.*` (Task 2).
+- Consumes: `store.Store`, `store.TerminalSessionRecord`, `events.*` (Task 2).
 - Produces:
   - `sessions.New(st store.Store, clk clock.Clock, log *slog.Logger) *sessions.Service`
-  - `(*Service).Ensure(ctx context.Context, workerID, tmuxName, workspaceDir string) (store.ClaudeSessionRecord, error)`
+  - `(*Service).Ensure(ctx context.Context, workerID, tmuxName, workspaceDir string) (store.TerminalSessionRecord, error)`
   - `(*Service).RecordExit(ctx context.Context, sessionID string) error`
   - `(*Service).RecordInput(ctx context.Context, sessionID string, n int) error`
 
@@ -1430,12 +1432,12 @@ func TestEnsureIsIdempotentAndWritesOneEvent(t *testing.T) {
 		t.Fatalf("got two sessions %q and %q, want one", a.ID, b.ID)
 	}
 
-	evts, err := st.ListEvents(ctx, events.SubjectClaudeSession, a.ID)
+	evts, err := st.ListEvents(ctx, events.SubjectTerminalSession, a.ID)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
-	if len(evts) != 1 || evts[0].Type != events.ClaudeSessionStarted {
-		t.Fatalf("events = %v, want exactly one claude_session.started", evts)
+	if len(evts) != 1 || evts[0].Type != events.TerminalSessionStarted {
+		t.Fatalf("events = %v, want exactly one terminal_session.started", evts)
 	}
 }
 
@@ -1450,9 +1452,9 @@ func TestRecordInputStoresCountsNotBytes(t *testing.T) {
 		t.Fatalf("record input: %v", err)
 	}
 
-	evts, _ := st.ListEvents(ctx, events.SubjectClaudeSession, cs.ID)
+	evts, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
 	last := evts[len(evts)-1]
-	if last.Type != events.ClaudeSessionInputSent {
+	if last.Type != events.TerminalSessionInputSent {
 		t.Fatalf("type = %q", last.Type)
 	}
 	if got := last.Payload["bytes"]; got != 12 && got != float64(12) {
@@ -1473,7 +1475,7 @@ func TestRecordExitEndsTheSession(t *testing.T) {
 	if err := svc.RecordExit(ctx, cs.ID); err != nil {
 		t.Fatalf("record exit: %v", err)
 	}
-	got, err := st.GetClaudeSession(ctx, cs.ID)
+	got, err := st.GetTerminalSession(ctx, cs.ID)
 	if err != nil {
 		t.Fatalf("get: %v", err)
 	}
@@ -1490,7 +1492,7 @@ Expected: compile error, package does not exist.
 
 - [ ] **Step 3: Implement**
 
-Create `sessions.go`. `Ensure` mints a candidate id with `ids.New(ids.ClaudeSession)` and runs one transaction calling `EnsureClaudeSession`; only when `created` is true does it append `claude_session.started`, so the state change and its ledger entry commit together, as `store`'s doc comment requires. `RecordExit` calls `EndClaudeSession` and appends `claude_session.exited` in the same transaction. `RecordInput` appends `claude_session.input_sent` with payload `map[string]any{"bytes": n}` and nothing else.
+Create `sessions.go`. `Ensure` mints a candidate id with `ids.New(ids.TerminalSession)` and runs one transaction calling `EnsureTerminalSession`; only when `created` is true does it append `terminal_session.started`, so the state change and its ledger entry commit together, as `store`'s doc comment requires. `RecordExit` calls `EndTerminalSession` and appends `terminal_session.exited` in the same transaction. `RecordInput` appends `terminal_session.input_sent` with payload `map[string]any{"bytes": n}` and nothing else.
 
 - [ ] **Step 4: Run it and confirm it passes**
 
@@ -1501,7 +1503,7 @@ Expected: PASS.
 
 ```bash
 git add go/internal/controlplane/sessions
-git commit -m "Track claude sessions in the control plane"
+git commit -m "Track terminal sessions in the control plane"
 ```
 
 ---
@@ -1829,4 +1831,4 @@ Automated tests do not prove a terminal feels right. After Task 11, on the VPS:
 
 **Placeholders.** None. Every code step carries real code or an exact, named change.
 
-**Type consistency.** `send func(*workerv1.WorkerMessage) bool` is identical in Tasks 6 and 7. `EnsureClaudeSession(ctx, ClaudeSessionRecord) (ClaudeSessionRecord, bool, error)` is identical in Tasks 2 and 8. Frame tags `0x01`–`0x04` and the five-byte resize frame match between Task 9 (`wire.go`) and Task 10 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` is spelled identically in `session.Config` and `RO_SNAPSHOT_LINES`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.
+**Type consistency.** `send func(*workerv1.WorkerMessage) bool` is identical in Tasks 6 and 7. `EnsureTerminalSession(ctx, TerminalSessionRecord) (TerminalSessionRecord, bool, error)` is identical in Tasks 2 and 8. Frame tags `0x01`–`0x04` and the five-byte resize frame match between Task 9 (`wire.go`) and Task 10 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` is spelled identically in `session.Config` and `RO_SNAPSHOT_LINES`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.
