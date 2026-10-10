@@ -47,12 +47,12 @@ func TestValidRejects(t *testing.T) {
 	}
 }
 
-func TestClaudeSessionPrefix(t *testing.T) {
-	id := New(ClaudeSession)
-	if !strings.HasPrefix(id, "csess_") {
-		t.Fatalf("got %q, want csess_ prefix", id)
+func TestTerminalSessionPrefix(t *testing.T) {
+	id := New(TerminalSession)
+	if !strings.HasPrefix(id, "tsess_") {
+		t.Fatalf("got %q, want tsess_ prefix", id)
 	}
-	if !Valid(ClaudeSession, id) {
+	if !Valid(TerminalSession, id) {
 		t.Fatalf("%q should be valid", id)
 	}
 	if Valid(Worker, id) {

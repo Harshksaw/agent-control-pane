@@ -22,20 +22,20 @@ type Prefix string
 
 // Known prefixes. Add new ones here so the set stays reviewable in one place.
 const (
-	Project       Prefix = "proj"
-	Objective     Prefix = "obj"
-	WorkUnit      Prefix = "work"
-	AgentRun      Prefix = "arun"
-	Execution     Prefix = "exec"
-	Worker        Prefix = "worker"
-	WorkerSession Prefix = "wsess"
-	ClaudeSession Prefix = "csess"
-	Lease         Prefix = "lease"
-	Checkpoint    Prefix = "cp"
-	Artifact      Prefix = "art"
-	Event         Prefix = "evt"
-	Decision      Prefix = "dec"
-	Evidence      Prefix = "evid"
+	Project         Prefix = "proj"
+	Objective       Prefix = "obj"
+	WorkUnit        Prefix = "work"
+	AgentRun        Prefix = "arun"
+	Execution       Prefix = "exec"
+	Worker          Prefix = "worker"
+	WorkerSession   Prefix = "wsess"
+	TerminalSession Prefix = "tsess"
+	Lease           Prefix = "lease"
+	Checkpoint      Prefix = "cp"
+	Artifact        Prefix = "art"
+	Event           Prefix = "evt"
+	Decision        Prefix = "dec"
+	Evidence        Prefix = "evid"
 )
 
 const (
