@@ -70,3 +70,16 @@ Plans, decisions and progress are written to `AGENTS.md` and `docs/context/`
 so that Claude Code, Codex and other agents work from the same facts.
 `CLAUDE.md` imports `AGENTS.md`. **Why:** chat history isn't visible to other
 agents or to later sessions.
+
+## D-007 · 2026-10-10 · One owner per name, using the existing contracts
+
+Every name (ID prefix, event type, agent type, state, message) is defined in
+one file. Other languages get it from the existing proto and OpenAPI codegen,
+not from a new `names.yaml` generator. Go-only names stay as Go constants in
+their package. Where a hand-written copy can't be avoided, a test guards it,
+such as `TestMigrationIDPrefixesAreKnown` for SQL `CHECK` prefixes. Retired
+names are banned by `task lint:names`. The map of what is defined where is
+`docs/architecture/naming.md` (PR #5). **Why:** proto and OpenAPI already
+generate Go, TypeScript and Python code, with drift checks in CI; a second
+generator would overlap with them. **Rules out:** retyping a shared name in
+another language.
