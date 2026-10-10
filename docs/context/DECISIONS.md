@@ -118,7 +118,7 @@ Decided by the owner:
 Each worker connection gets one outbound queue on both sides (closes G6). The
 full walkthrough is in the guide page
 https://claude.ai/artifact/QkBAqfLyMBTG8e8fKDqcSZ (private to the owner).
-**Next:** write this into the Phase 1 spec and plan, before Task 2.
+**Done 2026-10-10:** written into the Phase 1 spec (§4.3–4.8, §5, §7.0, §8.8–8.10) and plan (Tasks 2, 3, 6, 7, 8 revised; Task 9 gateway and Task 13 end-to-end added; old Tasks 9–11 are now 10–12). Writing it also found that the plan would have restarted the PTY on every reconnect, and that Task 2's queries left out `agent_type`; both are fixed in the plan.
 
 ## D-009 · 2026-10-10 · Accounts, login and worker joining
 
