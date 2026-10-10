@@ -1,0 +1,75 @@
+# Agent guide
+
+This file is for any coding agent working in this repository: Claude Code,
+Codex, or another. Read it first. `CLAUDE.md` imports it, so all agents read
+the same instructions.
+
+## Read before you start
+
+1. `docs/context/STATUS.md`: where the work is now, open PRs, and the next step.
+2. `docs/context/DECISIONS.md`: decisions already made. Don't reopen one
+   without a new reason.
+3. The newest file in `docs/context/log/`: what the last session did.
+
+Then read the documents for the area you're touching:
+
+| Area | Document |
+|---|---|
+| Product rules, what counts as a feature | `docs/product.md` |
+| Entities and what is persisted | `docs/architecture/state-model.md` |
+| Phase 1 terminal design | `docs/superpowers/specs/2026-09-30-remote-claude-session-design.md` |
+| Phase 1 task plan (checkboxes) | `docs/superpowers/plans/2026-09-30-remote-claude-session.md` |
+
+## Keep the shared context current
+
+Context lives in the repo, not in any one agent's chat history. Whenever you
+plan, decide, or finish a step:
+
+- **Decision made:** add an entry to `docs/context/DECISIONS.md` (date, the
+  decision, why, and what it rules out).
+- **Step finished, or the next step changed:** update `docs/context/STATUS.md`.
+- **End of a working session:** add `docs/context/log/YYYY-MM-DD.md`, or append
+  to today's file. Say what was done, which PRs or branches it touched, and
+  what is left.
+- **Plan task done:** tick its checkbox in the plan file.
+
+Commit these updates with the work they describe, so they can't drift apart.
+
+## Hard rules
+
+- The control plane is the only component that talks to Postgres. Linters
+  enforce this (`go/.golangci.yml`, `python/pyproject.toml`); don't weaken them.
+- Protobuf changes are additive only. Never renumber or reuse a field number.
+  CI runs `buf breaking` against `main`.
+- Generated code must not drift. Run `task generate`, then `git diff --exit-code`.
+- Go tests run under the race detector, and new code must be race-clean.
+- No table is added for an entity until `docs/architecture/state-model.md`
+  approves it.
+- Nothing parses agent terminal output. Bytes travel end to end unchanged.
+- Terminal input bytes are never persisted; record only the byte count.
+- Use agent-neutral names. Entities are `TerminalSession` / `tsess_`, and the
+  agent is recorded in `agent_type`. Don't put an agent's name into the data
+  model.
+
+## Commands
+
+Defined in `Taskfile.yml`:
+
+```text
+task setup        install toolchains and dependencies
+task infra:up     start Postgres (compose.yaml)
+task dev          run control plane, worker, context engine and web
+task test         all tests (test:go, test:web, test:python)
+task lint         all linters
+task generate     protobuf + API codegen
+task db:migrate   apply migrations
+```
+
+Go only: `cd go && go test -race ./...`
+
+## Git
+
+- Branch off `main`. Don't commit to `main` directly.
+- Use one PR per concern. A PR description says why, what changed, and how
+  it was verified.
+- Don't delete branches or rewrite history without the owner's go-ahead.
