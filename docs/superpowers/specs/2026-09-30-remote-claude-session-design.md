@@ -176,7 +176,7 @@ status    --+
 
 ### 4.4 `go/internal/controlplane/sessions` (new)
 
-Owns `claude_sessions` rows and routes bytes between browser connections and
+Owns `terminal_sessions` rows and routes bytes between browser connections and
 the worker connection. Finds-or-creates the session row keyed by
 `(worker_id, tmux_name)`.
 
@@ -290,11 +290,11 @@ deliver a snapshot to exactly one viewer while output is broadcast to all.
 
 ## 6. Data model
 
-### 6.1 Migration `00002_claude_sessions.sql`
+### 6.1 Migration `00002_terminal_sessions.sql`
 
 ```sql
-CREATE TABLE claude_sessions (
-    id            text PRIMARY KEY CHECK (id ~ '^csess_[0-9a-z]{26}$'),
+CREATE TABLE terminal_sessions (
+    id            text PRIMARY KEY CHECK (id ~ '^tsess_[0-9a-z]{26}$'),
     worker_id     text        NOT NULL REFERENCES workers (id),
     tmux_name     text        NOT NULL,
     workspace_dir text        NOT NULL,
@@ -303,18 +303,18 @@ CREATE TABLE claude_sessions (
     ended_at      timestamptz
 );
 
-CREATE UNIQUE INDEX claude_sessions_one_live_per_name
-    ON claude_sessions (worker_id, tmux_name) WHERE ended_at IS NULL;
+CREATE UNIQUE INDEX terminal_sessions_one_live_per_name
+    ON terminal_sessions (worker_id, tmux_name) WHERE ended_at IS NULL;
 ```
 
 The partial unique index mirrors `worker_sessions_one_open_per_worker`: one
 live session per tmux name per worker.
 
-A `csess` prefix is added to `platform/ids`, following the existing prefixes.
+A `tsess` prefix is added to `platform/ids`, following the existing prefixes.
 
 ### 6.2 No `commands` table
 
-The original sketch had `Command / Interaction` under `ClaudeSession`. A PTY
+The original sketch had `Command / Interaction` under `TerminalSession`. A PTY
 stream has no command boundary: no delimiter, no exit code, no defined start
 or end. Modelling commands in v1 would persist a fiction. Input is recorded in
 the event ledger instead, and a real command concept can be introduced in
@@ -322,13 +322,13 @@ Phase 2 when task control gives it meaning.
 
 ### 6.3 Events
 
-New subject kind `claude_session`, and new types following the existing
+New subject kind `terminal_session`, and new types following the existing
 `<subject>.<verb-ed>` convention:
 
 ```text
-claude_session.started
-claude_session.exited
-claude_session.input_sent   (payload records byte count, never the bytes)
+terminal_session.started
+terminal_session.exited
+terminal_session.input_sent   (payload records byte count, never the bytes)
 ```
 
 Input content is not stored. Byte counts are enough for audit and avoid
@@ -339,7 +339,7 @@ persisting whatever was typed.
 `00001_workers_sessions_events.sql` states that further tables wait until the
 state model is approved in `docs/architecture/state-model.md`, which does not
 exist. This work writes that document, covering only Worker, WorkerSession and
-ClaudeSession, and marking Objective, WorkUnit, AgentRun and Execution
+TerminalSession, and marking Objective, WorkUnit, AgentRun and Execution
 explicitly as not yet designed. The gate is met rather than moved.
 
 ## 7. Data flows
@@ -424,7 +424,7 @@ unchanged. Browsers reconnect and re-attach.
 
 tmux closes the window; `tmux attach` returns; the worker sees EOF on the PTY
 master. The worker sends `SessionStatus{STATE_EXITED}`, the control plane sets
-`ended_at` and appends `claude_session.exited`, and the browser shows a stopped
+`ended_at` and appends `terminal_session.exited`, and the browser shows a stopped
 state rather than silently freezing.
 
 ### 8.5 Output outruns the connection
@@ -488,7 +488,7 @@ Follow the existing habit of shared contract suites (`store/storetest`).
   reassembles in order with exactly one `final`.
 - **End to end, in process.** Fake PTY -> worker -> control plane -> fake
   viewer, asserting bytes arrive unchanged and in order.
-- **Store contract.** `claude_sessions` operations are added to the shared
+- **Store contract.** `terminal_sessions` operations are added to the shared
   suite so the memory and PostgreSQL implementations stay equivalent.
 
 CI: install `tmux` in the Go job.
@@ -498,7 +498,7 @@ CI: install `tmux` in the Go job.
 Phase 2 adds start / stop / interrupt controls, a task concept, and
 interpreted status. Phase 3 adds project directory selection, git status and
 diffs, and approvals. Phase 4 adds multiple sessions, which under this design
-is more rows in `claude_sessions` and more PTYs — no architectural change.
+is more rows in `terminal_sessions` and more PTYs — no architectural change.
 Phase 5 adds the orchestration nouns, which remain gated on their own state
 model.
 
