@@ -407,14 +407,22 @@ func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSession
 	case !errors.Is(err, pgx.ErrNoRows):
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("find live terminal session: %w", err)
 	}
-	_, err = t.Exec(ctx, `
+	// Return the row as stored, not cs: timestamps are kept to the
+	// microsecond, and scanning normalises them to UTC, so a later Get
+	// returns exactly what this returns.
+	rows, err = t.Query(ctx, `
 		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING `+terminalCols,
 		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartedAt)
 	if err != nil {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
 	}
-	return cs, true, nil
+	created, err := pgx.CollectExactlyOneRow(rows, scanTerminalSession)
+	if err != nil {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
+	}
+	return created, true, nil
 }
 
 func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) error {

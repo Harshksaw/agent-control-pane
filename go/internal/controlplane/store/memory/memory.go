@@ -237,6 +237,8 @@ func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRe
 	if _, ok := t.state.terms[cs.ID]; ok {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: duplicate id", cs.ID)
 	}
+	// Keep times as store/postgres does: UTC, truncated to the microsecond.
+	cs.StartedAt = pgTime(cs.StartedAt)
 	t.state.terms[cs.ID] = cs
 	return cs, true, nil
 }
@@ -246,10 +248,15 @@ func (t *tx) EndTerminalSession(_ context.Context, id string, at time.Time) erro
 	if !ok || !r.Live() {
 		return fmt.Errorf("terminal session %s: %w or already ended", id, store.ErrNotFound)
 	}
+	at = pgTime(at)
 	r.EndedAt = &at
 	t.state.terms[id] = r
 	return nil
 }
+
+// pgTime normalises t the way a timestamptz round trip through pgx does:
+// UTC, truncated (not rounded) to the microsecond.
+func pgTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
 func (t *tx) AppendEvents(_ context.Context, evts ...events.Event) error {
 	t.state.events = append(t.state.events, evts...)

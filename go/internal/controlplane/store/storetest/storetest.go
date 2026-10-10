@@ -31,6 +31,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionsOneLivePerName":               testTerminalSessions,
 		"TerminalSessionNeedsAKnownWorker":             testTerminalSessionUnknownWorker,
 		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
+		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) { fn(t, newStore(t)) })
@@ -377,5 +378,31 @@ func testTerminalSessionConcurrentEnsure(t *testing.T, s store.Store) {
 	wg.Wait()
 	if len(got) != 1 || created != 1 {
 		t.Fatalf("%d concurrent ensures returned %d ids and created %d rows; want 1 and 1", n, len(got), created)
+	}
+}
+
+// Ensure returns the row as a later Get will, even for a start time that is
+// not UTC and is finer than the store keeps.
+func testTerminalSessionStoredRow(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	at := t0.Add(123456789 * time.Nanosecond).In(time.FixedZone("UTC+5:30", 5*3600+1800))
+	var created store.TerminalSessionRecord
+	tx(t, s, func(tx store.Tx) error {
+		r, _, err := tx.EnsureTerminalSession(ctx, newTerminalSession(w.ID, at))
+		created = r
+		return err
+	})
+	got, err := s.GetTerminalSession(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != created {
+		t.Fatalf("Get = %+v, Ensure returned %+v; want identical records", got, created)
+	}
+	if !got.StartedAt.Equal(at.Truncate(time.Microsecond)) {
+		t.Fatalf("StartedAt = %v, want %v to the microsecond", got.StartedAt, at)
 	}
 }
