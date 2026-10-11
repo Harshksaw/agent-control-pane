@@ -1263,7 +1263,7 @@ The glue: start the PTY, chunk output, number it, drop under backpressure, annou
 **Interfaces:**
 - Consumes: `pty.Start`, `pty.Tmux`, `agents.Get`, `connection.Hooks` and `send func(*workerv1.WorkerMessage) bool` from Task 6, `workerws.FeatureTerminalSessions` from Task 3.
 - Produces:
-  - `session.Config{Agent, TmuxSession, WorkspaceDir string; SnapshotLines int; Cols, Rows uint16}`
+  - `session.Config{Agent, TmuxSession, WorkspaceDir string; HistoryLimit, SnapshotLines int; Cols, Rows uint16}`
   - `session.New(cfg Config, log *slog.Logger) (*session.Runtime, error)`. No `send` at construction: it arrives with each connection.
   - `(*Runtime).Start(ctx context.Context) error`, `.Close() error`
   - `connection.Hooks` methods: `.Connected(features []string, send func(*workerv1.WorkerMessage) bool)`, `.Disconnected()`, `.Handle(msg *workerv1.ControlPlaneMessage)`. `Handle` dispatches to `.OnAssigned(m *workerv1.SessionAssigned)`, `.OnAttach(ctx context.Context, a *workerv1.SessionAttach)`, `.OnInput(m *workerv1.SessionInput)` and `.OnResize(m *workerv1.SessionResize)`.
@@ -1496,6 +1496,8 @@ func (r *Runtime) OnAttach(ctx context.Context, a *workerv1.SessionAttach) {
 
 `Start` calls `tmux.Available()` first, resolves the adapter with `agents.Get(cfg.Agent)`, builds the command with `tmux.NewSessionArgs(cfg.WorkspaceDir, prog, args)`, starts the PTY, then calls `tmux.StatusOff`.
 
+**History limit (D-013).** tmux scrollback is the only record of what happened while no tab was open, so the session keeps `cfg.HistoryLimit` lines (default 50,000). tmux applies `history-limit` only to windows created after it is set, so it must be set in the same tmux invocation, before `new-session`: add a `pty.Tmux.HistoryLimit int` field and, when it is above zero, have `NewSessionArgs` prefix `start-server ; set-option -g history-limit N ;` (as separate `;` arguments) to the `new-session -A` command. An existing session keeps the limit it was created with until it is recreated; log that at startup when the session already existed. Add a tmux test that creates a session with a limit of 12345 and reads it back with `display-message -p '#{history_limit}'`.
+
 The connection hooks:
 
 - `Connected(features, send)` stores `send` and clears the session id. If `features` contains `workerws.FeatureTerminalSessions`, it sends `SessionAnnounce{TmuxName: cfg.TmuxSession, WorkspaceDir: cfg.WorkspaceDir, AgentType: cfg.Agent}`. Otherwise it sends nothing and logs once that the control plane has no terminal support.
@@ -1546,7 +1548,8 @@ and load the new settings:
 	cfg.Agent = e.String("RO_AGENT", "claude-code")
 	cfg.TmuxSession = e.String("RO_TMUX_SESSION", "ro-main")
 	cfg.WorkspaceDir = e.Required("RO_WORKSPACE_DIR")
-	cfg.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", 2000)
+	cfg.HistoryLimit = e.Int("RO_TMUX_HISTORY_LIMIT", 50000)
+	cfg.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", cfg.HistoryLimit)
 ```
 
 In `daemon.go`, construct the runtime **once**, before `connection.Run`, call `Start`, and pass it as `connection.Config{Session: rt}`. Do not create it inside the connection: `session()` runs again on every reconnect, and a new runtime would restart the PTY. `Close` it when the daemon shuts down.
@@ -1562,8 +1565,12 @@ RO_AGENT=claude-code
 RO_TMUX_SESSION=ro-main
 # Directory the agent runs in. Required: there is no safe default.
 RO_WORKSPACE_DIR=
-# Lines of tmux scrollback replayed to a viewer on attach.
-RO_SNAPSHOT_LINES=2000
+# Lines of scrollback tmux keeps. This is the only history of what the agent
+# did while no tab was open (D-013). Applies when the tmux session is created.
+RO_TMUX_HISTORY_LIMIT=50000
+# Lines of tmux scrollback replayed to a viewer on attach. Defaults to the
+# history limit, so a new tab gets the whole history.
+# RO_SNAPSHOT_LINES=
 ```
 
 - [ ] **Step 8: Run the whole Go suite**
@@ -2326,4 +2333,4 @@ Automated tests do not prove a terminal feels right. After Task 13, on the VPS:
 
 **Placeholders.** None. Every code step carries real code or an exact, named change.
 
-**Type consistency.** `send func(*workerv1.WorkerMessage) bool` and `connection.Hooks` are identical in Tasks 6 and 7. `EnsureTerminalSession(ctx, TerminalSessionRecord) (TerminalSessionRecord, bool, error)` is identical in Tasks 2 and 8. `gateway.SessionHandler` is defined in Task 9 and implemented by `terminals.Bridge` in Task 10. `workerws.FeatureTerminalSessions` is defined once (Task 3) and used by Tasks 7 and 9. Frame tags `0x01`–`0x05` and the five-byte resize frame match between Task 10 (`wire.go`) and Task 11 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` is spelled identically in `session.Config` and `RO_SNAPSHOT_LINES`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.
+**Type consistency.** `send func(*workerv1.WorkerMessage) bool` and `connection.Hooks` are identical in Tasks 6 and 7. `EnsureTerminalSession(ctx, TerminalSessionRecord) (TerminalSessionRecord, bool, error)` is identical in Tasks 2 and 8. `gateway.SessionHandler` is defined in Task 9 and implemented by `terminals.Bridge` in Task 10. `workerws.FeatureTerminalSessions` is defined once (Task 3) and used by Tasks 7 and 9. Frame tags `0x01`–`0x05` and the five-byte resize frame match between Task 10 (`wire.go`) and Task 11 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` and `HistoryLimit` are spelled identically in `session.Config`, and map to `RO_SNAPSHOT_LINES` and `RO_TMUX_HISTORY_LIMIT`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.

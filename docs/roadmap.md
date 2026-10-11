@@ -78,8 +78,10 @@ first thing a person can use: Claude Code on your own VPS, in a browser tab.
 
 Goal: open a browser tab and watch and type into a Claude Code session running
 in tmux on your VPS. Bytes pass through unchanged and nothing parses agent
-output (D-002). Scrollback comes from `tmux capture-pane`, so terminal output
-is never stored.
+output (D-002). Output is never stored in v1 (D-013): it streams live, and
+tmux keeps about 50,000 lines of scrollback (`RO_TMUX_HISTORY_LIMIT`), which a
+newly opened tab receives as its snapshot. Postgres holds only session
+metadata and events.
 
 ```mermaid
 flowchart LR
@@ -244,7 +246,7 @@ Full steps, code and tests are in
 | 4 | pty + tmux | 🟨 PR #11 | `worker/pty`: pty start, resize, `tmux new-session -A`, `capture-pane`, status bar off, `TERM` default | Tests against a private tmux server, also with `TERM` unset |
 | 5 | Agent adapter | 🟨 PR #10 | `worker/agents`: `Adapter` interface, `claude-code` → `claude` | Registry and lookup tests |
 | 6 | Worker connection | 🟨 PR #12 | One outbound queue and writer, a router by message type, `Hooks` per connection | Unknown messages ignored; hooks run per reconnect |
-| 7 | Session runtime | 🟦 next | Lives across reconnects; announce, chunk + seq, backpressure drop, snapshot, input, resize, status | Unit tests with a fake pty and fake `send` |
+| 7 | Session runtime | 🟦 next | Lives across reconnects; announce, chunk + seq, backpressure drop, snapshot, input, resize, status; tmux `history-limit` (D-013) | Unit tests with a fake pty and fake `send` |
 | 8 | Terminals service | 🟨 PR #13 | `controlplane/terminals`: answer announces, create rows, record exit and input counts | Same announce → same id; agent mismatch refused |
 | 9 | Gateway registry | 🟨 PR #14 | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |
 | 10 | Browser endpoint | 🟦 next | Binary frames, viewer hub, bridge, discovery route in OpenAPI | Wire, hub and bridge tests; stream through the real proxy |
