@@ -15,7 +15,8 @@ Last updated: 2026-10-11
   Task 3 (session messages, `WorkerWelcome.features`,
   `workerws.FeatureTerminalSessions`) is done on branch
   `phase1/task3-session-messages`, stacked on Task 2, PR open. The plan has
-  13 tasks (D-008); Tasks 4–13 are not started.
+  13 tasks (D-008). Task 5 (agent adapter, `agents.Get`, `agents.Names`,
+  `"claude-code"`) is done on branch `phase1/task5-agent-adapter`, PR open.
 
 ## Open work
 
@@ -27,6 +28,7 @@ Last updated: 2026-10-11
 | PR #9 `phase1/task3-session-messages` | Task 3 (session messages in worker protocol v1, `features` on the welcome, cross-language fixtures). Base is the Task 2 branch | PR open, in review; retarget to `main` after Task 2 merges |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
+| `phase1/task5-agent-adapter` | Task 5 (`go/internal/worker/agents`: `Adapter`, `Get`, sorted `Names`, the `claude-code` adapter) | PR open, in review |
 | PR #7 `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | Merged |
 
 Branch cleanup: the old PR #1 branch is archived as tag
