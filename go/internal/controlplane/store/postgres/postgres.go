@@ -175,6 +175,46 @@ func (s *Store) ListEvents(ctx context.Context, kind events.SubjectKind, subject
 	})
 }
 
+const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, started_at, ended_at`
+
+// GetTerminalSession implements store.Store.
+func (s *Store) GetTerminalSession(ctx context.Context, id string) (store.TerminalSessionRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+terminalCols+` FROM terminal_sessions WHERE id = $1`, id)
+	if err != nil {
+		return store.TerminalSessionRecord{}, fmt.Errorf("get terminal session: %w", err)
+	}
+	r, err := pgx.CollectExactlyOneRow(rows, scanTerminalSession)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.TerminalSessionRecord{}, store.ErrNotFound
+	}
+	return r, err
+}
+
+// ListTerminalSessions implements store.Store.
+func (s *Store) ListTerminalSessions(ctx context.Context, workerID string) ([]store.TerminalSessionRecord, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT `+terminalCols+` FROM terminal_sessions
+		WHERE worker_id = $1 ORDER BY started_at DESC, id DESC`, workerID)
+	if err != nil {
+		return nil, fmt.Errorf("list terminal sessions: %w", err)
+	}
+	return pgx.CollectRows(rows, scanTerminalSession)
+}
+
+func scanTerminalSession(row pgx.CollectableRow) (store.TerminalSessionRecord, error) {
+	var r store.TerminalSessionRecord
+	err := row.Scan(&r.ID, &r.WorkerID, &r.TmuxName, &r.AgentType, &r.WorkspaceDir, &r.Status, &r.StartedAt, &r.EndedAt)
+	if err != nil {
+		return r, err
+	}
+	r.StartedAt = r.StartedAt.UTC()
+	if r.EndedAt != nil {
+		t := r.EndedAt.UTC()
+		r.EndedAt = &t
+	}
+	return r, nil
+}
+
 // capabilitiesJSON is the storage shape of worker.Capabilities. Kept here so
 // the domain type carries no persistence concerns.
 type capabilitiesJSON struct {
@@ -344,6 +384,56 @@ func (t *tx) OpenSessionsHeartbeatBefore(ctx context.Context, cutoff time.Time) 
 		return nil, fmt.Errorf("list stale sessions: %w", err)
 	}
 	return pgx.CollectRows(rows, scanSession)
+}
+
+func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSessionRecord) (store.TerminalSessionRecord, bool, error) {
+	// Serialise ensures for one (worker, tmux name) until this transaction
+	// ends, so two concurrent announces cannot both insert.
+	if _, err := t.Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))`,
+		cs.WorkerID, cs.TmuxName); err != nil {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("lock terminal session name: %w", err)
+	}
+	rows, err := t.Query(ctx, `
+		SELECT `+terminalCols+` FROM terminal_sessions
+		WHERE worker_id = $1 AND tmux_name = $2 AND ended_at IS NULL`, cs.WorkerID, cs.TmuxName)
+	if err != nil {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("find live terminal session: %w", err)
+	}
+	live, err := pgx.CollectExactlyOneRow(rows, scanTerminalSession)
+	switch {
+	case err == nil:
+		return live, false, nil
+	case !errors.Is(err, pgx.ErrNoRows):
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("find live terminal session: %w", err)
+	}
+	// Return the row as stored, not cs: timestamps are kept to the
+	// microsecond, and scanning normalises them to UTC, so a later Get
+	// returns exactly what this returns.
+	rows, err = t.Query(ctx, `
+		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		RETURNING `+terminalCols,
+		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartedAt)
+	if err != nil {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
+	}
+	created, err := pgx.CollectExactlyOneRow(rows, scanTerminalSession)
+	if err != nil {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
+	}
+	return created, true, nil
+}
+
+func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) error {
+	tag, err := t.Exec(ctx, `UPDATE terminal_sessions SET ended_at = $2 WHERE id = $1 AND ended_at IS NULL`, id, at)
+	if err != nil {
+		return fmt.Errorf("end terminal session: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("terminal session %s: %w or already ended", id, store.ErrNotFound)
+	}
+	return nil
 }
 
 func (t *tx) AppendEvents(ctx context.Context, evts ...events.Event) error {

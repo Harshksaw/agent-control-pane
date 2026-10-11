@@ -154,3 +154,15 @@ exits, stop after a period of no output, or stop after a maximum time. The
 policy is enforced by the worker, because it runs on the machine, and
 reported to the control plane as the reason the session ended. No current
 design blocks this.
+
+## D-011 · 2026-10-11 · `lint:names` skips generated `*_pb2.py`
+
+Task 3 added `SessionInput`. The serialized descriptor in the generated
+`worker_pb2.py` writes its name as `\x0csessionInput` (a length byte of 12,
+then the name), which `task lint:names` read as the retired `csess`. The check
+now skips `*_pb2.py`. **Why:** the file is generated from the `.proto`, and the
+`.proto` source and the generated `.pyi` stub carry the same names as plain
+text, so a retired name still cannot hide there. A word-boundary regex was the
+other option; it was not chosen because it would also miss real retired names
+glued to other identifiers. **Rules out:** skipping any other generated
+files, which have no escaped byte blobs.

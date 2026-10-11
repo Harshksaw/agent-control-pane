@@ -38,6 +38,15 @@ const (
 	Evidence        Prefix = "evid"
 )
 
+// Known returns every prefix above. Tests use it to check that hand-written
+// copies elsewhere, such as SQL CHECK constraints, name a real prefix.
+func Known() []Prefix {
+	return []Prefix{
+		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
+		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
+	}
+}
+
 const (
 	alphabet  = "0123456789abcdefghjkmnpqrstvwxyz" // Crockford base32, lowercase
 	suffixLen = 26

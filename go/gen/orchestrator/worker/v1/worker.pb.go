@@ -82,6 +82,109 @@ func (WorkerRejected_Reason) EnumDescriptor() ([]byte, []int) {
 	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{6, 0}
 }
 
+type SessionAssigned_Refusal int32
+
+const (
+	SessionAssigned_REFUSAL_UNSPECIFIED SessionAssigned_Refusal = 0
+	// The live session for this tmux name runs a different agent_type.
+	SessionAssigned_REFUSAL_AGENT_MISMATCH SessionAssigned_Refusal = 1
+	// A required field was empty or malformed.
+	SessionAssigned_REFUSAL_INVALID SessionAssigned_Refusal = 2
+)
+
+// Enum value maps for SessionAssigned_Refusal.
+var (
+	SessionAssigned_Refusal_name = map[int32]string{
+		0: "REFUSAL_UNSPECIFIED",
+		1: "REFUSAL_AGENT_MISMATCH",
+		2: "REFUSAL_INVALID",
+	}
+	SessionAssigned_Refusal_value = map[string]int32{
+		"REFUSAL_UNSPECIFIED":    0,
+		"REFUSAL_AGENT_MISMATCH": 1,
+		"REFUSAL_INVALID":        2,
+	}
+)
+
+func (x SessionAssigned_Refusal) Enum() *SessionAssigned_Refusal {
+	p := new(SessionAssigned_Refusal)
+	*p = x
+	return p
+}
+
+func (x SessionAssigned_Refusal) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionAssigned_Refusal) Descriptor() protoreflect.EnumDescriptor {
+	return file_orchestrator_worker_v1_worker_proto_enumTypes[1].Descriptor()
+}
+
+func (SessionAssigned_Refusal) Type() protoreflect.EnumType {
+	return &file_orchestrator_worker_v1_worker_proto_enumTypes[1]
+}
+
+func (x SessionAssigned_Refusal) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionAssigned_Refusal.Descriptor instead.
+func (SessionAssigned_Refusal) EnumDescriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{10, 0}
+}
+
+type SessionStatus_State int32
+
+const (
+	SessionStatus_STATE_UNSPECIFIED SessionStatus_State = 0
+	SessionStatus_STATE_STARTING    SessionStatus_State = 1
+	SessionStatus_STATE_RUNNING     SessionStatus_State = 2
+	SessionStatus_STATE_EXITED      SessionStatus_State = 3
+)
+
+// Enum value maps for SessionStatus_State.
+var (
+	SessionStatus_State_name = map[int32]string{
+		0: "STATE_UNSPECIFIED",
+		1: "STATE_STARTING",
+		2: "STATE_RUNNING",
+		3: "STATE_EXITED",
+	}
+	SessionStatus_State_value = map[string]int32{
+		"STATE_UNSPECIFIED": 0,
+		"STATE_STARTING":    1,
+		"STATE_RUNNING":     2,
+		"STATE_EXITED":      3,
+	}
+)
+
+func (x SessionStatus_State) Enum() *SessionStatus_State {
+	p := new(SessionStatus_State)
+	*p = x
+	return p
+}
+
+func (x SessionStatus_State) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionStatus_State) Descriptor() protoreflect.EnumDescriptor {
+	return file_orchestrator_worker_v1_worker_proto_enumTypes[2].Descriptor()
+}
+
+func (SessionStatus_State) Type() protoreflect.EnumType {
+	return &file_orchestrator_worker_v1_worker_proto_enumTypes[2]
+}
+
+func (x SessionStatus_State) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionStatus_State.Descriptor instead.
+func (SessionStatus_State) EnumDescriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{13, 0}
+}
+
 // Every frame a worker sends.
 type WorkerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -89,6 +192,10 @@ type WorkerMessage struct {
 	//
 	//	*WorkerMessage_Hello
 	//	*WorkerMessage_Heartbeat
+	//	*WorkerMessage_SessionOutput
+	//	*WorkerMessage_SessionSnapshot
+	//	*WorkerMessage_SessionStatus
+	//	*WorkerMessage_SessionAnnounce
 	Body          isWorkerMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -149,6 +256,42 @@ func (x *WorkerMessage) GetHeartbeat() *WorkerHeartbeat {
 	return nil
 }
 
+func (x *WorkerMessage) GetSessionOutput() *SessionOutput {
+	if x != nil {
+		if x, ok := x.Body.(*WorkerMessage_SessionOutput); ok {
+			return x.SessionOutput
+		}
+	}
+	return nil
+}
+
+func (x *WorkerMessage) GetSessionSnapshot() *SessionSnapshot {
+	if x != nil {
+		if x, ok := x.Body.(*WorkerMessage_SessionSnapshot); ok {
+			return x.SessionSnapshot
+		}
+	}
+	return nil
+}
+
+func (x *WorkerMessage) GetSessionStatus() *SessionStatus {
+	if x != nil {
+		if x, ok := x.Body.(*WorkerMessage_SessionStatus); ok {
+			return x.SessionStatus
+		}
+	}
+	return nil
+}
+
+func (x *WorkerMessage) GetSessionAnnounce() *SessionAnnounce {
+	if x != nil {
+		if x, ok := x.Body.(*WorkerMessage_SessionAnnounce); ok {
+			return x.SessionAnnounce
+		}
+	}
+	return nil
+}
+
 type isWorkerMessage_Body interface {
 	isWorkerMessage_Body()
 }
@@ -161,9 +304,33 @@ type WorkerMessage_Heartbeat struct {
 	Heartbeat *WorkerHeartbeat `protobuf:"bytes,2,opt,name=heartbeat,proto3,oneof"`
 }
 
+type WorkerMessage_SessionOutput struct {
+	SessionOutput *SessionOutput `protobuf:"bytes,3,opt,name=session_output,json=sessionOutput,proto3,oneof"`
+}
+
+type WorkerMessage_SessionSnapshot struct {
+	SessionSnapshot *SessionSnapshot `protobuf:"bytes,4,opt,name=session_snapshot,json=sessionSnapshot,proto3,oneof"`
+}
+
+type WorkerMessage_SessionStatus struct {
+	SessionStatus *SessionStatus `protobuf:"bytes,5,opt,name=session_status,json=sessionStatus,proto3,oneof"`
+}
+
+type WorkerMessage_SessionAnnounce struct {
+	SessionAnnounce *SessionAnnounce `protobuf:"bytes,6,opt,name=session_announce,json=sessionAnnounce,proto3,oneof"`
+}
+
 func (*WorkerMessage_Hello) isWorkerMessage_Body() {}
 
 func (*WorkerMessage_Heartbeat) isWorkerMessage_Body() {}
+
+func (*WorkerMessage_SessionOutput) isWorkerMessage_Body() {}
+
+func (*WorkerMessage_SessionSnapshot) isWorkerMessage_Body() {}
+
+func (*WorkerMessage_SessionStatus) isWorkerMessage_Body() {}
+
+func (*WorkerMessage_SessionAnnounce) isWorkerMessage_Body() {}
 
 // Every frame the control plane sends to a worker.
 type ControlPlaneMessage struct {
@@ -173,6 +340,10 @@ type ControlPlaneMessage struct {
 	//	*ControlPlaneMessage_Welcome
 	//	*ControlPlaneMessage_Rejected
 	//	*ControlPlaneMessage_HeartbeatAck
+	//	*ControlPlaneMessage_SessionAttach
+	//	*ControlPlaneMessage_SessionInput
+	//	*ControlPlaneMessage_SessionResize
+	//	*ControlPlaneMessage_SessionAssigned
 	Body          isControlPlaneMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -242,6 +413,42 @@ func (x *ControlPlaneMessage) GetHeartbeatAck() *WorkerHeartbeatAck {
 	return nil
 }
 
+func (x *ControlPlaneMessage) GetSessionAttach() *SessionAttach {
+	if x != nil {
+		if x, ok := x.Body.(*ControlPlaneMessage_SessionAttach); ok {
+			return x.SessionAttach
+		}
+	}
+	return nil
+}
+
+func (x *ControlPlaneMessage) GetSessionInput() *SessionInput {
+	if x != nil {
+		if x, ok := x.Body.(*ControlPlaneMessage_SessionInput); ok {
+			return x.SessionInput
+		}
+	}
+	return nil
+}
+
+func (x *ControlPlaneMessage) GetSessionResize() *SessionResize {
+	if x != nil {
+		if x, ok := x.Body.(*ControlPlaneMessage_SessionResize); ok {
+			return x.SessionResize
+		}
+	}
+	return nil
+}
+
+func (x *ControlPlaneMessage) GetSessionAssigned() *SessionAssigned {
+	if x != nil {
+		if x, ok := x.Body.(*ControlPlaneMessage_SessionAssigned); ok {
+			return x.SessionAssigned
+		}
+	}
+	return nil
+}
+
 type isControlPlaneMessage_Body interface {
 	isControlPlaneMessage_Body()
 }
@@ -258,11 +465,35 @@ type ControlPlaneMessage_HeartbeatAck struct {
 	HeartbeatAck *WorkerHeartbeatAck `protobuf:"bytes,3,opt,name=heartbeat_ack,json=heartbeatAck,proto3,oneof"`
 }
 
+type ControlPlaneMessage_SessionAttach struct {
+	SessionAttach *SessionAttach `protobuf:"bytes,4,opt,name=session_attach,json=sessionAttach,proto3,oneof"`
+}
+
+type ControlPlaneMessage_SessionInput struct {
+	SessionInput *SessionInput `protobuf:"bytes,5,opt,name=session_input,json=sessionInput,proto3,oneof"`
+}
+
+type ControlPlaneMessage_SessionResize struct {
+	SessionResize *SessionResize `protobuf:"bytes,6,opt,name=session_resize,json=sessionResize,proto3,oneof"`
+}
+
+type ControlPlaneMessage_SessionAssigned struct {
+	SessionAssigned *SessionAssigned `protobuf:"bytes,7,opt,name=session_assigned,json=sessionAssigned,proto3,oneof"`
+}
+
 func (*ControlPlaneMessage_Welcome) isControlPlaneMessage_Body() {}
 
 func (*ControlPlaneMessage_Rejected) isControlPlaneMessage_Body() {}
 
 func (*ControlPlaneMessage_HeartbeatAck) isControlPlaneMessage_Body() {}
+
+func (*ControlPlaneMessage_SessionAttach) isControlPlaneMessage_Body() {}
+
+func (*ControlPlaneMessage_SessionInput) isControlPlaneMessage_Body() {}
+
+func (*ControlPlaneMessage_SessionResize) isControlPlaneMessage_Body() {}
+
+func (*ControlPlaneMessage_SessionAssigned) isControlPlaneMessage_Body() {}
 
 // First frame on every connection. Opens a new worker session.
 type WorkerHello struct {
@@ -493,8 +724,12 @@ type WorkerWelcome struct {
 	// How often the worker must send WorkerHeartbeat. Missing roughly three
 	// intervals marks the session as lost.
 	HeartbeatIntervalSeconds uint32 `protobuf:"varint,4,opt,name=heartbeat_interval_seconds,json=heartbeatIntervalSeconds,proto3" json:"heartbeat_interval_seconds,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Optional features this control plane supports, e.g. "terminal_sessions".
+	// A worker uses a feature only if it is listed here, so a new worker never
+	// sends a message an older control plane would reject.
+	Features      []string `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *WorkerWelcome) Reset() {
@@ -553,6 +788,13 @@ func (x *WorkerWelcome) GetHeartbeatIntervalSeconds() uint32 {
 		return x.HeartbeatIntervalSeconds
 	}
 	return 0
+}
+
+func (x *WorkerWelcome) GetFeatures() []string {
+	if x != nil {
+		return x.Features
+	}
+	return nil
 }
 
 // Control plane refused the hello. The connection closes after this frame.
@@ -706,19 +948,539 @@ func (x *WorkerHeartbeatAck) GetSequence() uint64 {
 	return 0
 }
 
+// Sent by the worker after a welcome that lists "terminal_sessions", and again
+// after every reconnect. The worker does not know the session id until
+// SessionAssigned arrives.
+type SessionAnnounce struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	TmuxName     string                 `protobuf:"bytes,1,opt,name=tmux_name,json=tmuxName,proto3" json:"tmux_name,omitempty"`
+	WorkspaceDir string                 `protobuf:"bytes,2,opt,name=workspace_dir,json=workspaceDir,proto3" json:"workspace_dir,omitempty"`
+	// Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+	AgentType     string `protobuf:"bytes,3,opt,name=agent_type,json=agentType,proto3" json:"agent_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionAnnounce) Reset() {
+	*x = SessionAnnounce{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionAnnounce) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionAnnounce) ProtoMessage() {}
+
+func (x *SessionAnnounce) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionAnnounce.ProtoReflect.Descriptor instead.
+func (*SessionAnnounce) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *SessionAnnounce) GetTmuxName() string {
+	if x != nil {
+		return x.TmuxName
+	}
+	return ""
+}
+
+func (x *SessionAnnounce) GetWorkspaceDir() string {
+	if x != nil {
+		return x.WorkspaceDir
+	}
+	return ""
+}
+
+func (x *SessionAnnounce) GetAgentType() string {
+	if x != nil {
+		return x.AgentType
+	}
+	return ""
+}
+
+// Reply to SessionAnnounce. Either session_id is set, or refusal says why the
+// announce was refused.
+type SessionAssigned struct {
+	state         protoimpl.MessageState  `protogen:"open.v1"`
+	SessionId     string                  `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Refusal       SessionAssigned_Refusal `protobuf:"varint,2,opt,name=refusal,proto3,enum=orchestrator.worker.v1.SessionAssigned_Refusal" json:"refusal,omitempty"`
+	Detail        string                  `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionAssigned) Reset() {
+	*x = SessionAssigned{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionAssigned) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionAssigned) ProtoMessage() {}
+
+func (x *SessionAssigned) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionAssigned.ProtoReflect.Descriptor instead.
+func (*SessionAssigned) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SessionAssigned) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionAssigned) GetRefusal() SessionAssigned_Refusal {
+	if x != nil {
+		return x.Refusal
+	}
+	return SessionAssigned_REFUSAL_UNSPECIFIED
+}
+
+func (x *SessionAssigned) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// One chunk of terminal output. seq increments for every chunk the worker
+// PRODUCES, so a gap tells a viewer that chunks were dropped under
+// backpressure and it should re-attach.
+type SessionOutput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Seq           uint64                 `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
+	Data          []byte                 `protobuf:"bytes,3,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionOutput) Reset() {
+	*x = SessionOutput{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionOutput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionOutput) ProtoMessage() {}
+
+func (x *SessionOutput) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionOutput.ProtoReflect.Descriptor instead.
+func (*SessionOutput) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SessionOutput) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionOutput) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *SessionOutput) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+// Scrollback replayed to one viewer on attach. Larger than one frame, so it
+// arrives in order across several messages; final marks the last.
+type SessionSnapshot struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ViewerId      string                 `protobuf:"bytes,2,opt,name=viewer_id,json=viewerId,proto3" json:"viewer_id,omitempty"`
+	Seq           uint64                 `protobuf:"varint,3,opt,name=seq,proto3" json:"seq,omitempty"`
+	Data          []byte                 `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	Final         bool                   `protobuf:"varint,5,opt,name=final,proto3" json:"final,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionSnapshot) Reset() {
+	*x = SessionSnapshot{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionSnapshot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionSnapshot) ProtoMessage() {}
+
+func (x *SessionSnapshot) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionSnapshot.ProtoReflect.Descriptor instead.
+func (*SessionSnapshot) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SessionSnapshot) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionSnapshot) GetViewerId() string {
+	if x != nil {
+		return x.ViewerId
+	}
+	return ""
+}
+
+func (x *SessionSnapshot) GetSeq() uint64 {
+	if x != nil {
+		return x.Seq
+	}
+	return 0
+}
+
+func (x *SessionSnapshot) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *SessionSnapshot) GetFinal() bool {
+	if x != nil {
+		return x.Final
+	}
+	return false
+}
+
+// Liveness of the agent process. last_output_unix_ms drives a working/idle
+// indicator without parsing output.
+type SessionStatus struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	SessionId        string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	State            SessionStatus_State    `protobuf:"varint,2,opt,name=state,proto3,enum=orchestrator.worker.v1.SessionStatus_State" json:"state,omitempty"`
+	LastOutputUnixMs int64                  `protobuf:"varint,3,opt,name=last_output_unix_ms,json=lastOutputUnixMs,proto3" json:"last_output_unix_ms,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *SessionStatus) Reset() {
+	*x = SessionStatus{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionStatus) ProtoMessage() {}
+
+func (x *SessionStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionStatus.ProtoReflect.Descriptor instead.
+func (*SessionStatus) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SessionStatus) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionStatus) GetState() SessionStatus_State {
+	if x != nil {
+		return x.State
+	}
+	return SessionStatus_STATE_UNSPECIFIED
+}
+
+func (x *SessionStatus) GetLastOutputUnixMs() int64 {
+	if x != nil {
+		return x.LastOutputUnixMs
+	}
+	return 0
+}
+
+// A viewer attached. The worker replies with SessionSnapshot frames addressed
+// to viewer_id, then resumes streaming.
+type SessionAttach struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	ViewerId      string                 `protobuf:"bytes,2,opt,name=viewer_id,json=viewerId,proto3" json:"viewer_id,omitempty"`
+	Cols          uint32                 `protobuf:"varint,3,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows          uint32                 `protobuf:"varint,4,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionAttach) Reset() {
+	*x = SessionAttach{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionAttach) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionAttach) ProtoMessage() {}
+
+func (x *SessionAttach) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionAttach.ProtoReflect.Descriptor instead.
+func (*SessionAttach) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *SessionAttach) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionAttach) GetViewerId() string {
+	if x != nil {
+		return x.ViewerId
+	}
+	return ""
+}
+
+func (x *SessionAttach) GetCols() uint32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *SessionAttach) GetRows() uint32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
+// Raw bytes to deliver to the session, control characters included.
+type SessionInput struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Data          []byte                 `protobuf:"bytes,2,opt,name=data,proto3" json:"data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionInput) Reset() {
+	*x = SessionInput{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionInput) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionInput) ProtoMessage() {}
+
+func (x *SessionInput) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionInput.ProtoReflect.Descriptor instead.
+func (*SessionInput) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *SessionInput) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionInput) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+type SessionResize struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Cols          uint32                 `protobuf:"varint,2,opt,name=cols,proto3" json:"cols,omitempty"`
+	Rows          uint32                 `protobuf:"varint,3,opt,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SessionResize) Reset() {
+	*x = SessionResize{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SessionResize) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SessionResize) ProtoMessage() {}
+
+func (x *SessionResize) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SessionResize.ProtoReflect.Descriptor instead.
+func (*SessionResize) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *SessionResize) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *SessionResize) GetCols() uint32 {
+	if x != nil {
+		return x.Cols
+	}
+	return 0
+}
+
+func (x *SessionResize) GetRows() uint32 {
+	if x != nil {
+		return x.Rows
+	}
+	return 0
+}
+
 var File_orchestrator_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"#orchestrator/worker/v1/worker.proto\x12\x16orchestrator.worker.v1\"\x9d\x01\n" +
+	"#orchestrator/worker/v1/worker.proto\x12\x16orchestrator.worker.v1\"\xe9\x03\n" +
 	"\rWorkerMessage\x12;\n" +
 	"\x05hello\x18\x01 \x01(\v2#.orchestrator.worker.v1.WorkerHelloH\x00R\x05hello\x12G\n" +
-	"\theartbeat\x18\x02 \x01(\v2'.orchestrator.worker.v1.WorkerHeartbeatH\x00R\theartbeatB\x06\n" +
-	"\x04body\"\xf9\x01\n" +
+	"\theartbeat\x18\x02 \x01(\v2'.orchestrator.worker.v1.WorkerHeartbeatH\x00R\theartbeat\x12N\n" +
+	"\x0esession_output\x18\x03 \x01(\v2%.orchestrator.worker.v1.SessionOutputH\x00R\rsessionOutput\x12T\n" +
+	"\x10session_snapshot\x18\x04 \x01(\v2'.orchestrator.worker.v1.SessionSnapshotH\x00R\x0fsessionSnapshot\x12N\n" +
+	"\x0esession_status\x18\x05 \x01(\v2%.orchestrator.worker.v1.SessionStatusH\x00R\rsessionStatus\x12T\n" +
+	"\x10session_announce\x18\x06 \x01(\v2'.orchestrator.worker.v1.SessionAnnounceH\x00R\x0fsessionAnnounceB\x06\n" +
+	"\x04body\"\xbc\x04\n" +
 	"\x13ControlPlaneMessage\x12A\n" +
 	"\awelcome\x18\x01 \x01(\v2%.orchestrator.worker.v1.WorkerWelcomeH\x00R\awelcome\x12D\n" +
 	"\brejected\x18\x02 \x01(\v2&.orchestrator.worker.v1.WorkerRejectedH\x00R\brejected\x12Q\n" +
-	"\rheartbeat_ack\x18\x03 \x01(\v2*.orchestrator.worker.v1.WorkerHeartbeatAckH\x00R\fheartbeatAckB\x06\n" +
+	"\rheartbeat_ack\x18\x03 \x01(\v2*.orchestrator.worker.v1.WorkerHeartbeatAckH\x00R\fheartbeatAck\x12N\n" +
+	"\x0esession_attach\x18\x04 \x01(\v2%.orchestrator.worker.v1.SessionAttachH\x00R\rsessionAttach\x12K\n" +
+	"\rsession_input\x18\x05 \x01(\v2$.orchestrator.worker.v1.SessionInputH\x00R\fsessionInput\x12N\n" +
+	"\x0esession_resize\x18\x06 \x01(\v2%.orchestrator.worker.v1.SessionResizeH\x00R\rsessionResize\x12T\n" +
+	"\x10session_assigned\x18\a \x01(\v2'.orchestrator.worker.v1.SessionAssignedH\x00R\x0fsessionAssignedB\x06\n" +
 	"\x04body\"\xb8\x02\n" +
 	"\vWorkerHello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12%\n" +
@@ -734,12 +1496,13 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\tresources\x18\x03 \x01(\v2'.orchestrator.worker.v1.WorkerResourcesR\tresources\"Q\n" +
 	"\x0fWorkerResources\x12\x1b\n" +
 	"\tcpu_count\x18\x01 \x01(\rR\bcpuCount\x12!\n" +
-	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\"\xdc\x01\n" +
+	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\"\xf8\x01\n" +
 	"\rWorkerWelcome\x12*\n" +
 	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12%\n" +
 	"\x0eserver_version\x18\x02 \x01(\tR\rserverVersion\x12:\n" +
 	"\x19selected_protocol_version\x18\x03 \x01(\tR\x17selectedProtocolVersion\x12<\n" +
-	"\x1aheartbeat_interval_seconds\x18\x04 \x01(\rR\x18heartbeatIntervalSeconds\"\xd4\x01\n" +
+	"\x1aheartbeat_interval_seconds\x18\x04 \x01(\rR\x18heartbeatIntervalSeconds\x12\x1a\n" +
+	"\bfeatures\x18\x05 \x03(\tR\bfeatures\"\xd4\x01\n" +
 	"\x0eWorkerRejected\x12E\n" +
 	"\x06reason\x18\x01 \x01(\x0e2-.orchestrator.worker.v1.WorkerRejected.ReasonR\x06reason\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\"c\n" +
@@ -751,7 +1514,58 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\"0\n" +
 	"\x12WorkerHeartbeatAck\x12\x1a\n" +
-	"\bsequence\x18\x01 \x01(\x04R\bsequenceB\xf3\x01\n" +
+	"\bsequence\x18\x01 \x01(\x04R\bsequence\"r\n" +
+	"\x0fSessionAnnounce\x12\x1b\n" +
+	"\ttmux_name\x18\x01 \x01(\tR\btmuxName\x12#\n" +
+	"\rworkspace_dir\x18\x02 \x01(\tR\fworkspaceDir\x12\x1d\n" +
+	"\n" +
+	"agent_type\x18\x03 \x01(\tR\tagentType\"\xe8\x01\n" +
+	"\x0fSessionAssigned\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12I\n" +
+	"\arefusal\x18\x02 \x01(\x0e2/.orchestrator.worker.v1.SessionAssigned.RefusalR\arefusal\x12\x16\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"S\n" +
+	"\aRefusal\x12\x17\n" +
+	"\x13REFUSAL_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16REFUSAL_AGENT_MISMATCH\x10\x01\x12\x13\n" +
+	"\x0fREFUSAL_INVALID\x10\x02\"T\n" +
+	"\rSessionOutput\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x10\n" +
+	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12\x12\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\x89\x01\n" +
+	"\x0fSessionSnapshot\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
+	"\tviewer_id\x18\x02 \x01(\tR\bviewerId\x12\x10\n" +
+	"\x03seq\x18\x03 \x01(\x04R\x03seq\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\x12\x14\n" +
+	"\x05final\x18\x05 \x01(\bR\x05final\"\xf9\x01\n" +
+	"\rSessionStatus\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12A\n" +
+	"\x05state\x18\x02 \x01(\x0e2+.orchestrator.worker.v1.SessionStatus.StateR\x05state\x12-\n" +
+	"\x13last_output_unix_ms\x18\x03 \x01(\x03R\x10lastOutputUnixMs\"W\n" +
+	"\x05State\x12\x15\n" +
+	"\x11STATE_UNSPECIFIED\x10\x00\x12\x12\n" +
+	"\x0eSTATE_STARTING\x10\x01\x12\x11\n" +
+	"\rSTATE_RUNNING\x10\x02\x12\x10\n" +
+	"\fSTATE_EXITED\x10\x03\"s\n" +
+	"\rSessionAttach\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x1b\n" +
+	"\tviewer_id\x18\x02 \x01(\tR\bviewerId\x12\x12\n" +
+	"\x04cols\x18\x03 \x01(\rR\x04cols\x12\x12\n" +
+	"\x04rows\x18\x04 \x01(\rR\x04rows\"A\n" +
+	"\fSessionInput\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04data\x18\x02 \x01(\fR\x04data\"V\n" +
+	"\rSessionResize\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04cols\x18\x02 \x01(\rR\x04cols\x12\x12\n" +
+	"\x04rows\x18\x03 \x01(\rR\x04rowsB\xf3\x01\n" +
 	"\x1acom.orchestrator.worker.v1B\vWorkerProtoP\x01ZNgithub.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1;workerv1\xa2\x02\x03OWX\xaa\x02\x16Orchestrator.Worker.V1\xca\x02\x16Orchestrator\\Worker\\V1\xe2\x02\"Orchestrator\\Worker\\V1\\GPBMetadata\xea\x02\x18Orchestrator::Worker::V1b\x06proto3"
 
 var (
@@ -766,34 +1580,54 @@ func file_orchestrator_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_orchestrator_worker_v1_worker_proto_rawDescData
 }
 
-var file_orchestrator_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_orchestrator_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_orchestrator_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 3)
+var file_orchestrator_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_orchestrator_worker_v1_worker_proto_goTypes = []any{
-	(WorkerRejected_Reason)(0),  // 0: orchestrator.worker.v1.WorkerRejected.Reason
-	(*WorkerMessage)(nil),       // 1: orchestrator.worker.v1.WorkerMessage
-	(*ControlPlaneMessage)(nil), // 2: orchestrator.worker.v1.ControlPlaneMessage
-	(*WorkerHello)(nil),         // 3: orchestrator.worker.v1.WorkerHello
-	(*WorkerCapabilities)(nil),  // 4: orchestrator.worker.v1.WorkerCapabilities
-	(*WorkerResources)(nil),     // 5: orchestrator.worker.v1.WorkerResources
-	(*WorkerWelcome)(nil),       // 6: orchestrator.worker.v1.WorkerWelcome
-	(*WorkerRejected)(nil),      // 7: orchestrator.worker.v1.WorkerRejected
-	(*WorkerHeartbeat)(nil),     // 8: orchestrator.worker.v1.WorkerHeartbeat
-	(*WorkerHeartbeatAck)(nil),  // 9: orchestrator.worker.v1.WorkerHeartbeatAck
+	(WorkerRejected_Reason)(0),   // 0: orchestrator.worker.v1.WorkerRejected.Reason
+	(SessionAssigned_Refusal)(0), // 1: orchestrator.worker.v1.SessionAssigned.Refusal
+	(SessionStatus_State)(0),     // 2: orchestrator.worker.v1.SessionStatus.State
+	(*WorkerMessage)(nil),        // 3: orchestrator.worker.v1.WorkerMessage
+	(*ControlPlaneMessage)(nil),  // 4: orchestrator.worker.v1.ControlPlaneMessage
+	(*WorkerHello)(nil),          // 5: orchestrator.worker.v1.WorkerHello
+	(*WorkerCapabilities)(nil),   // 6: orchestrator.worker.v1.WorkerCapabilities
+	(*WorkerResources)(nil),      // 7: orchestrator.worker.v1.WorkerResources
+	(*WorkerWelcome)(nil),        // 8: orchestrator.worker.v1.WorkerWelcome
+	(*WorkerRejected)(nil),       // 9: orchestrator.worker.v1.WorkerRejected
+	(*WorkerHeartbeat)(nil),      // 10: orchestrator.worker.v1.WorkerHeartbeat
+	(*WorkerHeartbeatAck)(nil),   // 11: orchestrator.worker.v1.WorkerHeartbeatAck
+	(*SessionAnnounce)(nil),      // 12: orchestrator.worker.v1.SessionAnnounce
+	(*SessionAssigned)(nil),      // 13: orchestrator.worker.v1.SessionAssigned
+	(*SessionOutput)(nil),        // 14: orchestrator.worker.v1.SessionOutput
+	(*SessionSnapshot)(nil),      // 15: orchestrator.worker.v1.SessionSnapshot
+	(*SessionStatus)(nil),        // 16: orchestrator.worker.v1.SessionStatus
+	(*SessionAttach)(nil),        // 17: orchestrator.worker.v1.SessionAttach
+	(*SessionInput)(nil),         // 18: orchestrator.worker.v1.SessionInput
+	(*SessionResize)(nil),        // 19: orchestrator.worker.v1.SessionResize
 }
 var file_orchestrator_worker_v1_worker_proto_depIdxs = []int32{
-	3, // 0: orchestrator.worker.v1.WorkerMessage.hello:type_name -> orchestrator.worker.v1.WorkerHello
-	8, // 1: orchestrator.worker.v1.WorkerMessage.heartbeat:type_name -> orchestrator.worker.v1.WorkerHeartbeat
-	6, // 2: orchestrator.worker.v1.ControlPlaneMessage.welcome:type_name -> orchestrator.worker.v1.WorkerWelcome
-	7, // 3: orchestrator.worker.v1.ControlPlaneMessage.rejected:type_name -> orchestrator.worker.v1.WorkerRejected
-	9, // 4: orchestrator.worker.v1.ControlPlaneMessage.heartbeat_ack:type_name -> orchestrator.worker.v1.WorkerHeartbeatAck
-	4, // 5: orchestrator.worker.v1.WorkerHello.capabilities:type_name -> orchestrator.worker.v1.WorkerCapabilities
-	5, // 6: orchestrator.worker.v1.WorkerCapabilities.resources:type_name -> orchestrator.worker.v1.WorkerResources
-	0, // 7: orchestrator.worker.v1.WorkerRejected.reason:type_name -> orchestrator.worker.v1.WorkerRejected.Reason
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	5,  // 0: orchestrator.worker.v1.WorkerMessage.hello:type_name -> orchestrator.worker.v1.WorkerHello
+	10, // 1: orchestrator.worker.v1.WorkerMessage.heartbeat:type_name -> orchestrator.worker.v1.WorkerHeartbeat
+	14, // 2: orchestrator.worker.v1.WorkerMessage.session_output:type_name -> orchestrator.worker.v1.SessionOutput
+	15, // 3: orchestrator.worker.v1.WorkerMessage.session_snapshot:type_name -> orchestrator.worker.v1.SessionSnapshot
+	16, // 4: orchestrator.worker.v1.WorkerMessage.session_status:type_name -> orchestrator.worker.v1.SessionStatus
+	12, // 5: orchestrator.worker.v1.WorkerMessage.session_announce:type_name -> orchestrator.worker.v1.SessionAnnounce
+	8,  // 6: orchestrator.worker.v1.ControlPlaneMessage.welcome:type_name -> orchestrator.worker.v1.WorkerWelcome
+	9,  // 7: orchestrator.worker.v1.ControlPlaneMessage.rejected:type_name -> orchestrator.worker.v1.WorkerRejected
+	11, // 8: orchestrator.worker.v1.ControlPlaneMessage.heartbeat_ack:type_name -> orchestrator.worker.v1.WorkerHeartbeatAck
+	17, // 9: orchestrator.worker.v1.ControlPlaneMessage.session_attach:type_name -> orchestrator.worker.v1.SessionAttach
+	18, // 10: orchestrator.worker.v1.ControlPlaneMessage.session_input:type_name -> orchestrator.worker.v1.SessionInput
+	19, // 11: orchestrator.worker.v1.ControlPlaneMessage.session_resize:type_name -> orchestrator.worker.v1.SessionResize
+	13, // 12: orchestrator.worker.v1.ControlPlaneMessage.session_assigned:type_name -> orchestrator.worker.v1.SessionAssigned
+	6,  // 13: orchestrator.worker.v1.WorkerHello.capabilities:type_name -> orchestrator.worker.v1.WorkerCapabilities
+	7,  // 14: orchestrator.worker.v1.WorkerCapabilities.resources:type_name -> orchestrator.worker.v1.WorkerResources
+	0,  // 15: orchestrator.worker.v1.WorkerRejected.reason:type_name -> orchestrator.worker.v1.WorkerRejected.Reason
+	1,  // 16: orchestrator.worker.v1.SessionAssigned.refusal:type_name -> orchestrator.worker.v1.SessionAssigned.Refusal
+	2,  // 17: orchestrator.worker.v1.SessionStatus.state:type_name -> orchestrator.worker.v1.SessionStatus.State
+	18, // [18:18] is the sub-list for method output_type
+	18, // [18:18] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_orchestrator_worker_v1_worker_proto_init() }
@@ -804,19 +1638,27 @@ func file_orchestrator_worker_v1_worker_proto_init() {
 	file_orchestrator_worker_v1_worker_proto_msgTypes[0].OneofWrappers = []any{
 		(*WorkerMessage_Hello)(nil),
 		(*WorkerMessage_Heartbeat)(nil),
+		(*WorkerMessage_SessionOutput)(nil),
+		(*WorkerMessage_SessionSnapshot)(nil),
+		(*WorkerMessage_SessionStatus)(nil),
+		(*WorkerMessage_SessionAnnounce)(nil),
 	}
 	file_orchestrator_worker_v1_worker_proto_msgTypes[1].OneofWrappers = []any{
 		(*ControlPlaneMessage_Welcome)(nil),
 		(*ControlPlaneMessage_Rejected)(nil),
 		(*ControlPlaneMessage_HeartbeatAck)(nil),
+		(*ControlPlaneMessage_SessionAttach)(nil),
+		(*ControlPlaneMessage_SessionInput)(nil),
+		(*ControlPlaneMessage_SessionResize)(nil),
+		(*ControlPlaneMessage_SessionAssigned)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchestrator_worker_v1_worker_proto_rawDesc), len(file_orchestrator_worker_v1_worker_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   9,
+			NumEnums:      3,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

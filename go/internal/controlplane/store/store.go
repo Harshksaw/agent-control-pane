@@ -33,6 +33,12 @@ type Store interface {
 	// GetWorker returns one worker with its most recent session.
 	GetWorker(ctx context.Context, id string) (WorkerRecord, error)
 
+	// GetTerminalSession returns one terminal session by id.
+	GetTerminalSession(ctx context.Context, id string) (TerminalSessionRecord, error)
+	// ListTerminalSessions returns a worker's terminal sessions, live and
+	// ended, newest first. An unknown worker has none.
+	ListTerminalSessions(ctx context.Context, workerID string) ([]TerminalSessionRecord, error)
+
 	// ListEvents returns the ledger entries about one subject, oldest first.
 	ListEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error)
 
@@ -45,6 +51,22 @@ type WorkerRecord struct {
 	Worker        worker.Worker
 	LatestSession *worker.Session
 }
+
+// TerminalSessionRecord is one long-lived interactive terminal on a worker,
+// named by its tmux session. See docs/architecture/state-model.md.
+type TerminalSessionRecord struct {
+	ID           string
+	WorkerID     string
+	TmuxName     string
+	AgentType    string // adapter name, the same value as RO_AGENT, e.g. "claude-code"
+	WorkspaceDir string
+	Status       string
+	StartedAt    time.Time
+	EndedAt      *time.Time
+}
+
+// Live reports whether the session has not ended.
+func (r TerminalSessionRecord) Live() bool { return r.EndedAt == nil }
 
 // Tx is the set of writes (and reads that must be consistent with them)
 // available inside a transaction.
@@ -72,6 +94,16 @@ type Tx interface {
 	// OpenSessionsHeartbeatBefore returns open sessions whose last heartbeat is
 	// strictly before cutoff, locking them.
 	OpenSessionsHeartbeatBefore(ctx context.Context, cutoff time.Time) ([]worker.Session, error)
+
+	// EnsureTerminalSession returns the live session for cs.WorkerID and
+	// cs.TmuxName if one exists, otherwise inserts cs. It reports whether a
+	// row was created. The worker must exist. Implementations must serialise
+	// concurrent calls for the same (worker, tmux name) until the transaction
+	// ends.
+	EnsureTerminalSession(ctx context.Context, cs TerminalSessionRecord) (TerminalSessionRecord, bool, error)
+	// EndTerminalSession marks a live terminal session ended. Ending an ended
+	// or unknown session is an error wrapping ErrNotFound.
+	EndTerminalSession(ctx context.Context, id string, at time.Time) error
 
 	// AppendEvents adds entries to the event ledger.
 	AppendEvents(ctx context.Context, evts ...events.Event) error

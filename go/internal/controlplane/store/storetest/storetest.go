@@ -6,6 +6,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -27,6 +28,10 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"RollbackOnError":                              testRollback,
 		"EventsAppendInOrder":                          testEvents,
 		"GetWorkerNotFound":                            testNotFound,
+		"TerminalSessionsOneLivePerName":               testTerminalSessions,
+		"TerminalSessionNeedsAKnownWorker":             testTerminalSessionUnknownWorker,
+		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
+		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) { fn(t, newStore(t)) })
@@ -241,5 +246,163 @@ func testEvents(t *testing.T, s store.Store) {
 func testNotFound(t *testing.T, s store.Store) {
 	if _, err := s.GetWorker(context.Background(), ids.New(ids.Worker)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func newTerminalSession(workerID string, at time.Time) store.TerminalSessionRecord {
+	return store.TerminalSessionRecord{
+		ID: ids.New(ids.TerminalSession), WorkerID: workerID, TmuxName: "ro-main",
+		AgentType: "claude-code", WorkspaceDir: "/srv/project", Status: "running", StartedAt: at,
+	}
+}
+
+func testTerminalSessions(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	want := newTerminalSession(w.ID, t0)
+	var first store.TerminalSessionRecord
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, want)
+		if err == nil && !created {
+			t.Error("first ensure: created = false")
+		}
+		first = got
+		return err
+	})
+	if first != want {
+		t.Errorf("first ensure returned %+v, want %+v", first, want)
+	}
+
+	// Ensuring again with a different candidate id returns the live row.
+	second := newTerminalSession(w.ID, t0.Add(time.Hour))
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, second)
+		if err == nil && created {
+			t.Error("second ensure: created = true")
+		}
+		if got.ID != first.ID || got.AgentType != "claude-code" {
+			t.Errorf("second ensure returned %+v, want the live row %q with its agent type", got, first.ID)
+		}
+		return err
+	})
+
+	got, err := s.GetTerminalSession(ctx, first.ID)
+	if err != nil || got != first {
+		t.Fatalf("get = %+v, %v; want %+v", got, err, first)
+	}
+
+	ended := t0.Add(2 * time.Hour)
+	tx(t, s, func(tx store.Tx) error { return tx.EndTerminalSession(ctx, first.ID, ended) })
+	got, err = s.GetTerminalSession(ctx, first.ID)
+	if err != nil || got.EndedAt == nil || !got.EndedAt.Equal(ended) {
+		t.Fatalf("after end: %+v, %v; want EndedAt %v", got, err, ended)
+	}
+	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.EndTerminalSession(ctx, first.ID, ended) }); err == nil {
+		t.Error("ending an ended session: err = nil")
+	}
+
+	// With the first ended, the same name gets a fresh row.
+	third := newTerminalSession(w.ID, t0.Add(3*time.Hour))
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, third)
+		if err == nil && (!created || got.ID != third.ID) {
+			t.Errorf("ensure after end = %+v, created=%v; want the new row", got, created)
+		}
+		return err
+	})
+
+	list, err := s.ListTerminalSessions(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 2 || list[0].ID != third.ID || list[1].ID != first.ID {
+		t.Errorf("list = %+v, want [%s %s], newest first", list, third.ID, first.ID)
+	}
+	if list, err := s.ListTerminalSessions(ctx, "worker_unknown"); err != nil || len(list) != 0 {
+		t.Errorf("list for unknown worker = %v, %v; want empty and no error", list, err)
+	}
+
+	if _, err := s.GetTerminalSession(ctx, ids.New(ids.TerminalSession)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("get unknown: err = %v, want ErrNotFound", err)
+	}
+}
+
+func testTerminalSessionUnknownWorker(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	err := s.InTx(ctx, func(tx store.Tx) error {
+		_, _, err := tx.EnsureTerminalSession(ctx, newTerminalSession(ids.New(ids.Worker), t0))
+		return err
+	})
+	if err == nil {
+		t.Fatal("ensure for an unknown worker: err = nil")
+	}
+}
+
+// Two announces for the same name racing each other must agree on one row.
+func testTerminalSessionConcurrentEnsure(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	const n = 8
+	var (
+		wg      sync.WaitGroup
+		mu      sync.Mutex
+		got     = map[string]bool{}
+		created int
+	)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.InTx(ctx, func(tx store.Tx) error {
+				r, c, err := tx.EnsureTerminalSession(ctx, newTerminalSession(w.ID, t0))
+				if err != nil {
+					return err
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				got[r.ID] = true
+				if c {
+					created++
+				}
+				return nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(got) != 1 || created != 1 {
+		t.Fatalf("%d concurrent ensures returned %d ids and created %d rows; want 1 and 1", n, len(got), created)
+	}
+}
+
+// Ensure returns the row as a later Get will, even for a start time that is
+// not UTC and is finer than the store keeps.
+func testTerminalSessionStoredRow(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	at := t0.Add(123456789 * time.Nanosecond).In(time.FixedZone("UTC+5:30", 5*3600+1800))
+	var created store.TerminalSessionRecord
+	tx(t, s, func(tx store.Tx) error {
+		r, _, err := tx.EnsureTerminalSession(ctx, newTerminalSession(w.ID, at))
+		created = r
+		return err
+	})
+	got, err := s.GetTerminalSession(ctx, created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != created {
+		t.Fatalf("Get = %+v, Ensure returned %+v; want identical records", got, created)
+	}
+	if !got.StartedAt.Equal(at.Truncate(time.Microsecond)) {
+		t.Fatalf("StartedAt = %v, want %v to the microsecond", got.StartedAt, at)
 	}
 }

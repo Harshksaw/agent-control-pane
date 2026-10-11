@@ -191,7 +191,7 @@ git commit -m "Add the state model and a claude session id prefix"
   - `Store.ListTerminalSessions(ctx context.Context, workerID string) ([]store.TerminalSessionRecord, error)`, newest first, live and ended
   - `events.SubjectTerminalSession SubjectKind = "terminal_session"`, `events.TerminalSessionStarted`, `events.TerminalSessionExited`, `events.TerminalSessionInputSent`
 
-- [ ] **Step 1: Write the failing contract test**
+- [x] **Step 1: Write the failing contract test**
 
 Append to `go/internal/controlplane/store/storetest/storetest.go`, and call it from the suite's top-level runner alongside the existing worker cases:
 
@@ -294,12 +294,12 @@ func testTerminalSessions(t *testing.T, newStore func(*testing.T) store.Store) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/controlplane/store/... -run TestContract -v`
 Expected: compile error, `EnsureTerminalSession` undefined on `store.Tx`.
 
-- [ ] **Step 3: Extend the store interface**
+- [x] **Step 3: Extend the store interface**
 
 In `go/internal/controlplane/store/store.go` add the record type, matching the file's existing comment style:
 
@@ -340,7 +340,7 @@ On `Tx`:
 	EndTerminalSession(ctx context.Context, id string, at time.Time) error
 ```
 
-- [ ] **Step 4: Write the migration**
+- [x] **Step 4: Write the migration**
 
 Create `go/internal/controlplane/store/postgres/migrations/00002_terminal_sessions.sql`:
 
@@ -374,7 +374,7 @@ CREATE INDEX terminal_sessions_by_worker
 DROP TABLE terminal_sessions;
 ```
 
-- [ ] **Step 5: Implement in the PostgreSQL store**
+- [x] **Step 5: Implement in the PostgreSQL store**
 
 In `store/postgres/postgres.go`, following the file's existing query style. `EnsureTerminalSession` takes a transaction-scoped advisory lock keyed on the pair so concurrent ensures serialise, then selects the live row, then inserts if absent:
 
@@ -425,11 +425,11 @@ func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) er
 
 Add `GetTerminalSession` and `ListTerminalSessions` (ordered by `started_at DESC`, using the `terminal_sessions_by_worker` index) on the store type, and a `scanTerminalSession` helper that maps a nullable `ended_at` to `*time.Time`. Every query selects the same column list, `agent_type` included.
 
-- [ ] **Step 6: Implement in the memory store**
+- [x] **Step 6: Implement in the memory store**
 
 In `store/memory/memory.go`, mirror the semantics exactly: a map keyed by id, a lookup over values for a live `(workerID, tmuxName)`, the same `ErrNotFound` behaviour on ending an already-ended session, and `ListTerminalSessions` sorted newest first. The existing mutex covers serialisation.
 
-- [ ] **Step 7: Add the event types**
+- [x] **Step 7: Add the event types**
 
 In `go/internal/controlplane/events/events.go`, extend the `Type` const block:
 
@@ -445,12 +445,12 @@ and the subject kinds:
 	SubjectTerminalSession SubjectKind = "terminal_session"
 ```
 
-- [ ] **Step 8: Run both store suites**
+- [x] **Step 8: Run both store suites**
 
 Run: `go -C go test -race ./internal/controlplane/store/...`
 Expected: memory PASS. PostgreSQL PASS when `RO_TEST_DATABASE_URL` is set, SKIP otherwise. To run it locally, start Docker and `docker compose up -d postgres`, then re-run.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add go/internal/controlplane/store go/internal/controlplane/events
@@ -470,7 +470,7 @@ git commit -m "Persist terminal sessions"
 - Produces Go types in `workerv1`: `SessionAnnounce`, `SessionAssigned`, `SessionAssigned_Refusal` (`REFUSAL_UNSPECIFIED|AGENT_MISMATCH|INVALID`), `SessionOutput`, `SessionSnapshot`, `SessionStatus`, `SessionStatus_State` (`STATE_UNSPECIFIED|STARTING|RUNNING|EXITED`), `SessionAttach`, `SessionInput`, `SessionResize`, the new field `WorkerWelcome.Features []string`, plus oneof wrappers `WorkerMessage_SessionOutput`, `WorkerMessage_SessionSnapshot`, `WorkerMessage_SessionStatus`, `WorkerMessage_SessionAnnounce`, `ControlPlaneMessage_SessionAttach`, `ControlPlaneMessage_SessionInput`, `ControlPlaneMessage_SessionResize`, `ControlPlaneMessage_SessionAssigned`.
 - Produces the feature name constant `"terminal_sessions"`, declared once in Go as `workerws.FeatureTerminalSessions` (D-007: one owner per name).
 
-- [ ] **Step 1: Extend the proto**
+- [x] **Step 1: Extend the proto**
 
 In `protocol/proto/orchestrator/worker/v1/worker.proto`, add to the existing oneofs **without touching existing field numbers**:
 
@@ -593,17 +593,17 @@ message SessionResize {
 }
 ```
 
-- [ ] **Step 2: Lint and check for breaking changes**
+- [x] **Step 2: Lint and check for breaking changes**
 
 Run: `task proto:lint` then `task proto:breaking`
 Expected: both pass. A breaking-change failure means a field number was reused — fix the proto, do not override the check.
 
-- [ ] **Step 3: Regenerate**
+- [x] **Step 3: Regenerate**
 
 Run: `task generate`
 Expected: new types appear under `go/gen/`, `packages/ts/protocol/src/gen/`, and the Python package. Commit generated output; CI fails if it drifts.
 
-- [ ] **Step 4: Add a cross-language fixture**
+- [x] **Step 4: Add a cross-language fixture**
 
 Follow the existing pattern in `tests/contract/fixtures`: add a fixture holding a serialised `WorkerMessage` carrying a `SessionOutput` with `session_id` `tsess_00000000000000000000000000`, `seq` 1, and `data` of the bytes `hi`, and a second holding a `WorkerMessage` carrying a `SessionAnnounce` with `tmux_name` `ro-main`, `workspace_dir` `/srv/project` and `agent_type` `claude-code`. Extend the Go, TypeScript and Python contract tests that already read the fixtures directory so each decodes both and asserts every field.
 
@@ -615,12 +615,12 @@ In `go/internal/transport/workerws/workerws.go`, beside `Path`, add:
 const FeatureTerminalSessions = "terminal_sessions"
 ```
 
-- [ ] **Step 5: Run every contract test**
+- [x] **Step 5: Run every contract test**
 
 Run: `task test:go && task test:web && task test:python`
 Expected: all PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add protocol go/gen go/internal/transport/workerws packages/ts/protocol python/packages/ro_protocol tests/contract

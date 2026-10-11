@@ -22,6 +22,10 @@ const (
 	WorkerRegistered    Type = "worker.registered"
 	WorkerSessionOpened Type = "worker.session_opened"
 	WorkerSessionEnded  Type = "worker.session_ended"
+
+	TerminalSessionStarted   Type = "terminal_session.started"
+	TerminalSessionExited    Type = "terminal_session.exited"
+	TerminalSessionInputSent Type = "terminal_session.input_sent" // payload: byte count only, never the bytes
 )
 
 // SubjectKind is the kind of entity an event is about.
@@ -29,7 +33,8 @@ type SubjectKind string
 
 // Subject kinds.
 const (
-	SubjectWorker SubjectKind = "worker"
+	SubjectWorker          SubjectKind = "worker"
+	SubjectTerminalSession SubjectKind = "terminal_session"
 )
 
 // Event is one ledger entry.

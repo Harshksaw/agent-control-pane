@@ -59,3 +59,13 @@ func TestTerminalSessionPrefix(t *testing.T) {
 		t.Fatalf("%q must not validate as a worker id", id)
 	}
 }
+
+func TestKnownIsUnique(t *testing.T) {
+	seen := map[Prefix]bool{}
+	for _, p := range Known() {
+		if seen[p] {
+			t.Errorf("prefix %q listed twice", p)
+		}
+		seen[p] = true
+	}
+}
