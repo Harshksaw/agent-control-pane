@@ -16,6 +16,9 @@ Last updated: 2026-10-11
   `workerws.FeatureTerminalSessions`) is done on branch
   `phase1/task3-session-messages`, stacked on Task 2, PR open. The plan has
   13 tasks (D-008); Tasks 4–13 are not started.
+- **Task 4** (PTY and tmux, `go/internal/worker/pty`) is done on branch
+  `phase1/task4-pty-tmux`, PR open. Its CI step (install tmux) is an owner
+  action, see below.
 
 ## Open work
 
@@ -27,6 +30,8 @@ Last updated: 2026-10-11
 | PR #9 `phase1/task3-session-messages` | Task 3 (session messages in worker protocol v1, `features` on the welcome, cross-language fixtures). Base is the Task 2 branch | PR open, in review; retarget to `main` after Task 2 merges |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
+| `phase1/task4-pty-tmux` | Task 4 (`pty.Start`, `pty.Session`, `pty.Tmux`, creack/pty dependency) | PR open, in review |
+| CI step for tmux (Task 4) | `Install tmux` step in the `go` job of `.github/workflows/ci.yml`, before `task test:go`. YAML is in the Task 4 PR description. Not pushed: no `workflow` scope. Without it the tmux tests skip in CI | Owner to add |
 | PR #7 `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | Merged |
 
 Branch cleanup: the old PR #1 branch is archived as tag
