@@ -11,8 +11,8 @@ Last updated: 2026-10-11
   VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
 - **Phase 1 progress:** Tasks 1–3 merged (PR #8, which carried PR #9). Task 4
   (PR #11) and Task 5 (PR #10) are open with CI green, waiting for review.
-  Task 6 (PR #12) and Task 8 (PR #13) are open. Tasks 7 and 9–13 are not
-  started.
+  Tasks 6, 8 and 9 are open as PRs #12, #13 and #14. Tasks 7 and 10–13 are
+  not started; both wait on reviews (see next steps).
 
 ## Open work
 
@@ -22,6 +22,7 @@ Last updated: 2026-10-11
 | PR #10 `phase1/task5-agent-adapter` | Task 5: `worker/agents`, adapter interface and the `claude-code` adapter | PR open, CI green, in review |
 | PR #12 `phase1/task6-worker-connection` | Task 6: one outbound queue and writer on the worker connection, a router by message type, `connection.Hooks` per connection | PR open |
 | PR #13 `phase1/task8-terminals-service` | Task 8: `controlplane/terminals` answers `SessionAnnounce`, creates rows with their events, records exit and input byte counts | PR open |
+| PR #14 `phase1/task9-gateway-registry` | Task 9: gateway registry and outbound queue, one writer per connection, router to a `SessionHandler`; `WorkerGone` skips superseded connections | PR open |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
@@ -37,9 +38,9 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 ## Next steps, in order
 
 1. **Review and merge PRs #11 and #10** (Tasks 4 and 5).
-2. **Tasks 7 and 9 next** (6 and 8 are in PR). Worker side: Task 7 needs
-   Tasks 4, 5 and 6, so it waits for #10, #11 and #12 or stacks on them.
-   Control-plane side: Task 9, then 10 (needs 8 and 9), then 11 (browser).
+2. **Tasks 7 and 10 next, both blocked on reviews.** Task 7 (worker session
+   runtime) needs Tasks 4, 5 and 6 (#11, #10, #12). Task 10 (browser
+   endpoint) needs Tasks 8 and 9 (#13, #14). Then Task 11 (browser).
    Order and dependencies: `docs/roadmap.md` §3.
 3. **First test by hand on the VPS**, then Tasks 12 and 13.
 4. **Deploy v0** to the VPS over Tailscale only (proposed, `docs/roadmap.md`
