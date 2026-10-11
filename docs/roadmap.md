@@ -133,8 +133,8 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     classDef plain fill:#ffffff,stroke:#9aa5b1,color:#17212b
     class web,reg,db done
-    class pty,ad,conn pr
-    class xterm,stream,disc,bridge,gw,svc,rt next
+    class pty,ad pr
+    class xterm,stream,disc,bridge,gw,svc,conn,rt next
     class dot later
     class tmux plain
 ```
@@ -179,8 +179,8 @@ flowchart LR
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class T4,T5,T6 pr
-    class T7,T8,T9,T10,T11 next
+    class T4,T5 pr
+    class T6,T7,T8,T9,T10,T11 next
     class GOAL goalc
     class T12,T13,DEP later
 ```
@@ -243,7 +243,7 @@ Full steps, code and tests are in
 | 3 | Session messages | 🟩 PR #9 | `SessionAnnounce/Assigned/Output/Snapshot/Status/Attach/Input/Resize`, `WorkerWelcome.features` | Golden fixtures decoded by Go, TS and Python |
 | 4 | pty + tmux | 🟨 PR #11 | `worker/pty`: pty start, resize, `tmux new-session -A`, `capture-pane`, status bar off, `TERM` default | Tests against a private tmux server, also with `TERM` unset |
 | 5 | Agent adapter | 🟨 PR #10 | `worker/agents`: `Adapter` interface, `claude-code` → `claude` | Registry and lookup tests |
-| 6 | Worker connection | 🟨 PR | One outbound queue and writer, a router by message type, `Hooks` per connection | Unknown messages ignored; hooks run per reconnect |
+| 6 | Worker connection | 🟦 next | One outbound queue and writer, a router by message type, `Hooks` per connection | Unknown messages ignored; hooks run per reconnect |
 | 7 | Session runtime | 🟦 next | Lives across reconnects; announce, chunk + seq, backpressure drop, snapshot, input, resize, status | Unit tests with a fake pty and fake `send` |
 | 8 | Terminals service | 🟦 next | `controlplane/terminals`: answer announces, create rows, record exit and input counts | Same announce → same id; agent mismatch refused |
 | 9 | Gateway registry | 🟦 next | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |

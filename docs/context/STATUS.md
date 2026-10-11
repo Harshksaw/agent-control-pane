@@ -11,8 +11,7 @@ Last updated: 2026-10-11
   VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
 - **Phase 1 progress:** Tasks 1–3 merged (PR #8, which carried PR #9). Task 4
   (PR #11) and Task 5 (PR #10) are open with CI green, waiting for review.
-  Task 6 (worker connection: one writer, router, hooks) is in PR. Tasks 7–13
-  are not started.
+  Tasks 6–13 are not started.
 
 ## Open work
 
@@ -20,7 +19,6 @@ Last updated: 2026-10-11
 |---|---|---|
 | PR #11 `phase1/task4-pty-tmux` | Task 4: `worker/pty`, pty sessions and tmux control. Also sets `TERM=xterm-256color` when unset; CI runners and systemd have none and tmux refuses to start without it | PR open, CI green, in review |
 | PR #10 `phase1/task5-agent-adapter` | Task 5: `worker/agents`, adapter interface and the `claude-code` adapter | PR open, CI green, in review |
-| `phase1/task6-worker-connection` | Task 6: one outbound queue and writer on the worker connection, a router by message type, `connection.Hooks` per connection | PR open |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
