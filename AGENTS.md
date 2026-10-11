@@ -34,7 +34,9 @@ plan, decide, or finish a step:
   what is left.
 - **Plan task done:** tick its checkbox in the plan file.
 
-Commit these updates with the work they describe, so they can't drift apart.
+Plan checkboxes go in the PR with the work they describe. `STATUS.md`,
+`docs/roadmap.md` and the log go straight to `main` when a PR opens or merges,
+because parallel PRs editing them conflict (D-012).
 
 ## Hard rules
 

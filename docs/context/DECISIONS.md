@@ -166,3 +166,15 @@ text, so a retired name still cannot hide there. A word-boundary regex was the
 other option; it was not chosen because it would also miss real retired names
 glued to other identifiers. **Rules out:** skipping any other generated
 files, which have no escaped byte blobs.
+
+## D-012 · 2026-10-11 · Shared status files are updated on `main`, not in PRs
+
+Code PRs carry the code and their plan checkboxes. `docs/context/STATUS.md`,
+`docs/roadmap.md` and `docs/context/log/` are updated by a direct commit to
+`main` when a PR opens or merges. **Why:** Phase 1 now runs several PRs at
+once (Tasks 6 and 8), and each one editing the same lines of `STATUS.md` and
+appending to the same log file conflicts on merge. Plan checkboxes sit in a
+different section per task, so they merge cleanly and stay in the PR. It
+also matches the owner's rule that doc-only changes go straight to `main`.
+**Rules out:** status edits inside code PRs. A status line may now lag a
+merge until the follow-up commit lands.
