@@ -1117,7 +1117,7 @@ git commit -m "Add the agent adapter interface and a Claude Code adapter"
     }
     ```
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `go/internal/worker/connection/connection_test.go`. It drives the package against a test server that speaks the real handshake, writes many messages concurrently, and asserts framing stays intact:
 
@@ -1172,12 +1172,12 @@ Add two more tests in the same file:
 - `TestUnknownBodyIsIgnored`: the test control plane, after the welcome, writes a `ControlPlaneMessage` with an empty body (which is how a field from a newer control plane decodes), then a heartbeat ack. Assert the connection stays up and the worker keeps sending heartbeats.
 - `TestHooksFollowEachConnection`: the test control plane closes the connection after the first welcome and accepts the second. Assert `Connected` ran twice with the welcome's `features`, and `Disconnected` ran once between them.
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/worker/connection/ -v`
 Expected: fails to compile — there is no way to enqueue an outbound message today.
 
-- [ ] **Step 3: Refactor to a single writer**
+- [x] **Step 3: Refactor to a single writer**
 
 In `session()` in `connection.go`, replace the direct heartbeat write with a queue and one draining goroutine:
 
@@ -1235,12 +1235,12 @@ Replace the reader's "ack or error" check with a router:
 			}
 ```
 
-- [ ] **Step 4: Run every worker and transport test**
+- [x] **Step 4: Run every worker and transport test**
 
 Run: `go -C go test -race ./internal/worker/... ./internal/transport/...`
 Expected: PASS, including the pre-existing heartbeat and workerws tests, which must be unchanged.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add go/internal/worker/connection

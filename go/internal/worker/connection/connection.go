@@ -41,7 +41,25 @@ type Config struct {
 	MinBackoff, MaxBackoff time.Duration
 	// OnWelcome, if set, is called after each successful handshake.
 	OnWelcome func(*workerv1.WorkerWelcome)
+	// Session, if set, follows each connection and receives the control
+	// plane's session messages. Nil means the worker has no terminal support.
+	Session Hooks
 }
+
+// Hooks lets a long-lived session runtime follow each connection. All
+// methods are called from the connection's goroutines and must not block.
+type Hooks interface {
+	// Connected runs after each welcome, with the features the control
+	// plane listed and the queue to send through.
+	Connected(features []string, send func(*workerv1.WorkerMessage) bool)
+	// Disconnected runs when the connection ends, before any reconnect.
+	Disconnected()
+	// Handle receives every session message from the control plane.
+	Handle(msg *workerv1.ControlPlaneMessage)
+}
+
+// outboundQueue is how many frames may wait for the single writer.
+const outboundQueue = 256
 
 const handshakeTimeout = 10 * time.Second
 
@@ -129,18 +147,56 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	wd := workerws.NewWatchdog(conn, 3*interval, websocket.StatusGoingAway, "no heartbeat ack")
 	defer wd.Stop()
 
+	// coder/websocket permits one concurrent writer, so every outbound frame
+	// goes through out and only the writer goroutine below touches conn.
+	out := make(chan *workerv1.WorkerMessage, outboundQueue)
+
+	// send enqueues msg, reporting whether it was accepted. A full queue means
+	// the connection cannot keep up; the caller decides what to drop. Never
+	// block here: blocking would stall whatever produced the message, and for
+	// terminal output that means stalling the agent itself.
+	send := func(msg *workerv1.WorkerMessage) bool {
+		select {
+		case out <- msg:
+			return true
+		default:
+			return false
+		}
+	}
+
 	g, gctx := errgroup.WithContext(connCtx)
 	g.Go(func() error {
-		return heartbeat.Run(gctx, interval, func(ctx context.Context, seq uint64) error {
-			err := workerws.Write(ctx, conn, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Heartbeat{
+		for {
+			select {
+			case <-gctx.Done():
+				return gctx.Err()
+			case msg := <-out:
+				if err := workerws.Write(gctx, conn, msg); err != nil {
+					return err
+				}
+			}
+		}
+	})
+	g.Go(func() error {
+		return heartbeat.Run(gctx, interval, func(_ context.Context, seq uint64) error {
+			ok := send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Heartbeat{
 				Heartbeat: &workerv1.WorkerHeartbeat{WorkerSessionId: welcome.GetWorkerSessionId(), Sequence: seq},
 			}})
-			if err == nil {
-				log.Debug("heartbeat sent", slog.Uint64("sequence", seq))
+			if !ok {
+				// The queue is full of frames that are still on their way, and
+				// the session timeout spans several intervals, so skipping one
+				// beat is safe. Ending the connection here would be worse.
+				log.Warn("outbound queue full; heartbeat skipped", slog.Uint64("sequence", seq))
+				return nil
 			}
-			return err
+			log.Debug("heartbeat queued", slog.Uint64("sequence", seq))
+			return nil
 		})
 	})
+	if cfg.Session != nil {
+		cfg.Session.Connected(welcome.GetFeatures(), send)
+		defer cfg.Session.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -153,10 +209,24 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				}
 				return err
 			}
-			if msg.GetHeartbeatAck() == nil {
-				return fmt.Errorf("unexpected frame from control plane: %T", msg.GetBody())
+			switch msg.GetBody().(type) {
+			case *workerv1.ControlPlaneMessage_HeartbeatAck:
+				wd.Kick()
+			case *workerv1.ControlPlaneMessage_SessionAssigned,
+				*workerv1.ControlPlaneMessage_SessionAttach,
+				*workerv1.ControlPlaneMessage_SessionInput,
+				*workerv1.ControlPlaneMessage_SessionResize:
+				wd.Kick()
+				if cfg.Session != nil {
+					cfg.Session.Handle(&msg)
+				}
+			default:
+				// A body this worker does not know: a newer control plane, or a
+				// nil body from an unknown oneof field. Never a reason to drop
+				// the connection.
+				log.Debug("ignoring unknown frame from control plane",
+					slog.String("body", fmt.Sprintf("%T", msg.GetBody())))
 			}
-			wd.Kick()
 		}
 	})
 	err = g.Wait()
