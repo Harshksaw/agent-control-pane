@@ -185,16 +185,31 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 	}}})
 	unregister := h.reg.Register(workerID, out)
 
+	// A newer connection from the same worker retires this one. Close it so
+	// the read loop ends; the session was already ended as superseded when
+	// the newer one opened.
+	go func() {
+		select {
+		case <-out.Retired():
+			log.Info("worker connection replaced by a newer one; closing")
+			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
+		case <-writerCtx.Done():
+		}
+	}()
+
 	reason := h.loop(ctx, serverCtx, conn, workerID, welcome.SessionID, out, log)
 
 	stopWriter()
 	<-writerDone
-	if stillCurrent := unregister(); stillCurrent && h.sessions != nil {
+	unregister(func() {
+		if h.sessions == nil {
+			return
+		}
 		// Like closeSession, this must run even during shutdown.
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
 		h.sessions.WorkerGone(goneCtx, workerID)
-		cancel()
-	}
+	})
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
@@ -231,19 +246,28 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, wor
 			if h.sessions == nil {
 				continue
 			}
-			reply := h.sessions.Announce(ctx, workerID, b.SessionAnnounce)
-			if !out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionAssigned{SessionAssigned: reply}}) {
-				return h.queueFull(conn, log)
+			queued := true
+			if !h.reg.route(workerID, out, func() {
+				reply := h.sessions.Announce(ctx, workerID, b.SessionAnnounce)
+				queued = out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionAssigned{SessionAssigned: reply}})
+				if queued && reply.GetSessionId() != "" {
+					h.sessions.Assigned(ctx, workerID, reply.GetSessionId())
+				}
+			}) {
+				return h.retired(log)
 			}
-			if reply.GetSessionId() != "" {
-				h.sessions.Assigned(ctx, workerID, reply.GetSessionId())
+			if !queued {
+				return h.queueFull(conn, log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,
 			*workerv1.WorkerMessage_SessionSnapshot,
 			*workerv1.WorkerMessage_SessionStatus:
 			wd.Kick()
-			if h.sessions != nil {
-				h.sessions.FromWorker(ctx, workerID, &msg)
+			if h.sessions == nil {
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.sessions.FromWorker(ctx, workerID, &msg) }) {
+				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_Hello:
 			_ = conn.Close(workerws.CloseProtocolViolation, "unexpected WorkerHello")
@@ -280,6 +304,14 @@ func (h *Handler) heartbeat(ctx context.Context, conn *websocket.Conn, sessionID
 		return h.queueFull(conn, log), false
 	}
 	return "", true
+}
+
+// retired ends a connection that a newer one from the same worker replaced.
+// Its session messages are dropped: only the current connection speaks for
+// the worker.
+func (h *Handler) retired(log *slog.Logger) worker.EndReason {
+	log.Info("dropping session message from a replaced connection")
+	return worker.EndDisconnected
 }
 
 // queueFull ends a connection whose outbound queue has no room: the worker is

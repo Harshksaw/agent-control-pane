@@ -19,13 +19,20 @@ const outboundCapacity = 256
 
 // Outbound is one connection's queue of frames for the worker. A single
 // writer goroutine drains it, so nothing else ever writes to the connection.
+// It also stands for the connection's generation in the Registry: only the
+// worker's current Outbound may route session messages or receive sends.
 type Outbound struct {
-	ch chan *workerv1.ControlPlaneMessage
+	ch      chan *workerv1.ControlPlaneMessage
+	retired chan struct{} // closed when a newer connection replaces this one
 }
 
 func newOutbound(n int) *Outbound {
-	return &Outbound{ch: make(chan *workerv1.ControlPlaneMessage, n)}
+	return &Outbound{ch: make(chan *workerv1.ControlPlaneMessage, n), retired: make(chan struct{})}
 }
+
+// Retired is closed when a newer connection from the same worker replaces
+// this one. The gateway then closes this connection.
+func (o *Outbound) Retired() <-chan struct{} { return o.retired }
 
 // enqueue queues msg without blocking and reports whether it was accepted.
 // The channel is never closed, so a late enqueue after the connection ends is
@@ -42,34 +49,87 @@ func (o *Outbound) enqueue(msg *workerv1.ControlPlaneMessage) bool {
 // Registry maps each connected worker to its live connection's queue, so the
 // rest of the control plane can reach a worker without writing to its
 // connection.
+//
+// Each worker also has a lifecycle lock. Registering a connection, routing a
+// session message from it, and announcing that it has gone all hold that
+// lock, so for one worker they happen one at a time and in order: a replaced
+// connection can never route a message after its replacement registered, and
+// an "offline" notice from an old connection always reaches viewers before
+// anything the new connection sends. Send takes only the map lock, so it
+// never waits on any of that.
 type Registry struct {
-	mu    sync.Mutex
-	conns map[string]*Outbound
+	mu        sync.Mutex
+	conns     map[string]*Outbound
+	lifecycle map[string]*sync.Mutex
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{conns: make(map[string]*Outbound)}
+	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex)}
 }
 
-// Register makes o the worker's live connection, replacing any older one.
-// The returned unregister removes the entry only if it still points at o,
-// because a reconnect registers its new connection before the old one has
-// finished closing. unregister reports whether o was still the live
-// connection.
-func (r *Registry) Register(workerID string, o *Outbound) (unregister func() bool) {
+func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	l, ok := r.lifecycle[workerID]
+	if !ok {
+		l = &sync.Mutex{}
+		r.lifecycle[workerID] = l
+	}
+	return l
+}
+
+// Register makes o the worker's live connection and retires the one it
+// replaces. It waits while an earlier connection of the worker is routing a
+// message or announcing that it has gone.
+//
+// The returned unregister removes the entry only if it still points at o:
+// a reconnect registers its new connection before the old one has finished
+// closing. When o was still the live connection, unregister runs gone (if
+// non-nil) under the lifecycle lock, before any newer connection can
+// register.
+func (r *Registry) Register(workerID string, o *Outbound) (unregister func(gone func())) {
+	l := r.lifecycleLock(workerID)
+	l.Lock()
+	r.mu.Lock()
+	old := r.conns[workerID]
 	r.conns[workerID] = o
 	r.mu.Unlock()
-	return func() bool {
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if r.conns[workerID] != o {
-			return false
-		}
-		delete(r.conns, workerID)
-		return true
+	if old != nil && old != o {
+		close(old.retired)
 	}
+	l.Unlock()
+
+	return func(gone func()) {
+		l.Lock()
+		defer l.Unlock()
+		r.mu.Lock()
+		current := r.conns[workerID] == o
+		if current {
+			delete(r.conns, workerID)
+		}
+		r.mu.Unlock()
+		if current && gone != nil {
+			gone()
+		}
+	}
+}
+
+// route runs fn only while o is the worker's live connection, holding the
+// worker's lifecycle lock so no replacement can register during the call. It
+// reports whether fn ran.
+func (r *Registry) route(workerID string, o *Outbound, fn func()) bool {
+	l := r.lifecycleLock(workerID)
+	l.Lock()
+	defer l.Unlock()
+	r.mu.Lock()
+	current := r.conns[workerID] == o
+	r.mu.Unlock()
+	if !current {
+		return false
+	}
+	fn()
+	return true
 }
 
 // Send queues msg for the worker's live connection. It never blocks.

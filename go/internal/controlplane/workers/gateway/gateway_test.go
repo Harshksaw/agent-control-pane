@@ -39,6 +39,8 @@ type fakeSessions struct {
 
 	fromWorker chan *workerv1.WorkerMessage
 	gone       chan string
+	// goneGate, if set, holds WorkerGone until it is closed.
+	goneGate chan struct{}
 }
 
 func newFakeSessions(reply *workerv1.SessionAssigned) *fakeSessions {
@@ -76,8 +78,12 @@ func (f *fakeSessions) FromWorker(_ context.Context, workerID string, msg *worke
 }
 
 func (f *fakeSessions) WorkerGone(_ context.Context, workerID string) {
-	f.record("gone:" + workerID)
 	f.gone <- workerID
+	if f.goneGate != nil {
+		<-f.goneGate
+	}
+	// Recorded when the call finishes, which is when viewers have been told.
+	f.record("gone:" + workerID)
 }
 
 // startGateway serves the real handler over the memory store. sessions may
@@ -396,4 +402,83 @@ func TestSupersededConnectionDoesNotReportWorkerGone(t *testing.T) {
 	if fresh.read().GetSessionInput() == nil {
 		t.Fatal("the registry did not reach the newer connection")
 	}
+}
+
+// Only the worker's current connection speaks for it. A replaced connection
+// cannot forward an exit (which would end a live session) or receive input.
+func TestReplacedConnectionCannotForwardOrReceive(t *testing.T) {
+	fake := newFakeSessions(nil)
+	url, reg := startGateway(t, fake)
+	workerID := ids.New(ids.Worker)
+	old := dialWorker(t, url, workerID)
+	fresh := dialWorker(t, url, workerID)
+
+	// The gateway closes the replaced connection.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var msg workerv1.ControlPlaneMessage
+	if err := workerws.Read(ctx, old.conn, &msg); websocket.CloseStatus(err) != workerws.CloseSessionEnded {
+		t.Fatalf("old connection read: %v, want close %d", err, workerws.CloseSessionEnded)
+	}
+
+	// Even if the old connection gets a frame out first, it must not route.
+	_ = workerws.Write(ctx, old.conn, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionStatus{
+		SessionStatus: &workerv1.SessionStatus{SessionId: testSessionID, State: workerv1.SessionStatus_STATE_EXITED},
+	}})
+	fresh.write(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionOutput{
+		SessionOutput: &workerv1.SessionOutput{SessionId: testSessionID, Seq: 1, Data: []byte("still here")},
+	}})
+	select {
+	case m := <-fake.fromWorker:
+		if m.GetSessionOutput() == nil {
+			t.Fatalf("FromWorker got %v from the replaced connection, want only the new connection's output", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the new connection's output never reached FromWorker")
+	}
+
+	if err := reg.Send(workerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionInput{
+		SessionInput: &workerv1.SessionInput{SessionId: testSessionID, Data: []byte("ls\r")},
+	}}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	if got := fresh.read().GetSessionInput(); string(got.GetData()) != "ls\r" {
+		t.Fatalf("new connection got %v, want the input", got)
+	}
+}
+
+// When the old connection's "worker gone" is slow, the replacement waits for
+// it, so viewers are told the worker is offline before the new connection's
+// assignment re-attaches them, never after.
+func TestOfflineNoticePrecedesTheReplacementsAssignment(t *testing.T) {
+	fake := newFakeSessions(&workerv1.SessionAssigned{SessionId: testSessionID})
+	fake.goneGate = make(chan struct{})
+	url, _ := startGateway(t, fake)
+	workerID := ids.New(ids.Worker)
+
+	old := dialWorker(t, url, workerID)
+	_ = old.conn.Close(websocket.StatusNormalClosure, "network blip")
+	select {
+	case <-fake.gone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("WorkerGone never ran for the old connection")
+	}
+
+	// WorkerGone is still running. The replacement connects and announces.
+	fresh := dialWorker(t, url, workerID)
+	fresh.write(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{
+		SessionAnnounce: &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: "claude-code"},
+	}})
+	time.Sleep(100 * time.Millisecond)
+	close(fake.goneGate)
+
+	if got := fresh.read().GetSessionAssigned(); got.GetSessionId() != testSessionID {
+		t.Fatalf("assigned = %v, want %s", got, testSessionID)
+	}
+	want := []string{
+		"gone:" + workerID,
+		"announce:" + workerID + ":ro-main",
+		"assigned:" + workerID + ":" + testSessionID,
+	}
+	eventually(t, "gone, then announce, then assigned", func() bool { return slices.Equal(fake.Calls(), want) })
 }
