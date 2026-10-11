@@ -256,3 +256,63 @@ func TestHooksFollowEachConnection(t *testing.T) {
 		}
 	}
 }
+
+// Terminal output must never starve heartbeats. Against a control plane that
+// reads slowly, a flood of output fills the queue; heartbeats must still get
+// through and be acked, so the worker never times the connection out.
+func TestHeartbeatsSurviveAnOutputFlood(t *testing.T) {
+	var beats atomic.Int32
+	cp := newTestControlPlane(t, func(ctx context.Context, conn *websocket.Conn, _ int) {
+		for {
+			var msg workerv1.WorkerMessage
+			if err := workerws.Read(ctx, conn, &msg); err != nil {
+				return
+			}
+			if hb := msg.GetHeartbeat(); hb != nil {
+				beats.Add(1)
+				ack := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeartbeatAck{
+					HeartbeatAck: &workerv1.WorkerHeartbeatAck{Sequence: hb.GetSequence()},
+				}}
+				if err := workerws.Write(ctx, conn, ack); err != nil {
+					return
+				}
+			}
+			time.Sleep(20 * time.Millisecond) // a slow link: about 1.6 MB/s of output
+		}
+	})
+	hooks := newRecordingHooks()
+	startWorker(t, cp.URL, hooks)
+	waitConnected(t, hooks)
+	_, _, send := hooks.snapshot()
+
+	// Flood 32 KiB output frames, dropping whatever does not fit, for longer
+	// than the worker's no-ack timeout (three 1-second intervals).
+	stop := make(chan struct{})
+	flooded := make(chan struct{})
+	go func() {
+		defer close(flooded)
+		chunk := make([]byte, 32<<10)
+		for seq := uint64(0); ; seq++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if !send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionOutput{
+				SessionOutput: &workerv1.SessionOutput{SessionId: "tsess_00000000000000000000000000", Seq: seq, Data: chunk},
+			}}) {
+				time.Sleep(time.Millisecond)
+			}
+		}
+	}()
+	time.Sleep(5 * time.Second)
+	close(stop)
+	<-flooded
+
+	if n := cp.conns.Load(); n != 1 {
+		t.Fatalf("worker connected %d times, want 1: heartbeats were starved and the connection timed out", n)
+	}
+	if n := beats.Load(); n < 3 {
+		t.Fatalf("control plane read %d heartbeats in 5s, want at least 3", n)
+	}
+}
