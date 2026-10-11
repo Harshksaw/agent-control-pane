@@ -14,9 +14,11 @@ import (
 
 var update = flag.Bool("update", false, "rewrite golden contract fixtures")
 
-// goldenHello is the canonical WorkerHello shared by the Go, Python and
-// TypeScript contract tests (tests/contract/README.md). Changing it is a
-// deliberate act: run `go test ./internal/transport/workerws -run Golden -update`.
+// The golden messages below are shared by the Go, Python and TypeScript
+// contract tests: Go writes the fixtures, the other languages decode them.
+// Changing one is a deliberate act: run
+// `go test ./internal/transport/workerws -run Golden -update` and review the diff.
+
 func goldenHello() *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Hello{Hello: &workerv1.WorkerHello{
 		WorkerId:                  "worker_01j00000000000000000000000",
@@ -33,9 +35,26 @@ func goldenHello() *workerv1.WorkerMessage {
 	}}}
 }
 
-func TestGoldenWorkerHello(t *testing.T) {
-	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", "worker_message_hello.binpb")
-	got, err := proto.MarshalOptions{Deterministic: true}.Marshal(goldenHello())
+func goldenSessionOutput() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionOutput{SessionOutput: &workerv1.SessionOutput{
+		SessionId: "tsess_00000000000000000000000000",
+		Seq:       1,
+		Data:      []byte("hi"),
+	}}}
+}
+
+func goldenSessionAnnounce() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{SessionAnnounce: &workerv1.SessionAnnounce{
+		TmuxName:     "ro-main",
+		WorkspaceDir: "/srv/project",
+		AgentType:    "claude-code",
+	}}}
+}
+
+func checkGolden(t *testing.T, name string, golden func() *workerv1.WorkerMessage) {
+	t.Helper()
+	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
+	got, err := proto.MarshalOptions{Deterministic: true}.Marshal(golden())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,13 +68,25 @@ func TestGoldenWorkerHello(t *testing.T) {
 		t.Fatalf("read fixture (run with -update to create): %v", err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Fatal("encoding of the golden WorkerHello changed; if intended, rerun with -update and review the diff")
+		t.Fatalf("encoding of the golden %s changed; if intended, rerun with -update and review the diff", name)
 	}
 	var decoded workerv1.WorkerMessage
 	if err := proto.Unmarshal(want, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !proto.Equal(&decoded, goldenHello()) {
-		t.Fatal("fixture does not decode to the golden message")
+	if !proto.Equal(&decoded, golden()) {
+		t.Fatalf("fixture %s does not decode to the golden message", name)
 	}
+}
+
+func TestGoldenWorkerHello(t *testing.T) {
+	checkGolden(t, "worker_message_hello.binpb", goldenHello)
+}
+
+func TestGoldenSessionOutput(t *testing.T) {
+	checkGolden(t, "worker_message_session_output.binpb", goldenSessionOutput)
+}
+
+func TestGoldenSessionAnnounce(t *testing.T) {
+	checkGolden(t, "worker_message_session_announce.binpb", goldenSessionAnnounce)
 }

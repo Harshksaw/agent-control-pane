@@ -22,7 +22,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orchestrator/worker/v1/worker.proto.
  */
 export const file_orchestrator_worker_v1_worker: GenFile = /*@__PURE__*/
-  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSKLAQoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAQgYKBGJvZHki2AEKE0NvbnRyb2xQbGFuZU1lc3NhZ2USOAoHd2VsY29tZRgBIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyV2VsY29tZUgAEjoKCHJlamVjdGVkGAIgASgLMiYub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZEgAEkMKDWhlYXJ0YmVhdF9hY2sYAyABKAsyKi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEFja0gAQgYKBGJvZHki1wEKC1dvcmtlckhlbGxvEhEKCXdvcmtlcl9pZBgBIAEoCRIWCg53b3JrZXJfdmVyc2lvbhgCIAEoCRIjChtzdXBwb3J0ZWRfcHJvdG9jb2xfdmVyc2lvbnMYAyADKAkSCgoCb3MYBCABKAkSFAoMYXJjaGl0ZWN0dXJlGAUgASgJEkAKDGNhcGFiaWxpdGllcxgGIAEoCzIqLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyQ2FwYWJpbGl0aWVzEhQKDGRpc3BsYXlfbmFtZRgHIAEoCSJyChJXb3JrZXJDYXBhYmlsaXRpZXMSDgoGYWdlbnRzGAEgAygJEhAKCGZlYXR1cmVzGAIgAygJEjoKCXJlc291cmNlcxgDIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVzb3VyY2VzIjoKD1dvcmtlclJlc291cmNlcxIRCgljcHVfY291bnQYASABKA0SFAoMbWVtb3J5X2J5dGVzGAIgASgEIokBCg1Xb3JrZXJXZWxjb21lEhkKEXdvcmtlcl9zZXNzaW9uX2lkGAEgASgJEhYKDnNlcnZlcl92ZXJzaW9uGAIgASgJEiEKGXNlbGVjdGVkX3Byb3RvY29sX3ZlcnNpb24YAyABKAkSIgoaaGVhcnRiZWF0X2ludGVydmFsX3NlY29uZHMYBCABKA0ixAEKDldvcmtlclJlamVjdGVkEj0KBnJlYXNvbhgBIAEoDjItLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVqZWN0ZWQuUmVhc29uEg4KBmRldGFpbBgCIAEoCSJjCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASJwojUkVBU09OX1VOU1VQUE9SVEVEX1BST1RPQ09MX1ZFUlNJT04QARIYChRSRUFTT05fSU5WQUxJRF9IRUxMTxACIj4KD1dvcmtlckhlYXJ0YmVhdBIZChF3b3JrZXJfc2Vzc2lvbl9pZBgBIAEoCRIQCghzZXF1ZW5jZRgCIAEoBCImChJXb3JrZXJIZWFydGJlYXRBY2sSEAoIc2VxdWVuY2UYASABKARC8wEKGmNvbS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxQgtXb3JrZXJQcm90b1ABWk5naXRodWIuY29tL0hhcnNoa3Nhdy9hZ2VudC1jb250cm9sLXBhbmUvZ28vZ2VuL29yY2hlc3RyYXRvci93b3JrZXIvdjE7d29ya2VydjGiAgNPV1iqAhZPcmNoZXN0cmF0b3IuV29ya2VyLlYxygIWT3JjaGVzdHJhdG9yXFdvcmtlclxWMeICIk9yY2hlc3RyYXRvclxXb3JrZXJcVjFcR1BCTWV0YWRhdGHqAhhPcmNoZXN0cmF0b3I6Oldvcmtlcjo6VjFiBnByb3RvMw");
+  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSKXAwoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIAEIGCgRib2R5It4DChNDb250cm9sUGxhbmVNZXNzYWdlEjgKB3dlbGNvbWUYASABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlcldlbGNvbWVIABI6CghyZWplY3RlZBgCIAEoCzImLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVqZWN0ZWRIABJDCg1oZWFydGJlYXRfYWNrGAMgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJIZWFydGJlYXRBY2tIABI/Cg5zZXNzaW9uX2F0dGFjaBgEIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkF0dGFjaEgAEj0KDXNlc3Npb25faW5wdXQYBSABKAsyJC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25JbnB1dEgAEj8KDnNlc3Npb25fcmVzaXplGAYgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uUmVzaXplSAASQwoQc2Vzc2lvbl9hc3NpZ25lZBgHIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkFzc2lnbmVkSABCBgoEYm9keSLXAQoLV29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEhYKDndvcmtlcl92ZXJzaW9uGAIgASgJEiMKG3N1cHBvcnRlZF9wcm90b2NvbF92ZXJzaW9ucxgDIAMoCRIKCgJvcxgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSQAoMY2FwYWJpbGl0aWVzGAYgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJDYXBhYmlsaXRpZXMSFAoMZGlzcGxheV9uYW1lGAcgASgJInIKEldvcmtlckNhcGFiaWxpdGllcxIOCgZhZ2VudHMYASADKAkSEAoIZmVhdHVyZXMYAiADKAkSOgoJcmVzb3VyY2VzGAMgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZXNvdXJjZXMiOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQimwEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCSLEAQoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJImMKBlJlYXNvbhIWChJSRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUFTT05fVU5TVVBQT1JURURfUFJPVE9DT0xfVkVSU0lPThABEhgKFFJFQVNPTl9JTlZBTElEX0hFTExPEAIiPgoPV29ya2VySGVhcnRiZWF0EhkKEXdvcmtlcl9zZXNzaW9uX2lkGAEgASgJEhAKCHNlcXVlbmNlGAIgASgEIiYKEldvcmtlckhlYXJ0YmVhdEFjaxIQCghzZXF1ZW5jZRgBIAEoBCJPCg9TZXNzaW9uQW5ub3VuY2USEQoJdG11eF9uYW1lGAEgASgJEhUKDXdvcmtzcGFjZV9kaXIYAiABKAkSEgoKYWdlbnRfdHlwZRgDIAEoCSLMAQoPU2Vzc2lvbkFzc2lnbmVkEhIKCnNlc3Npb25faWQYASABKAkSQAoHcmVmdXNhbBgCIAEoDjIvLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkFzc2lnbmVkLlJlZnVzYWwSDgoGZGV0YWlsGAMgASgJIlMKB1JlZnVzYWwSFwoTUkVGVVNBTF9VTlNQRUNJRklFRBAAEhoKFlJFRlVTQUxfQUdFTlRfTUlTTUFUQ0gQARITCg9SRUZVU0FMX0lOVkFMSUQQAiI+Cg1TZXNzaW9uT3V0cHV0EhIKCnNlc3Npb25faWQYASABKAkSCwoDc2VxGAIgASgEEgwKBGRhdGEYAyABKAwiYgoPU2Vzc2lvblNuYXBzaG90EhIKCnNlc3Npb25faWQYASABKAkSEQoJdmlld2VyX2lkGAIgASgJEgsKA3NlcRgDIAEoBBIMCgRkYXRhGAQgASgMEg0KBWZpbmFsGAUgASgIItUBCg1TZXNzaW9uU3RhdHVzEhIKCnNlc3Npb25faWQYASABKAkSOgoFc3RhdGUYAiABKA4yKy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXMuU3RhdGUSGwoTbGFzdF9vdXRwdXRfdW5peF9tcxgDIAEoAyJXCgVTdGF0ZRIVChFTVEFURV9VTlNQRUNJRklFRBAAEhIKDlNUQVRFX1NUQVJUSU5HEAESEQoNU1RBVEVfUlVOTklORxACEhAKDFNUQVRFX0VYSVRFRBADIlIKDVNlc3Npb25BdHRhY2gSEgoKc2Vzc2lvbl9pZBgBIAEoCRIRCgl2aWV3ZXJfaWQYAiABKAkSDAoEY29scxgDIAEoDRIMCgRyb3dzGAQgASgNIjAKDFNlc3Npb25JbnB1dBISCgpzZXNzaW9uX2lkGAEgASgJEgwKBGRhdGEYAiABKAwiPwoNU2Vzc2lvblJlc2l6ZRISCgpzZXNzaW9uX2lkGAEgASgJEgwKBGNvbHMYAiABKA0SDAoEcm93cxgDIAEoDULzAQoaY29tLm9yY2hlc3RyYXRvci53b3JrZXIudjFCC1dvcmtlclByb3RvUAFaTmdpdGh1Yi5jb20vSGFyc2hrc2F3L2FnZW50LWNvbnRyb2wtcGFuZS9nby9nZW4vb3JjaGVzdHJhdG9yL3dvcmtlci92MTt3b3JrZXJ2MaICA09XWKoCFk9yY2hlc3RyYXRvci5Xb3JrZXIuVjHKAhZPcmNoZXN0cmF0b3JcV29ya2VyXFYx4gIiT3JjaGVzdHJhdG9yXFdvcmtlclxWMVxHUEJNZXRhZGF0YeoCGE9yY2hlc3RyYXRvcjo6V29ya2VyOjpWMWIGcHJvdG8z");
 
 /**
  * Every frame a worker sends.
@@ -45,6 +45,30 @@ export type WorkerMessage = Message<"orchestrator.worker.v1.WorkerMessage"> & {
      */
     value: WorkerHeartbeat;
     case: "heartbeat";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionOutput session_output = 3;
+     */
+    value: SessionOutput;
+    case: "sessionOutput";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionSnapshot session_snapshot = 4;
+     */
+    value: SessionSnapshot;
+    case: "sessionSnapshot";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionStatus session_status = 5;
+     */
+    value: SessionStatus;
+    case: "sessionStatus";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionAnnounce session_announce = 6;
+     */
+    value: SessionAnnounce;
+    case: "sessionAnnounce";
   } | { case: undefined; value?: undefined };
 };
 
@@ -82,6 +106,30 @@ export type ControlPlaneMessage = Message<"orchestrator.worker.v1.ControlPlaneMe
      */
     value: WorkerHeartbeatAck;
     case: "heartbeatAck";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionAttach session_attach = 4;
+     */
+    value: SessionAttach;
+    case: "sessionAttach";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionInput session_input = 5;
+     */
+    value: SessionInput;
+    case: "sessionInput";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionResize session_resize = 6;
+     */
+    value: SessionResize;
+    case: "sessionResize";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionAssigned session_assigned = 7;
+     */
+    value: SessionAssigned;
+    case: "sessionAssigned";
   } | { case: undefined; value?: undefined };
 };
 
@@ -244,6 +292,15 @@ export type WorkerWelcome = Message<"orchestrator.worker.v1.WorkerWelcome"> & {
    * @generated from field: uint32 heartbeat_interval_seconds = 4;
    */
   heartbeatIntervalSeconds: number;
+
+  /**
+   * Optional features this control plane supports, e.g. "terminal_sessions".
+   * A worker uses a feature only if it is listed here, so a new worker never
+   * sends a message an older control plane would reject.
+   *
+   * @generated from field: repeated string features = 5;
+   */
+  features: string[];
 };
 
 /**
@@ -344,4 +401,315 @@ export type WorkerHeartbeatAck = Message<"orchestrator.worker.v1.WorkerHeartbeat
  */
 export const WorkerHeartbeatAckSchema: GenMessage<WorkerHeartbeatAck> = /*@__PURE__*/
   messageDesc(file_orchestrator_worker_v1_worker, 8);
+
+/**
+ * Sent by the worker after a welcome that lists "terminal_sessions", and again
+ * after every reconnect. The worker does not know the session id until
+ * SessionAssigned arrives.
+ *
+ * @generated from message orchestrator.worker.v1.SessionAnnounce
+ */
+export type SessionAnnounce = Message<"orchestrator.worker.v1.SessionAnnounce"> & {
+  /**
+   * @generated from field: string tmux_name = 1;
+   */
+  tmuxName: string;
+
+  /**
+   * @generated from field: string workspace_dir = 2;
+   */
+  workspaceDir: string;
+
+  /**
+   * Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+   *
+   * @generated from field: string agent_type = 3;
+   */
+  agentType: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionAnnounce.
+ * Use `create(SessionAnnounceSchema)` to create a new message.
+ */
+export const SessionAnnounceSchema: GenMessage<SessionAnnounce> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 9);
+
+/**
+ * Reply to SessionAnnounce. Either session_id is set, or refusal says why the
+ * announce was refused.
+ *
+ * @generated from message orchestrator.worker.v1.SessionAssigned
+ */
+export type SessionAssigned = Message<"orchestrator.worker.v1.SessionAssigned"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: orchestrator.worker.v1.SessionAssigned.Refusal refusal = 2;
+   */
+  refusal: SessionAssigned_Refusal;
+
+  /**
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionAssigned.
+ * Use `create(SessionAssignedSchema)` to create a new message.
+ */
+export const SessionAssignedSchema: GenMessage<SessionAssigned> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 10);
+
+/**
+ * @generated from enum orchestrator.worker.v1.SessionAssigned.Refusal
+ */
+export enum SessionAssigned_Refusal {
+  /**
+   * @generated from enum value: REFUSAL_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * The live session for this tmux name runs a different agent_type.
+   *
+   * @generated from enum value: REFUSAL_AGENT_MISMATCH = 1;
+   */
+  AGENT_MISMATCH = 1,
+
+  /**
+   * A required field was empty or malformed.
+   *
+   * @generated from enum value: REFUSAL_INVALID = 2;
+   */
+  INVALID = 2,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.SessionAssigned.Refusal.
+ */
+export const SessionAssigned_RefusalSchema: GenEnum<SessionAssigned_Refusal> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 10, 0);
+
+/**
+ * One chunk of terminal output. seq increments for every chunk the worker
+ * PRODUCES, so a gap tells a viewer that chunks were dropped under
+ * backpressure and it should re-attach.
+ *
+ * @generated from message orchestrator.worker.v1.SessionOutput
+ */
+export type SessionOutput = Message<"orchestrator.worker.v1.SessionOutput"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: uint64 seq = 2;
+   */
+  seq: bigint;
+
+  /**
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionOutput.
+ * Use `create(SessionOutputSchema)` to create a new message.
+ */
+export const SessionOutputSchema: GenMessage<SessionOutput> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 11);
+
+/**
+ * Scrollback replayed to one viewer on attach. Larger than one frame, so it
+ * arrives in order across several messages; final marks the last.
+ *
+ * @generated from message orchestrator.worker.v1.SessionSnapshot
+ */
+export type SessionSnapshot = Message<"orchestrator.worker.v1.SessionSnapshot"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: string viewer_id = 2;
+   */
+  viewerId: string;
+
+  /**
+   * @generated from field: uint64 seq = 3;
+   */
+  seq: bigint;
+
+  /**
+   * @generated from field: bytes data = 4;
+   */
+  data: Uint8Array;
+
+  /**
+   * @generated from field: bool final = 5;
+   */
+  final: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionSnapshot.
+ * Use `create(SessionSnapshotSchema)` to create a new message.
+ */
+export const SessionSnapshotSchema: GenMessage<SessionSnapshot> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 12);
+
+/**
+ * Liveness of the agent process. last_output_unix_ms drives a working/idle
+ * indicator without parsing output.
+ *
+ * @generated from message orchestrator.worker.v1.SessionStatus
+ */
+export type SessionStatus = Message<"orchestrator.worker.v1.SessionStatus"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: orchestrator.worker.v1.SessionStatus.State state = 2;
+   */
+  state: SessionStatus_State;
+
+  /**
+   * @generated from field: int64 last_output_unix_ms = 3;
+   */
+  lastOutputUnixMs: bigint;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionStatus.
+ * Use `create(SessionStatusSchema)` to create a new message.
+ */
+export const SessionStatusSchema: GenMessage<SessionStatus> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 13);
+
+/**
+ * @generated from enum orchestrator.worker.v1.SessionStatus.State
+ */
+export enum SessionStatus_State {
+  /**
+   * @generated from enum value: STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: STATE_STARTING = 1;
+   */
+  STARTING = 1,
+
+  /**
+   * @generated from enum value: STATE_RUNNING = 2;
+   */
+  RUNNING = 2,
+
+  /**
+   * @generated from enum value: STATE_EXITED = 3;
+   */
+  EXITED = 3,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.SessionStatus.State.
+ */
+export const SessionStatus_StateSchema: GenEnum<SessionStatus_State> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 13, 0);
+
+/**
+ * A viewer attached. The worker replies with SessionSnapshot frames addressed
+ * to viewer_id, then resumes streaming.
+ *
+ * @generated from message orchestrator.worker.v1.SessionAttach
+ */
+export type SessionAttach = Message<"orchestrator.worker.v1.SessionAttach"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: string viewer_id = 2;
+   */
+  viewerId: string;
+
+  /**
+   * @generated from field: uint32 cols = 3;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 4;
+   */
+  rows: number;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionAttach.
+ * Use `create(SessionAttachSchema)` to create a new message.
+ */
+export const SessionAttachSchema: GenMessage<SessionAttach> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 14);
+
+/**
+ * Raw bytes to deliver to the session, control characters included.
+ *
+ * @generated from message orchestrator.worker.v1.SessionInput
+ */
+export type SessionInput = Message<"orchestrator.worker.v1.SessionInput"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: bytes data = 2;
+   */
+  data: Uint8Array;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionInput.
+ * Use `create(SessionInputSchema)` to create a new message.
+ */
+export const SessionInputSchema: GenMessage<SessionInput> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 15);
+
+/**
+ * @generated from message orchestrator.worker.v1.SessionResize
+ */
+export type SessionResize = Message<"orchestrator.worker.v1.SessionResize"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: uint32 cols = 2;
+   */
+  cols: number;
+
+  /**
+   * @generated from field: uint32 rows = 3;
+   */
+  rows: number;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionResize.
+ * Use `create(SessionResizeSchema)` to create a new message.
+ */
+export const SessionResizeSchema: GenMessage<SessionResize> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 16);
 

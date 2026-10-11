@@ -18,6 +18,10 @@ message WorkerMessage {
   oneof body {
     WorkerHello hello = 1;
     WorkerHeartbeat heartbeat = 2;
+    SessionOutput session_output = 3;
+    SessionSnapshot session_snapshot = 4;
+    SessionStatus session_status = 5;
+    SessionAnnounce session_announce = 6;
   }
 }
 
@@ -27,6 +31,10 @@ message ControlPlaneMessage {
     WorkerWelcome welcome = 1;
     WorkerRejected rejected = 2;
     WorkerHeartbeatAck heartbeat_ack = 3;
+    SessionAttach session_attach = 4;
+    SessionInput session_input = 5;
+    SessionResize session_resize = 6;
+    SessionAssigned session_assigned = 7;
   }
 }
 
@@ -75,6 +83,10 @@ message WorkerWelcome {
   // How often the worker must send WorkerHeartbeat. Missing roughly three
   // intervals marks the session as lost.
   uint32 heartbeat_interval_seconds = 4;
+  // Optional features this control plane supports, e.g. "terminal_sessions".
+  // A worker uses a feature only if it is listed here, so a new worker never
+  // sends a message an older control plane would reject.
+  repeated string features = 5;
 }
 
 // Control plane refused the hello. The connection closes after this frame.
@@ -98,4 +110,85 @@ message WorkerHeartbeat {
 
 message WorkerHeartbeatAck {
   uint64 sequence = 1;
+}
+
+// Sent by the worker after a welcome that lists "terminal_sessions", and again
+// after every reconnect. The worker does not know the session id until
+// SessionAssigned arrives.
+message SessionAnnounce {
+  string tmux_name = 1;
+  string workspace_dir = 2;
+  // Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+  string agent_type = 3;
+}
+
+// Reply to SessionAnnounce. Either session_id is set, or refusal says why the
+// announce was refused.
+message SessionAssigned {
+  string session_id = 1;
+  Refusal refusal = 2;
+  string detail = 3;
+
+  enum Refusal {
+    REFUSAL_UNSPECIFIED = 0;
+    // The live session for this tmux name runs a different agent_type.
+    REFUSAL_AGENT_MISMATCH = 1;
+    // A required field was empty or malformed.
+    REFUSAL_INVALID = 2;
+  }
+}
+
+// One chunk of terminal output. seq increments for every chunk the worker
+// PRODUCES, so a gap tells a viewer that chunks were dropped under
+// backpressure and it should re-attach.
+message SessionOutput {
+  string session_id = 1;
+  uint64 seq = 2;
+  bytes data = 3;
+}
+
+// Scrollback replayed to one viewer on attach. Larger than one frame, so it
+// arrives in order across several messages; final marks the last.
+message SessionSnapshot {
+  string session_id = 1;
+  string viewer_id = 2;
+  uint64 seq = 3;
+  bytes data = 4;
+  bool final = 5;
+}
+
+// Liveness of the agent process. last_output_unix_ms drives a working/idle
+// indicator without parsing output.
+message SessionStatus {
+  string session_id = 1;
+  State state = 2;
+  int64 last_output_unix_ms = 3;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    STATE_STARTING = 1;
+    STATE_RUNNING = 2;
+    STATE_EXITED = 3;
+  }
+}
+
+// A viewer attached. The worker replies with SessionSnapshot frames addressed
+// to viewer_id, then resumes streaming.
+message SessionAttach {
+  string session_id = 1;
+  string viewer_id = 2;
+  uint32 cols = 3;
+  uint32 rows = 4;
+}
+
+// Raw bytes to deliver to the session, control characters included.
+message SessionInput {
+  string session_id = 1;
+  bytes data = 2;
+}
+
+message SessionResize {
+  string session_id = 1;
+  uint32 cols = 2;
+  uint32 rows = 3;
 }

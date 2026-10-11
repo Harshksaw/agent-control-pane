@@ -25,6 +25,10 @@ import (
 // Path is where the control plane accepts worker connections.
 const Path = "/worker/v1/connect"
 
+// FeatureTerminalSessions is listed in WorkerWelcome.features by a control
+// plane that handles SessionAnnounce and the other session messages.
+const FeatureTerminalSessions = "terminal_sessions"
+
 // MaxFrameBytes bounds a single frame.
 const MaxFrameBytes = 64 << 10
 
