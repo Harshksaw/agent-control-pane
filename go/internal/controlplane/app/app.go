@@ -86,7 +86,9 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL), Log: log})
-	gw := gateway.New(svc, cfg.SessionTimeout, log)
+	// The terminal-session handler is wired in Phase 1 Task 10; until then the
+	// welcome lists no features and workers send no session messages.
+	gw := gateway.New(svc, gateway.NewRegistry(), nil, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)
 
 	srv := &http.Server{

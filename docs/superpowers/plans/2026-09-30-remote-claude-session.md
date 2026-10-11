@@ -1765,7 +1765,7 @@ Today the gateway's read loop accepts only heartbeats, and the loop is the only 
     ```
   - `gateway.New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler`
 
-- [ ] **Step 1: Write the failing registry tests**
+- [x] **Step 1: Write the failing registry tests**
 
 Create `registry_test.go`:
 
@@ -1808,7 +1808,7 @@ func TestFullQueueIsReportedNotBlocked(t *testing.T) {
 
 `NewOutboundForTest(n)` and `Len()` are test seams in the package: an outbound queue of capacity `n` with no writer goroutine.
 
-- [ ] **Step 2: Write the failing gateway tests**
+- [x] **Step 2: Write the failing gateway tests**
 
 Create `gateway_test.go`. Run the real handler on `httptest.NewServer` with the memory store, a fake `SessionHandler` that records calls, and a test worker that speaks `workerws.Read`/`Write`:
 
@@ -1819,16 +1819,16 @@ Create `gateway_test.go`. Run the real handler on `httptest.NewServer` with the 
 - `TestRegistrySendsReachTheWorker`: after the welcome, call `reg.Send` with a `SessionInput` from twenty goroutines at once while heartbeats run. Assert the worker decodes every frame, so writes never interleave.
 - `TestWorkerGoneRunsOnDisconnect`: close the worker; assert `WorkerGone` ran once and `reg.Send` now returns `ErrWorkerOffline`.
 
-- [ ] **Step 3: Run them and confirm they fail**
+- [x] **Step 3: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/controlplane/workers/gateway/ -v`
 Expected: compile errors: `NewRegistry`, `SessionHandler` and the new `New` signature do not exist.
 
-- [ ] **Step 4: Implement the registry and outbound queue**
+- [x] **Step 4: Implement the registry and outbound queue**
 
 `registry.go` holds `map[workerID]*outbound` behind a mutex. `Register` stores the entry and returns an `unregister` that deletes it **only if it still points at the same queue**. An outbound queue is a `chan *workerv1.ControlPlaneMessage` of capacity 256; `enqueue` uses `select` with `default` so it never blocks.
 
-- [ ] **Step 5: Give each connection one writer and a router**
+- [x] **Step 5: Give each connection one writer and a router**
 
 In `gateway.go`, after the welcome is accepted:
 
@@ -1865,16 +1865,16 @@ In `gateway.go`, after the welcome is accepted:
 
 Every recognised frame kicks the watchdog, so a busy session never looks idle. A `WorkerHello` after the first frame stays a protocol violation, as today.
 
-- [ ] **Step 6: Wire it in `app.go`**
+- [x] **Step 6: Wire it in `app.go`**
 
 Construct one `gateway.NewRegistry()` and pass it to `gateway.New`, with a nil `SessionHandler` for now. Task 10 replaces the nil with the terminals bridge.
 
-- [ ] **Step 7: Run the Go suite**
+- [x] **Step 7: Run the Go suite**
 
 Run: `go -C go test -race ./internal/controlplane/... ./internal/transport/...`
 Expected: PASS, including the existing gateway behaviour (heartbeats, superseded sessions, timeouts), which must be unchanged.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add go/internal/controlplane/workers/gateway go/internal/controlplane/app

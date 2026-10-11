@@ -1,5 +1,10 @@
 // Package gateway carries the orchestrator.worker.v1 protocol over WebSocket.
 //
+// Each connection has one writer goroutine draining an outbound queue. The
+// read loop, and the rest of the control plane through Registry, only ever
+// enqueue, so no two goroutines write to one connection and a slow worker
+// never blocks a caller.
+//
 // It is the only place that knows about the transport or the generated
 // protobuf types; it translates frames into calls on workers.Service. Workers
 // dial in (ADR 0003); the control plane never connects out to a worker.
@@ -11,6 +16,10 @@
 //	  | <-------- WorkerWelcome -- |
 //	  | -- WorkerHeartbeat ------> |  record liveness
 //	  | <---- WorkerHeartbeatAck - |
+//	  | -- SessionAnnounce ------> |  SessionHandler.Announce
+//	  | <------ SessionAssigned -- |
+//	  | -- Session{Output,...} --> |  SessionHandler.FromWorker
+//	  | <-- Session{Input,...} --- |  Registry.Send, from elsewhere
 //	  |           ...              |
 //	  | -- close / silence ------> |  end session (closed_by_worker,
 //	                                   disconnected, or heartbeat_timeout)
@@ -19,6 +28,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -39,18 +49,38 @@ const Path = workerws.Path
 
 const helloTimeout = 10 * time.Second
 
+// SessionHandler receives a worker's session messages. Methods are called
+// from the connection's read loop and must not block on the network.
+type SessionHandler interface {
+	// Announce answers SessionAnnounce. The gateway queues the reply.
+	Announce(ctx context.Context, workerID string, a *workerv1.SessionAnnounce) *workerv1.SessionAssigned
+	// Assigned runs after the reply is queued, so anything it sends through
+	// the registry (such as re-attaching waiting viewers) arrives after it.
+	Assigned(ctx context.Context, workerID, sessionID string)
+	// FromWorker receives SessionOutput, SessionSnapshot and SessionStatus.
+	FromWorker(ctx context.Context, workerID string, msg *workerv1.WorkerMessage)
+	// WorkerGone runs once when the worker's connection ends. It does not run
+	// for a connection that a newer one from the same worker replaced, since
+	// the worker is still connected.
+	WorkerGone(ctx context.Context, workerID string)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	conns          sync.WaitGroup
 	svc            *workers.Service
+	reg            *Registry
+	sessions       SessionHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
 
-// New returns a Handler. sessionTimeout bounds how long a connection may stay
-// silent before it is dropped.
-func New(svc *workers.Service, sessionTimeout time.Duration, log *slog.Logger) *Handler {
-	return &Handler{svc: svc, sessionTimeout: sessionTimeout, log: log}
+// New returns a Handler. Each live connection is registered in reg.
+// sessions receives session messages; nil means no terminal support, and the
+// welcome then lists no feature. sessionTimeout bounds how long a connection
+// may stay silent before it is dropped.
+func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler {
+	return &Handler{svc: svc, reg: reg, sessions: sessions, sessionTimeout: sessionTimeout, log: log}
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -117,23 +147,59 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 		h.reject(ctx, conn, err)
 		return
 	}
-	log := h.log.With(slog.String(logging.WorkerID, hello.GetWorkerId()), slog.String(logging.WorkerSessionID, welcome.SessionID))
-	if err := workerws.Write(ctx, conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{Welcome: &workerv1.WorkerWelcome{
+	workerID := hello.GetWorkerId()
+	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID))
+
+	// From here on only the writer goroutine writes to conn.
+	out := newOutbound(outboundCapacity)
+	writerCtx, stopWriter := context.WithCancel(ctx)
+	writerDone := make(chan struct{})
+	go func() {
+		defer close(writerDone)
+		for {
+			select {
+			case <-writerCtx.Done():
+				return
+			case msg := <-out.ch:
+				if err := workerws.Write(writerCtx, conn, msg); err != nil {
+					// The read loop sees the closed connection and ends.
+					_ = conn.CloseNow()
+					return
+				}
+			}
+		}
+	}()
+
+	var features []string
+	if h.sessions != nil {
+		features = []string{workerws.FeatureTerminalSessions}
+	}
+	// A fresh queue always has room, and the welcome is queued before the
+	// connection is registered, so it is the first frame the worker reads.
+	out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{Welcome: &workerv1.WorkerWelcome{
 		WorkerSessionId:          welcome.SessionID,
 		ServerVersion:            version.Version,
 		SelectedProtocolVersion:  welcome.ProtocolVersion,
 		HeartbeatIntervalSeconds: uint32(welcome.HeartbeatInterval / time.Second),
-	}}}); err != nil {
-		h.closeSession(log, welcome.SessionID, worker.EndDisconnected)
-		return
-	}
+		Features:                 features,
+	}}})
+	unregister := h.reg.Register(workerID, out)
 
-	reason := h.loop(ctx, serverCtx, conn, welcome.SessionID, log)
+	reason := h.loop(ctx, serverCtx, conn, workerID, welcome.SessionID, out, log)
+
+	stopWriter()
+	<-writerDone
+	if stillCurrent := unregister(); stillCurrent && h.sessions != nil {
+		// Like closeSession, this must run even during shutdown.
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h.sessions.WorkerGone(goneCtx, workerID)
+		cancel()
+	}
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
 // loop handles frames until the connection ends and says why it ended.
-func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, sessionID string, log *slog.Logger) worker.EndReason {
+func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, workerID, sessionID string, out *Outbound, log *slog.Logger) worker.EndReason {
 	wd := workerws.NewWatchdog(conn, h.sessionTimeout, workerws.CloseSessionEnded, "heartbeat timeout")
 	defer wd.Stop()
 	for {
@@ -154,32 +220,74 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, ses
 			return worker.EndDisconnected
 		}
 
-		hb := msg.GetHeartbeat()
-		if hb == nil {
-			_ = conn.Close(workerws.CloseProtocolViolation, "expected WorkerHeartbeat")
+		switch b := msg.GetBody().(type) {
+		case *workerv1.WorkerMessage_Heartbeat:
+			if reason, ok := h.heartbeat(ctx, conn, sessionID, b.Heartbeat, out, log); !ok {
+				return reason
+			}
+			wd.Kick()
+		case *workerv1.WorkerMessage_SessionAnnounce:
+			wd.Kick()
+			if h.sessions == nil {
+				continue
+			}
+			reply := h.sessions.Announce(ctx, workerID, b.SessionAnnounce)
+			if !out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionAssigned{SessionAssigned: reply}}) {
+				return h.queueFull(conn, log)
+			}
+			if reply.GetSessionId() != "" {
+				h.sessions.Assigned(ctx, workerID, reply.GetSessionId())
+			}
+		case *workerv1.WorkerMessage_SessionOutput,
+			*workerv1.WorkerMessage_SessionSnapshot,
+			*workerv1.WorkerMessage_SessionStatus:
+			wd.Kick()
+			if h.sessions != nil {
+				h.sessions.FromWorker(ctx, workerID, &msg)
+			}
+		case *workerv1.WorkerMessage_Hello:
+			_ = conn.Close(workerws.CloseProtocolViolation, "unexpected WorkerHello")
 			return worker.EndDisconnected
-		}
-		if hb.GetWorkerSessionId() != sessionID {
-			_ = conn.Close(workerws.CloseProtocolViolation, "heartbeat for a different session")
-			return worker.EndDisconnected
-		}
-		switch err := h.svc.Heartbeat(ctx, sessionID, hb.GetSequence()); {
-		case errors.Is(err, workers.ErrSessionEnded):
-			_ = conn.Close(workerws.CloseSessionEnded, "session ended; reconnect")
-			return worker.EndDisconnected // already ended; closeSession is a no-op
-		case err != nil:
-			log.Error("record heartbeat", slog.Any("error", err))
-			_ = conn.Close(websocket.StatusInternalError, "internal error")
-			return worker.EndDisconnected
-		}
-		wd.Kick()
-		log.Debug("heartbeat received", slog.Uint64("sequence", hb.GetSequence()))
-		if err := workerws.Write(ctx, conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeartbeatAck{
-			HeartbeatAck: &workerv1.WorkerHeartbeatAck{Sequence: hb.GetSequence()},
-		}}); err != nil {
-			return worker.EndDisconnected
+		default:
+			// A body this control plane does not know: a newer worker, or a
+			// nil body from an unknown oneof field. Never a reason to drop the
+			// connection.
+			log.Debug("ignoring unknown frame from worker", slog.String("body", fmt.Sprintf("%T", msg.GetBody())))
 		}
 	}
+}
+
+// heartbeat records one heartbeat and queues its ack. ok is false when the
+// connection must end, with the reason to record.
+func (h *Handler) heartbeat(ctx context.Context, conn *websocket.Conn, sessionID string, hb *workerv1.WorkerHeartbeat, out *Outbound, log *slog.Logger) (reason worker.EndReason, ok bool) {
+	if hb.GetWorkerSessionId() != sessionID {
+		_ = conn.Close(workerws.CloseProtocolViolation, "heartbeat for a different session")
+		return worker.EndDisconnected, false
+	}
+	switch err := h.svc.Heartbeat(ctx, sessionID, hb.GetSequence()); {
+	case errors.Is(err, workers.ErrSessionEnded):
+		_ = conn.Close(workerws.CloseSessionEnded, "session ended; reconnect")
+		return worker.EndDisconnected, false // already ended; closeSession is a no-op
+	case err != nil:
+		log.Error("record heartbeat", slog.Any("error", err))
+		_ = conn.Close(websocket.StatusInternalError, "internal error")
+		return worker.EndDisconnected, false
+	}
+	log.Debug("heartbeat received", slog.Uint64("sequence", hb.GetSequence()))
+	if !out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeartbeatAck{
+		HeartbeatAck: &workerv1.WorkerHeartbeatAck{Sequence: hb.GetSequence()},
+	}}) {
+		return h.queueFull(conn, log), false
+	}
+	return "", true
+}
+
+// queueFull ends a connection whose outbound queue has no room: the worker is
+// not keeping up, and reconnecting gives it a fresh start.
+func (h *Handler) queueFull(conn *websocket.Conn, log *slog.Logger) worker.EndReason {
+	log.Warn("worker outbound queue full; closing the connection")
+	_ = conn.Close(websocket.StatusTryAgainLater, "outbound queue full; reconnect")
+	return worker.EndDisconnected
 }
 
 func (h *Handler) closeSession(log *slog.Logger, sessionID string, reason worker.EndReason) {
