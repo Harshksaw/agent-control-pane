@@ -10,6 +10,8 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
+	"strings"
 
 	creack "github.com/creack/pty"
 )
@@ -34,14 +36,33 @@ type Session struct {
 func Start(ctx context.Context, s Spec) (*Session, error) {
 	cmd := exec.CommandContext(ctx, s.Prog, s.Args...)
 	cmd.Dir = s.Dir
-	if len(s.Env) > 0 {
-		cmd.Env = s.Env
+	env := s.Env
+	if len(env) == 0 {
+		env = os.Environ()
 	}
+	cmd.Env = withTerm(env)
 	f, err := creack.StartWithSize(cmd, &creack.Winsize{Cols: s.Cols, Rows: s.Rows})
 	if err != nil {
 		return nil, err
 	}
 	return &Session{cmd: cmd, f: f}, nil
+}
+
+// DefaultTerm is the terminal type given to the child when the environment
+// names none. The viewer is xterm.js, so this is what the child is really
+// talking to.
+const DefaultTerm = "xterm-256color"
+
+// withTerm sets TERM when env has no non-empty value for it. The worker is the
+// terminal here, so it must say which one: a worker run by systemd or CI
+// inherits no TERM, and tmux refuses to start a client without one.
+func withTerm(env []string) []string {
+	for _, kv := range env {
+		if v, ok := strings.CutPrefix(kv, "TERM="); ok && v != "" {
+			return env
+		}
+	}
+	return append(slices.Clip(env), "TERM="+DefaultTerm)
 }
 
 func (s *Session) Read(p []byte) (int, error)  { return s.f.Read(p) }
