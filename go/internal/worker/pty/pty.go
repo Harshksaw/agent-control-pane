@@ -10,7 +10,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"slices"
 	"strings"
 
 	creack "github.com/creack/pty"
@@ -53,16 +52,25 @@ func Start(ctx context.Context, s Spec) (*Session, error) {
 // talking to.
 const DefaultTerm = "xterm-256color"
 
-// withTerm sets TERM when env has no non-empty value for it. The worker is the
-// terminal here, so it must say which one: a worker run by systemd or CI
-// inherits no TERM, and tmux refuses to start a client without one.
+// withTerm sets TERM to DefaultTerm unless env already names a usable
+// terminal. The worker is the terminal here, so it must say which one: a
+// worker run by systemd or CI inherits no TERM, and tmux refuses to start a
+// client without one. "dumb" counts as unusable too: it is what some service
+// managers and editors set, and it would tell the agent not to use colour,
+// cursor movement or the alternate screen, all of which xterm.js supports.
 func withTerm(env []string) []string {
+	out := make([]string, 0, len(env)+1)
 	for _, kv := range env {
-		if v, ok := strings.CutPrefix(kv, "TERM="); ok && v != "" {
+		v, isTerm := strings.CutPrefix(kv, "TERM=")
+		if !isTerm {
+			out = append(out, kv)
+			continue
+		}
+		if v != "" && v != "dumb" {
 			return env
 		}
 	}
-	return append(slices.Clip(env), "TERM="+DefaultTerm)
+	return append(out, "TERM="+DefaultTerm)
 }
 
 func (s *Session) Read(p []byte) (int, error)  { return s.f.Read(p) }
