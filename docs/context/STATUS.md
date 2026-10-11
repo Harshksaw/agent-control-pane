@@ -24,7 +24,7 @@ Last updated: 2026-10-11
 | PR #5 `phase1/terminal-session-rename` | Rename to `TerminalSession` / `tsess_`, `agent_type`, state model split | Merged |
 | PR #6 `docs/agent-context` | `AGENTS.md`, `CLAUDE.md`, `docs/context/` | Merged |
 | `phase1/task2-terminal-sessions` | Task 2 (`terminal_sessions` table, store methods, contract tests) plus the naming guards (D-007) | PR open, in review |
-| `phase1/task3-session-messages` | Task 3 (session messages in worker protocol v1, `features` on the welcome, cross-language fixtures). Base is the Task 2 branch | PR open, in review; retarget to `main` after Task 2 merges |
+| PR #9 `phase1/task3-session-messages` | Task 3 (session messages in worker protocol v1, `features` on the welcome, cross-language fixtures). Base is the Task 2 branch | PR open, in review; retarget to `main` after Task 2 merges |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 | PR #7 `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | Merged |
