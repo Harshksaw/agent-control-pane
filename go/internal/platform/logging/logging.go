@@ -17,14 +17,15 @@ import (
 // Correlation keys. Use these instead of ad-hoc spellings so logs from every
 // component can be joined on the same field names.
 const (
-	ProjectID       = "project_id"
-	ObjectiveID     = "objective_id"
-	WorkUnitID      = "work_unit_id"
-	AgentRunID      = "agent_run_id"
-	ExecutionID     = "execution_id"
-	WorkerID        = "worker_id"
-	WorkerSessionID = "worker_session_id"
-	TraceID         = "trace_id"
+	ProjectID         = "project_id"
+	ObjectiveID       = "objective_id"
+	WorkUnitID        = "work_unit_id"
+	AgentRunID        = "agent_run_id"
+	ExecutionID       = "execution_id"
+	WorkerID          = "worker_id"
+	WorkerSessionID   = "worker_session_id"
+	TerminalSessionID = "terminal_session_id"
+	TraceID           = "trace_id"
 )
 
 // Options configures New.
