@@ -1,14 +1,18 @@
-"""Decode the shared golden fixture written by the Go contract test."""
+"""Decode the shared golden fixtures written by the Go contract test."""
 
 from pathlib import Path
 
 from orchestrator.worker.v1 import worker_pb2
 
-FIXTURE = Path(__file__).parents[4] / "tests/contract/fixtures/worker/v1/worker_message_hello.binpb"
+FIXTURES = Path(__file__).parents[4] / "tests/contract/fixtures/worker/v1"
+
+
+def _read(name: str) -> bytes:
+    return (FIXTURES / name).read_bytes()
 
 
 def test_decodes_golden_worker_hello() -> None:
-    data = FIXTURE.read_bytes()
+    data = _read("worker_message_hello.binpb")
     msg = worker_pb2.WorkerMessage.FromString(data)
     assert msg.WhichOneof("body") == "hello"
     h = msg.hello
@@ -19,4 +23,26 @@ def test_decodes_golden_worker_hello() -> None:
     assert h.capabilities.resources.cpu_count == 8
     assert h.capabilities.resources.memory_bytes == 17179869184
     # Python's encoder must agree with Go's byte for byte.
+    assert msg.SerializeToString(deterministic=True) == data
+
+
+def test_decodes_golden_session_output() -> None:
+    data = _read("worker_message_session_output.binpb")
+    msg = worker_pb2.WorkerMessage.FromString(data)
+    assert msg.WhichOneof("body") == "session_output"
+    o = msg.session_output
+    assert o.session_id == "tsess_00000000000000000000000000"
+    assert o.seq == 1
+    assert o.data == b"hi"
+    assert msg.SerializeToString(deterministic=True) == data
+
+
+def test_decodes_golden_session_announce() -> None:
+    data = _read("worker_message_session_announce.binpb")
+    msg = worker_pb2.WorkerMessage.FromString(data)
+    assert msg.WhichOneof("body") == "session_announce"
+    a = msg.session_announce
+    assert a.tmux_name == "ro-main"
+    assert a.workspace_dir == "/srv/project"
+    assert a.agent_type == "claude-code"
     assert msg.SerializeToString(deterministic=True) == data

@@ -11,19 +11,35 @@ class WorkerMessage(_message.Message):
     __slots__ = ()
     HELLO_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_OUTPUT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_STATUS_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ANNOUNCE_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ...) -> None: ...
+    session_output: SessionOutput
+    session_snapshot: SessionSnapshot
+    session_status: SessionStatus
+    session_announce: SessionAnnounce
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
     WELCOME_FIELD_NUMBER: _ClassVar[int]
     REJECTED_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_ACK_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ATTACH_FIELD_NUMBER: _ClassVar[int]
+    SESSION_INPUT_FIELD_NUMBER: _ClassVar[int]
+    SESSION_RESIZE_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ASSIGNED_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ...) -> None: ...
+    session_attach: SessionAttach
+    session_input: SessionInput
+    session_resize: SessionResize
+    session_assigned: SessionAssigned
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -67,11 +83,13 @@ class WorkerWelcome(_message.Message):
     SERVER_VERSION_FIELD_NUMBER: _ClassVar[int]
     SELECTED_PROTOCOL_VERSION_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_INTERVAL_SECONDS_FIELD_NUMBER: _ClassVar[int]
+    FEATURES_FIELD_NUMBER: _ClassVar[int]
     worker_session_id: str
     server_version: str
     selected_protocol_version: str
     heartbeat_interval_seconds: int
-    def __init__(self, worker_session_id: _Optional[str] = ..., server_version: _Optional[str] = ..., selected_protocol_version: _Optional[str] = ..., heartbeat_interval_seconds: _Optional[int] = ...) -> None: ...
+    features: _containers.RepeatedScalarFieldContainer[str]
+    def __init__(self, worker_session_id: _Optional[str] = ..., server_version: _Optional[str] = ..., selected_protocol_version: _Optional[str] = ..., heartbeat_interval_seconds: _Optional[int] = ..., features: _Optional[_Iterable[str]] = ...) -> None: ...
 
 class WorkerRejected(_message.Message):
     __slots__ = ()
@@ -102,3 +120,105 @@ class WorkerHeartbeatAck(_message.Message):
     SEQUENCE_FIELD_NUMBER: _ClassVar[int]
     sequence: int
     def __init__(self, sequence: _Optional[int] = ...) -> None: ...
+
+class SessionAnnounce(_message.Message):
+    __slots__ = ()
+    TMUX_NAME_FIELD_NUMBER: _ClassVar[int]
+    WORKSPACE_DIR_FIELD_NUMBER: _ClassVar[int]
+    AGENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    tmux_name: str
+    workspace_dir: str
+    agent_type: str
+    def __init__(self, tmux_name: _Optional[str] = ..., workspace_dir: _Optional[str] = ..., agent_type: _Optional[str] = ...) -> None: ...
+
+class SessionAssigned(_message.Message):
+    __slots__ = ()
+    class Refusal(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        REFUSAL_UNSPECIFIED: _ClassVar[SessionAssigned.Refusal]
+        REFUSAL_AGENT_MISMATCH: _ClassVar[SessionAssigned.Refusal]
+        REFUSAL_INVALID: _ClassVar[SessionAssigned.Refusal]
+    REFUSAL_UNSPECIFIED: SessionAssigned.Refusal
+    REFUSAL_AGENT_MISMATCH: SessionAssigned.Refusal
+    REFUSAL_INVALID: SessionAssigned.Refusal
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    REFUSAL_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    refusal: SessionAssigned.Refusal
+    detail: str
+    def __init__(self, session_id: _Optional[str] = ..., refusal: _Optional[_Union[SessionAssigned.Refusal, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class SessionOutput(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    seq: int
+    data: bytes
+    def __init__(self, session_id: _Optional[str] = ..., seq: _Optional[int] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class SessionSnapshot(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    VIEWER_ID_FIELD_NUMBER: _ClassVar[int]
+    SEQ_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    FINAL_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    viewer_id: str
+    seq: int
+    data: bytes
+    final: bool
+    def __init__(self, session_id: _Optional[str] = ..., viewer_id: _Optional[str] = ..., seq: _Optional[int] = ..., data: _Optional[bytes] = ..., final: _Optional[bool] = ...) -> None: ...
+
+class SessionStatus(_message.Message):
+    __slots__ = ()
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[SessionStatus.State]
+        STATE_STARTING: _ClassVar[SessionStatus.State]
+        STATE_RUNNING: _ClassVar[SessionStatus.State]
+        STATE_EXITED: _ClassVar[SessionStatus.State]
+    STATE_UNSPECIFIED: SessionStatus.State
+    STATE_STARTING: SessionStatus.State
+    STATE_RUNNING: SessionStatus.State
+    STATE_EXITED: SessionStatus.State
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    LAST_OUTPUT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    state: SessionStatus.State
+    last_output_unix_ms: int
+    def __init__(self, session_id: _Optional[str] = ..., state: _Optional[_Union[SessionStatus.State, str]] = ..., last_output_unix_ms: _Optional[int] = ...) -> None: ...
+
+class SessionAttach(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    VIEWER_ID_FIELD_NUMBER: _ClassVar[int]
+    COLS_FIELD_NUMBER: _ClassVar[int]
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    viewer_id: str
+    cols: int
+    rows: int
+    def __init__(self, session_id: _Optional[str] = ..., viewer_id: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ...) -> None: ...
+
+class SessionInput(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    data: bytes
+    def __init__(self, session_id: _Optional[str] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class SessionResize(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    COLS_FIELD_NUMBER: _ClassVar[int]
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    cols: int
+    rows: int
+    def __init__(self, session_id: _Optional[str] = ..., cols: _Optional[int] = ..., rows: _Optional[int] = ...) -> None: ...

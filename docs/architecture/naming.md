@@ -49,7 +49,9 @@ Terminal session states (proto `SessionStatus.State`): `STARTING`, `RUNNING`,
 ## Retired names
 
 These must not come back in code. `task lint:names`, part of `task lint`,
-fails if they appear outside `docs/`. CI does not run it yet: that needs a
+fails if they appear outside `docs/`. It skips generated `*_pb2.py` files,
+whose escaped descriptor bytes give false matches (`\x0csessionInput`); the
+`.proto` source and the `.pyi` stubs are still checked. CI does not run it yet: that needs a
 `- run: task lint:names` step in `.github/workflows/ci.yml`.
 
 | Retired | Use instead |

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-10 (evening)
+Last updated: 2026-10-11
 
 ## Where we are
 
@@ -11,8 +11,11 @@ Last updated: 2026-10-10 (evening)
   VPS. The design and the 11-task plan are written; see `AGENTS.md` for
   their paths.
 - **Phase 1 progress:** Task 1 is done. Task 2 (the `terminal_sessions`
-  table) is done on branch `phase1/task2-terminal-sessions`, in review. The
-  plan has 13 tasks (D-008); Tasks 3–13 are not started.
+  table) is done on branch `phase1/task2-terminal-sessions`, in review.
+  Task 3 (session messages, `WorkerWelcome.features`,
+  `workerws.FeatureTerminalSessions`) is done on branch
+  `phase1/task3-session-messages`, stacked on Task 2, PR open. The plan has
+  13 tasks (D-008); Tasks 4–13 are not started.
 
 ## Open work
 
@@ -21,6 +24,7 @@ Last updated: 2026-10-10 (evening)
 | PR #5 `phase1/terminal-session-rename` | Rename to `TerminalSession` / `tsess_`, `agent_type`, state model split | Merged |
 | PR #6 `docs/agent-context` | `AGENTS.md`, `CLAUDE.md`, `docs/context/` | Merged |
 | `phase1/task2-terminal-sessions` | Task 2 (`terminal_sessions` table, store methods, contract tests) plus the naming guards (D-007) | PR open, in review |
+| `phase1/task3-session-messages` | Task 3 (session messages in worker protocol v1, `features` on the welcome, cross-language fixtures). Base is the Task 2 branch | PR open, in review; retarget to `main` after Task 2 merges |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
 | CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 | PR #7 `docs/wiring-and-auth-decisions` | D-008, D-009, D-010 | Merged |
@@ -39,11 +43,13 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 1. **Review and merge the Task 2 PR.** It also carries the naming guards
    (`naming.md`, `ids.Known()`, `TestMigrationIDPrefixesAreKnown`,
    `task lint:names`) that missed PR #5.
-2. **Tasks 3–13** of the revised plan. Task 9 (gateway registry, queue and
+2. **Review and merge the Task 3 PR** after Task 2 (it stacks on it).
+3. **Tasks 4–13** of the revised plan. Task 4 (PTY and tmux) and Task 5
+   (agent adapter) do not depend on each other. Task 9 (gateway registry, queue and
    router) and Task 13 (end-to-end across a reconnect) are new. At the end,
    Claude Code runs on the VPS and appears in a browser tab (single-user, over
    Tailscale).
-3. **Accounts and worker joining** (D-009): email and password login, one-time
+4. **Accounts and worker joining** (D-009): email and password login, one-time
    join codes, worker secrets, ownership checks. Must ship before anyone else
    uses the system.
 

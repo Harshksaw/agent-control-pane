@@ -470,7 +470,7 @@ git commit -m "Persist terminal sessions"
 - Produces Go types in `workerv1`: `SessionAnnounce`, `SessionAssigned`, `SessionAssigned_Refusal` (`REFUSAL_UNSPECIFIED|AGENT_MISMATCH|INVALID`), `SessionOutput`, `SessionSnapshot`, `SessionStatus`, `SessionStatus_State` (`STATE_UNSPECIFIED|STARTING|RUNNING|EXITED`), `SessionAttach`, `SessionInput`, `SessionResize`, the new field `WorkerWelcome.Features []string`, plus oneof wrappers `WorkerMessage_SessionOutput`, `WorkerMessage_SessionSnapshot`, `WorkerMessage_SessionStatus`, `WorkerMessage_SessionAnnounce`, `ControlPlaneMessage_SessionAttach`, `ControlPlaneMessage_SessionInput`, `ControlPlaneMessage_SessionResize`, `ControlPlaneMessage_SessionAssigned`.
 - Produces the feature name constant `"terminal_sessions"`, declared once in Go as `workerws.FeatureTerminalSessions` (D-007: one owner per name).
 
-- [ ] **Step 1: Extend the proto**
+- [x] **Step 1: Extend the proto**
 
 In `protocol/proto/orchestrator/worker/v1/worker.proto`, add to the existing oneofs **without touching existing field numbers**:
 
@@ -593,17 +593,17 @@ message SessionResize {
 }
 ```
 
-- [ ] **Step 2: Lint and check for breaking changes**
+- [x] **Step 2: Lint and check for breaking changes**
 
 Run: `task proto:lint` then `task proto:breaking`
 Expected: both pass. A breaking-change failure means a field number was reused — fix the proto, do not override the check.
 
-- [ ] **Step 3: Regenerate**
+- [x] **Step 3: Regenerate**
 
 Run: `task generate`
 Expected: new types appear under `go/gen/`, `packages/ts/protocol/src/gen/`, and the Python package. Commit generated output; CI fails if it drifts.
 
-- [ ] **Step 4: Add a cross-language fixture**
+- [x] **Step 4: Add a cross-language fixture**
 
 Follow the existing pattern in `tests/contract/fixtures`: add a fixture holding a serialised `WorkerMessage` carrying a `SessionOutput` with `session_id` `tsess_00000000000000000000000000`, `seq` 1, and `data` of the bytes `hi`, and a second holding a `WorkerMessage` carrying a `SessionAnnounce` with `tmux_name` `ro-main`, `workspace_dir` `/srv/project` and `agent_type` `claude-code`. Extend the Go, TypeScript and Python contract tests that already read the fixtures directory so each decodes both and asserts every field.
 
@@ -615,12 +615,12 @@ In `go/internal/transport/workerws/workerws.go`, beside `Path`, add:
 const FeatureTerminalSessions = "terminal_sessions"
 ```
 
-- [ ] **Step 5: Run every contract test**
+- [x] **Step 5: Run every contract test**
 
 Run: `task test:go && task test:web && task test:python`
 Expected: all PASS.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add protocol go/gen go/internal/transport/workerws packages/ts/protocol python/packages/ro_protocol tests/contract
