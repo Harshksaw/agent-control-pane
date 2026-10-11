@@ -19,6 +19,7 @@ Then read the documents for the area you're touching:
 | Entities and what is persisted | `docs/architecture/state-model.md` |
 | Phase 1 terminal design | `docs/superpowers/specs/2026-09-30-remote-claude-session-design.md` |
 | Phase 1 task plan (checkboxes) | `docs/superpowers/plans/2026-09-30-remote-claude-session.md` |
+| The whole journey, with diagrams | `docs/roadmap.md` (update its status colours when a PR merges) |
 
 ## Keep the shared context current
 
