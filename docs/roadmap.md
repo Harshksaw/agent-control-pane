@@ -40,8 +40,8 @@ flowchart LR
     subgraph P1["Phase 1 · browser terminal"]
         direction TB
         t13["Tasks 1–3 · schema gate,<br/>terminal_sessions,<br/>session messages<br/>(PR #8, #9)"]
-        t45["Tasks 4–6, 8 · pty + tmux,<br/>adapter, worker connection,<br/>terminals service<br/>(PR #10–#13)"]
-        t611["Tasks 7, 9–11 · runtime,<br/>gateway, browser endpoint,<br/>xterm.js"]
+        t45["Tasks 4–6, 8, 9 · pty + tmux,<br/>adapter, worker connection,<br/>terminals service, gateway<br/>(PR #10–#14)"]
+        t611["Tasks 7, 10, 11 · runtime,<br/>browser endpoint,<br/>xterm.js"]
         goal(["First test by hand<br/>on the VPS"])
         t1213["Tasks 12–13 · activity,<br/>end-to-end test"]
         t13 --> t45 --> t611 --> goal --> t1213
@@ -133,8 +133,8 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     classDef plain fill:#ffffff,stroke:#9aa5b1,color:#17212b
     class web,reg,db done
-    class pty,ad,conn,svc pr
-    class xterm,stream,disc,bridge,gw,rt next
+    class pty,ad,conn,svc,gw pr
+    class xterm,stream,disc,bridge,rt next
     class dot later
     class tmux plain
 ```
@@ -155,7 +155,7 @@ flowchart LR
     T6["Task 6<br/>worker: one writer<br/>+ router<br/>PR #12"]
     T7["Task 7<br/>worker session<br/>runtime"]
     T8["Task 8<br/>terminals service<br/>PR #13"]
-    T9["Task 9<br/>gateway registry<br/>+ router"]
+    T9["Task 9<br/>gateway registry<br/>+ router<br/>PR #14"]
     T10["Task 10<br/>browser endpoint<br/>+ bridge"]
     T11["Task 11<br/>xterm.js terminal"]
     GOAL(["First test by hand<br/>on the VPS"])
@@ -179,8 +179,8 @@ flowchart LR
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class T4,T5,T6,T8 pr
-    class T7,T9,T10,T11 next
+    class T4,T5,T6,T8,T9 pr
+    class T7,T10,T11 next
     class GOAL goalc
     class T12,T13,DEP later
 ```
@@ -246,7 +246,7 @@ Full steps, code and tests are in
 | 6 | Worker connection | 🟨 PR #12 | One outbound queue and writer, a router by message type, `Hooks` per connection | Unknown messages ignored; hooks run per reconnect |
 | 7 | Session runtime | 🟦 next | Lives across reconnects; announce, chunk + seq, backpressure drop, snapshot, input, resize, status | Unit tests with a fake pty and fake `send` |
 | 8 | Terminals service | 🟨 PR #13 | `controlplane/terminals`: answer announces, create rows, record exit and input counts | Same announce → same id; agent mismatch refused |
-| 9 | Gateway registry | 🟦 next | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |
+| 9 | Gateway registry | 🟨 PR #14 | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |
 | 10 | Browser endpoint | 🟦 next | Binary frames, viewer hub, bridge, discovery route in OpenAPI | Wire, hub and bridge tests; stream through the real proxy |
 | 11 | Browser terminal | 🟦 next | `terminal-wire.ts`, `session-terminal.tsx` with reconnect and resync | Codec tests matching Go byte for byte; manual test |
 | 12 | Activity dot | ⬜ later | Working / idle / stopped from timing only | Unit test of `activity()` |
