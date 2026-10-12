@@ -60,9 +60,13 @@ function useSession(): Discovery {
             }),
           ),
         );
-        const session = pickSession(currentId.current, lists.flat());
-        // A list missing a worker cannot show that the current session ended.
-        if (partial && currentId.current !== null && session?.id !== currentId.current) return;
+        const sessions = lists.flat();
+        const session = pickSession(currentId.current, sessions);
+        // If the current session is in no answer, it may belong to a worker
+        // whose list failed: that cannot show it ended, so keep it.
+        const unseen = !sessions.some((s) => s.id === currentId.current);
+        if (partial && unseen && currentId.current !== null && session?.id !== currentId.current)
+          return;
         currentId.current = session?.id ?? null;
         setFound((prev) =>
           session === null
@@ -178,13 +182,14 @@ function TerminalView({ sessionId }: { sessionId: string }) {
                 break;
               case "redraw":
                 term.write(FULL_RESET);
-                term.write(a.data);
-                // Focus once there is a screen to type into; keys typed
-                // before it would reach the agent unseen.
-                if (!focused) {
+                // Focus once the first snapshot is drawn, so there is a
+                // screen to type into; keys typed before it would reach the
+                // agent unseen.
+                term.write(a.data, () => {
+                  if (disposed || focused) return;
                   focused = true;
                   term.focus();
-                }
+                });
                 break;
               case "resync":
                 term.write(RESYNC_NOTICE);
