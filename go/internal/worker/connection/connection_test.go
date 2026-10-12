@@ -344,12 +344,14 @@ func TestSessionTrafficDoesNotStandInForAcks(t *testing.T) {
 		}()
 	})
 	hooks := newRecordingHooks()
+	var handled atomic.Int32
 	stopDrain := make(chan struct{})
 	t.Cleanup(func() { close(stopDrain) })
 	go func() {
 		for {
 			select {
 			case <-hooks.handled:
+				handled.Add(1)
 			case <-stopDrain:
 				return
 			}
@@ -363,5 +365,12 @@ func TestSessionTrafficDoesNotStandInForAcks(t *testing.T) {
 	case <-hooks.connected:
 	case <-time.After(8 * time.Second):
 		t.Fatal("worker stayed on a connection that sent input but never acked a heartbeat")
+	}
+	// Input arrives every 200ms, so a connection that lasted until the
+	// watchdog fired handled about fifteen; the count can trail by the eight
+	// the handled channel buffers. Fewer than five means it dropped early for
+	// some other reason, which would prove nothing about the watchdog.
+	if n := handled.Load(); n < 5 {
+		t.Fatalf("first connection handled %d inputs before the reconnect, want at least 5", n)
 	}
 }
