@@ -9,6 +9,9 @@ import type { NextConfig } from "next";
 // (checked by TestStreamThroughTheWebProxy in go/internal/controlplane/terminals).
 // The upgrade reaches the control plane with the browser's Origin, so the
 // dashboard's address must be listed in RO_WEB_ORIGINS there.
+//
+// The rewrite is fixed when the app is built: `next start` proxies to the
+// RO_CONTROL_PLANE_URL that `next build` saw, whatever is set at start.
 const controlPlaneUrl = process.env.RO_CONTROL_PLANE_URL ?? "http://127.0.0.1:8080";
 
 const config: NextConfig = {

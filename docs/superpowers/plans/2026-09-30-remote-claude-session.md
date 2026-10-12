@@ -2076,7 +2076,7 @@ git commit -m "Stream a terminal session to the browser and list a worker's sess
 - Consumes: the frame format from Task 10, and the generated `listWorkerSessions` client call from Task 10 Step 7.
 - Produces: `encodeInput(data: Uint8Array): Uint8Array`, `encodeResize(cols: number, rows: number): Uint8Array`, `decodeServer(frame: Uint8Array): ServerMsg`, where `ServerMsg` is `{kind: "output"; seq: bigint; data: Uint8Array} | {kind: "snapshot"; data: Uint8Array; final: boolean} | {kind: "status"; status: SessionStatus} | {kind: "offline"}`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `apps/web/lib/terminal-wire.test.ts`:
 
@@ -2115,25 +2115,25 @@ describe("terminal wire", () => {
 });
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `pnpm --filter web test`
 Expected: FAIL, cannot resolve `./terminal-wire`.
 
-- [ ] **Step 3: Implement the wire module**
+- [x] **Step 3: Implement the wire module**
 
 Create `apps/web/lib/terminal-wire.ts` mirroring `wire.go` exactly, using `DataView` for the big-endian reads and `BigInt` for the 64-bit sequence number.
 
-- [ ] **Step 4: Run it and confirm it passes**
+- [x] **Step 4: Run it and confirm it passes**
 
 Run: `pnpm --filter web test`
 Expected: PASS.
 
-- [ ] **Step 5: Add the terminal dependencies**
+- [x] **Step 5: Add the terminal dependencies**
 
 Run: `pnpm --filter web add @xterm/xterm @xterm/addon-fit`
 
-- [ ] **Step 6: Build the terminal component**
+- [x] **Step 6: Build the terminal component**
 
 Create `apps/web/app/session-terminal.tsx`, a client component that:
 - finds the session to show: lists workers with the existing API client, calls `listWorkerSessions` for each, and picks the newest live session; with none, it shows "No terminal session yet. Start ro-worker with RO_WORKSPACE_DIR set." instead of an empty terminal;
@@ -2146,16 +2146,16 @@ Create `apps/web/app/session-terminal.tsx`, a client component that:
 - sends `encodeInput` on `term.onData`;
 - calls `fit()` on mount and from a `ResizeObserver`, debounced at 150 ms, then sends `encodeResize(term.cols, term.rows)`.
 
-- [ ] **Step 7: Show it on the page**
+- [x] **Step 7: Show it on the page**
 
 In `apps/web/app/page.tsx`, render `SessionTerminal` beneath the existing status panel and widen the `max-w-md` container, which is sized for the status card and will crush a terminal.
 
-- [ ] **Step 8: Run lint, types and tests**
+- [x] **Step 8: Run lint, types and tests**
 
 Run: `task lint:web && task test:web`
 Expected: PASS.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add apps/web

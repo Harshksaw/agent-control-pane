@@ -91,8 +91,19 @@ const statusOffWait = 5 * time.Second
 
 // Capture returns the pane's current contents including escape sequences, up
 // to lines of scrollback. This is the only source of terminal history.
+//
+// The result is ready to write to a terminal. capture-pane ends every line
+// with a bare \n, which a terminal reads as "down one row, same column", so
+// Capture ends lines with \r\n and drops the last newline, which would
+// scroll the redraw one row out of line with tmux's cursor positioning. The
+// bytes within each line are not touched.
 func (t Tmux) Capture(ctx context.Context, lines int) ([]byte, error) {
 	args := append(t.base(),
 		"capture-pane", "-e", "-p", "-t", t.Session, "-S", "-"+strconv.Itoa(lines))
-	return exec.CommandContext(ctx, "tmux", args...).Output()
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
+	if err != nil {
+		return nil, err
+	}
+	out = bytes.TrimSuffix(out, []byte("\n"))
+	return bytes.ReplaceAll(out, []byte("\n"), []byte("\r\n")), nil
 }
