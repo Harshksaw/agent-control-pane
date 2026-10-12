@@ -30,8 +30,8 @@ This is what has to be true before the system is public (D-009, D-014).
 
 - Open sign-up, invitations, teams, roles. Accounts beyond the first are
   created with an admin command.
-- GitHub or Google sign-in, two-factor authentication, password reset by email
-  (no mail delivery exists). A forgotten password is reset with the admin
+- GitHub or Google sign-in (the shape is in §9), two-factor authentication,
+  password reset by email (no mail delivery exists). A forgotten password is reset with the admin
   command.
 - Hosting on the domain itself: TLS, the reverse proxy and systemd units are
   the deploy plan that follows this one (§9).
@@ -249,7 +249,35 @@ password.
 | A4 | **The local worker joins with one copied command**, not automatically. This narrows D-009's "joins the local worker automatically": automatic joining would need the control plane to write the worker's state, or trust loopback connections, and both weaken the model. | Trust connections from 127.0.0.1 without a secret. |
 | A5 | **A revoked worker exits** (status 3) instead of retrying. | Retry forever with backoff. That is quiet, and it fills logs. |
 
-## 9. After this plan
+## 9. Later: GitHub and Google sign-in
+
+Not built in this plan, but the design leaves room for it, and nothing above
+has to be undone:
+
+- **One more table, `account_identities`** (`provider`, `provider_user_id`,
+  `account_id`, unique on the first two). An account may have a password, one
+  or more linked providers, or both.
+- **The same LoginSession.** Every way of signing in ends by creating a
+  LoginSession and setting the same cookie, so ownership, the stream, the CLI
+  token and the worker joining don't change.
+- **The OAuth flow lives in the control plane:**
+  `GET /api/v1/auth/{provider}/start` redirects to the provider with `state`
+  and PKCE. `GET /api/v1/auth/{provider}/callback` checks `state`, exchanges
+  the code, and reads the provider's user id and verified email.
+- **Linking rules.** A provider identity signs in only to the account it is
+  linked to. Linking happens from a signed-in session ("Connect GitHub"), never
+  automatically by matching emails, so someone who controls a matching email
+  at a provider can't take over an account. With A1, an unknown identity is
+  refused, not signed up.
+- **What a self-hoster needs:** an OAuth app registered with GitHub or Google
+  and its client id and secret (`RO_GITHUB_CLIENT_ID`, and so on), and a
+  public HTTPS callback URL. That is why email and password come first: they
+  work with no third party, and the domain deploy (D-014) supplies the
+  callback URL.
+- **Prepared now:** `accounts.password_hash` is nullable, so an account that
+  only ever uses GitHub needs no password.
+
+## 10. After this plan
 
 1. **Deploy on the owner's domain (D-014).** Caddy terminates TLS and serves
    the domain. `/` and `/api/v1/*` go to the Next.js app. `/worker/v1/*` and

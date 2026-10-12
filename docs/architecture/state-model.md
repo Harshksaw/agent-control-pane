@@ -61,7 +61,8 @@ No table below exists until the owner approves this section and Task 2 of
 ### Account
 
 A person who signs in, `acct_...`. Holds an email, unique regardless of case,
-and an argon2id password hash. Accounts own workers. There is no open
+and an argon2id password hash. The hash is nullable, so GitHub or Google
+sign-in can be added later (design §9) for accounts with no password. Accounts own workers. There is no open
 sign-up: the first account comes from first-run setup, and later ones from an
 admin command.
 

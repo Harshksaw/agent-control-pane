@@ -94,7 +94,7 @@ only by internal callers such as expiry).
   by account.
 - [ ] **Step 2:** Run both stores and confirm the failures.
 - [ ] **Step 3:** Migration `00003`: `accounts` (unique index on
-  `lower(email)`), `login_sessions` (unique `token_hash`), `join_codes`
+  `lower(email)`; `password_hash` nullable, for later provider sign-in), `login_sessions` (unique `token_hash`), `join_codes`
   (unique `code_hash`), `worker_credentials` (unique `secret_hash`; partial
   unique `(worker_id) WHERE revoked_at IS NULL`), and `workers.account_id`
   (nullable, FK). `CHECK` constraints on every id prefix
