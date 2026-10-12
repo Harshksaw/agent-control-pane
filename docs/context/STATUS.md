@@ -64,5 +64,7 @@ Local Postgres for the store contract tests: `task infra:up`, then
 In the repo: `docs/roadmap.md` (Mermaid diagrams, renders on GitHub).
 
 Visual pages, private to the owner:
+- Codebase guide (folder map, how the programs connect, the new registry and
+  worker writer explained): https://claude.ai/artifact/TAbLqhVdDh9msz31us6T8N
 - Phase 1 build map: https://claude.ai/artifact/VzHic4JkcJVRbE3vJAV8zS
 - Earlier build-state report: https://claude.ai/artifact/Fy1Q1pekzzQSibxDFcQJyg

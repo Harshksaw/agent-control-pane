@@ -286,6 +286,8 @@ Proposed order, not yet a recorded decision:
 ## Related
 
 - `docs/context/STATUS.md`: the short current state and open PRs.
+- Codebase guide (owner's private page): which folder holds what, and how the
+  new Phase 1 code works. https://claude.ai/artifact/TAbLqhVdDh9msz31us6T8N
 - `docs/context/DECISIONS.md`: why things are the way they are.
 - `docs/superpowers/specs/2026-09-30-remote-claude-session-design.md`: the
   Phase 1 design.
