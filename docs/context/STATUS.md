@@ -50,10 +50,7 @@ worktree.
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-2. **Approve the auth plan** (D-014): the entities in
-   `docs/architecture/state-model.md` § Proposed and choices A1–A5 in
-   `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`
-   §8. Then record A1–A5 as D-015.
+2. **Auth plan approved** (D-015, 12 Oct). Task 1 (schema gate) in progress.
 3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
    `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
    deploy on the owner's domain. Nothing is public before this merges.

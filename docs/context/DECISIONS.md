@@ -228,3 +228,30 @@ control plane stays bound to `127.0.0.1`.
 and `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`, both
 awaiting approval of their choices A1–A5 and the proposed entities.
 
+
+## D-015 · 2026-10-12 · Accounts and worker joining: choices A1–A5 approved
+
+Approved by the owner ("approve all"), with the four entities proposed in
+`docs/architecture/state-model.md` (Account, LoginSession, JoinCode,
+WorkerCredential, and `workers.account_id`). Design:
+`docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`.
+
+1. **A1, no open sign-up.** The first account comes from first-run setup;
+   later ones from `control-plane account create`.
+2. **A2, setup token.** Printed in the control-plane log while no account
+   exists, or set with `RO_SETUP_TOKEN`. Spent by setup.
+3. **A3, server-side login sessions.** An opaque cookie whose SHA-256 is a row
+   in `login_sessions`; logout and revoke take effect at once. No JWTs.
+4. **A4, the local worker joins with one copied command**, like any other
+   machine. This narrows D-009's "joins the local worker automatically": no
+   connection is trusted for being on loopback.
+5. **A5, a revoked worker exits** with status 3 and says to run
+   `ro-worker join`, instead of retrying.
+
+**Why:** the site goes public on the owner's domain (D-014), so every path in
+must be locked and first-run setup can't be claimed by a stranger.
+**Room left:** GitHub and Google sign-in later (design §9): one more table,
+the same login sessions, linking only from a signed-in session.
+`accounts.password_hash` is nullable for that.
+**Rules out:** open sign-up, first-visitor-is-admin, stateless session
+tokens, and trusting loopback connections without a secret.
