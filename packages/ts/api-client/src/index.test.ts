@@ -33,6 +33,21 @@ describe("api client", () => {
     expect(calls).toEqual(["/api/v1/workers", "/api/v1/workers/worker_a%2Fb"]);
   });
 
+  it("lists a worker's terminal sessions", async () => {
+    const session = {
+      id: "tsess_00000000000000000000000000",
+      tmux_name: "ro-main",
+      agent_type: "claude-code",
+      status: "running",
+      started_at: "2026-10-11T12:00:00Z",
+      ended_at: null,
+    };
+    const { f, calls } = fakeFetch(200, { sessions: [session] });
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.listWorkerSessions("worker_a/b")).resolves.toEqual([session]);
+    expect(calls).toEqual(["/api/v1/workers/worker_a%2Fb/sessions"]);
+  });
+
   it("raises ApiError with problem details", async () => {
     const problem = { type: "about:blank", title: "Not Found", status: 404 };
     const { f } = fakeFetch(404, problem, "application/problem+json");

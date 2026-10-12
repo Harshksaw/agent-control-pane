@@ -10,11 +10,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
@@ -34,6 +36,11 @@ type Config struct {
 	ContextEngineURL  string
 	HeartbeatInterval time.Duration
 	SessionTimeout    time.Duration
+	// WebOrigins are the browser origins allowed to open a terminal stream,
+	// as host[:port] patterns (path.Match syntax). The dashboard proxies
+	// /api/v1/* here, so a stream's Origin is the dashboard's, which never
+	// matches the host the control plane sees.
+	WebOrigins []string
 }
 
 // LoadConfig reads configuration from env.
@@ -50,10 +57,30 @@ func LoadConfig(e *config.Env) (Config, error) {
 	}
 	// Auto-migration is convenient locally and surprising in production.
 	c.AutoMigrate = e.Bool("RO_DATABASE_AUTO_MIGRATE", c.Env == "development")
+	// Locally the dashboard is on localhost; anywhere else its address must
+	// be named, since an allowed origin is one more site that may type into
+	// the terminal.
+	defaultOrigins := ""
+	if c.Env == "development" {
+		port := e.String("RO_WEB_PORT", "3000")
+		defaultOrigins = "localhost:" + port + ",127.0.0.1:" + port
+	}
+	c.WebOrigins = splitList(e.String("RO_WEB_ORIGINS", defaultOrigins))
 	if c.HeartbeatInterval%time.Second != 0 {
 		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
 	}
 	return c, e.Err()
+}
+
+// splitList splits a comma-separated setting, dropping blanks.
+func splitList(v string) []string {
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Serve runs the control plane until ctx is cancelled.
@@ -84,11 +111,21 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 		log.Info("ended worker sessions left open by previous run", slog.Int("count", n))
 	}
 
+	// Terminal sessions: the bridge is the gateway's session handler, which
+	// turns on the terminal_sessions feature in every welcome.
+	terms := terminals.New(db, clock.Real{}, log)
+	hub := terminals.NewHub()
+	reg := gateway.NewRegistry()
+	bridge := terminals.NewBridge(terms, hub, reg, log)
+
+	streams := terminals.NewEndpoints(terms, hub, bridge, cfg.WebOrigins, log)
+
 	mux := http.NewServeMux()
-	api.Routes(mux, api.Deps{Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL), Log: log})
-	// The terminal-session handler is wired in Phase 1 Task 10; until then the
-	// welcome lists no features and workers send no session messages.
-	gw := gateway.New(svc, gateway.NewRegistry(), nil, cfg.SessionTimeout, log)
+	api.Routes(mux, api.Deps{
+		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
+		Terminals: streams, Log: log,
+	})
+	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)
 
 	srv := &http.Server{
@@ -119,10 +156,14 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
-	// Worker connections close when ctx (their BaseContext) is cancelled;
-	// wait for each to record its session end before the store closes.
+	// Worker connections and terminal streams close when ctx (their
+	// BaseContext) is cancelled; wait for each to finish its writes before
+	// the store closes.
 	if err := gw.Drain(shutdownCtx); err != nil {
 		log.Warn("worker connections did not drain; the next start will end their sessions", slog.Any("error", err))
+	}
+	if err := streams.Drain(shutdownCtx); err != nil {
+		log.Warn("terminal streams did not drain", slog.Any("error", err))
 	}
 	return nil
 }

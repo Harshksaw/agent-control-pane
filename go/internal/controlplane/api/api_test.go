@@ -13,7 +13,9 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
@@ -115,5 +117,32 @@ func TestReservedRoutes(t *testing.T) {
 	}
 	if code := get(t, srv.URL+"/api/v1/nope", nil); code != http.StatusNotFound {
 		t.Errorf("unknown route = %d", code)
+	}
+}
+
+func TestTerminalRoutesAreRegistered(t *testing.T) {
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	st := memory.New()
+	svc, err := workers.NewService(st, clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	terms := terminals.New(st, clock.Real{}, log)
+	hub := terminals.NewHub()
+	e := terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
+	mux := http.NewServeMux()
+	api.Routes(mux, api.Deps{Database: probe{}, Workers: svc, ContextEngine: probe{}, Terminals: e, Log: log})
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	var list struct {
+		Sessions []any `json:"sessions"`
+	}
+	if code := get(t, srv.URL+"/api/v1/workers/"+ids.New(ids.Worker)+"/sessions", &list); code != 200 || list.Sessions == nil {
+		t.Fatalf("sessions route = %d %+v, want 200 and an empty list", code, list)
+	}
+	var p map[string]any
+	if code := get(t, srv.URL+"/api/v1/sessions/tsess_00000000000000000000000000/stream", &p); code != 404 || p["title"] != "Not Found" {
+		t.Fatalf("stream of an unknown session = %d %v, want a 404 problem", code, p)
 	}
 }
