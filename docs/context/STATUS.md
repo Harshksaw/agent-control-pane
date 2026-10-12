@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-11
+Last updated: 2026-10-12
 
 ## Where we are
 
@@ -18,7 +18,7 @@ Last updated: 2026-10-11
 
 | Branch / PR | What | State |
 |---|---|---|
-| `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
+| `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
 Branch cleanup (needs the owner): the old PR #1 branch is archived as tag
@@ -71,6 +71,8 @@ Local Postgres for the store contract tests: `task infra:up`, then
 In the repo: `docs/roadmap.md` (Mermaid diagrams, renders on GitHub).
 
 Visual pages, private to the owner:
+- Today's focus (12 Oct: Task 11, the hand-test checklist, drift found):
+  https://claude.ai/artifact/4gaKtCPXX8jzfzmGhLA3S5
 - Codebase guide (folder map, how the programs connect, the new registry and
   worker writer explained): https://claude.ai/artifact/TAbLqhVdDh9msz31us6T8N
 - Phase 1 build map: https://claude.ai/artifact/VzHic4JkcJVRbE3vJAV8zS
