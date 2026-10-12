@@ -12,12 +12,14 @@ Last updated: 2026-10-12
 - **Current goal:** Phase 1, a browser terminal for one agent session on the
   VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
 - **Phase 1 progress:** Tasks 1–10 merged (PRs #8–#14, #17, #18). Task 11 is
-  next and unblocked; Tasks 12 and 13 follow the first manual test.
+  in review as PR #19, checked end to end on this VPS in headless Chromium.
+  Tasks 12 and 13 follow the first manual test.
 
 ## Open work
 
 | Branch / PR | What | State |
 |---|---|---|
+| PR #19 `phase1/task11-browser-terminal` | Task 11 browser terminal, plus the worker fix that makes tmux snapshots terminal bytes | Owner to review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
@@ -33,16 +35,15 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 
 ## Next steps, in order
 
-1. **Task 11, the browser terminal** (`terminal-wire.ts`,
-   `session-terminal.tsx`). The TS codec must match the Go frame format byte
-   for byte; read the Go-written fixtures in
-   `tests/contract/fixtures/terminal/v1/*.bin`. Notes from PR #18:
-   - The tab's first frame must be a resize (5 bytes: `0x02`, cols, rows as
-     big-endian uint16, both non-zero).
-   - Output frames carry an 8-byte big-endian seq; a gap means resync.
-   - A status with `lastOutputUnixMs == 0` means no output yet.
-2. **First test by hand on the VPS.** Set `RO_WEB_ORIGINS` to the dashboard's
-   Tailscale `host:port`, `RO_WORKSPACE_DIR`, and install tmux. Then Tasks 12
+1. **Review and merge PR #19** (Task 11).
+2. **First test by hand on the VPS.** Machine prep is done (12 Oct): tmux 3.4,
+   Node 22.23 (rolldown's arm64 binding needs >=22.12), corepack fixed,
+   Tailscale installed, scratch workspace at `~/ro-workspace`. Left: the owner
+   runs `sudo tailscale up`; then set `RO_WEB_ORIGINS` to the dashboard's
+   Tailscale `host:port` and `RO_WORKSPACE_DIR=~/ro-workspace`, and build the
+   web app with the right `RO_CONTROL_PLANE_URL`: the rewrite target is fixed
+   at `next build`. Port 8080 is taken on this VPS by another stack
+   (`acp-hub-1`), so pick another `RO_CONTROL_PLANE_ADDR`. Then Tasks 12
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
@@ -51,7 +52,10 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 4. **Accounts and worker joining** (D-009): email and password login, one-time
    join codes, worker secrets, ownership checks. Must ship before anyone else
    uses the system or anything is public.
-5. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
+5. **Worker state-dir lock.** Two `ro-worker` processes with one identity
+   replace each other's connection about every 0.4 s, forever (seen 12 Oct).
+   A lock on `RO_WORKER_STATE_DIR` would make the second refuse to start.
+6. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
    parallel load `TestSupersededConnectionDoesNotReportWorkerGone` failed
    once on unchanged `main`, and `TestReplacedConnectionCannotForwardOrReceive`
    once. Both are timing-sensitive; worth a separate look.

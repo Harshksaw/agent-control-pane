@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-10-11** (Tasks 1–10 merged; Task 11 next). Keep it current with the rest of the shared context
+Snapshot: **2026-10-12** (Tasks 1–10 merged; Task 11 in review, PR #19). Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -42,7 +42,7 @@ flowchart LR
         t13["Tasks 1–3 · schema gate,<br/>terminal_sessions,<br/>session messages<br/>(PR #8, #9)"]
         t45["Tasks 4–6, 8, 9 · pty + tmux,<br/>adapter, worker connection,<br/>terminals service, gateway<br/>(PR #10–#14)"]
         t710["Tasks 7, 10 · session runtime,<br/>browser endpoint<br/>(PR #17, #18)"]
-        t11["Task 11 · xterm.js<br/>browser terminal"]
+        t11["Task 11 · xterm.js<br/>browser terminal<br/>(PR #19)"]
         goal(["First test by hand<br/>on the VPS"])
         t1213["Tasks 12–13 · activity,<br/>end-to-end test"]
         t13 --> t45 --> t710 --> t11 --> goal --> t1213
@@ -65,7 +65,7 @@ flowchart LR
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class f1,f2,f3,g1,g2,g3,t13,t45,t710 done
-    class t11 next
+    class t11 pr
     class goal goalc
     class t1213,d0,auth,pub,prod later
 ```
@@ -87,7 +87,7 @@ metadata and events.
 flowchart LR
     subgraph B["Browser · over Tailscale"]
         direction TB
-        xterm["xterm.js terminal<br/>Task 11"]
+        xterm["xterm.js terminal<br/>Task 11 · PR #19"]
         dot["Activity dot<br/>Task 12"]
     end
 
@@ -135,7 +135,7 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     classDef plain fill:#ffffff,stroke:#9aa5b1,color:#17212b
     class web,reg,db,pty,ad,conn,svc,gw,stream,disc,bridge,rt done
-    class xterm next
+    class xterm pr
     class dot later
     class tmux plain
 ```
@@ -158,7 +158,7 @@ flowchart LR
     T8["Task 8<br/>terminals service<br/>PR #13"]
     T9["Task 9<br/>gateway registry<br/>+ router<br/>PR #14"]
     T10["Task 10<br/>browser endpoint<br/>+ bridge<br/>PR #18"]
-    T11["Task 11<br/>xterm.js terminal"]
+    T11["Task 11<br/>xterm.js terminal<br/>PR #19"]
     GOAL(["First test by hand<br/>on the VPS"])
     T12["Task 12<br/>activity dot"]
     T13["Task 13<br/>end-to-end test<br/>incl. reconnect"]
@@ -177,11 +177,12 @@ flowchart LR
     GOAL --> DEP
 
     classDef done fill:#e2f2e8,stroke:#2c7a4b,color:#17212b
+    classDef pr fill:#fbf0d6,stroke:#9a6a07,color:#17212b
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class T4,T5,T6,T7,T8,T9,T10 done
-    class T11 next
+    class T11 pr
     class GOAL goalc
     class T12,T13,DEP later
 ```
@@ -191,7 +192,7 @@ flowchart LR
 | 0 | ✅ Tasks 4 and 5 merged (PR #11, #10) | | |
 | 1 | ✅ Task 6 merged (PR #12) | ✅ Task 8 merged (PR #13) | |
 | 2 | ✅ Task 7 merged (PR #17) | ✅ Task 9 merged (PR #14) | |
-| 3 | | ✅ Task 10 merged (PR #18) | Task 11 ← next (frame fixtures in `tests/contract/fixtures/terminal/v1/`) |
+| 3 | | ✅ Task 10 merged (PR #18) | 🟨 Task 11 in review (PR #19) |
 | 4 | | | Task 11 component → **first test by hand** |
 | 5 | Task 13 end-to-end test, deploy v0 | | Task 12 |
 
@@ -249,7 +250,7 @@ Full steps, code and tests are in
 | 8 | Terminals service | 🟩 PR #13 | `controlplane/terminals`: answer announces, create rows, record exit and input counts | Same announce → same id; agent mismatch refused |
 | 9 | Gateway registry | 🟩 PR #14 | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |
 | 10 | Browser endpoint | 🟩 PR #18 | Binary frames, viewer hub, bridge, discovery route in OpenAPI | Wire, hub and bridge tests; stream through the real proxy |
-| 11 | Browser terminal | 🟦 next | `terminal-wire.ts`, `session-terminal.tsx` with reconnect and resync | Codec tests matching Go byte for byte; manual test |
+| 11 | Browser terminal | 🟨 PR #19 | `terminal-wire.ts`, `session-terminal.tsx` with reconnect and resync | Codec tests matching Go byte for byte; manual test |
 | 12 | Activity dot | ⬜ later | Working / idle / stopped from timing only | Unit test of `activity()` |
 | 13 | End to end | ⬜ later | Real control plane + real worker connection with a fake pty, across a reconnect | The test itself |
 
