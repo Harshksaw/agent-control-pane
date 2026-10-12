@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-10-11**. Keep it current with the rest of the shared context
+Snapshot: **2026-10-11** (Tasks 4–6, 8, 9 merged). Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -63,8 +63,7 @@ flowchart LR
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class f1,f2,f3,g1,g2,g3,t13 done
-    class t45 pr
+    class f1,f2,f3,g1,g2,g3,t13,t45 done
     class t611 next
     class goal goalc
     class t1213,d0,auth,pub,prod later
@@ -134,8 +133,7 @@ flowchart LR
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     classDef plain fill:#ffffff,stroke:#9aa5b1,color:#17212b
-    class web,reg,db done
-    class pty,ad,conn,svc,gw pr
+    class web,reg,db,pty,ad,conn,svc,gw done
     class xterm,stream,disc,bridge,rt next
     class dot later
     class tmux plain
@@ -177,11 +175,11 @@ flowchart LR
     GOAL --> T13
     GOAL --> DEP
 
-    classDef pr fill:#fbf0d6,stroke:#9a6a07,color:#17212b
+    classDef done fill:#e2f2e8,stroke:#2c7a4b,color:#17212b
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class T4,T5,T6,T8,T9 pr
+    class T4,T5,T6,T8,T9 done
     class T7,T10,T11 next
     class GOAL goalc
     class T12,T13,DEP later
@@ -189,10 +187,10 @@ flowchart LR
 
 | Step | Worker track | Control-plane track | Browser |
 |---|---|---|---|
-| 0 | Merge PR #11 (Task 4) and PR #10 (Task 5) | | |
-| 1 | Task 6 | Task 8 | |
-| 2 | Task 7 | Task 9 | |
-| 3 | | Task 10 | Task 11 codec starts (frame format is fixed in the plan) |
+| 0 | ✅ Tasks 4 and 5 merged (PR #11, #10) | | |
+| 1 | ✅ Task 6 merged (PR #12) | ✅ Task 8 merged (PR #13) | |
+| 2 | Task 7 ← next | ✅ Task 9 merged (PR #14) | |
+| 3 | | Task 10 ← next | Task 11 codec starts (frame format is fixed in the plan) |
 | 4 | | | Task 11 component → **first test by hand** |
 | 5 | Task 13 end-to-end test, deploy v0 | | Task 12 |
 
