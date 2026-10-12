@@ -60,15 +60,19 @@ const DefaultTerm = "xterm-256color"
 // cursor movement or the alternate screen, all of which xterm.js supports.
 func withTerm(env []string) []string {
 	out := make([]string, 0, len(env)+1)
+	term := ""
+	hasTerm := false
 	for _, kv := range env {
 		v, isTerm := strings.CutPrefix(kv, "TERM=")
 		if !isTerm {
 			out = append(out, kv)
 			continue
 		}
-		if v != "" && v != "dumb" {
-			return env
-		}
+		term = v
+		hasTerm = true
+	}
+	if hasTerm && term != "" && term != "dumb" {
+		return env
 	}
 	return append(out, "TERM="+DefaultTerm)
 }

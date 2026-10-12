@@ -88,6 +88,20 @@ func TestStartKeepsTermFromTheEnvironment(t *testing.T) {
 	readUntil(t, s, "term=vt100.")
 }
 
+func TestStartUsesDefaultTermWhenTheLastTermIsEmpty(t *testing.T) {
+	ctx := context.Background()
+	s, err := pty.Start(ctx, pty.Spec{
+		Prog: "sh", Args: []string{"-c", `printf 'term=%s.\n' "$TERM"`},
+		Env:  []string{"PATH=" + os.Getenv("PATH"), "TERM=vt100", "TERM="},
+		Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	readUntil(t, s, "term="+pty.DefaultTerm+".")
+}
+
 // readUntil reads until want appears, failing the test on a read error or
 // after five seconds, so it does not depend on how the kernel chunks pty
 // reads. A pty Read blocks with no deadline, so reads run in a goroutine and
