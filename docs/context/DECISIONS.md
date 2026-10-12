@@ -206,3 +206,52 @@ is fine for one user over Tailscale; lower `RO_SNAPSHOT_LINES` if it is not.
 History is lost if the tmux session is killed or the machine reboots.
 **Rules out for v1:** storing output, searching history, and replaying a
 session after its tmux session is gone.
+
+## D-014 · 2026-10-12 · Public on the owner's domain once accounts ship
+
+Decided by the owner.
+
+The dashboard will be served on the owner's own domain over HTTPS, as an
+ordinary public website, once D-009 (accounts, login, worker joining) is
+built. The order after Phase 1 is now: first test by hand, then D-009, then
+deploy on the domain.
+
+**Why:** the owner wants to reach it like any other website, without a VPN
+on each device. D-009 already required login before anything is public, so
+the login is built first instead of fencing the site with Tailscale.
+**Replaces:** roadmap §7's proposal of a deploy v0 "over Tailscale only"
+before accounts. Tailscale is installed on the VPS but optional and unused.
+**Rules out:** putting the terminal on a public address before D-009 merges.
+Until then the hand test runs privately (SSH tunnel or Tailscale), and the
+control plane stays bound to `127.0.0.1`.
+**Plan:** `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`
+and `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`, both
+awaiting approval of their choices A1–A5 and the proposed entities.
+
+
+## D-015 · 2026-10-12 · Accounts and worker joining: choices A1–A5 approved
+
+Approved by the owner ("approve all"), with the four entities proposed in
+`docs/architecture/state-model.md` (Account, LoginSession, JoinCode,
+WorkerCredential, and `workers.account_id`). Design:
+`docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`.
+
+1. **A1, no open sign-up.** The first account comes from first-run setup;
+   later ones from `control-plane account create`.
+2. **A2, setup token.** Printed in the control-plane log while no account
+   exists, or set with `RO_SETUP_TOKEN`. Spent by setup.
+3. **A3, server-side login sessions.** An opaque cookie whose SHA-256 is a row
+   in `login_sessions`; logout and revoke take effect at once. No JWTs.
+4. **A4, the local worker joins with one copied command**, like any other
+   machine. This narrows D-009's "joins the local worker automatically": no
+   connection is trusted for being on loopback.
+5. **A5, a revoked worker exits** with status 3 and says to run
+   `ro-worker join`, instead of retrying.
+
+**Why:** the site goes public on the owner's domain (D-014), so every path in
+must be locked and first-run setup can't be claimed by a stranger.
+**Room left:** GitHub and Google sign-in later (design §9): one more table,
+the same login sessions, linking only from a signed-in session.
+`accounts.password_hash` is nullable for that.
+**Rules out:** open sign-up, first-visitor-is-admin, stateless session
+tokens, and trusting loopback connections without a secret.
