@@ -48,6 +48,42 @@ func TestCaptureReturnsPaneContents(t *testing.T) {
 	}
 }
 
+// capture-pane separates lines with a bare \n, which a terminal reads as
+// "down one row, same column", so a snapshot written as it is draws a
+// staircase. Capture returns terminal bytes instead.
+func TestCaptureIsReadyToWriteToATerminal(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "printf 'line-one\\nline-two\\n'; sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	readUntil(t, s, "line-two")
+	if err := tm.StatusOff(ctx); err != nil {
+		t.Fatalf("status off: %v", err)
+	}
+
+	got, err := tm.Capture(ctx, 100)
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+	if !strings.Contains(string(got), "line-one\r\nline-two") {
+		t.Fatalf("capture = %q, want lines joined by \\r\\n", got)
+	}
+	if bare := strings.ReplaceAll(string(got), "\r\n", ""); strings.Contains(bare, "\n") {
+		t.Fatalf("capture = %q, has a \\n without a \\r", got)
+	}
+	// One line per pane row and nothing after the last: an extra newline
+	// would scroll the redraw one row out of line with tmux's own cursor
+	// positioning.
+	if n := strings.Count(string(got), "\r\n") + 1; n != 30 {
+		t.Fatalf("capture has %d lines, want 30 (the pane's rows): %q", n, got)
+	}
+}
+
 func TestResizePropagatesToTheWindow(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
