@@ -136,8 +136,11 @@ func (s *Service) RecordExit(ctx context.Context, sessionID string) error {
 
 // RecordInput appends terminal_session.input_sent carrying only the number
 // of bytes. Input bytes are never persisted: they can hold secrets typed at a
-// prompt.
+// prompt. A negative count is a caller bug and is rejected.
 func (s *Service) RecordInput(ctx context.Context, sessionID string, n int) error {
+	if n < 0 {
+		return fmt.Errorf("record terminal input: negative byte count %d", n)
+	}
 	now := s.clock.Now()
 	return s.store.InTx(ctx, func(tx store.Tx) error {
 		return tx.AppendEvents(ctx, events.New(events.TerminalSessionInputSent, events.SubjectTerminalSession, sessionID, now,

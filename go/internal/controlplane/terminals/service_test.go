@@ -105,6 +105,23 @@ func TestRecordInputStoresCountsNotBytes(t *testing.T) {
 	}
 }
 
+func TestRecordInputRejectsANegativeCount(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+	seedWorker(t, st, "worker_x")
+	svc := newService(st)
+	cs, _ := svc.Ensure(ctx, "worker_x", "ro-main", "claude-code", "/srv/project")
+	before, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+
+	if err := svc.RecordInput(ctx, cs.ID, -1); err == nil {
+		t.Fatal("record input accepted a negative byte count")
+	}
+	after, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+	if len(after) != len(before) {
+		t.Fatalf("events = %d, want %d: a rejected count must write nothing", len(after), len(before))
+	}
+}
+
 func TestRecordExitEndsTheSession(t *testing.T) {
 	ctx := context.Background()
 	st := memory.New()
