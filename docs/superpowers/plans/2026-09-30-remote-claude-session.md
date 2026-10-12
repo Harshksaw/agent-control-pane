@@ -645,7 +645,7 @@ git commit -m "Add terminal session messages and feature negotiation to worker p
   - `(*pty.Session).Read(p []byte) (int, error)`, `.Write(p []byte) (int, error)`, `.Resize(cols, rows uint16) error`, `.Wait() error`, `.Close() error`
   - `pty.Tmux{Socket, Session string}` with `.NewSessionArgs(dir, prog string, args []string) (string, []string)`, `.Capture(ctx context.Context, lines int) ([]byte, error)`, `.StatusOff(ctx context.Context) error`, `.Available() error`
 
-- [ ] **Step 1: Write the failing PTY tests**
+- [x] **Step 1: Write the failing PTY tests**
 
 Create `go/internal/worker/pty/pty_test.go`:
 
@@ -704,12 +704,12 @@ func readUntil(t *testing.T, r io.Reader, want string) string {
 }
 ```
 
-- [ ] **Step 2: Run them and confirm they fail**
+- [x] **Step 2: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/worker/pty/ -v`
 Expected: compile error, package `pty` has no `Start`.
 
-- [ ] **Step 3: Add the dependency and implement the PTY**
+- [x] **Step 3: Add the dependency and implement the PTY**
 
 Run: `go -C go get github.com/creack/pty@latest`
 
@@ -779,12 +779,12 @@ func (s *Session) Wait() error { return s.cmd.Wait() }
 func (s *Session) Close() error { return s.f.Close() }
 ```
 
-- [ ] **Step 4: Run the PTY tests and confirm they pass**
+- [x] **Step 4: Run the PTY tests and confirm they pass**
 
 Run: `go -C go test -race ./internal/worker/pty/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Write the failing tmux tests**
+- [x] **Step 5: Write the failing tmux tests**
 
 Create `go/internal/worker/pty/tmux_test.go`. Every test uses a private socket so it cannot touch a developer's own tmux server:
 
@@ -878,12 +878,12 @@ func TestSessionSurvivesClosingTheClient(t *testing.T) {
 }
 ```
 
-- [ ] **Step 6: Run them and confirm they fail**
+- [x] **Step 6: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/worker/pty/ -run Tmux -v`
 Expected: compile error, `pty.Tmux` undefined.
 
-- [ ] **Step 7: Implement the tmux helper**
+- [x] **Step 7: Implement the tmux helper**
 
 Create `go/internal/worker/pty/tmux.go`:
 
@@ -944,12 +944,23 @@ func (t Tmux) Capture(ctx context.Context, lines int) ([]byte, error) {
 }
 ```
 
-- [ ] **Step 8: Run the tmux tests and confirm they pass**
+- [x] **Step 8: Run the tmux tests and confirm they pass**
 
 Run: `go -C go test -race ./internal/worker/pty/ -v`
 Expected: PASS. If tmux is absent they skip with a clear reason rather than failing.
 
-- [ ] **Step 9: Install tmux in CI**
+As built (2026-10-11), two changes from the code above. `TestResizePropagatesToTheWindow`
+failed as written: with the status bar on, tmux keeps one row, so the window
+was `132x42`. The test now calls `tm.StatusOff` before resizing, as the worker
+does. `StatusOff` now retries `set-option` for up to 5 seconds (or until `ctx`
+ends), because straight after `pty.Start` the tmux client may not have created
+the session yet; Task 7 calls it at exactly that point.
+`TestStatusOffGivesUpWhenThereIsNoSession` covers the give-up path. Tests close
+sessions with `defer func() { _ = s.Close() }()` so errcheck passes.
+
+- [ ] **Step 9: Install tmux in CI** — not pushed: the agent's GitHub token has
+  no `workflow` scope. The YAML below is in the Task 4 PR description for the
+  owner to add.
 
 In `.github/workflows/ci.yml`, in the `go` job, before `task test:go`:
 
@@ -960,7 +971,7 @@ In `.github/workflows/ci.yml`, in the `go` job, before `task test:go`:
         run: sudo apt-get update && sudo apt-get install -y tmux
 ```
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add go/internal/worker/pty go/go.mod go/go.sum .github/workflows/ci.yml
@@ -982,7 +993,7 @@ git commit -m "Add pty sessions and tmux control for interactive agents"
 
 The adapter deliberately knows nothing about tmux or the control plane. It only says which program is the agent, so nothing above it names Claude.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `go/internal/worker/agents/agents_test.go`:
 
@@ -1014,12 +1025,12 @@ func TestNamesIncludesClaudeCode(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/worker/agents/ -v`
 Expected: compile error, `agents.Get` undefined.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Delete `doc.go`. Create `go/internal/worker/agents/agents.go`:
 
@@ -1075,12 +1086,12 @@ func (claudeCode) Name() string { return "claude-code" }
 func (claudeCode) AgentCommand() (string, []string) { return "claude", nil }
 ```
 
-- [ ] **Step 4: Run it and confirm it passes**
+- [x] **Step 4: Run it and confirm it passes**
 
 Run: `go -C go test -race ./internal/worker/agents/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add go/internal/worker/agents
@@ -1263,7 +1274,7 @@ The glue: start the PTY, chunk output, number it, drop under backpressure, annou
 **Interfaces:**
 - Consumes: `pty.Start`, `pty.Tmux`, `agents.Get`, `connection.Hooks` and `send func(*workerv1.WorkerMessage) bool` from Task 6, `workerws.FeatureTerminalSessions` from Task 3.
 - Produces:
-  - `session.Config{Agent, TmuxSession, WorkspaceDir string; SnapshotLines int; Cols, Rows uint16}`
+  - `session.Config{Agent, TmuxSession, WorkspaceDir string; HistoryLimit, SnapshotLines int; Cols, Rows uint16}`
   - `session.New(cfg Config, log *slog.Logger) (*session.Runtime, error)`. No `send` at construction: it arrives with each connection.
   - `(*Runtime).Start(ctx context.Context) error`, `.Close() error`
   - `connection.Hooks` methods: `.Connected(features []string, send func(*workerv1.WorkerMessage) bool)`, `.Disconnected()`, `.Handle(msg *workerv1.ControlPlaneMessage)`. `Handle` dispatches to `.OnAssigned(m *workerv1.SessionAssigned)`, `.OnAttach(ctx context.Context, a *workerv1.SessionAttach)`, `.OnInput(m *workerv1.SessionInput)` and `.OnResize(m *workerv1.SessionResize)`.
@@ -1496,6 +1507,8 @@ func (r *Runtime) OnAttach(ctx context.Context, a *workerv1.SessionAttach) {
 
 `Start` calls `tmux.Available()` first, resolves the adapter with `agents.Get(cfg.Agent)`, builds the command with `tmux.NewSessionArgs(cfg.WorkspaceDir, prog, args)`, starts the PTY, then calls `tmux.StatusOff`.
 
+**History limit (D-013).** tmux scrollback is the only record of what happened while no tab was open, so the session keeps `cfg.HistoryLimit` lines (default 50,000). tmux applies `history-limit` only to windows created after it is set, so it must be set in the same tmux invocation, before `new-session`: add a `pty.Tmux.HistoryLimit int` field and, when it is above zero, have `NewSessionArgs` prefix `start-server ; set-option -g history-limit N ;` (as separate `;` arguments) to the `new-session -A` command. An existing session keeps the limit it was created with until it is recreated; log that at startup when the session already existed. Add a tmux test that creates a session with a limit of 12345 and reads it back with `display-message -p '#{history_limit}'`.
+
 The connection hooks:
 
 - `Connected(features, send)` stores `send` and clears the session id. If `features` contains `workerws.FeatureTerminalSessions`, it sends `SessionAnnounce{TmuxName: cfg.TmuxSession, WorkspaceDir: cfg.WorkspaceDir, AgentType: cfg.Agent}`. Otherwise it sends nothing and logs once that the control plane has no terminal support.
@@ -1546,7 +1559,8 @@ and load the new settings:
 	cfg.Agent = e.String("RO_AGENT", "claude-code")
 	cfg.TmuxSession = e.String("RO_TMUX_SESSION", "ro-main")
 	cfg.WorkspaceDir = e.Required("RO_WORKSPACE_DIR")
-	cfg.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", 2000)
+	cfg.HistoryLimit = e.Int("RO_TMUX_HISTORY_LIMIT", 50000)
+	cfg.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", cfg.HistoryLimit)
 ```
 
 In `daemon.go`, construct the runtime **once**, before `connection.Run`, call `Start`, and pass it as `connection.Config{Session: rt}`. Do not create it inside the connection: `session()` runs again on every reconnect, and a new runtime would restart the PTY. `Close` it when the daemon shuts down.
@@ -1562,8 +1576,12 @@ RO_AGENT=claude-code
 RO_TMUX_SESSION=ro-main
 # Directory the agent runs in. Required: there is no safe default.
 RO_WORKSPACE_DIR=
-# Lines of tmux scrollback replayed to a viewer on attach.
-RO_SNAPSHOT_LINES=2000
+# Lines of scrollback tmux keeps. This is the only history of what the agent
+# did while no tab was open (D-013). Applies when the tmux session is created.
+RO_TMUX_HISTORY_LIMIT=50000
+# Lines of tmux scrollback replayed to a viewer on attach. Defaults to the
+# history limit, so a new tab gets the whole history.
+# RO_SNAPSHOT_LINES=
 ```
 
 - [ ] **Step 8: Run the whole Go suite**
@@ -1765,7 +1783,7 @@ Today the gateway's read loop accepts only heartbeats, and the loop is the only 
     ```
   - `gateway.New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler`
 
-- [ ] **Step 1: Write the failing registry tests**
+- [x] **Step 1: Write the failing registry tests**
 
 Create `registry_test.go`:
 
@@ -1808,7 +1826,7 @@ func TestFullQueueIsReportedNotBlocked(t *testing.T) {
 
 `NewOutboundForTest(n)` and `Len()` are test seams in the package: an outbound queue of capacity `n` with no writer goroutine.
 
-- [ ] **Step 2: Write the failing gateway tests**
+- [x] **Step 2: Write the failing gateway tests**
 
 Create `gateway_test.go`. Run the real handler on `httptest.NewServer` with the memory store, a fake `SessionHandler` that records calls, and a test worker that speaks `workerws.Read`/`Write`:
 
@@ -1819,16 +1837,16 @@ Create `gateway_test.go`. Run the real handler on `httptest.NewServer` with the 
 - `TestRegistrySendsReachTheWorker`: after the welcome, call `reg.Send` with a `SessionInput` from twenty goroutines at once while heartbeats run. Assert the worker decodes every frame, so writes never interleave.
 - `TestWorkerGoneRunsOnDisconnect`: close the worker; assert `WorkerGone` ran once and `reg.Send` now returns `ErrWorkerOffline`.
 
-- [ ] **Step 3: Run them and confirm they fail**
+- [x] **Step 3: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/controlplane/workers/gateway/ -v`
 Expected: compile errors: `NewRegistry`, `SessionHandler` and the new `New` signature do not exist.
 
-- [ ] **Step 4: Implement the registry and outbound queue**
+- [x] **Step 4: Implement the registry and outbound queue**
 
 `registry.go` holds `map[workerID]*outbound` behind a mutex. `Register` stores the entry and returns an `unregister` that deletes it **only if it still points at the same queue**. An outbound queue is a `chan *workerv1.ControlPlaneMessage` of capacity 256; `enqueue` uses `select` with `default` so it never blocks.
 
-- [ ] **Step 5: Give each connection one writer and a router**
+- [x] **Step 5: Give each connection one writer and a router**
 
 In `gateway.go`, after the welcome is accepted:
 
@@ -1865,16 +1883,16 @@ In `gateway.go`, after the welcome is accepted:
 
 Every recognised frame kicks the watchdog, so a busy session never looks idle. A `WorkerHello` after the first frame stays a protocol violation, as today.
 
-- [ ] **Step 6: Wire it in `app.go`**
+- [x] **Step 6: Wire it in `app.go`**
 
 Construct one `gateway.NewRegistry()` and pass it to `gateway.New`, with a nil `SessionHandler` for now. Task 10 replaces the nil with the terminals bridge.
 
-- [ ] **Step 7: Run the Go suite**
+- [x] **Step 7: Run the Go suite**
 
 Run: `go -C go test -race ./internal/controlplane/... ./internal/transport/...`
 Expected: PASS, including the existing gateway behaviour (heartbeats, superseded sessions, timeouts), which must be unchanged.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add go/internal/controlplane/workers/gateway go/internal/controlplane/app
@@ -2326,4 +2344,4 @@ Automated tests do not prove a terminal feels right. After Task 13, on the VPS:
 
 **Placeholders.** None. Every code step carries real code or an exact, named change.
 
-**Type consistency.** `send func(*workerv1.WorkerMessage) bool` and `connection.Hooks` are identical in Tasks 6 and 7. `EnsureTerminalSession(ctx, TerminalSessionRecord) (TerminalSessionRecord, bool, error)` is identical in Tasks 2 and 8. `gateway.SessionHandler` is defined in Task 9 and implemented by `terminals.Bridge` in Task 10. `workerws.FeatureTerminalSessions` is defined once (Task 3) and used by Tasks 7 and 9. Frame tags `0x01`–`0x05` and the five-byte resize frame match between Task 10 (`wire.go`) and Task 11 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` is spelled identically in `session.Config` and `RO_SNAPSHOT_LINES`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.
+**Type consistency.** `send func(*workerv1.WorkerMessage) bool` and `connection.Hooks` are identical in Tasks 6 and 7. `EnsureTerminalSession(ctx, TerminalSessionRecord) (TerminalSessionRecord, bool, error)` is identical in Tasks 2 and 8. `gateway.SessionHandler` is defined in Task 9 and implemented by `terminals.Bridge` in Task 10. `workerws.FeatureTerminalSessions` is defined once (Task 3) and used by Tasks 7 and 9. Frame tags `0x01`–`0x05` and the five-byte resize frame match between Task 10 (`wire.go`) and Task 11 (`terminal-wire.ts`), and both test suites assert the same bytes `[0x02, 0x00, 0x84, 0x00, 0x2b]`. `SnapshotLines` and `HistoryLimit` are spelled identically in `session.Config`, and map to `RO_SNAPSHOT_LINES` and `RO_TMUX_HISTORY_LIMIT`. `agents.Names()` is defined in Task 5 and consumed in Task 7 Step 6.
