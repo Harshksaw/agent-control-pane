@@ -81,6 +81,8 @@ Local Postgres for the store contract tests: `task infra:up`, then
 In the repo: `docs/roadmap.md` (Mermaid diagrams, renders on GitHub).
 
 Visual pages, private to the owner:
+- Auth plan (D-009: the three locks, flows, tables, choices A1–A5):
+  https://claude.ai/artifact/F3EUWbGo69m72bfFUNFpUh
 - Today's focus (12 Oct: Task 11, the hand-test checklist, drift found):
   https://claude.ai/artifact/4gaKtCPXX8jzfzmGhLA3S5
 - Codebase guide (folder map, how the programs connect, the new registry and
