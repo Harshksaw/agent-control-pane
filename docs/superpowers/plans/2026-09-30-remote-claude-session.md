@@ -645,7 +645,7 @@ git commit -m "Add terminal session messages and feature negotiation to worker p
   - `(*pty.Session).Read(p []byte) (int, error)`, `.Write(p []byte) (int, error)`, `.Resize(cols, rows uint16) error`, `.Wait() error`, `.Close() error`
   - `pty.Tmux{Socket, Session string}` with `.NewSessionArgs(dir, prog string, args []string) (string, []string)`, `.Capture(ctx context.Context, lines int) ([]byte, error)`, `.StatusOff(ctx context.Context) error`, `.Available() error`
 
-- [ ] **Step 1: Write the failing PTY tests**
+- [x] **Step 1: Write the failing PTY tests**
 
 Create `go/internal/worker/pty/pty_test.go`:
 
@@ -704,12 +704,12 @@ func readUntil(t *testing.T, r io.Reader, want string) string {
 }
 ```
 
-- [ ] **Step 2: Run them and confirm they fail**
+- [x] **Step 2: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/worker/pty/ -v`
 Expected: compile error, package `pty` has no `Start`.
 
-- [ ] **Step 3: Add the dependency and implement the PTY**
+- [x] **Step 3: Add the dependency and implement the PTY**
 
 Run: `go -C go get github.com/creack/pty@latest`
 
@@ -779,12 +779,12 @@ func (s *Session) Wait() error { return s.cmd.Wait() }
 func (s *Session) Close() error { return s.f.Close() }
 ```
 
-- [ ] **Step 4: Run the PTY tests and confirm they pass**
+- [x] **Step 4: Run the PTY tests and confirm they pass**
 
 Run: `go -C go test -race ./internal/worker/pty/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Write the failing tmux tests**
+- [x] **Step 5: Write the failing tmux tests**
 
 Create `go/internal/worker/pty/tmux_test.go`. Every test uses a private socket so it cannot touch a developer's own tmux server:
 
@@ -878,12 +878,12 @@ func TestSessionSurvivesClosingTheClient(t *testing.T) {
 }
 ```
 
-- [ ] **Step 6: Run them and confirm they fail**
+- [x] **Step 6: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/worker/pty/ -run Tmux -v`
 Expected: compile error, `pty.Tmux` undefined.
 
-- [ ] **Step 7: Implement the tmux helper**
+- [x] **Step 7: Implement the tmux helper**
 
 Create `go/internal/worker/pty/tmux.go`:
 
@@ -944,12 +944,23 @@ func (t Tmux) Capture(ctx context.Context, lines int) ([]byte, error) {
 }
 ```
 
-- [ ] **Step 8: Run the tmux tests and confirm they pass**
+- [x] **Step 8: Run the tmux tests and confirm they pass**
 
 Run: `go -C go test -race ./internal/worker/pty/ -v`
 Expected: PASS. If tmux is absent they skip with a clear reason rather than failing.
 
-- [ ] **Step 9: Install tmux in CI**
+As built (2026-10-11), two changes from the code above. `TestResizePropagatesToTheWindow`
+failed as written: with the status bar on, tmux keeps one row, so the window
+was `132x42`. The test now calls `tm.StatusOff` before resizing, as the worker
+does. `StatusOff` now retries `set-option` for up to 5 seconds (or until `ctx`
+ends), because straight after `pty.Start` the tmux client may not have created
+the session yet; Task 7 calls it at exactly that point.
+`TestStatusOffGivesUpWhenThereIsNoSession` covers the give-up path. Tests close
+sessions with `defer func() { _ = s.Close() }()` so errcheck passes.
+
+- [ ] **Step 9: Install tmux in CI** — not pushed: the agent's GitHub token has
+  no `workflow` scope. The YAML below is in the Task 4 PR description for the
+  owner to add.
 
 In `.github/workflows/ci.yml`, in the `go` job, before `task test:go`:
 
@@ -960,7 +971,7 @@ In `.github/workflows/ci.yml`, in the `go` job, before `task test:go`:
         run: sudo apt-get update && sudo apt-get install -y tmux
 ```
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add go/internal/worker/pty go/go.mod go/go.sum .github/workflows/ci.yml
