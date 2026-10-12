@@ -1617,7 +1617,7 @@ The terminals service: the production caller that creates session rows, by answe
   - `(*Service).List(ctx context.Context, workerID string) ([]store.TerminalSessionRecord, error)`
   - `(*Service).WorkerOf(ctx context.Context, sessionID string) (workerID string, err error)`, used by Task 10 to route a browser to the right worker
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `go/internal/controlplane/terminals/service_test.go`, against the memory store:
 
@@ -1727,21 +1727,21 @@ func TestAnnounceRefusesEmptyFields(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/controlplane/terminals/ -v`
 Expected: compile error, package does not exist.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Create `service.go`. `Ensure` mints a candidate id with `ids.New(ids.TerminalSession)` and runs one transaction calling `EnsureTerminalSession`; if the returned row was not created and its `AgentType` differs from the requested one, it returns `ErrAgentMismatch`, wrapped with both names for the reply's `detail`. Only when `created` is true does it append `terminal_session.started`, so the state change and its ledger entry commit together, as `store`'s doc comment requires. `RecordExit` calls `EndTerminalSession` and appends `terminal_session.exited` in the same transaction. `RecordInput` appends `terminal_session.input_sent` with payload `map[string]any{"bytes": n}` and nothing else.
 
-- [ ] **Step 4: Run it and confirm it passes**
+- [x] **Step 4: Run it and confirm it passes**
 
 Run: `go -C go test -race ./internal/controlplane/terminals/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add go/internal/controlplane/terminals
