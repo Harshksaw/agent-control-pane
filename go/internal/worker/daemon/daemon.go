@@ -21,8 +21,10 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
 )
 
 // Config is ro-worker's configuration. See .env.example.
@@ -35,6 +37,12 @@ type Config struct {
 	WorkerID    string
 	StateDir    string
 	DisplayName string
+	// Session configures the terminal session the worker runs. Run refuses
+	// to start when it is invalid (unknown RO_AGENT, no RO_WORKSPACE_DIR).
+	Session session.Config
+	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
+	// connection's defaults. For tests.
+	MinBackoff, MaxBackoff time.Duration
 }
 
 // LoadConfig reads configuration from env.
@@ -47,6 +55,15 @@ func LoadConfig(e *config.Env) (Config, error) {
 		StateDir:        e.String("RO_WORKER_STATE_DIR", ""),
 		DisplayName:     e.String("RO_WORKER_DISPLAY_NAME", ""),
 	}
+	c.Session = session.Config{
+		Agent:       e.String("RO_AGENT", "claude-code"),
+		TmuxSession: e.String("RO_TMUX_SESSION", "ro-main"),
+		// Required by Run, not here: "ro worker status" loads this config
+		// too and has no workspace.
+		WorkspaceDir: e.String("RO_WORKSPACE_DIR", ""),
+		HistoryLimit: e.Int("RO_TMUX_HISTORY_LIMIT", 50000),
+	}
+	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
 	if c.WorkerID != "" && !ids.Valid(ids.Worker, c.WorkerID) {
 		return c, fmt.Errorf("RO_WORKER_ID %q is not a valid worker id (worker_ + 26 base32 chars)", c.WorkerID)
 	}
@@ -79,8 +96,30 @@ func ResolveWorkerID(cfg Config, log *slog.Logger) (string, error) {
 	return id.WorkerID, nil
 }
 
-// Run keeps the worker connected until ctx is cancelled.
+// Run starts the terminal session and keeps the worker connected until ctx
+// is cancelled. It refuses to start on an invalid session configuration.
 func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
+	return run(ctx, cfg, log, nil)
+}
+
+// RunWithBackend is Run with the terminal session on b instead of tmux. For
+// tests that drive a whole worker with a fake terminal.
+func RunWithBackend(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) error {
+	return run(ctx, cfg, log, b)
+}
+
+func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) error {
+	// The session is checked first: a worker that cannot run its agent
+	// should not register as one that can.
+	var rt *session.Runtime
+	if b == nil {
+		var err error
+		if rt, err = session.New(cfg.Session, log); err != nil {
+			return err
+		}
+	} else {
+		rt = session.NewWithBackend(cfg.Session, log, b)
+	}
 	workerID, err := ResolveWorkerID(cfg, log)
 	if err != nil {
 		return err
@@ -94,18 +133,29 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 		Architecture:              runtime.GOARCH,
 		DisplayName:               cfg.DisplayName,
 		Capabilities: &workerv1.WorkerCapabilities{
-			// No agent adapters or features exist yet; report none rather
-			// than claim what the worker cannot do.
-			Agents:    []string{},
-			Features:  []string{},
+			Agents:    agents.Names(),
+			Features:  []string{"pty", "tmux"},
 			Resources: &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
 		},
 	}
 	log.Info("ro-worker starting", slog.String("version", version.Version),
 		slog.String("os", runtime.GOOS), slog.String("architecture", runtime.GOARCH),
-		slog.String("control_plane_url", cfg.ControlPlaneURL))
+		slog.String("control_plane_url", cfg.ControlPlaneURL),
+		slog.String("agent_type", cfg.Session.Agent), slog.String("tmux_session", cfg.Session.TmuxSession),
+		slog.String("workspace_dir", cfg.Session.WorkspaceDir))
 
-	err = connection.Run(ctx, connection.Config{ControlPlaneURL: cfg.ControlPlaneURL, Hello: hello, Log: log})
+	// The runtime is created once and outlives every connection: a
+	// reconnect must not restart the agent's terminal.
+	if err := rt.Start(ctx); err != nil {
+		return fmt.Errorf("start terminal session: %w", err)
+	}
+	defer func() { _ = rt.Close() }()
+
+	err = connection.Run(ctx, connection.Config{
+		ControlPlaneURL: cfg.ControlPlaneURL, Hello: hello, Log: log,
+		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
+		Session: rt,
+	})
 	if err == nil {
 		log.Info("ro-worker stopped")
 	}
