@@ -20,6 +20,7 @@ Last updated: 2026-10-12
 
 | Branch / PR | What | State |
 |---|---|---|
+| PR #21 `auth/task1-schema-gate` | Auth Task 1: id prefixes `acct_`, `login_`, `join_`, `wcred_`; naming and state model | Owner to review |
 | PR #20 `phase1/task11-review-fixes` | CodeRabbit's second pass on #19: in-band redraw reset, discovery fixes, focus after first snapshot | Owner to review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -50,7 +51,8 @@ worktree.
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-2. **Auth plan approved** (D-015, 12 Oct). Task 1 (schema gate) in progress.
+2. **Auth plan approved** (D-015, 12 Oct). Task 1 (schema gate) in review as
+   PR #21; Task 2 (tables and store) is next.
 3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
    `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
    deploy on the owner's domain. Nothing is public before this merges.
