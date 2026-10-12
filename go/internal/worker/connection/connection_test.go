@@ -316,3 +316,52 @@ func TestHeartbeatsSurviveAnOutputFlood(t *testing.T) {
 		t.Fatalf("control plane read %d heartbeats in 5s, want at least 3", n)
 	}
 }
+
+// Session traffic is not a heartbeat ack. A control plane that keeps sending
+// input but never acks has stopped reading this worker's frames, so the
+// worker must still time the connection out and reconnect.
+func TestSessionTrafficDoesNotStandInForAcks(t *testing.T) {
+	cp := newTestControlPlane(t, func(ctx context.Context, conn *websocket.Conn, n int) {
+		if n > 1 {
+			return
+		}
+		// Write from a goroutine so the server's read loop keeps running and
+		// answers the worker's close frame, as a real control plane would.
+		go func() {
+			for {
+				err := workerws.Write(ctx, conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionInput{
+					SessionInput: &workerv1.SessionInput{SessionId: "tsess_00000000000000000000000000", Data: []byte("x")},
+				}})
+				if err != nil {
+					return
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+		}()
+	})
+	hooks := newRecordingHooks()
+	stopDrain := make(chan struct{})
+	t.Cleanup(func() { close(stopDrain) })
+	go func() {
+		for {
+			select {
+			case <-hooks.handled:
+			case <-stopDrain:
+				return
+			}
+		}
+	}()
+	startWorker(t, cp.URL, hooks)
+	waitConnected(t, hooks)
+
+	// The watchdog allows three 1-second intervals without an ack.
+	select {
+	case <-hooks.connected:
+	case <-time.After(8 * time.Second):
+		t.Fatal("worker stayed on a connection that sent input but never acked a heartbeat")
+	}
+}
