@@ -166,3 +166,43 @@ text, so a retired name still cannot hide there. A word-boundary regex was the
 other option; it was not chosen because it would also miss real retired names
 glued to other identifiers. **Rules out:** skipping any other generated
 files, which have no escaped byte blobs.
+
+## D-012 · 2026-10-11 · Shared status files are updated on `main`, not in PRs
+
+Code PRs carry the code and their plan checkboxes. `docs/context/STATUS.md`,
+`docs/roadmap.md` and `docs/context/log/` are updated by a direct commit to
+`main` when a PR opens or merges. **Why:** Phase 1 now runs several PRs at
+once (Tasks 6 and 8), and each one editing the same lines of `STATUS.md` and
+appending to the same log file conflicts on merge. Plan checkboxes sit in a
+different section per task, so they merge cleanly and stay in the PR. It
+also matches the owner's rule that doc-only changes go straight to `main`.
+**Rules out:** status edits inside code PRs. A status line may now lag a
+merge until the follow-up commit lands.
+
+## D-013 · 2026-10-11 · v1 keeps no terminal output; tmux scrollback is the history
+
+Decided by the owner.
+
+1. **No new database.** Postgres stores only metadata and events: terminal
+   sessions, their start and exit, and worker online and offline.
+2. **Output is never stored in v1.** It streams live to open tabs. tmux
+   scrollback is the record of what happened while no tab was open.
+3. **tmux keeps about 50,000 lines** (`RO_TMUX_HISTORY_LIMIT`, default
+   50000). A tab that opens gets that scrollback as its snapshot
+   (`RO_SNAPSHOT_LINES` defaults to the history limit). Built in Task 7:
+   `history-limit` is set in the same tmux invocation before `new-session`,
+   because tmux applies it only to windows created afterwards.
+4. **No autopilot in v1.** The agent keeps running with no tab open, and
+   nothing acts on its output.
+5. **Room for later.** The viewer hub's fan-out and per-chunk sequence
+   numbers let a recorder join as one more viewer, writing output to files
+   with an index in Postgres. Nothing in Tasks 7–10 blocks that.
+
+**Why:** it keeps Phase 1 to the planned tasks, and keeps D-002 (nothing
+parses terminal output) and the rule that input bytes are never stored.
+**Cost:** a full snapshot can be several megabytes, since 50,000 lines
+include escape sequences. It is sent in 32 KiB chunks when a tab opens, which
+is fine for one user over Tailscale; lower `RO_SNAPSHOT_LINES` if it is not.
+History is lost if the tmux session is killed or the machine reboots.
+**Rules out for v1:** storing output, searching history, and replaying a
+session after its tmux session is gone.
