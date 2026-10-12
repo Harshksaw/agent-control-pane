@@ -13,8 +13,11 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"net"
+	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/coder/websocket"
@@ -41,7 +44,35 @@ type Config struct {
 	MinBackoff, MaxBackoff time.Duration
 	// OnWelcome, if set, is called after each successful handshake.
 	OnWelcome func(*workerv1.WorkerWelcome)
+	// Session, if set, follows each connection and receives the control
+	// plane's session messages. Nil means the worker has no terminal support.
+	Session Hooks
 }
+
+// Hooks lets a long-lived session runtime follow each connection. All
+// methods are called from the connection's goroutines and must not block.
+type Hooks interface {
+	// Connected runs after each welcome, with the features the control
+	// plane listed and the queue to send through.
+	Connected(features []string, send func(*workerv1.WorkerMessage) bool)
+	// Disconnected runs when the connection ends, before any reconnect.
+	Disconnected()
+	// Handle receives every session message from the control plane.
+	Handle(msg *workerv1.ControlPlaneMessage)
+}
+
+// Queue sizes for the single writer. Control frames (heartbeats and session
+// announces) have their own small queue, which the writer always drains
+// first, so a backlog of terminal output can delay them by at most the one
+// frame being written.
+const (
+	outboundQueue = 256
+	controlQueue  = 16
+)
+
+// unsentLimit is how many bytes of a connection's writes the kernel may hold
+// unsent (see limitUnsent): two maximum frames.
+const unsentLimit = 2 * workerws.MaxFrameBytes
 
 const handshakeTimeout = 10 * time.Second
 
@@ -90,7 +121,7 @@ func Run(ctx context.Context, cfg Config) error {
 func session(ctx context.Context, endpoint string, cfg Config) (established bool, err error) {
 	dctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	conn, _, err := websocket.Dial(dctx, endpoint, nil)
+	conn, _, err := websocket.Dial(dctx, endpoint, &websocket.DialOptions{HTTPClient: dialClient})
 	if err != nil {
 		return false, fmt.Errorf("dial %s: %w", endpoint, err)
 	}
@@ -129,18 +160,70 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	wd := workerws.NewWatchdog(conn, 3*interval, websocket.StatusGoingAway, "no heartbeat ack")
 	defer wd.Stop()
 
+	// Only the writer goroutine below touches conn. Every outbound frame
+	// reaches it through one of two queues: control for heartbeats and
+	// announces, out for everything else.
+	control := make(chan *workerv1.WorkerMessage, controlQueue)
+	out := make(chan *workerv1.WorkerMessage, outboundQueue)
+
+	// send enqueues msg, reporting whether it was accepted. A full queue means
+	// the connection cannot keep up; the caller decides what to drop. Never
+	// block here: blocking would stall whatever produced the message, and for
+	// terminal output that means stalling the agent itself.
+	send := func(msg *workerv1.WorkerMessage) bool {
+		q := out
+		switch msg.GetBody().(type) {
+		case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce:
+			q = control
+		}
+		select {
+		case q <- msg:
+			return true
+		default:
+			return false
+		}
+	}
+
 	g, gctx := errgroup.WithContext(connCtx)
 	g.Go(func() error {
-		return heartbeat.Run(gctx, interval, func(ctx context.Context, seq uint64) error {
-			err := workerws.Write(ctx, conn, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Heartbeat{
+		for {
+			var msg *workerv1.WorkerMessage
+			// Control frames first, whenever any are waiting.
+			select {
+			case msg = <-control:
+			default:
+				select {
+				case <-gctx.Done():
+					return gctx.Err()
+				case msg = <-control:
+				case msg = <-out:
+				}
+			}
+			if err := workerws.Write(gctx, conn, msg); err != nil {
+				return err
+			}
+		}
+	})
+	g.Go(func() error {
+		return heartbeat.Run(gctx, interval, func(_ context.Context, seq uint64) error {
+			ok := send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Heartbeat{
 				Heartbeat: &workerv1.WorkerHeartbeat{WorkerSessionId: welcome.GetWorkerSessionId(), Sequence: seq},
 			}})
-			if err == nil {
-				log.Debug("heartbeat sent", slog.Uint64("sequence", seq))
+			if !ok {
+				// The control queue only fills if the writer is stuck, and the
+				// session timeout spans several intervals, so skipping one beat
+				// is safe. Ending the connection here would be worse.
+				log.Warn("outbound queue full; heartbeat skipped", slog.Uint64("sequence", seq))
+				return nil
 			}
-			return err
+			log.Debug("heartbeat queued", slog.Uint64("sequence", seq))
+			return nil
 		})
 	})
+	if cfg.Session != nil {
+		cfg.Session.Connected(welcome.GetFeatures(), send)
+		defer cfg.Session.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -153,10 +236,26 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				}
 				return err
 			}
-			if msg.GetHeartbeatAck() == nil {
-				return fmt.Errorf("unexpected frame from control plane: %T", msg.GetBody())
+			switch msg.GetBody().(type) {
+			case *workerv1.ControlPlaneMessage_HeartbeatAck:
+				wd.Kick()
+			case *workerv1.ControlPlaneMessage_SessionAssigned,
+				*workerv1.ControlPlaneMessage_SessionAttach,
+				*workerv1.ControlPlaneMessage_SessionInput,
+				*workerv1.ControlPlaneMessage_SessionResize:
+				// Not an ack: only HeartbeatAck proves the control plane is
+				// reading what this worker writes, so session traffic leaves
+				// the watchdog alone.
+				if cfg.Session != nil {
+					cfg.Session.Handle(&msg)
+				}
+			default:
+				// A body this worker does not know: a newer control plane, or a
+				// nil body from an unknown oneof field. Never a reason to drop
+				// the connection.
+				log.Debug("ignoring unknown frame from control plane",
+					slog.String("body", fmt.Sprintf("%T", msg.GetBody())))
 			}
-			wd.Kick()
 		}
 	})
 	err = g.Wait()
@@ -186,6 +285,22 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.Worker
 		return nil, fmt.Errorf("unexpected handshake reply %T", b)
 	}
 }
+
+// dialClient dials the control plane with the unsent-bytes cap applied to
+// every connection. Otherwise it behaves like http.DefaultClient (proxy from
+// the environment, TLS defaults).
+var dialClient = func() *http.Client {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	d := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control: func(_, _ string, c syscall.RawConn) error {
+			return limitUnsent(c)
+		},
+	}
+	tr.DialContext = d.DialContext
+	return &http.Client{Transport: tr}
+}()
 
 // endpointURL turns a control-plane base URL into the worker WebSocket URL.
 func endpointURL(base string) (string, error) {
