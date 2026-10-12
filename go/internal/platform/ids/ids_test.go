@@ -60,6 +60,36 @@ func TestTerminalSessionPrefix(t *testing.T) {
 	}
 }
 
+// The accounts and worker-joining entities (D-015). Their tables carry SQL
+// CHECK constraints on these prefixes, so each must be listed in Known.
+func TestAuthPrefixes(t *testing.T) {
+	want := map[Prefix]string{
+		Account:          "acct_",
+		LoginSession:     "login_",
+		JoinCode:         "join_",
+		WorkerCredential: "wcred_",
+	}
+	known := map[Prefix]bool{}
+	for _, p := range Known() {
+		known[p] = true
+	}
+	for p, prefix := range want {
+		if !known[p] {
+			t.Errorf("%q is missing from Known()", p)
+		}
+		id := New(p)
+		if !strings.HasPrefix(id, prefix) {
+			t.Errorf("New(%q) = %q, want prefix %q", p, id, prefix)
+		}
+		if !Valid(p, id) {
+			t.Errorf("%q should be valid", id)
+		}
+		if Valid(Worker, id) {
+			t.Errorf("%q must not validate as a worker id", id)
+		}
+	}
+}
+
 func TestKnownIsUnique(t *testing.T) {
 	seen := map[Prefix]bool{}
 	for _, p := range Known() {

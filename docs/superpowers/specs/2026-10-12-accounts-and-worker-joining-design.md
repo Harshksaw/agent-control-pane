@@ -1,8 +1,8 @@
 # Accounts and Worker Joining — Design (D-009)
 
-Status: **proposed, awaiting the owner's approval** (12 Oct 2026).
+Status: **approved by the owner** (12 Oct 2026, D-015).
 Task plan: `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`.
-Entities: `docs/architecture/state-model.md`, section "Proposed".
+Entities: `docs/architecture/state-model.md`, section "Approved, not yet built".
 
 ## 1. Goal
 
@@ -52,12 +52,12 @@ need them.
 ## 3. Entities
 
 Four new entities and one new column. Full text, for approval, is in
-`state-model.md` § Proposed.
+`state-model.md` § Approved, not yet built.
 
 | Entity | Prefix | Table | Holds |
 |---|---|---|---|
 | Account | `acct_` | `accounts` | email (unique, case-insensitive), password hash, created / last login |
-| LoginSession | `lsess_` | `login_sessions` | account, SHA-256 of the cookie token, created, last seen, expires, revoked |
+| LoginSession | `login_` | `login_sessions` | account, SHA-256 of the cookie token, created, last seen, expires, revoked |
 | JoinCode | `join_` | `join_codes` | account, SHA-256 of the code, created, expires (15 min), used at, used by worker |
 | WorkerCredential | `wcred_` | `worker_credentials` | worker, SHA-256 of the secret, created, last used, revoked. At most one live credential per worker |
 | *(column)* | | `workers.account_id` | the owning account; null for workers that never joined |
@@ -239,7 +239,7 @@ control-plane binary): `control-plane account create --email …` and
 `control-plane account reset-password --email …`. Each prompts for the
 password.
 
-## 8. Choices that need the owner's approval
+## 8. Choices approved by the owner (D-015)
 
 | # | Proposal | Alternative |
 |---|---|---|
