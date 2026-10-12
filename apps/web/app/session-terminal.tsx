@@ -188,7 +188,9 @@ function TerminalView({ sessionId }: { sessionId: string }) {
             sendSize();
           };
           sock.onmessage = (ev: MessageEvent) => {
-            if (!(ev.data instanceof ArrayBuffer)) return;
+            // A socket replaced by reopen() can still deliver frames while it
+            // closes; they belong to the old stream, not the reset one.
+            if (ws !== sock || !(ev.data instanceof ArrayBuffer)) return;
             try {
               apply(stream.receive(decodeServer(new Uint8Array(ev.data))));
             } catch (err) {
