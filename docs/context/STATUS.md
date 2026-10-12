@@ -5,38 +5,39 @@ Last updated: 2026-10-12
 ## Where we are
 
 - **Working on `main`:** worker registration, heartbeats and reconnect, and
-  now the whole Phase 1 pipe except the browser tab. The worker runs the agent
+  now the whole Phase 1 terminal, including the browser tab. The worker runs the agent
   in tmux and keeps the session across reconnects (Task 7); the control plane
   serves `/api/v1/sessions/:id/stream` and session discovery, and bridges
-  browser viewers to the worker through the gateway (Task 10).
+  browser viewers to the worker through the gateway (Task 10). The dashboard
+  renders the terminal with reconnect and resync (Task 11, PR #19).
 - **Current goal:** Phase 1, a browser terminal for one agent session on the
   VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
-- **Phase 1 progress:** Tasks 1–10 merged (PRs #8–#14, #17, #18). Task 11 is
-  in review as PR #19, checked end to end on this VPS in headless Chromium.
-  Tasks 12 and 13 follow the first manual test.
+- **Phase 1 progress:** Tasks 1–11 merged (PRs #8–#14, #17, #18, #19),
+  checked end to end on this VPS in headless Chromium. Tasks 12 and 13 follow
+  the first manual test.
 
 ## Open work
 
 | Branch / PR | What | State |
 |---|---|---|
-| PR #19 `phase1/task11-browser-terminal` | Task 11 browser terminal, plus the worker fix that makes tmux snapshots terminal bytes | Owner to review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
-Branch cleanup (needs the owner): the old PR #1 branch is archived as tag
-`archive/service-layer-python-hub`. The merged `phase1/task*` branches, the
-closed `copilot/fix-review-comment-4243517105`, and these are still on the
-remote:
+Branch cleanup completed on 12 Oct at the owner's request: deleted 15 local
+and 15 remote branches. Only `main` remains on GitHub; local branches are
+`main` and the unfinished `ci/harden-workflow`. The historical foundation
+work remains preserved by the local and remote tag
+`archive/service-layer-python-hub`.
 
-```text
-git branch -D foundation/service-layer-and-test-isolation
-git push origin --delete foundation/service-layer-and-test-isolation worktree-spec+remote-claude-session
-```
+All six old linked worktrees were preserved and detached at their existing
+commits. Tasks 4, 6, and 8 still contain staged changes to 21, 27, and 31
+paths, including Go code deletions and reversions. Their staged and working
+files were verified unchanged; inspect them separately before removing any
+worktree.
 
 ## Next steps, in order
 
-1. **Review and merge PR #19** (Task 11).
-2. **First test by hand on the VPS.** Machine prep is done (12 Oct): tmux 3.4,
+1. **First test by hand on the VPS.** Machine prep is done (12 Oct): tmux 3.4,
    Node 22.23 (rolldown's arm64 binding needs >=22.12), corepack fixed,
    Tailscale installed, scratch workspace at `~/ro-workspace`. Left: the owner
    runs `sudo tailscale up`; then set `RO_WEB_ORIGINS` to the dashboard's
@@ -47,15 +48,15 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-3. **Deploy v0** to the VPS over Tailscale only (proposed, `docs/roadmap.md`
+2. **Deploy v0** to the VPS over Tailscale only (proposed, `docs/roadmap.md`
    §7; not yet a recorded decision).
-4. **Accounts and worker joining** (D-009): email and password login, one-time
+3. **Accounts and worker joining** (D-009): email and password login, one-time
    join codes, worker secrets, ownership checks. Must ship before anyone else
    uses the system or anything is public.
-5. **Worker state-dir lock.** Two `ro-worker` processes with one identity
+4. **Worker state-dir lock.** Two `ro-worker` processes with one identity
    replace each other's connection about every 0.4 s, forever (seen 12 Oct).
    A lock on `RO_WORKER_STATE_DIR` would make the second refuse to start.
-6. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
+5. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
    parallel load `TestSupersededConnectionDoesNotReportWorkerGone` failed
    once on unchanged `main`, and `TestReplacedConnectionCannotForwardOrReceive`
    once. Both are timing-sensitive; worth a separate look.

@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-10-12** (Tasks 1–10 merged; Task 11 in review, PR #19). Keep it current with the rest of the shared context
+Snapshot: **2026-10-12** (Tasks 1–11 merged, including PR #19; manual test next). Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -65,7 +65,7 @@ flowchart LR
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class f1,f2,f3,g1,g2,g3,t13,t45,t710 done
-    class t11 pr
+    class t11 done
     class goal goalc
     class t1213,d0,auth,pub,prod later
 ```
@@ -135,7 +135,7 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     classDef plain fill:#ffffff,stroke:#9aa5b1,color:#17212b
     class web,reg,db,pty,ad,conn,svc,gw,stream,disc,bridge,rt done
-    class xterm pr
+    class xterm done
     class dot later
     class tmux plain
 ```
@@ -182,7 +182,7 @@ flowchart LR
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class T4,T5,T6,T7,T8,T9,T10 done
-    class T11 pr
+    class T11 done
     class GOAL goalc
     class T12,T13,DEP later
 ```
@@ -192,7 +192,7 @@ flowchart LR
 | 0 | ✅ Tasks 4 and 5 merged (PR #11, #10) | | |
 | 1 | ✅ Task 6 merged (PR #12) | ✅ Task 8 merged (PR #13) | |
 | 2 | ✅ Task 7 merged (PR #17) | ✅ Task 9 merged (PR #14) | |
-| 3 | | ✅ Task 10 merged (PR #18) | 🟨 Task 11 in review (PR #19) |
+| 3 | | ✅ Task 10 merged (PR #18) | ✅ Task 11 merged (PR #19) |
 | 4 | | | Task 11 component → **first test by hand** |
 | 5 | Task 13 end-to-end test, deploy v0 | | Task 12 |
 
@@ -250,13 +250,14 @@ Full steps, code and tests are in
 | 8 | Terminals service | 🟩 PR #13 | `controlplane/terminals`: answer announces, create rows, record exit and input counts | Same announce → same id; agent mismatch refused |
 | 9 | Gateway registry | 🟩 PR #14 | Worker id → outbound queue, non-blocking `Send`, router to a `SessionHandler` | 20 concurrent senders, no corrupted frames |
 | 10 | Browser endpoint | 🟩 PR #18 | Binary frames, viewer hub, bridge, discovery route in OpenAPI | Wire, hub and bridge tests; stream through the real proxy |
-| 11 | Browser terminal | 🟨 PR #19 | `terminal-wire.ts`, `session-terminal.tsx` with reconnect and resync | Codec tests matching Go byte for byte; manual test |
+| 11 | Browser terminal | 🟩 PR #19 | `terminal-wire.ts`, `session-terminal.tsx` with reconnect and resync | Codec tests matching Go byte for byte; manual test |
 | 12 | Activity dot | ⬜ later | Working / idle / stopped from timing only | Unit test of `activity()` |
 | 13 | End to end | ⬜ later | Real control plane + real worker connection with a fake pty, across a reconnect | The test itself |
 
 Each task follows the same loop: write the failing test from the plan, write
 the code, run the whole suite under `-race`, lint, check generated code for
-drift, and update `docs/context/` in the same PR.
+drift, and tick the task checkboxes in the code PR. Shared status, roadmap and
+session logs go directly to `main` (D-012).
 
 ## 6. Risks found ahead
 
