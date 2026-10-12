@@ -982,7 +982,7 @@ git commit -m "Add pty sessions and tmux control for interactive agents"
 
 The adapter deliberately knows nothing about tmux or the control plane. It only says which program is the agent, so nothing above it names Claude.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Create `go/internal/worker/agents/agents_test.go`:
 
@@ -1014,12 +1014,12 @@ func TestNamesIncludesClaudeCode(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `go -C go test ./internal/worker/agents/ -v`
 Expected: compile error, `agents.Get` undefined.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 Delete `doc.go`. Create `go/internal/worker/agents/agents.go`:
 
@@ -1075,12 +1075,12 @@ func (claudeCode) Name() string { return "claude-code" }
 func (claudeCode) AgentCommand() (string, []string) { return "claude", nil }
 ```
 
-- [ ] **Step 4: Run it and confirm it passes**
+- [x] **Step 4: Run it and confirm it passes**
 
 Run: `go -C go test -race ./internal/worker/agents/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add go/internal/worker/agents
