@@ -66,6 +66,36 @@ but thin; `retrieval`, `belief_engine` and `evals` are placeholders.
 So today the system can answer *which machines are connected*, but not yet
 *run this objective on that machine*.
 
+## Roadmap
+
+In progress: **Phase 1**, a browser tab showing a Claude Code session that runs
+in tmux on your own VPS. The full map, with architecture, build order, the
+path of one keystroke, every task's state and the risks ahead, is in
+[`docs/roadmap.md`](docs/roadmap.md).
+
+```mermaid
+flowchart LR
+    F["Foundation<br/>protocol, workers,<br/>heartbeats, CI"] --> G["Groundwork<br/>TerminalSession,<br/>shared context"]
+    G --> P1a["Phase 1 · Tasks 1–5<br/>schema, messages,<br/>pty + tmux, adapter"]
+    P1a --> P1b["Phase 1 · Tasks 6–11<br/>wiring, runtime,<br/>browser terminal"]
+    P1b --> V(["First test<br/>on the VPS"])
+    V --> D["Deploy v0<br/>Tailscale only"]
+    D --> A["Accounts +<br/>worker joining"]
+    A --> P["Public hosting,<br/>worker package"]
+
+    classDef done fill:#e2f2e8,stroke:#2c7a4b,color:#17212b
+    classDef now fill:#fbf0d6,stroke:#9a6a07,color:#17212b
+    classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
+    classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
+    class F,G done
+    class P1a now
+    class P1b,V next
+    class D,A,P later
+```
+
+Green is merged, amber is partly merged with the rest in review, blue is next,
+grey is later.
+
 ## Not authenticated
 
 There is no authentication anywhere yet — neither on the worker WebSocket nor

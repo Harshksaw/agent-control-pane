@@ -15,7 +15,7 @@ or shown to a user.
 | REST paths, request and response shapes, API enums | `protocol/openapi/` | `task generate`: TypeScript client (`schema.gen.ts`) | Generated-code drift check |
 | ID prefixes (`worker_`, `wsess_`, `tsess_`, ...) | `go/internal/platform/ids/ids.go` | Copied into SQL `CHECK` constraints | `TestMigrationIDPrefixesAreKnown` |
 | Event types and subject kinds | `go/internal/controlplane/events/events.go` | Go only, for now | — |
-| Agent adapter names (`agent_type`, `RO_AGENT`) | The worker adapter registry, `go/internal/worker/agents` (Task 5) | Stored as text in `terminal_sessions.agent_type` | Worker refuses an unknown `RO_AGENT` at startup (Task 5) |
+| Agent adapter names (`agent_type`, `RO_AGENT`) | The worker adapter registry, `go/internal/worker/agents` (Task 5) | Stored as text in `terminal_sessions.agent_type` | `agents.Get` errors on an unknown name (Task 5); the worker refuses an unknown `RO_AGENT` when it starts the session (Task 7) |
 | Worker and session states | Go domain types, and proto enums when they cross the wire | Generated from proto | Generated-code drift check |
 
 **Rule for a new shared name:** if the browser or Python needs it, define it in
