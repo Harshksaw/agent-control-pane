@@ -4,8 +4,10 @@
 // with the session's id, and records exits and input byte counts. Terminal
 // output is never stored; tmux owns the scrollback.
 //
-// The browser side (the viewer hub and stream endpoint) joins this package in
-// Phase 1 Task 10.
+// The browser side lives here too: the viewer hub (hub.go), the bridge that
+// carries worker messages to viewers and viewer input to workers (bridge.go),
+// the binary frames a tab speaks (wire.go), the stream endpoint (stream.go)
+// and the discovery endpoint (routes.go).
 package terminals
 
 import (
@@ -151,6 +153,12 @@ func (s *Service) RecordInput(ctx context.Context, sessionID string, n int) erro
 // List returns a worker's terminal sessions, live and ended, newest first.
 func (s *Service) List(ctx context.Context, workerID string) ([]store.TerminalSessionRecord, error) {
 	return s.store.ListTerminalSessions(ctx, workerID)
+}
+
+// Get returns one terminal session. An unknown session returns an error
+// wrapping store.ErrNotFound.
+func (s *Service) Get(ctx context.Context, sessionID string) (store.TerminalSessionRecord, error) {
+	return s.store.GetTerminalSession(ctx, sessionID)
 }
 
 // WorkerOf returns the id of the worker that owns the session, so a browser

@@ -88,6 +88,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The worker's terminal sessions, live and ended, newest first.
+         * @description The dashboard uses this to find the session to open. An unknown worker
+         *     has no sessions: the response is an empty list, not 404. A live
+         *     session's terminal is streamed over the WebSocket
+         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
+         */
+        get: operations["listWorkerSessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -156,6 +179,24 @@ export interface components {
             ended_at: string | null;
             /** @enum {string} */
             end_reason?: "closed_by_worker" | "disconnected" | "heartbeat_timeout" | "superseded" | "control_plane_restart";
+        };
+        /**
+         * @description running until the agent exits, then exited. Whether it is working or
+         *     idle right now comes from the stream's status frames, not from here.
+         * @enum {string}
+         */
+        TerminalSessionStatus: "running" | "exited";
+        TerminalSession: {
+            id: string;
+            /** @description The tmux session on the worker. */
+            tmux_name: string;
+            /** @description Adapter name, the same value as RO_AGENT: claude-code, codex, shell. */
+            agent_type: string;
+            status: components["schemas"]["TerminalSessionStatus"];
+            /** Format: date-time */
+            started_at: string;
+            /** Format: date-time */
+            ended_at: string | null;
         };
         Problem: {
             type: string;
@@ -290,6 +331,30 @@ export interface operations {
                 };
                 content: {
                     "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listWorkerSessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Terminal sessions */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        sessions: components["schemas"]["TerminalSession"][];
+                    };
                 };
             };
         };

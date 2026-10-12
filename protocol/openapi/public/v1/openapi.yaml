@@ -90,6 +90,32 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/workers/{id}/sessions:
+    get:
+      operationId: listWorkerSessions
+      summary: The worker's terminal sessions, live and ended, newest first.
+      description: |
+        The dashboard uses this to find the session to open. An unknown worker
+        has no sessions: the response is an empty list, not 404. A live
+        session's terminal is streamed over the WebSocket
+        `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      responses:
+        "200":
+          description: Terminal sessions
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sessions]
+                properties:
+                  sessions:
+                    type: array
+                    items: { $ref: "#/components/schemas/TerminalSession" }
 components:
   schemas:
     Health:
@@ -167,6 +193,24 @@ components:
         end_reason:
           type: string
           enum: [closed_by_worker, disconnected, heartbeat_timeout, superseded, control_plane_restart]
+    TerminalSessionStatus:
+      type: string
+      enum: [running, exited]
+      description: |
+        running until the agent exits, then exited. Whether it is working or
+        idle right now comes from the stream's status frames, not from here.
+    TerminalSession:
+      type: object
+      required: [id, tmux_name, agent_type, status, started_at, ended_at]
+      properties:
+        id: { type: string, pattern: "^tsess_[0-9a-z]{26}$" }
+        tmux_name: { type: string, description: "The tmux session on the worker." }
+        agent_type:
+          type: string
+          description: "Adapter name, the same value as RO_AGENT: claude-code, codex, shell."
+        status: { $ref: "#/components/schemas/TerminalSessionStatus" }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
     Problem:
       type: object
       required: [type, title, status]

@@ -5,6 +5,8 @@ import type { components } from "./schema.gen";
 export type SystemStatus = components["schemas"]["SystemStatus"];
 export type Worker = components["schemas"]["Worker"];
 export type WorkerStatus = components["schemas"]["WorkerStatus"];
+export type TerminalSession = components["schemas"]["TerminalSession"];
+export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
 
 export class ApiError extends Error {
@@ -28,6 +30,8 @@ export interface ApiClient {
   getSystemStatus(init?: RequestInit): Promise<SystemStatus>;
   listWorkers(init?: RequestInit): Promise<Worker[]>;
   getWorker(id: string, init?: RequestInit): Promise<Worker>;
+  /** A worker's terminal sessions, live and ended, newest first. */
+  listWorkerSessions(workerId: string, init?: RequestInit): Promise<TerminalSession[]>;
 }
 
 export function createApiClient({
@@ -57,5 +61,12 @@ export function createApiClient({
     listWorkers: async (init) =>
       (await get<{ workers: Worker[] }>("/api/v1/workers", init)).workers,
     getWorker: (id, init) => get<Worker>(`/api/v1/workers/${encodeURIComponent(id)}`, init),
+    listWorkerSessions: async (workerId, init) =>
+      (
+        await get<{ sessions: TerminalSession[] }>(
+          `/api/v1/workers/${encodeURIComponent(workerId)}/sessions`,
+          init,
+        )
+      ).sessions,
   };
 }

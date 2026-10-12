@@ -8,6 +8,8 @@
 //	GET /api/v1/system/status   aggregate status for the UI and `ro status`
 //	GET /api/v1/workers         workers with derived online/offline status
 //	GET /api/v1/workers/{id}
+//	GET /api/v1/workers/{id}/sessions   a worker's terminal sessions
+//	GET /api/v1/sessions/{id}/stream    WebSocket: one terminal session
 //
 // Reserved (501 until implemented): projects, objectives, executions,
 // approvals. Versioning is by path prefix; a breaking change is /api/v2.
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
@@ -42,7 +45,9 @@ type Deps struct {
 	Database      Pinger
 	Workers       *workers.Service
 	ContextEngine HealthChecker
-	Log           *slog.Logger
+	// Terminals serves the terminal-session routes. Nil leaves them out.
+	Terminals *terminals.Endpoints
+	Log       *slog.Logger
 }
 
 // Routes registers the public API on mux.
@@ -53,6 +58,10 @@ func Routes(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("GET /api/v1/system/status", h.systemStatus)
 	mux.HandleFunc("GET /api/v1/workers", h.listWorkers)
 	mux.HandleFunc("GET /api/v1/workers/{id}", h.getWorker)
+	if d.Terminals != nil {
+		mux.HandleFunc("GET /api/v1/sessions/{id}/stream", d.Terminals.ServeStream)
+		mux.HandleFunc("GET /api/v1/workers/{id}/sessions", d.Terminals.ListForWorker)
+	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
 		mux.HandleFunc("/api/v1/"+p, notImplemented)
 		mux.HandleFunc("/api/v1/"+p+"/", notImplemented)

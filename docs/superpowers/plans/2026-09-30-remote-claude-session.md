@@ -1922,7 +1922,7 @@ The browser side of `controlplane/terminals`: the viewer hub, the stream endpoin
 
 Binary tagged frames are used rather than JSON so terminal bytes need no encoding.
 
-- [ ] **Step 1: Write the failing wire tests**
+- [x] **Step 1: Write the failing wire tests**
 
 Create `go/internal/controlplane/terminals/wire_test.go`:
 
@@ -1985,16 +1985,16 @@ func TestDecodeClientRejectsShortAndUnknownFrames(t *testing.T) {
 }
 ```
 
-- [ ] **Step 2: Run them and confirm they fail**
+- [x] **Step 2: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/controlplane/terminals/ -run 'Encode|Decode' -v`
 Expected: compile error, the functions do not exist.
 
-- [ ] **Step 3: Implement the wire format**
+- [x] **Step 3: Implement the wire format**
 
 Create `wire.go` with the tag constants, the four encoders, and `DecodeClient`, which returns an error for an empty frame, an unknown tag, or a resize frame that is not exactly five bytes.
 
-- [ ] **Step 4: Write the failing hub test**
+- [x] **Step 4: Write the failing hub test**
 
 Create `hub_test.go` asserting that `Broadcast` reaches every viewer of a session and no viewer of a different session, that `SendTo` reaches exactly one viewer, and that `Viewers` reports each viewer's latest size after `SetSize`. Use `httptest` plus `coder/websocket` clients so the test exercises real connections.
 
@@ -2005,7 +2005,7 @@ Create `bridge_test.go`, driving the `Bridge` directly with a registry whose wor
 - `TestWorkerGoneTellsViewersAndKeepsThem`: `WorkerGone` sends `0x05` to every viewer of that worker's sessions and leaves them in the hub.
 - `TestAssignedReattachesWaitingViewers`: with one viewer waiting, `Assigned` queues a `SessionAttach` for that viewer with its last size.
 
-- [ ] **Step 5: Implement the hub and handler**
+- [x] **Step 5: Implement the hub and handler**
 
 `hub.go` keeps `map[sessionID]map[viewerID]*viewer` behind a mutex, with one send channel and one writing goroutine per viewer so writes never race. Each viewer also records its last `cols` and `rows`, for re-attach. A viewer whose queue is full is closed rather than allowed to stall the hub, consistent with the rule that a slow viewer must never stall anything upstream.
 
@@ -2025,7 +2025,7 @@ Create `bridge_test.go`, driving the `Bridge` directly with a registry whose wor
 
 `routes.go` serves `GET /api/v1/workers/{id}/sessions` as JSON, newest first: `[{"id","tmux_name","agent_type","status","started_at","ended_at"}]`. Create `routes_test.go` asserting the shape against the memory store, and that an unknown worker returns an empty list, not an error.
 
-- [ ] **Step 6: Register the routes and the bridge**
+- [x] **Step 6: Register the routes and the bridge**
 
 In `api.go`, add them beside the existing routes:
 
@@ -2036,16 +2036,16 @@ In `api.go`, add them beside the existing routes:
 
 Add `Terminals` to `api.Deps`. In `app.go`, construct `terminals.New`, `terminals.NewHub` and `terminals.NewBridge` with the registry from Task 9, and pass the bridge to `gateway.New` in place of the nil handler, which turns on the `terminal_sessions` feature. Leave the `projects`, `objectives`, `executions` and `approvals` stubs untouched.
 
-- [ ] **Step 7: Declare the discovery route in OpenAPI**
+- [x] **Step 7: Declare the discovery route in OpenAPI**
 
 REST shapes are owned by `protocol/openapi/` (see `docs/architecture/naming.md`). Add `GET /api/v1/workers/{id}/sessions` and a `TerminalSession` schema matching `routes.go`, with `status` as an enum. Run `task generate` so `schema.gen.ts` and the TypeScript API client gain `listWorkerSessions`, and commit the generated output.
 
-- [ ] **Step 8: Run the Go and web suites**
+- [x] **Step 8: Run the Go and web suites**
 
 Run: `task test:go && task test:web`
 Expected: PASS.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add go/internal/controlplane/terminals go/internal/controlplane/api go/internal/controlplane/app protocol/openapi packages/ts/api-client
@@ -2053,6 +2053,17 @@ git commit -m "Stream a terminal session to the browser and list a worker's sess
 ```
 
 ---
+
+**Done (PR for `phase1/task10-browser-endpoint`). What differs from the steps above:**
+
+- The stream and discovery handlers hang off `terminals.Endpoints` (`NewEndpoints(svc, hub, bridge, originPatterns, log)`), so `api.Deps.Terminals` is that type. The bridge has `Join`, `Input` and `Resize` for the stream to call.
+- The bridge tracks which worker holds each session on its current connection, pending from `Announce` until `Assigned`. Output, snapshots, status, input and resize pass only for the holder. A tab that opens between announce and `Assigned` waits for `Assigned` instead of seeing a false "offline". Input is recorded only for a held session, which is what makes `RecordInput`'s missing liveness check safe.
+- The hub's per-viewer limit is 32 MiB of queued bytes, not 256 frames: a D-013 snapshot of 50,000 lines arrives as a burst of several MiB and must queue, not drop the tab.
+- `DecodeClient` also rejects a resize with a zero dimension. Input over 32 KiB is split into several `SessionInput`s.
+- A stream to an ended session sends one `STATE_EXITED` status frame and stays open.
+- Discovery returns `{"sessions": [...]}`, like `listWorkers`, and `status` is `running` or `exited`, derived from `ended_at`.
+- R1: `RO_WEB_ORIGINS` lists the origins allowed past the WebSocket origin check (default `localhost:$RO_WEB_PORT,127.0.0.1:$RO_WEB_PORT` in development, none otherwise). `TestStreamThroughTheWebProxy` showed that the Next.js rewrite carries the upgrade under `next dev` and `next start`.
+- Golden frames in `tests/contract/fixtures/terminal/v1/`, which Task 11's codec test should read.
 
 ## Task 11: The browser terminal
 
