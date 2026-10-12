@@ -1281,7 +1281,7 @@ The glue: start the PTY, chunk output, number it, drop under backpressure, annou
   - `session.ErrAgentMismatch`, logged with the control plane's `detail` when an announce is refused.
   - Test seams in the same package: `NewForTest(t *testing.T, send func(*workerv1.WorkerMessage) bool) *Runtime`, `(*Runtime).PumpOnce(b []byte)`, `(*Runtime).EmitSnapshot(viewerID string, data []byte)`
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 Create `go/internal/worker/session/session_test.go`:
 
@@ -1430,12 +1430,12 @@ func TestEmptySnapshotStillSendsOneFinalFrame(t *testing.T) {
 
 `NewForTest(t, send)` sets `send` as if `Connected` had already run with terminal support and an id had already been assigned, so the backpressure and chunking tests above need no handshake. Passing `nil` gives a runtime that is offline and unassigned.
 
-- [ ] **Step 2: Run them and confirm they fail**
+- [x] **Step 2: Run them and confirm they fail**
 
 Run: `go -C go test ./internal/worker/session/ -v`
 Expected: compile error, package `session` does not exist.
 
-- [ ] **Step 3: Implement the runtime**
+- [x] **Step 3: Implement the runtime**
 
 Create `go/internal/worker/session/session.go`. The rules that matter:
 
@@ -1516,12 +1516,12 @@ The connection hooks:
 - `OnAssigned(m)`: if `m.Refusal` is set, it logs `ErrAgentMismatch` (or the refusal name) with `m.Detail` and keeps the id empty, so nothing is streamed. Otherwise it stores `m.SessionId` and sends a `SessionStatus` straight away, so the control plane learns the current state without waiting for the ticker.
 - `Handle(msg)` switches on the body and calls `OnAssigned`, `OnAttach`, `OnInput` or `OnResize`. Each of the last three ignores a message whose `session_id` is not the assigned one.
 
-- [ ] **Step 4: Run them and confirm they pass**
+- [x] **Step 4: Run them and confirm they pass**
 
 Run: `go -C go test -race ./internal/worker/session/ -v`
 Expected: PASS.
 
-- [ ] **Step 5: Add an Int config helper**
+- [x] **Step 5: Add an Int config helper**
 
 `platform/config` has `String`, `Required`, `Duration` and `Bool` but no `Int`. Add one beside `Duration`, in the same style:
 
@@ -1542,7 +1542,7 @@ func (e *Env) Int(key string, def int) int {
 
 Add a test in `config_test.go` covering a valid value, an invalid value falling back to the default, and an unset key.
 
-- [ ] **Step 6: Wire it into the daemon and connection**
+- [x] **Step 6: Wire it into the daemon and connection**
 
 In `daemon.go`, report real capabilities instead of the empty slices currently sent:
 
@@ -1565,7 +1565,7 @@ and load the new settings:
 
 In `daemon.go`, construct the runtime **once**, before `connection.Run`, call `Start`, and pass it as `connection.Config{Session: rt}`. Do not create it inside the connection: `session()` runs again on every reconnect, and a new runtime would restart the PTY. `Close` it when the daemon shuts down.
 
-- [ ] **Step 7: Document the settings**
+- [x] **Step 7: Document the settings**
 
 Add to `.env.example`, in the worker section, matching its neighbours' comment style:
 
@@ -1584,12 +1584,12 @@ RO_TMUX_HISTORY_LIMIT=50000
 # RO_SNAPSHOT_LINES=
 ```
 
-- [ ] **Step 8: Run the whole Go suite**
+- [x] **Step 8: Run the whole Go suite**
 
 Run: `task test:go`
 Expected: PASS.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add go/internal/worker go/internal/platform/config .env.example

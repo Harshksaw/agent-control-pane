@@ -132,7 +132,9 @@ go -C go run ./cmd/ro status
 Migrations are applied automatically on control-plane start when
 `RO_ENV=development`; otherwise run `task db:migrate`.
 
-To attach a worker, in a second terminal:
+To attach a worker, in a second terminal. The worker runs the agent inside
+tmux, so it needs tmux 3.x installed and `RO_WORKSPACE_DIR` set in `.env` to
+the directory the agent should work in:
 
 ```bash
 task dev:worker

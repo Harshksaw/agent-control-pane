@@ -1,5 +1,6 @@
-// Command ro-worker is the Remote Orchestrator worker daemon. It dials the
-// control plane, registers, and heartbeats. It does not execute agents yet.
+// Command ro-worker is the Remote Orchestrator worker daemon. It runs one
+// agent inside tmux (RO_AGENT, RO_TMUX_SESSION, RO_WORKSPACE_DIR), dials the
+// control plane, registers, heartbeats, and streams the agent's terminal.
 //
 // Usage:
 //
