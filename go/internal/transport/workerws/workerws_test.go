@@ -44,7 +44,7 @@ func controlPlane(t *testing.T) (*server, *workers.Service) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("GET "+gateway.Path, gateway.New(svc, timeout, quiet))
+	mux.Handle("GET "+gateway.Path, gateway.New(svc, gateway.NewRegistry(), nil, timeout, quiet))
 	srv := httptest.NewUnstartedServer(mux)
 	tl := &trackingListener{Listener: srv.Listener}
 	srv.Listener = tl

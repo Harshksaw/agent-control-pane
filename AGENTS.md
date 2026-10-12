@@ -19,6 +19,7 @@ Then read the documents for the area you're touching:
 | Entities and what is persisted | `docs/architecture/state-model.md` |
 | Phase 1 terminal design | `docs/superpowers/specs/2026-09-30-remote-claude-session-design.md` |
 | Phase 1 task plan (checkboxes) | `docs/superpowers/plans/2026-09-30-remote-claude-session.md` |
+| The whole journey, with diagrams | `docs/roadmap.md` (update its status colours when a PR merges) |
 
 ## Keep the shared context current
 
@@ -33,7 +34,9 @@ plan, decide, or finish a step:
   what is left.
 - **Plan task done:** tick its checkbox in the plan file.
 
-Commit these updates with the work they describe, so they can't drift apart.
+Plan checkboxes go in the PR with the work they describe. `STATUS.md`,
+`docs/roadmap.md` and the log go straight to `main` when a PR opens or merges,
+because parallel PRs editing them conflict (D-012).
 
 ## Hard rules
 
