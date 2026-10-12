@@ -20,6 +20,9 @@ const DISCOVERY_MS = 5000;
 const FIT_DEBOUNCE_MS = 150;
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 const RESYNC_NOTICE = "\r\n[output truncated — resyncing]\r\n";
+// ESC c, the terminal's full reset. Written in-band so it runs after any
+// output xterm.js has queued but not yet parsed; term.reset() would run first.
+const FULL_RESET = "\x1bc";
 
 const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   offline: "Worker offline. Reconnecting…",
@@ -41,13 +44,25 @@ function useSession(): Discovery {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
+    // One load at a time, so a slow poll cannot land after a newer one.
+    let busy = false;
     const load = async () => {
+      if (busy) return;
+      busy = true;
       try {
+        let partial = false;
         const workers = await api.listWorkers({ signal });
         const lists = await Promise.all(
-          workers.map((w) => api.listWorkerSessions(w.id, { signal }).catch(() => [])),
+          workers.map((w) =>
+            api.listWorkerSessions(w.id, { signal }).catch(() => {
+              partial = true;
+              return [];
+            }),
+          ),
         );
         const session = pickSession(currentId.current, lists.flat());
+        // A list missing a worker cannot show that the current session ended.
+        if (partial && currentId.current !== null && session?.id !== currentId.current) return;
         currentId.current = session?.id ?? null;
         setFound((prev) =>
           session === null
@@ -62,6 +77,8 @@ function useSession(): Discovery {
         // Keep a session on screen through a blip; its socket reconnects.
         if (!signal.aborted)
           setFound((prev) => (prev.kind === "found" ? prev : { kind: "unreachable" }));
+      } finally {
+        busy = false;
       }
     };
     void load();
@@ -137,6 +154,7 @@ function TerminalView({ sessionId }: { sessionId: string }) {
         let attempt = 0;
         let retry: ReturnType<typeof setTimeout> | undefined;
         let sentSize = "";
+        let focused = false;
 
         const send = (frame: Uint8Array) => {
           if (ws?.readyState === WebSocket.OPEN) ws.send(frame);
@@ -159,8 +177,14 @@ function TerminalView({ sessionId }: { sessionId: string }) {
                 term.write(a.data);
                 break;
               case "redraw":
-                term.reset();
+                term.write(FULL_RESET);
                 term.write(a.data);
+                // Focus once there is a screen to type into; keys typed
+                // before it would reach the agent unseen.
+                if (!focused) {
+                  focused = true;
+                  term.focus();
+                }
                 break;
               case "resync":
                 term.write(RESYNC_NOTICE);
@@ -227,7 +251,6 @@ function TerminalView({ sessionId }: { sessionId: string }) {
         observer.observe(host);
 
         connect();
-        term.focus();
 
         cleanup = () => {
           clearTimeout(retry);
