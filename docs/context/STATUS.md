@@ -4,27 +4,27 @@ Last updated: 2026-10-11
 
 ## Where we are
 
-- **Working on `main`:** worker registration, heartbeats and reconnect.
-  Postgres has `workers`, `worker_sessions`, `events` and `terminal_sessions`.
-  The worker protocol carries the session messages and feature negotiation.
-  The Phase 1 building blocks are in: pty and tmux control, the agent
-  adapter, the worker's single writer and router, the terminals service and
-  the gateway registry. Nothing wires them together yet (Tasks 7 and 10).
+- **Working on `main`:** worker registration, heartbeats and reconnect, and
+  now the whole Phase 1 pipe except the browser tab. The worker runs the agent
+  in tmux and keeps the session across reconnects (Task 7); the control plane
+  serves `/api/v1/sessions/:id/stream` and session discovery, and bridges
+  browser viewers to the worker through the gateway (Task 10).
 - **Current goal:** Phase 1, a browser terminal for one agent session on the
   VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
-- **Phase 1 progress:** Tasks 1–6, 8 and 9 merged (PRs #8–#14). Tasks 7 and
-  10–13 are not started; Tasks 7 and 10 are unblocked.
+- **Phase 1 progress:** Tasks 1–10 merged (PRs #8–#14, #17, #18). Task 11 is
+  next and unblocked; Tasks 12 and 13 follow the first manual test.
 
 ## Open work
 
 | Branch / PR | What | State |
 |---|---|---|
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, no PR yet |
-| CI step for `lint:names` | One line in `.github/workflows/ci.yml` (`- run: task lint:names` after `task proto:lint`). Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
+| CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
-Branch cleanup: the old PR #1 branch is archived as tag
-`archive/service-layer-python-hub`. These deletes are still pending and need
-the owner to run them:
+Branch cleanup (needs the owner): the old PR #1 branch is archived as tag
+`archive/service-layer-python-hub`. The merged `phase1/task*` branches, the
+closed `copilot/fix-review-comment-4243517105`, and these are still on the
+remote:
 
 ```text
 git branch -D foundation/service-layer-and-test-isolation
@@ -33,26 +33,28 @@ git push origin --delete foundation/service-layer-and-test-isolation worktree-sp
 
 ## Next steps, in order
 
-1. **Tasks 7 and 10, in parallel.** Both are unblocked now that #10–#14 are
-   merged. Then Task 11 (browser). Order and dependencies:
-   `docs/roadmap.md` §3. Carry these review follow-ups:
-   - Task 7: call `pty.Session.Wait` exactly once for every `Start`, on pty
-     EOF and on `Close`. `Close` alone leaves a zombie process (CodeRabbit on
-     #11).
-   - Task 10: `terminals.RecordInput` does not check that the session exists
-     or is live. Fine while the bridge only records input for sessions it
-     resolved with `WorkerOf`; add the check if that changes (CodeRabbit on
-     #13).
-   - Owner: the CI `Install tmux` step (YAML in Task 4 Step 9 of the plan).
-     The runner image has tmux today (the tmux tests ran and failed there on
-     the missing `TERM`), so the step only guards against the image dropping
-     it and the tests skipping silently.
-2. **First test by hand on the VPS**, then Tasks 12 and 13.
+1. **Task 11, the browser terminal** (`terminal-wire.ts`,
+   `session-terminal.tsx`). The TS codec must match the Go frame format byte
+   for byte; read the Go-written fixtures in
+   `tests/contract/fixtures/terminal/v1/*.bin`. Notes from PR #18:
+   - The tab's first frame must be a resize (5 bytes: `0x02`, cols, rows as
+     big-endian uint16, both non-zero).
+   - Output frames carry an 8-byte big-endian seq; a gap means resync.
+   - A status with `lastOutputUnixMs == 0` means no output yet.
+2. **First test by hand on the VPS.** Set `RO_WEB_ORIGINS` to the dashboard's
+   Tailscale `host:port`, `RO_WORKSPACE_DIR`, and install tmux. Then Tasks 12
+   and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
+   in `worker/session/sessiontest`, and should cover a tab that opens while
+   the worker is still announcing.
 3. **Deploy v0** to the VPS over Tailscale only (proposed, `docs/roadmap.md`
    §7; not yet a recorded decision).
 4. **Accounts and worker joining** (D-009): email and password login, one-time
    join codes, worker secrets, ownership checks. Must ship before anyone else
    uses the system or anything is public.
+5. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
+   parallel load `TestSupersededConnectionDoesNotReportWorkerGone` failed
+   once on unchanged `main`, and `TestReplacedConnectionCannotForwardOrReceive`
+   once. Both are timing-sensitive; worth a separate look.
 
 Risks found ahead (browser WebSocket through the Next.js proxy and origin
 check, no login until D-009, Claude Code's first sign-in): `docs/roadmap.md` §6.
