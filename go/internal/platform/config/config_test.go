@@ -28,3 +28,30 @@ func TestEnv(t *testing.T) {
 		t.Fatal("expected errors")
 	}
 }
+
+func TestInt(t *testing.T) {
+	e := FromMap(map[string]string{"N": "50000", "NEG": "-3", "EMPTY": ""})
+	if got := e.Int("N", 1); got != 50000 {
+		t.Errorf("Int = %d, want 50000", got)
+	}
+	if got := e.Int("NEG", 1); got != -3 {
+		t.Errorf("Int negative = %d, want -3", got)
+	}
+	if got := e.Int("UNSET", 7); got != 7 {
+		t.Errorf("Int unset = %d, want the default 7", got)
+	}
+	if got := e.Int("EMPTY", 7); got != 7 {
+		t.Errorf("Int empty = %d, want the default 7", got)
+	}
+	if e.Err() != nil {
+		t.Fatalf("unexpected error: %v", e.Err())
+	}
+
+	bad := FromMap(map[string]string{"N": "lots"})
+	if got := bad.Int("N", 9); got != 9 {
+		t.Errorf("Int invalid = %d, want the default 9", got)
+	}
+	if bad.Err() == nil {
+		t.Fatal("an invalid integer recorded no error")
+	}
+}

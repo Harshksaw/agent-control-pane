@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 
 	creack "github.com/creack/pty"
 )
@@ -86,9 +87,25 @@ func (s *Session) Resize(cols, rows uint16) error {
 	return creack.Setsize(s.f, &creack.Winsize{Cols: cols, Rows: rows})
 }
 
-// Wait blocks until the child exits.
+// Wait blocks until the child exits and reaps it. Call it exactly once for
+// every Start: without it the child stays a zombie after it exits.
 func (s *Session) Wait() error { return s.cmd.Wait() }
 
-// Close releases the master end. The tmux server, and therefore the session,
+// Pid is the child's process id.
+func (s *Session) Pid() int { return s.cmd.Process.Pid }
+
+// Hangup sends the child SIGHUP, which is what a terminal closing does. A
+// tmux client detaches on it; the tmux server, and therefore the session,
 // survives.
+//
+// Close does not do this. A Read in progress keeps the master open in the
+// kernel, so closing it neither hangs up the child nor ends that Read. To shut
+// a session down, Hangup, let the Read return its error, Wait, then Close.
+func (s *Session) Hangup() error { return s.cmd.Process.Signal(syscall.SIGHUP) }
+
+// Kill ends the child with SIGKILL, for a child that ignored Hangup.
+func (s *Session) Kill() error { return s.cmd.Process.Kill() }
+
+// Close releases the master end. It does not reap the child; see Wait and
+// Hangup.
 func (s *Session) Close() error { return s.f.Close() }
