@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -157,4 +158,97 @@ func TestTmuxWorksWhenTheEnvironmentSaysDumb(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("window size = %q, want 120x40", size)
+}
+
+// history-limit applies only to windows created after it is set, so it has
+// to be set in the same invocation as new-session (D-013).
+func TestNewSessionAppliesTheHistoryLimit(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	tm.HistoryLimit = 12345
+
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := tm.StatusOff(ctx); err != nil { // also waits for the session
+		t.Fatalf("status off: %v", err)
+	}
+
+	out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket,
+		"display-message", "-p", "-t", tm.Session, "#{history_limit}").Output()
+	if err != nil {
+		t.Fatalf("display-message: %v", err)
+	}
+	if got := strings.TrimSpace(string(out)); got != "12345" {
+		t.Fatalf("history_limit = %q, want 12345", got)
+	}
+}
+
+func TestNewSessionArgsWithoutAHistoryLimitLeavesTmuxDefault(t *testing.T) {
+	_, args := pty.Tmux{Session: "s"}.NewSessionArgs("/w", "claude", nil)
+	if slices.Contains(args, "history-limit") {
+		t.Fatalf("args = %v, want no history-limit when none is set", args)
+	}
+	_, args = pty.Tmux{Session: "s", HistoryLimit: 500}.NewSessionArgs("/w", "claude", nil)
+	want := []string{"start-server", ";", "set-option", "-g", "history-limit", "500", ";",
+		"new-session", "-A", "-s", "s", "-c", "/w", "claude"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q", args, want)
+	}
+}
+
+func TestExistsFollowsTheSession(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	if tm.Exists(ctx) {
+		t.Fatal("session exists before it was created")
+	}
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := tm.StatusOff(ctx); err != nil {
+		t.Fatalf("status off: %v", err)
+	}
+	if !tm.Exists(ctx) {
+		t.Fatal("Exists = false for a running session")
+	}
+	// A name that is only a prefix of the session's must not match.
+	if (pty.Tmux{Socket: tm.Socket, Session: "pro"}).Exists(ctx) {
+		t.Fatal("Exists matched a prefix of the session name")
+	}
+}
+
+// Hangup detaches a tmux client: it exits, Wait reaps it, and the session
+// keeps running.
+func TestHangupDetachesTheClientAndKeepsTheSession(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := tm.StatusOff(ctx); err != nil {
+		t.Fatalf("status off: %v", err)
+	}
+	if err := s.Hangup(); err != nil {
+		t.Fatalf("hangup: %v", err)
+	}
+	waited := make(chan error, 1)
+	go func() { waited <- s.Wait() }()
+	select {
+	case <-waited:
+	case <-time.After(5 * time.Second):
+		t.Fatal("tmux client did not exit on SIGHUP")
+	}
+	_ = s.Close()
+	if !tm.Exists(ctx) {
+		t.Fatal("the tmux session ended with its client")
+	}
 }

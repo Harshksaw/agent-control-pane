@@ -57,6 +57,21 @@ func (e *Env) Duration(key string, def time.Duration) time.Duration {
 	return d
 }
 
+// Int parses key as a base-10 integer. An invalid value is recorded as an
+// error, like Duration and Bool, and the default is returned.
+func (e *Env) Int(key string, def int) int {
+	v, ok := e.lookup(key)
+	if !ok || v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		e.errs = append(e.errs, fmt.Errorf("%s: invalid integer %q", key, v))
+		return def
+	}
+	return n
+}
+
 // Bool parses key with strconv.ParseBool.
 func (e *Env) Bool(key string, def bool) bool {
 	v, ok := e.lookup(key)
