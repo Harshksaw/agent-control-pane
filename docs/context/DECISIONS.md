@@ -206,3 +206,25 @@ is fine for one user over Tailscale; lower `RO_SNAPSHOT_LINES` if it is not.
 History is lost if the tmux session is killed or the machine reboots.
 **Rules out for v1:** storing output, searching history, and replaying a
 session after its tmux session is gone.
+
+## D-014 · 2026-10-12 · Public on the owner's domain once accounts ship
+
+Decided by the owner.
+
+The dashboard will be served on the owner's own domain over HTTPS, as an
+ordinary public website, once D-009 (accounts, login, worker joining) is
+built. The order after Phase 1 is now: first test by hand, then D-009, then
+deploy on the domain.
+
+**Why:** the owner wants to reach it like any other website, without a VPN
+on each device. D-009 already required login before anything is public, so
+the login is built first instead of fencing the site with Tailscale.
+**Replaces:** roadmap §7's proposal of a deploy v0 "over Tailscale only"
+before accounts. Tailscale is installed on the VPS but optional and unused.
+**Rules out:** putting the terminal on a public address before D-009 merges.
+Until then the hand test runs privately (SSH tunnel or Tailscale), and the
+control plane stays bound to `127.0.0.1`.
+**Plan:** `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`
+and `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`, both
+awaiting approval of their choices A1–A5 and the proposed entities.
+

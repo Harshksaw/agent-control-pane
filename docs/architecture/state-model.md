@@ -51,6 +51,49 @@ Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
 either — only the number of bytes sent, in the event ledger.
 
+## Proposed, awaiting the owner's approval
+
+For D-009 (accounts and worker joining). Design:
+`docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`.
+No table below exists until the owner approves this section and Task 2 of
+`docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md` merges.
+
+### Account
+
+A person who signs in, `acct_...`. Holds an email, unique regardless of case,
+and an argon2id password hash. Accounts own workers. There is no open
+sign-up: the first account comes from first-run setup, and later ones from an
+admin command.
+
+### LoginSession
+
+One signed-in browser or CLI, `lsess_...`. The client holds a random token;
+the row holds only its SHA-256, the account, and when it was created, last
+seen, expires (30 days) and was revoked. Logout revokes the row, so it takes
+effect at once. Rows are kept after expiry for audit; a cleanup job may delete
+old ones later.
+
+### JoinCode
+
+A one-time code that lets a machine join an account as a worker, `join_...`.
+Stored as SHA-256 with the account, an expiry of 15 minutes, and, once used,
+when and by which worker. A code works once.
+
+### WorkerCredential
+
+The long-term secret a worker presents on every connection, `wcred_...`.
+Stored as SHA-256 with the worker, and when it was created, last used and
+revoked. At most one live credential per worker, enforced by a partial unique
+index, mirroring WorkerSession. Re-joining revokes the old one and issues a
+new one, so the history of a worker's keys is kept.
+
+### Worker (changed)
+
+Gains `account_id`, the owning account. Null for a worker that has never
+joined; such a worker cannot connect once Task 8 lands. The ownership chain
+is account → worker → terminal session: a TerminalSession needs no owner
+column of its own.
+
 ## Not designed yet
 
 Objective, WorkUnit, AgentRun, Execution, Lease, Checkpoint, Artifact and

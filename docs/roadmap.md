@@ -50,11 +50,11 @@ flowchart LR
 
     subgraph AFTER["After Phase 1"]
         direction TB
-        d0["Deploy v0 · VPS,<br/>Tailscale only"]
-        auth["D-009 · accounts,<br/>join codes, worker secrets"]
+        auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(plan ready)"]
+        d0["Deploy on own domain<br/>HTTPS (D-014)"]
         pub["Public hosting, CI/CD,<br/>worker install package"]
         prod["Product: supervised runs,<br/>budgets, review surface<br/>(docs/product.md)"]
-        d0 --> auth --> pub --> prod
+        auth --> d0 --> pub --> prod
     end
 
     F --> P0 --> P1 --> AFTER
@@ -162,7 +162,7 @@ flowchart LR
     GOAL(["First test by hand<br/>on the VPS"])
     T12["Task 12<br/>activity dot"]
     T13["Task 13<br/>end-to-end test<br/>incl. reconnect"]
-    DEP["Deploy v0<br/>Tailscale only"]
+    DEP["D-009 accounts,<br/>then deploy on domain"]
 
     T4 --> T7
     T5 --> T7
@@ -270,16 +270,18 @@ session logs go directly to `main` (D-012).
 
 ## 7. After Phase 1
 
-Proposed order, not yet a recorded decision:
+Order recorded in D-014 (12 Oct):
 
-1. **Deploy v0**, right after Task 11. Postgres, control plane, web app and
-   worker on the VPS (systemd units or docker compose), reachable only over
-   Tailscale. A deploy job on merge to `main`: SSH in, build, restart.
-2. **Accounts and worker joining (D-009).** Email and password login, one-time
-   join codes, worker secrets, ownership checks. Must ship before anything is
-   public.
-3. **Public and packaged.** Domain and TLS, admin pages, full CI/CD, worker
-   release binaries with an install script and `ro-worker join <code>`.
+1. **Accounts and worker joining (D-009).** Email and password login, browser
+   sessions, one-time join codes, worker secrets, ownership checks. Design:
+   `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`;
+   tasks: `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`.
+   Waiting on the owner's approval of the entities and choices A1–A5.
+2. **Deploy on the owner's domain.** Caddy for TLS, the Next.js app on `/`,
+   the worker endpoints routed to the control plane, systemd units, Postgres
+   backups, and a deploy job on merge to `main`. Tailscale is optional.
+3. **Packaged.** Worker release binaries with an install script, admin
+   pages, full CI/CD.
 4. **The product** (`docs/product.md`): a real supervised run with budgets,
    approvals and a review surface that makes a finished run readable in five
    seconds. Not planned in detail yet.

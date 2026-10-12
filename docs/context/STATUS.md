@@ -10,8 +10,8 @@ Last updated: 2026-10-12
   serves `/api/v1/sessions/:id/stream` and session discovery, and bridges
   browser viewers to the worker through the gateway (Task 10). The dashboard
   renders the terminal with reconnect and resync (Task 11, PR #19).
-- **Current goal:** Phase 1, a browser terminal for one agent session on the
-  VPS. The whole journey, with diagrams, is in `docs/roadmap.md`.
+- **Current goal:** finish Phase 1 (the hand test), then accounts and worker
+  joining (D-009), then the owner's domain (D-014). The whole journey, with diagrams, is in `docs/roadmap.md`.
 - **Phase 1 progress:** Tasks 1–11 merged (PRs #8–#14, #17, #18, #19),
   checked end to end on this VPS in headless Chromium. Tasks 12 and 13 follow
   the first manual test.
@@ -20,6 +20,7 @@ Last updated: 2026-10-12
 
 | Branch / PR | What | State |
 |---|---|---|
+| PR #20 `phase1/task11-review-fixes` | CodeRabbit's second pass on #19: in-band redraw reset, discovery fixes, focus after first snapshot | Owner to review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
@@ -37,7 +38,8 @@ worktree.
 
 ## Next steps, in order
 
-1. **First test by hand on the VPS.** Machine prep is done (12 Oct): tmux 3.4,
+1. **First test by hand on the VPS**, privately (SSH tunnel or Tailscale).
+   Machine prep is done (12 Oct): tmux 3.4,
    Node 22.23 (rolldown's arm64 binding needs >=22.12), corepack fixed,
    Tailscale installed, scratch workspace at `~/ro-workspace`. Left: the owner
    runs `sudo tailscale up`; then set `RO_WEB_ORIGINS` to the dashboard's
@@ -48,14 +50,17 @@ worktree.
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-2. **Deploy v0** to the VPS over Tailscale only (proposed, `docs/roadmap.md`
-   §7; not yet a recorded decision).
-3. **Accounts and worker joining** (D-009): email and password login, one-time
-   join codes, worker secrets, ownership checks. Must ship before anyone else
-   uses the system or anything is public.
+2. **Approve the auth plan** (D-014): the entities in
+   `docs/architecture/state-model.md` § Proposed and choices A1–A5 in
+   `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`
+   §8. Then record A1–A5 as D-015.
+3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
+   `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
+   deploy on the owner's domain. Nothing is public before this merges.
 4. **Worker state-dir lock.** Two `ro-worker` processes with one identity
    replace each other's connection about every 0.4 s, forever (seen 12 Oct).
    A lock on `RO_WORKER_STATE_DIR` would make the second refuse to start.
+   Folded into Task 9 of the auth plan (`ro-worker join` writes there too).
 5. **Flaky gateway tests** (Task 9 code, seen during Task 10): under heavy
    parallel load `TestSupersededConnectionDoesNotReportWorkerGone` failed
    once on unchanged `main`, and `TestReplacedConnectionCannotForwardOrReceive`
