@@ -29,6 +29,12 @@ type state struct {
 	order    []string // session IDs in insertion order
 	terms    map[string]store.TerminalSessionRecord
 	events   []events.Event
+
+	owners   map[string]string // worker ID → account ID
+	accounts map[string]store.Account
+	logins   map[string]store.LoginSession
+	codes    map[string]store.JoinCode
+	creds    map[string]store.WorkerCredential
 }
 
 // New returns an empty store.
@@ -37,6 +43,11 @@ func New() *Store {
 		workers:  map[string]worker.Worker{},
 		sessions: map[string]worker.Session{},
 		terms:    map[string]store.TerminalSessionRecord{},
+		owners:   map[string]string{},
+		accounts: map[string]store.Account{},
+		logins:   map[string]store.LoginSession{},
+		codes:    map[string]store.JoinCode{},
+		creds:    map[string]store.WorkerCredential{},
 	}}
 }
 
@@ -47,6 +58,11 @@ func (s state) clone() state {
 		order:    slices.Clone(s.order),
 		terms:    maps.Clone(s.terms),
 		events:   slices.Clone(s.events),
+		owners:   maps.Clone(s.owners),
+		accounts: maps.Clone(s.accounts),
+		logins:   maps.Clone(s.logins),
+		codes:    maps.Clone(s.codes),
+		creds:    maps.Clone(s.creds),
 	}
 }
 
@@ -63,28 +79,35 @@ func (m *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
 }
 
 // ListWorkers implements store.Store.
-func (m *Store) ListWorkers(context.Context) ([]store.WorkerRecord, error) {
+func (m *Store) ListWorkers(_ context.Context, accountID string) ([]store.WorkerRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make([]store.WorkerRecord, 0, len(m.state.workers))
 	for _, id := range slices.Sorted(maps.Keys(m.state.workers)) {
-		out = append(out, m.record(id))
+		if m.ownedBy(id, accountID) {
+			out = append(out, m.record(id))
+		}
 	}
 	return out, nil
 }
 
 // GetWorker implements store.Store.
-func (m *Store) GetWorker(_ context.Context, id string) (store.WorkerRecord, error) {
+func (m *Store) GetWorker(_ context.Context, id, accountID string) (store.WorkerRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, ok := m.state.workers[id]; !ok {
+	if _, ok := m.state.workers[id]; !ok || !m.ownedBy(id, accountID) {
 		return store.WorkerRecord{}, store.ErrNotFound
 	}
 	return m.record(id), nil
 }
 
+// ownedBy matches every worker when accountID is empty, as store/postgres does.
+func (m *Store) ownedBy(workerID, accountID string) bool {
+	return accountID == "" || m.state.owners[workerID] == accountID
+}
+
 func (m *Store) record(id string) store.WorkerRecord {
-	r := store.WorkerRecord{Worker: m.state.workers[id]}
+	r := store.WorkerRecord{Worker: m.state.workers[id], AccountID: m.state.owners[id]}
 	for i := len(m.state.order) - 1; i >= 0; i-- {
 		if s := m.state.sessions[m.state.order[i]]; s.WorkerID == id {
 			r.LatestSession = &s

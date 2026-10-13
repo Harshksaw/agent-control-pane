@@ -86,20 +86,20 @@ all of them.
 `ListWorkers` and `GetWorker` gain an `accountID` filter (empty = all, used
 only by internal callers such as expiry).
 
-- [ ] **Step 1:** Contract tests first, in `storetest`: email uniqueness
+- [x] **Step 1:** Contract tests first, in `storetest`: email uniqueness
   ignoring case; one live credential per worker; a used or expired code is
   `ErrNotFound`; two concurrent `UseJoinCode` calls on one code, exactly one
   wins; `ClaimWorker` refuses another account's worker; `ListWorkers` filters
   by account.
-- [ ] **Step 2:** Run both stores and confirm the failures.
-- [ ] **Step 3:** Migration `00003`: `accounts` (unique index on
+- [x] **Step 2:** Run both stores and confirm the failures.
+- [x] **Step 3:** Migration `00003`: `accounts` (unique index on
   `lower(email)`; `password_hash` nullable, for later provider sign-in), `login_sessions` (unique `token_hash`), `join_codes`
   (unique `code_hash`), `worker_credentials` (unique `secret_hash`; partial
   unique `(worker_id) WHERE revoked_at IS NULL`), and `workers.account_id`
   (nullable, FK). `CHECK` constraints on every id prefix
   (`TestMigrationIDPrefixesAreKnown`).
-- [ ] **Step 4:** Implement Postgres, then memory.
-- [ ] **Step 5:** Both suites pass with `RO_TEST_DATABASE_URL` set.
+- [x] **Step 4:** Implement Postgres, then memory.
+- [x] **Step 5:** Both suites pass with `RO_TEST_DATABASE_URL` set.
 
 ## Task 3: Auth crypto
 
