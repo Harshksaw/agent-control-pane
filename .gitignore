@@ -37,3 +37,6 @@ build/
 
 # ro-worker state when run with a repo-local state dir
 .ro-worker/
+
+# Other agents' git worktrees (e.g. Gemini on a parallel task).
+.worktrees/

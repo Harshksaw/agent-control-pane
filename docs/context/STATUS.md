@@ -21,7 +21,10 @@ Last updated: 2026-10-12 (evening)
 
 | Branch / PR | What | State |
 |---|---|---|
-| PR #22 `auth/task2-tables-store` | Auth Task 2: migration `00003`, store methods, contract tests on memory and Postgres | Owner to review |
+| PR #22 `auth/task2-tables-store` | Auth Task 2: migration `00003`, store methods, contract tests on memory and Postgres | Owner to review (CI green, CodeRabbit: no comments) |
+| PR #23 `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review |
+| PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #22 and #23; ready once they merge |
+| PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with Task 10**: alone it leaves the dashboard with 401s and no sign-in page |
 | `auth/task10-web-pages` (Gemini) | Auth Task 10 UI: setup, login, sign out, add worker; against a mock until Tasks 4–7 land | Handed to Gemini 12 Oct; prompt in log 2026-10-12 |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -53,8 +56,11 @@ worktree.
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-2. **Auth plan approved** (D-015, 12 Oct). Task 1 merged (PR #21); Task 2
-   in review (PR #22). Next: Task 3 (auth crypto, can start now), then Task 4.
+2. **Auth plan approved** (D-015, 12 Oct). Task 1 merged (PR #21); Tasks 2
+   and 3 in review (PRs #22, #23); Tasks 4 and 5 done as draft PRs #24
+   and #25, stacked. Next: Task 6 (ownership) and Task 7 (join codes).
+   Do the Phase 1 manual test before #25 merges: after it, the dashboard
+   needs Task 10's sign-in pages.
    Task 10 (web pages) runs in parallel with Gemini against a mock.
 3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
    `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
