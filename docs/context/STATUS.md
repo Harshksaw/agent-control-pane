@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-12
+Last updated: 2026-10-12 (evening)
 
 ## Where we are
 
@@ -12,7 +12,8 @@ Last updated: 2026-10-12
   renders the terminal with reconnect and resync (Task 11, PR #19).
 - **Current goal:** finish Phase 1 (the hand test), then accounts and worker
   joining (D-009), then the owner's domain (D-014). The whole journey, with diagrams, is in `docs/roadmap.md`.
-- **Phase 1 progress:** Tasks 1–11 merged (PRs #8–#14, #17, #18, #19),
+- **Phase 1 progress:** Tasks 1–11 merged (PRs #8–#14, #17, #18, #19, and
+  the review fixes in #20),
   checked end to end on this VPS in headless Chromium. Tasks 12 and 13 follow
   the first manual test.
 
@@ -20,8 +21,6 @@ Last updated: 2026-10-12
 
 | Branch / PR | What | State |
 |---|---|---|
-| PR #21 `auth/task1-schema-gate` | Auth Task 1: id prefixes `acct_`, `login_`, `join_`, `wcred_`; naming and state model | Owner to review |
-| PR #20 `phase1/task11-review-fixes` | CodeRabbit's second pass on #19: in-band redraw reset, discovery fixes, focus after first snapshot | Owner to review |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
@@ -51,8 +50,8 @@ worktree.
    and 13. Task 13 runs the worker with `daemon.RunWithBackend` and the fake
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
-2. **Auth plan approved** (D-015, 12 Oct). Task 1 (schema gate) in review as
-   PR #21; Task 2 (tables and store) is next.
+2. **Auth plan approved** (D-015, 12 Oct). Task 1 (schema gate) merged as
+   PR #21; Task 2 (tables and store, migration `00003`) is next.
 3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
    `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
    deploy on the owner's domain. Nothing is public before this merges.
