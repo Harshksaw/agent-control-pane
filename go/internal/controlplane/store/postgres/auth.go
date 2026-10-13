@@ -89,6 +89,15 @@ func (t *tx) RevokeLoginSession(ctx context.Context, id string, at time.Time) er
 		`UPDATE login_sessions SET revoked_at = $2 WHERE id = $1 AND revoked_at IS NULL`, id, at))
 }
 
+func (t *tx) RevokeLoginSessions(ctx context.Context, accountID string, at time.Time) (int, error) {
+	tag, err := t.Exec(ctx,
+		`UPDATE login_sessions SET revoked_at = $2 WHERE account_id = $1 AND revoked_at IS NULL`, accountID, at)
+	if err != nil {
+		return 0, fmt.Errorf("revoke login sessions: %w", err)
+	}
+	return int(tag.RowsAffected()), nil
+}
+
 const joinCodeCols = `id, account_id, code_hash, created_at, expires_at, used_at, used_by_worker_id`
 
 func (t *tx) InsertJoinCode(ctx context.Context, jc store.JoinCode) error {

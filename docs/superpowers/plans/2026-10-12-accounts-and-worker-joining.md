@@ -137,15 +137,15 @@ Events: `account.created`, `account.login_succeeded`,
 `account.login_failed` (payload: reason only, never the password),
 `login_session.revoked`; subject kind `account`.
 
-- [ ] **Step 1:** Failing tests with the memory store and a fake clock:
+- [x] **Step 1:** Failing tests with the memory store and a fake clock:
   setup works once and only with the token; login of an unknown email and of
   a wrong password give the same error and both call the hasher; an expired
   or revoked session does not resolve; `Resolve` touches `last_seen_at` at
   most once a minute; the eleventh attempt in 15 minutes is
   `ErrRateLimited`; a weak-parameter hash is rehashed on login.
-- [ ] **Step 2:** Implement. The setup token is generated in `New` when
+- [x] **Step 2:** Implement. The setup token is generated in `New` when
   `CountAccounts` is 0, or taken from `RO_SETUP_TOKEN`.
-- [ ] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
+- [x] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
   while no account exists.
 
 ## Task 5: HTTP auth layer

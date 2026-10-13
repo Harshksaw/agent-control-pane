@@ -191,6 +191,9 @@ type Tx interface {
 	// RevokeLoginSession revokes a session. Revoking an unknown or already
 	// revoked session is an error wrapping ErrNotFound.
 	RevokeLoginSession(ctx context.Context, id string, at time.Time) error
+	// RevokeLoginSessions revokes every unrevoked session of the account,
+	// signing it out everywhere, and returns how many it revoked.
+	RevokeLoginSessions(ctx context.Context, accountID string, at time.Time) (int, error)
 
 	// InsertJoinCode stores a new join code. The account must exist.
 	InsertJoinCode(ctx context.Context, jc JoinCode) error

@@ -30,7 +30,7 @@ define it as a Go constant in the owning package.
 | One worker connection | `WorkerSession` | `wsess_` | `worker_sessions` | `worker.session_opened`, `worker.session_ended` |
 | Ledger entry | `events.Event` | `evt_` | `events` | — |
 | Interactive terminal on a worker | `TerminalSession` | `tsess_` | `terminal_sessions` | `terminal_session.started`, `.exited`, `.input_sent` |
-| Person who signs in | `Account` | `acct_` | `accounts` | `account.created`, `.login_succeeded`, `.login_failed` |
+| Person who signs in | `Account` | `acct_` | `accounts` | `account.created`, `.login_succeeded`, `.login_failed`, `.password_reset` |
 | One signed-in browser or CLI | `LoginSession` | `login_` | `login_sessions` | `login_session.revoked` |
 | One-time code that joins a worker | `JoinCode` | `join_` | `join_codes` | `worker.joined` (when used) |
 | A worker's long-term secret | `WorkerCredential` | `wcred_` | `worker_credentials` | `worker.credential_revoked` |
