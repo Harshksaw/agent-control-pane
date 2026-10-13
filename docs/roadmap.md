@@ -50,7 +50,7 @@ flowchart LR
 
     subgraph AFTER["After Phase 1"]
         direction TB
-        auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(Task 1 merged, PR #21)"]
+        auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(Tasks 1–2 merged, PRs #21–#22)"]
         d0["Deploy on own domain<br/>HTTPS (D-014)"]
         pub["Public hosting, CI/CD,<br/>worker install package"]
         prod["Product: supervised runs,<br/>budgets, review surface<br/>(docs/product.md)"]
