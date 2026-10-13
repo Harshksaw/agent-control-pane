@@ -23,6 +23,7 @@ Last updated: 2026-10-12 (evening)
 |---|---|---|
 | PR #22 `auth/task2-tables-store` | Auth Task 2: migration `00003`, store methods, contract tests on memory and Postgres | Owner to review (CI green, CodeRabbit: no comments) |
 | PR #23 `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review |
+| PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #22 and #23; ready once they merge |
 | `auth/task10-web-pages` (Gemini) | Auth Task 10 UI: setup, login, sign out, add worker; against a mock until Tasks 4–7 land | Handed to Gemini 12 Oct; prompt in log 2026-10-12 |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -55,8 +56,9 @@ worktree.
    in `worker/session/sessiontest`, and should cover a tab that opens while
    the worker is still announcing.
 2. **Auth plan approved** (D-015, 12 Oct). Task 1 merged (PR #21); Tasks 2
-   and 3 in review (PRs #22, #23). Next: Task 4 (accounts service), which
-   needs both.
+   and 3 in review (PRs #22, #23); Task 4 done as draft PR #24, stacked on
+   both. Next: Task 5 (HTTP auth layer), stacked on #24; Task 7 (join codes)
+   can run beside it.
    Task 10 (web pages) runs in parallel with Gemini against a mock.
 3. **Build accounts and worker joining** (D-009), Tasks 1–12 of
    `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`. Then
