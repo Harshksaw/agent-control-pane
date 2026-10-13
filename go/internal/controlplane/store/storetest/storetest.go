@@ -6,6 +6,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"maps"
 	"sync"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
 		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
 	}
+	maps.Copy(tests, authTests)
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) { fn(t, newStore(t)) })
 	}
@@ -84,7 +86,7 @@ func testUpsert(t *testing.T, s store.Store) {
 		}
 		return err
 	})
-	got, err := s.GetWorker(ctx, w.ID)
+	got, err := s.GetWorker(ctx, w.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +129,7 @@ func testOneOpenSession(t *testing.T, s store.Store) {
 		return tx.InsertSession(ctx, second)
 	})
 
-	got, err := s.GetWorker(ctx, w.ID)
+	got, err := s.GetWorker(ctx, w.ID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,7 +220,7 @@ func testRollback(t *testing.T, s store.Store) {
 	if !errors.Is(err, boom) {
 		t.Fatalf("InTx error = %v, want boom", err)
 	}
-	if _, err := s.GetWorker(ctx, w.ID); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetWorker(ctx, w.ID, ""); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("worker survived rollback: err = %v", err)
 	}
 }
@@ -244,7 +246,7 @@ func testEvents(t *testing.T, s store.Store) {
 }
 
 func testNotFound(t *testing.T, s store.Store) {
-	if _, err := s.GetWorker(context.Background(), ids.New(ids.Worker)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetWorker(context.Background(), ids.New(ids.Worker), ""); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("err = %v, want ErrNotFound", err)
 	}
 }
