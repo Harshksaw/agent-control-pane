@@ -44,6 +44,16 @@ const (
 	keyLen  = 32
 )
 
+// Caps on what a stored hash may ask for. The store is trusted, but a
+// corrupt or planted row must not turn one login into a memory or CPU
+// exhaustion. They leave room to raise current well past today's values.
+const (
+	maxMemory  = 256 * 1024 // KiB
+	maxTime    = 16
+	maxThreads = 16
+	maxSaltKey = 64 // bytes, for each of salt and key
+)
+
 // CheckPassword reports whether pw meets the length rules.
 func CheckPassword(pw string) error {
 	switch {
@@ -111,14 +121,15 @@ func parsePHC(phc string) (p params, salt, key []byte, err error) {
 		return p, nil, nil, fmt.Errorf("%w: version %q", errMalformed, parts[2])
 	}
 	if n, err := fmt.Sscanf(parts[3], "m=%d,t=%d,p=%d", &p.memory, &p.time, &p.threads); err != nil || n != 3 ||
-		p.memory == 0 || p.time == 0 || p.threads == 0 {
+		p.memory == 0 || p.time == 0 || p.threads == 0 ||
+		p.memory > maxMemory || p.time > maxTime || p.threads > maxThreads {
 		return p, nil, nil, fmt.Errorf("%w: parameters %q", errMalformed, parts[3])
 	}
 	b64 := base64.RawStdEncoding
-	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) == 0 {
+	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) == 0 || len(salt) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: salt", errMalformed)
 	}
-	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) == 0 {
+	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) == 0 || len(key) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: key", errMalformed)
 	}
 	return p, salt, key, nil
