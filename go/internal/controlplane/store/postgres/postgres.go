@@ -125,7 +125,7 @@ const sessionCols = `id, worker_id, protocol_version, worker_version, started_at
 	last_heartbeat_at, last_sequence, ended_at, end_reason`
 
 const workerCols = `w.id, w.display_name, w.os, w.architecture, w.worker_version,
-	w.capabilities, w.first_seen_at, w.last_connected_at`
+	w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id`
 
 // latestSessionJoin attaches each worker's most recent session.
 const latestSessionJoin = `
@@ -134,9 +134,13 @@ const latestSessionJoin = `
 		WHERE ws.worker_id = w.id ORDER BY ws.started_at DESC, ws.id DESC LIMIT 1
 	) s ON true`
 
+// ownedBy matches every worker when $n is empty, else only that account's.
+func ownedBy(n string) string { return `($` + n + ` = '' OR w.account_id = $` + n + `)` }
+
 // ListWorkers implements store.Store.
-func (s *Store) ListWorkers(ctx context.Context) ([]store.WorkerRecord, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+workerCols+`, s.* FROM workers w`+latestSessionJoin+` ORDER BY w.id`)
+func (s *Store) ListWorkers(ctx context.Context, accountID string) ([]store.WorkerRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+workerCols+`, s.* FROM workers w`+latestSessionJoin+`
+		WHERE `+ownedBy("1")+` ORDER BY w.id`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list workers: %w", err)
 	}
@@ -144,8 +148,9 @@ func (s *Store) ListWorkers(ctx context.Context) ([]store.WorkerRecord, error) {
 }
 
 // GetWorker implements store.Store.
-func (s *Store) GetWorker(ctx context.Context, id string) (store.WorkerRecord, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+workerCols+`, s.* FROM workers w`+latestSessionJoin+` WHERE w.id = $1`, id)
+func (s *Store) GetWorker(ctx context.Context, id, accountID string) (store.WorkerRecord, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+workerCols+`, s.* FROM workers w`+latestSessionJoin+`
+		WHERE w.id = $1 AND `+ownedBy("2"), id, accountID)
 	if err != nil {
 		return store.WorkerRecord{}, fmt.Errorf("get worker: %w", err)
 	}
@@ -226,19 +231,23 @@ type capabilitiesJSON struct {
 
 func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 	var (
-		r    store.WorkerRecord
-		caps []byte
-		ns   nullableSession
+		r       store.WorkerRecord
+		caps    []byte
+		account *string
+		ns      nullableSession
 	)
 	w := &r.Worker
 	err := row.Scan(&w.ID, &w.DisplayName, &w.OS, &w.Architecture, &w.WorkerVersion,
-		&caps, &w.FirstSeenAt, &w.LastConnectedAt,
+		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account,
 		&ns.ID, &ns.WorkerID, &ns.ProtocolVersion, &ns.WorkerVersion, &ns.StartedAt,
 		&ns.LastHeartbeatAt, &ns.LastSequence, &ns.EndedAt, &ns.EndReason)
 	if err != nil {
 		return r, err
 	}
 	w.FirstSeenAt, w.LastConnectedAt = w.FirstSeenAt.UTC(), w.LastConnectedAt.UTC()
+	if account != nil {
+		r.AccountID = *account
+	}
 	var c capabilitiesJSON
 	if err := json.Unmarshal(caps, &c); err != nil {
 		return r, fmt.Errorf("decode capabilities of %s: %w", w.ID, err)

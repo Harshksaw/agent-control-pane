@@ -271,7 +271,8 @@ type View struct {
 
 // List returns all workers with derived status.
 func (s *Service) List(ctx context.Context) ([]View, error) {
-	recs, err := s.store.ListWorkers(ctx)
+	// TODO(auth): Task 6 passes the caller's account; "" lists every worker.
+	recs, err := s.store.ListWorkers(ctx, "")
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +286,8 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 
 // Get returns one worker with derived status, or store.ErrNotFound.
 func (s *Service) Get(ctx context.Context, id string) (View, error) {
-	r, err := s.store.GetWorker(ctx, id)
+	// TODO(auth): Task 6 passes the caller's account, so a foreign worker is 404.
+	r, err := s.store.GetWorker(ctx, id, "")
 	if err != nil {
 		return View{}, err
 	}

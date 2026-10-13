@@ -22,16 +22,42 @@ import (
 // ErrNotFound is returned when a requested entity does not exist.
 var ErrNotFound = errors.New("not found")
 
+// ErrConflict is returned when a write would break a uniqueness rule, such as
+// a second account with the same email.
+var ErrConflict = errors.New("conflict")
+
+// ErrForbidden is returned when a write would act on another account's
+// entity, such as claiming a worker someone else owns. API handlers turn it
+// into a 404, never a 403 (D-009).
+var ErrForbidden = errors.New("forbidden")
+
 // Store is the transactional persistence interface.
 type Store interface {
 	// InTx runs fn in one transaction. fn's writes commit only if it returns nil.
 	InTx(ctx context.Context, fn func(Tx) error) error
 
-	// ListWorkers returns every worker with its most recent session, if any,
-	// ordered by worker ID.
-	ListWorkers(ctx context.Context) ([]WorkerRecord, error)
-	// GetWorker returns one worker with its most recent session.
-	GetWorker(ctx context.Context, id string) (WorkerRecord, error)
+	// ListWorkers returns the workers owned by accountID, each with its most
+	// recent session, if any, ordered by worker ID. An empty accountID lists
+	// every worker; only internal callers, such as expiry, pass it.
+	ListWorkers(ctx context.Context, accountID string) ([]WorkerRecord, error)
+	// GetWorker returns one worker with its most recent session. A worker
+	// that accountID does not own is ErrNotFound, so its existence is not
+	// revealed. An empty accountID matches any worker.
+	GetWorker(ctx context.Context, id, accountID string) (WorkerRecord, error)
+
+	// GetAccount returns one account by id.
+	GetAccount(ctx context.Context, id string) (Account, error)
+	// GetAccountByEmail returns the account whose email matches, ignoring case.
+	GetAccountByEmail(ctx context.Context, email string) (Account, error)
+	// CountAccounts returns how many accounts exist. Zero means first-run
+	// setup is still open.
+	CountAccounts(ctx context.Context) (int, error)
+	// GetLiveLoginSessionByHash returns the login session whose token hashes
+	// to hash, if it is neither revoked nor expired at now.
+	GetLiveLoginSessionByHash(ctx context.Context, hash []byte, now time.Time) (LoginSession, error)
+	// GetLiveWorkerCredentialByHash returns the unrevoked worker credential
+	// whose secret hashes to hash.
+	GetLiveWorkerCredentialByHash(ctx context.Context, hash []byte) (WorkerCredential, error)
 
 	// GetTerminalSession returns one terminal session by id.
 	GetTerminalSession(ctx context.Context, id string) (TerminalSessionRecord, error)
@@ -46,10 +72,55 @@ type Store interface {
 	Ping(ctx context.Context) error
 }
 
-// WorkerRecord is a worker plus its most recent session.
+// WorkerRecord is a worker plus its owner and most recent session.
 type WorkerRecord struct {
 	Worker        worker.Worker
+	AccountID     string // owning account; empty for a worker that never joined
 	LatestSession *worker.Session
+}
+
+// Account is a person who signs in. See docs/architecture/state-model.md.
+type Account struct {
+	ID           string
+	Email        string // unique regardless of case
+	PasswordHash string // argon2id PHC string; empty for an account with no password (design §9)
+	CreatedAt    time.Time
+	LastLoginAt  *time.Time
+}
+
+// LoginSession is one signed-in browser or CLI. The client holds the token;
+// only its SHA-256 is stored.
+type LoginSession struct {
+	ID         string
+	AccountID  string
+	TokenHash  []byte
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
+	RevokedAt  *time.Time
+}
+
+// JoinCode is a one-time code that lets a machine join an account as a
+// worker. Only its SHA-256 is stored.
+type JoinCode struct {
+	ID             string
+	AccountID      string
+	CodeHash       []byte
+	CreatedAt      time.Time
+	ExpiresAt      time.Time
+	UsedAt         *time.Time
+	UsedByWorkerID string // empty until used
+}
+
+// WorkerCredential is the long-term secret a worker presents on every
+// connection. Only its SHA-256 is stored.
+type WorkerCredential struct {
+	ID         string
+	WorkerID   string
+	SecretHash []byte
+	CreatedAt  time.Time
+	LastUsedAt *time.Time
+	RevokedAt  *time.Time
 }
 
 // TerminalSessionRecord is one long-lived interactive terminal on a worker,
@@ -104,6 +175,43 @@ type Tx interface {
 	// EndTerminalSession marks a live terminal session ended. Ending an ended
 	// or unknown session is an error wrapping ErrNotFound.
 	EndTerminalSession(ctx context.Context, id string, at time.Time) error
+
+	// CreateAccount stores a new account. An email already in use, in any
+	// case, is ErrConflict.
+	CreateAccount(ctx context.Context, a Account) error
+	// SetPasswordHash replaces an account's password hash.
+	SetPasswordHash(ctx context.Context, accountID, hash string) error
+	// TouchLogin records a successful sign-in.
+	TouchLogin(ctx context.Context, accountID string, at time.Time) error
+
+	// InsertLoginSession stores a new login session. The account must exist.
+	InsertLoginSession(ctx context.Context, ls LoginSession) error
+	// TouchLoginSession sets LastSeenAt on an unrevoked session.
+	TouchLoginSession(ctx context.Context, id string, at time.Time) error
+	// RevokeLoginSession revokes a session. Revoking an unknown or already
+	// revoked session is an error wrapping ErrNotFound.
+	RevokeLoginSession(ctx context.Context, id string, at time.Time) error
+
+	// InsertJoinCode stores a new join code. The account must exist.
+	InsertJoinCode(ctx context.Context, jc JoinCode) error
+	// UseJoinCode marks the code that hashes to hash as used at now by
+	// workerID, and returns it. The worker must exist. An unknown, used or
+	// expired code is ErrNotFound. Of concurrent calls for one code, exactly
+	// one succeeds.
+	UseJoinCode(ctx context.Context, hash []byte, now time.Time, workerID string) (JoinCode, error)
+
+	// ClaimWorker makes accountID the owner of an unowned worker. Claiming a
+	// worker the account already owns succeeds and changes nothing; another
+	// account's worker is ErrForbidden, an unknown one ErrNotFound.
+	ClaimWorker(ctx context.Context, workerID, accountID string) error
+
+	// RevokeWorkerCredentials revokes every live credential of the worker.
+	RevokeWorkerCredentials(ctx context.Context, workerID string, at time.Time) error
+	// InsertWorkerCredential stores a new credential. At most one live
+	// credential per worker may exist; violating that is ErrConflict.
+	InsertWorkerCredential(ctx context.Context, c WorkerCredential) error
+	// TouchWorkerCredential sets LastUsedAt on a live credential.
+	TouchWorkerCredential(ctx context.Context, id string, at time.Time) error
 
 	// AppendEvents adds entries to the event ledger.
 	AppendEvents(ctx context.Context, evts ...events.Event) error

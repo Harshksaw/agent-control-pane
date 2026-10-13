@@ -8,13 +8,21 @@ entity appears here before it appears in SQL.
 
 Worker, WorkerSession and Event have tables in
 `00001_workers_sessions_events.sql`; TerminalSession has its table in
-`00002_terminal_sessions.sql`.
+`00002_terminal_sessions.sql`. Account, LoginSession, JoinCode and
+WorkerCredential, and `workers.account_id`, arrived in `00003_accounts.sql`
+for D-009 (approved in D-015; design:
+`docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`).
 
 ### Worker
 
 A machine that can run agents. Identity is a stable opaque `worker_...` id,
 generated once and persisted by the worker itself. Hostnames are descriptive
 and never identifying.
+
+`account_id` names the owning account. Null for a worker that has never
+joined; such a worker cannot connect once Task 8 lands. The ownership chain
+is account → worker → terminal session: a TerminalSession needs no owner
+column of its own.
 
 ### WorkerSession
 
@@ -51,15 +59,6 @@ Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
 either — only the number of bytes sent, in the event ledger.
 
-## Approved, not yet built
-
-For D-009 (accounts and worker joining), approved by the owner on 12 Oct
-2026 (D-015). Design:
-`docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`.
-The id prefixes are reserved in `go/internal/platform/ids`. The tables arrive
-with Task 2 of `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`,
-and each entity moves to "Implemented and persisted" when that merges.
-
 ### Account
 
 A person who signs in, `acct_...`. Holds an email, unique regardless of case,
@@ -89,13 +88,6 @@ Stored as SHA-256 with the worker, and when it was created, last used and
 revoked. At most one live credential per worker, enforced by a partial unique
 index, mirroring WorkerSession. Re-joining revokes the old one and issues a
 new one, so the history of a worker's keys is kept.
-
-### Worker (changed)
-
-Gains `account_id`, the owning account. Null for a worker that has never
-joined; such a worker cannot connect once Task 8 lands. The ownership chain
-is account → worker → terminal session: a TerminalSession needs no owner
-column of its own.
 
 ## Not designed yet
 
