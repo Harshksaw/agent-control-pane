@@ -8,6 +8,10 @@ export type WorkerStatus = components["schemas"]["WorkerStatus"];
 export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
+export type Account = components["schemas"]["Account"];
+export type SetupState = { needed: boolean };
+export type LoginRequest = { email: string; password: string };
+export type SetupRequest = { setup_token: string; email: string; password: string };
 
 export class ApiError extends Error {
   constructor(
@@ -32,6 +36,16 @@ export interface ApiClient {
   getWorker(id: string, init?: RequestInit): Promise<Worker>;
   /** A worker's terminal sessions, live and ended, newest first. */
   listWorkerSessions(workerId: string, init?: RequestInit): Promise<TerminalSession[]>;
+  /** Whether first-run setup is still open. Needs no session. */
+  getSetup(init?: RequestInit): Promise<SetupState>;
+  /** Creates the first account and signs in; the server sets the session cookie. */
+  setup(req: SetupRequest, init?: RequestInit): Promise<Account>;
+  /** Signs in; the server sets the session cookie. A wrong email or password is ApiError 401. */
+  login(req: LoginRequest, init?: RequestInit): Promise<Account>;
+  /** Signs out and clears the session cookie. */
+  logout(init?: RequestInit): Promise<void>;
+  /** The signed-in account. ApiError 401 means signed out. */
+  getMe(init?: RequestInit): Promise<Account>;
 }
 
 export function createApiClient({
@@ -40,20 +54,38 @@ export function createApiClient({
 }: ClientOptions): ApiClient {
   const base = baseUrl.replace(/\/+$/, "");
 
-  async function get<T>(path: string, init?: RequestInit): Promise<T> {
+  // The session travels in an HttpOnly cookie that the browser sends on its
+  // own for same-origin requests; this code never sees or stores it.
+  async function send(
+    method: string,
+    path: string,
+    body: unknown,
+    init?: RequestInit,
+  ): Promise<Response> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
     const res = await f(`${base}${path}`, {
       ...init,
-      method: "GET",
-      headers: { Accept: "application/json", ...init?.headers },
+      method,
+      headers: { ...headers, ...init?.headers },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!res.ok) {
       let problem: Problem | undefined;
       if (res.headers.get("content-type")?.includes("application/problem+json")) {
         problem = (await res.json()) as Problem;
       }
-      throw new ApiError(res.status, problem, `GET ${path}: HTTP ${res.status}`);
+      throw new ApiError(res.status, problem, `${method} ${path}: HTTP ${res.status}`);
     }
-    return (await res.json()) as T;
+    return res;
+  }
+
+  async function get<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await (await send("GET", path, undefined, init)).json()) as T;
+  }
+
+  async function post<T>(path: string, body: unknown, init?: RequestInit): Promise<T> {
+    return (await (await send("POST", path, body, init)).json()) as T;
   }
 
   return {
@@ -68,5 +100,12 @@ export function createApiClient({
           init,
         )
       ).sessions,
+    getSetup: (init) => get<SetupState>("/api/v1/auth/setup", init),
+    setup: (req, init) => post<Account>("/api/v1/auth/setup", req, init),
+    login: (req, init) => post<Account>("/api/v1/auth/login", req, init),
+    logout: async (init) => {
+      await send("POST", "/api/v1/auth/logout", undefined, init);
+    },
+    getMe: (init) => get<Account>("/api/v1/auth/me", init),
   };
 }

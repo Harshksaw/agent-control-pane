@@ -4,359 +4,629 @@
  */
 
 export interface paths {
-    "/health": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Liveness. The process is serving; dependencies are not checked. */
-        get: operations["getHealth"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+  "/health": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/ready": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Readiness. Dependencies required to serve traffic are reachable. */
-        get: operations["getReady"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Liveness. The process is serving; dependencies are not checked. */
+    get: operations["getHealth"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/ready": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/system/status": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Aggregate status of the control plane and what it depends on. */
-        get: operations["getSystemStatus"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Readiness. Dependencies required to serve traffic are reachable. */
+    get: operations["getReady"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/setup": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/workers": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** All registered workers with derived online/offline status. */
-        get: operations["listWorkers"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    /** Whether first-run setup is still open (no account exists yet). */
+    get: operations["getSetup"];
+    put?: never;
+    /** Create the first account with the setup token from the control-plane log, and sign in. */
+    post: operations["setup"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/login": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/workers/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["getWorker"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /** Sign in with email and password. */
+    post: operations["login"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/logout": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    "/api/v1/workers/{id}/sessions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * The worker's terminal sessions, live and ended, newest first.
-         * @description The dashboard uses this to find the session to open. An unknown worker
-         *     has no sessions: the response is an empty list, not 404. A live
-         *     session's terminal is streamed over the WebSocket
-         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
-         */
-        get: operations["listWorkerSessions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
+    get?: never;
+    put?: never;
+    /** Revoke the current session, if any, and clear the cookie. */
+    post: operations["logout"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/auth/me": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
+    /** The signed-in account. */
+    get: operations["getMe"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/system/status": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Aggregate status of the control plane and what it depends on. */
+    get: operations["getSystemStatus"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/workers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** All registered workers with derived online/offline status. */
+    get: operations["listWorkers"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/workers/{id}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: operations["getWorker"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/workers/{id}/sessions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The worker's terminal sessions, live and ended, newest first.
+     * @description The dashboard uses this to find the session to open. An unknown worker
+     *     has no sessions: the response is an empty list, not 404. A live
+     *     session's terminal is streamed over the WebSocket
+     *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
+     */
+    get: operations["listWorkerSessions"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
-    schemas: {
-        Health: {
-            /** @enum {string} */
-            status: "ok";
-        };
-        Ready: {
-            /** @enum {string} */
-            status: "ready" | "not_ready";
-            checks: {
-                [key: string]: string;
-            };
-        };
-        ComponentStatus: {
-            /** @enum {string} */
-            status: "ok" | "unavailable";
-            version?: string;
-        };
-        SystemStatus: {
-            control_plane: components["schemas"]["ComponentStatus"];
-            database: components["schemas"]["ComponentStatus"];
-            context_engine: components["schemas"]["ComponentStatus"];
-            workers: {
-                total: number;
-                online: number;
-            };
-        };
-        /**
-         * @description Derived, never stored: online iff the latest session is open and its
-         *     last heartbeat is within the session timeout.
-         * @enum {string}
-         */
-        WorkerStatus: "online" | "offline";
-        Worker: {
-            /** @description Opaque, stable. Never a hostname. */
-            id: string;
-            /** @description Descriptive only. */
-            display_name: string;
-            status: components["schemas"]["WorkerStatus"];
-            os: string;
-            architecture: string;
-            worker_version: string;
-            capabilities: {
-                agents: string[];
-                features: string[];
-                cpu_count: number;
-                /** @description 0 when unknown */
-                memory_bytes: number;
-            };
-            /** Format: date-time */
-            first_seen_at: string;
-            /** Format: date-time */
-            last_connected_at: string;
-            session: components["schemas"]["WorkerSession"] | null;
-        };
-        WorkerSession: {
-            id: string;
-            protocol_version: string;
-            /** Format: date-time */
-            started_at: string;
-            /** Format: date-time */
-            last_heartbeat_at: string;
-            /** Format: date-time */
-            ended_at: string | null;
-            /** @enum {string} */
-            end_reason?: "closed_by_worker" | "disconnected" | "heartbeat_timeout" | "superseded" | "control_plane_restart";
-        };
-        /**
-         * @description running until the agent exits, then exited. Whether it is working or
-         *     idle right now comes from the stream's status frames, not from here.
-         * @enum {string}
-         */
-        TerminalSessionStatus: "running" | "exited";
-        TerminalSession: {
-            id: string;
-            /** @description The tmux session on the worker. */
-            tmux_name: string;
-            /** @description Adapter name, the same value as RO_AGENT: claude-code, codex, shell. */
-            agent_type: string;
-            status: components["schemas"]["TerminalSessionStatus"];
-            /** Format: date-time */
-            started_at: string;
-            /** Format: date-time */
-            ended_at: string | null;
-        };
-        Problem: {
-            type: string;
-            title: string;
-            status: number;
-            detail?: string;
-        };
+  schemas: {
+    Account: {
+      id: string;
+      email: string;
     };
-    responses: never;
-    parameters: never;
-    requestBodies: never;
-    headers: never;
-    pathItems: never;
+    Health: {
+      /** @enum {string} */
+      status: "ok";
+    };
+    Ready: {
+      /** @enum {string} */
+      status: "ready" | "not_ready";
+      checks: {
+        [key: string]: string;
+      };
+    };
+    ComponentStatus: {
+      /** @enum {string} */
+      status: "ok" | "unavailable";
+      version?: string;
+    };
+    SystemStatus: {
+      control_plane: components["schemas"]["ComponentStatus"];
+      database: components["schemas"]["ComponentStatus"];
+      context_engine: components["schemas"]["ComponentStatus"];
+      workers: {
+        total: number;
+        online: number;
+      };
+    };
+    /**
+     * @description Derived, never stored: online iff the latest session is open and its
+     *     last heartbeat is within the session timeout.
+     * @enum {string}
+     */
+    WorkerStatus: "online" | "offline";
+    Worker: {
+      /** @description Opaque, stable. Never a hostname. */
+      id: string;
+      /** @description Descriptive only. */
+      display_name: string;
+      status: components["schemas"]["WorkerStatus"];
+      os: string;
+      architecture: string;
+      worker_version: string;
+      capabilities: {
+        agents: string[];
+        features: string[];
+        cpu_count: number;
+        /** @description 0 when unknown */
+        memory_bytes: number;
+      };
+      /** Format: date-time */
+      first_seen_at: string;
+      /** Format: date-time */
+      last_connected_at: string;
+      session: components["schemas"]["WorkerSession"] | null;
+    };
+    WorkerSession: {
+      id: string;
+      protocol_version: string;
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      last_heartbeat_at: string;
+      /** Format: date-time */
+      ended_at: string | null;
+      /** @enum {string} */
+      end_reason?:
+        | "closed_by_worker"
+        | "disconnected"
+        | "heartbeat_timeout"
+        | "superseded"
+        | "control_plane_restart";
+    };
+    /**
+     * @description running until the agent exits, then exited. Whether it is working or
+     *     idle right now comes from the stream's status frames, not from here.
+     * @enum {string}
+     */
+    TerminalSessionStatus: "running" | "exited";
+    TerminalSession: {
+      id: string;
+      /** @description The tmux session on the worker. */
+      tmux_name: string;
+      /** @description Adapter name, the same value as RO_AGENT: claude-code, codex, shell. */
+      agent_type: string;
+      status: components["schemas"]["TerminalSessionStatus"];
+      /** Format: date-time */
+      started_at: string;
+      /** Format: date-time */
+      ended_at: string | null;
+    };
+    Problem: {
+      type: string;
+      title: string;
+      status: number;
+      detail?: string;
+    };
+  };
+  responses: {
+    /** @description No live login session */
+    Unauthorized: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/problem+json": components["schemas"]["Problem"];
+      };
+    };
+    /** @description A state-changing request from an Origin that is not allowed */
+    ForbiddenOrigin: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/problem+json": components["schemas"]["Problem"];
+      };
+    };
+    /** @description The body is malformed, or an email or password does not meet the rules */
+    BadRequest: {
+      headers: {
+        [name: string]: unknown;
+      };
+      content: {
+        "application/problem+json": components["schemas"]["Problem"];
+      };
+    };
+  };
+  parameters: never;
+  requestBodies: never;
+  headers: never;
+  pathItems: never;
 }
 export type $defs = Record<string, never>;
 export interface operations {
-    getHealth: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Alive */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Health"];
-                };
-            };
-        };
+  getHealth: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    getReady: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Alive */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Ready */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ready"];
-                };
-            };
-            /** @description Not ready */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Ready"];
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["Health"];
         };
+      };
     };
-    getSystemStatus: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Status. Always 200 when the control plane is up; inspect fields. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SystemStatus"];
-                };
-            };
-        };
+  };
+  getReady: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    listWorkers: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Ready */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Workers */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        workers: components["schemas"]["Worker"][];
-                    };
-                };
-            };
+        content: {
+          "application/json": components["schemas"]["Ready"];
         };
+      };
+      /** @description Not ready */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Ready"];
+        };
+      };
     };
-    getWorker: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Worker */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Worker"];
-                };
-            };
-            /** @description No such worker */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/problem+json": components["schemas"]["Problem"];
-                };
-            };
-        };
+  };
+  getSetup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
     };
-    listWorkerSessions: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
+    requestBody?: never;
+    responses: {
+      /** @description Setup state */
+      200: {
+        headers: {
+          [name: string]: unknown;
         };
-        requestBody?: never;
-        responses: {
-            /** @description Terminal sessions */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        sessions: components["schemas"]["TerminalSession"][];
-                    };
-                };
-            };
+        content: {
+          "application/json": {
+            needed: boolean;
+          };
         };
+      };
     };
+  };
+  setup: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          setup_token: string;
+          email: string;
+          /** @description At least 12 characters, at most 256 bytes. */
+          password: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Account created and signed in; sets the `ro_session` cookie. */
+      200: {
+        headers: {
+          "Set-Cookie"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Account"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      /** @description Wrong setup token, or a disallowed Origin */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      /** @description Setup is already done */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  login: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": {
+          email: string;
+          password: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Signed in; sets the `ro_session` cookie, valid for 30 days. */
+      200: {
+        headers: {
+          "Set-Cookie"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Account"];
+        };
+      };
+      400: components["responses"]["BadRequest"];
+      /** @description Email or password is incorrect. The same answer for both. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+      403: components["responses"]["ForbiddenOrigin"];
+      /** @description Too many failed attempts from this address or for this email */
+      429: {
+        headers: {
+          "Retry-After"?: number;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  logout: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Signed out */
+      204: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      403: components["responses"]["ForbiddenOrigin"];
+    };
+  };
+  getMe: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Account */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Account"];
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+    };
+  };
+  getSystemStatus: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Status. Always 200 when the control plane is up; inspect fields. */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SystemStatus"];
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+    };
+  };
+  listWorkers: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Workers */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            workers: components["schemas"]["Worker"][];
+          };
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+    };
+  };
+  getWorker: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Worker */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Worker"];
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+      /** @description No such worker */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/problem+json": components["schemas"]["Problem"];
+        };
+      };
+    };
+  };
+  listWorkerSessions: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        id: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Terminal sessions */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            sessions: components["schemas"]["TerminalSession"][];
+          };
+        };
+      };
+      401: components["responses"]["Unauthorized"];
+    };
+  };
 }

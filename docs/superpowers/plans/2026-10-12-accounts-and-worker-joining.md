@@ -154,18 +154,18 @@ Events: `account.created`, `account.login_succeeded`,
 `api.go`; `protocol/openapi/public/v1/openapi.yaml`;
 `packages/ts/api-client/src/index.ts`.
 
-- [ ] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
+- [x] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
   session is 401 with a problem body; `/health` and `/ready` stay 200; a
   POST without a matching Origin is 403 and with a Bearer token is allowed;
   login sets a cookie with `HttpOnly`, `SameSite=Lax`, and `Secure` when
   configured; logout clears it and the old cookie stops working.
-- [ ] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
+- [x] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
   context), `CheckOrigin` for unsafe methods, and the routes in design §6 for
   `/auth/*`.
-- [ ] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
+- [x] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
   security scheme, and 401 on every protected path. `task generate`; add
   `getMe`, `login`, `logout`, `getSetup`, `setup` to the TS client.
-- [ ] **Step 4:** The stream endpoint requires a session before
+- [x] **Step 4:** The stream endpoint requires a session before
   `websocket.Accept`.
 
 ## Task 6: Ownership

@@ -47,6 +47,9 @@ type Config struct {
 	SetupToken string
 	// SessionTTL is how long a login lasts.
 	SessionTTL time.Duration
+	// SecureCookie sets Secure on the session cookie. On by default outside
+	// development, where the dashboard is served over plain localhost HTTP.
+	SecureCookie bool
 }
 
 // LoadConfig reads configuration from env.
@@ -74,6 +77,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		defaultOrigins = "localhost:" + port + ",127.0.0.1:" + port
 	}
 	c.WebOrigins = splitList(e.String("RO_WEB_ORIGINS", defaultOrigins))
+	c.SecureCookie = e.Bool("RO_COOKIE_SECURE", c.Env != "development")
 	if c.HeartbeatInterval%time.Second != 0 {
 		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
 	}
@@ -119,8 +123,7 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 		log.Info("ended worker sessions left open by previous run", slog.Int("count", n))
 	}
 
-	// Accounts (D-009). Routes arrive with auth Task 5; until then the
-	// service only opens first-run setup.
+	// Accounts (D-009): every /api/ route but sign-in needs a session.
 	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken}, log)
 	if err != nil {
 		return err
@@ -141,7 +144,7 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Log: log,
+		Terminals: streams, Accounts: accts, WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
 	})
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)
