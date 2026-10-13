@@ -114,12 +114,12 @@ only by internal callers such as expiry).
 `NormalizeJoinCode(s string) (string, error)` (case, dashes, Crockford
 look-alikes `O→0`, `I/L→1`).
 
-- [ ] **Step 1:** Failing tests: round trip; a wrong password fails; a hash
+- [x] **Step 1:** Failing tests: round trip; a wrong password fails; a hash
   with lower parameters reports `needsRehash`; passwords under 12 characters
   or over 256 bytes are refused; tokens carry the prefix and 32 bytes of
   entropy; codes are `XXXX-XXXX` and normalize back.
-- [ ] **Step 2:** Implement.
-- [ ] **Step 3:** Logging redaction test: a log line containing `rols_…` or
+- [x] **Step 2:** Implement.
+- [x] **Step 3:** Logging redaction test: a log line containing `rols_…` or
   `rowk_…` is masked by the logging package's handler.
 
 ## Task 4: Accounts service

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"regexp"
 	"strings"
 )
 
@@ -54,7 +55,24 @@ func New(w io.Writer, o Options) (*slog.Logger, error) {
 	return slog.New(contextHandler{h}).With(slog.String("service", o.Service)), nil
 }
 
+// secretToken matches the bearer secrets the control plane issues: login
+// session tokens (rols_) and worker keys (rowk_), base64url after the prefix.
+// The prefixes are owned by internal/controlplane/auth, whose tests check that
+// this stays in step. Logging cannot import it: workers use this package too.
+var secretToken = regexp.MustCompile(`\b(rols|rowk)_[A-Za-z0-9_-]+`)
+
+func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[REDACTED]") }
+
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {
+	// Secrets must never reach a log, whatever attribute or group carries them.
+	switch a.Value.Kind() {
+	case slog.KindString:
+		a.Value = slog.StringValue(redact(a.Value.String()))
+	case slog.KindAny:
+		if err, ok := a.Value.Any().(error); ok {
+			a.Value = slog.StringValue(redact(err.Error()))
+		}
+	}
 	if len(groups) > 0 {
 		return a
 	}
