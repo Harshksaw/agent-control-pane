@@ -30,6 +30,16 @@ define it as a Go constant in the owning package.
 | One worker connection | `WorkerSession` | `wsess_` | `worker_sessions` | `worker.session_opened`, `worker.session_ended` |
 | Ledger entry | `events.Event` | `evt_` | `events` | — |
 | Interactive terminal on a worker | `TerminalSession` | `tsess_` | `terminal_sessions` | `terminal_session.started`, `.exited`, `.input_sent` |
+| Person who signs in | `Account` | `acct_` | `accounts` | `account.created`, `.login_succeeded`, `.login_failed` |
+| One signed-in browser or CLI | `LoginSession` | `login_` | `login_sessions` | `login_session.revoked` |
+| One-time code that joins a worker | `JoinCode` | `join_` | `join_codes` | `worker.joined` (when used) |
+| A worker's long-term secret | `WorkerCredential` | `wcred_` | `worker_credentials` | `worker.credential_revoked` |
+
+The last four are approved (D-015) and reserved in `ids.go`; their tables
+arrive in Task 2 of `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`.
+A login session is `login_`, not `lsess_`, which would sit one letter away
+from `wsess_` and `tsess_`. Secrets have their own token prefixes, which are
+not ids: `rols_` for a login token and `rowk_` for a worker key.
 
 Agent types: `claude-code`, `codex`, `shell`.
 

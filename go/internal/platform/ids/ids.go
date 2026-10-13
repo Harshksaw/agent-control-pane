@@ -36,6 +36,12 @@ const (
 	Event           Prefix = "evt"
 	Decision        Prefix = "dec"
 	Evidence        Prefix = "evid"
+
+	// Accounts and worker joining (D-009, D-015).
+	Account          Prefix = "acct"
+	LoginSession     Prefix = "login"
+	JoinCode         Prefix = "join"
+	WorkerCredential Prefix = "wcred"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -44,6 +50,7 @@ func Known() []Prefix {
 	return []Prefix{
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
+		Account, LoginSession, JoinCode, WorkerCredential,
 	}
 }
 

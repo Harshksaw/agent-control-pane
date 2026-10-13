@@ -6,9 +6,8 @@
 > first, then the code, then run the whole suite under `-race`, lint, and check
 > generated code for drift. Tick the steps in the same PR (D-012).
 
-**Blocked on:** the owner approving the entities in `state-model.md` §
-Proposed and the choices A1–A5 in the design (§8). Nothing below adds a table
-before that (AGENTS.md hard rule).
+**Approved** by the owner on 12 Oct 2026 (D-015): the entities in
+`state-model.md` and the choices A1–A5 in the design (§8).
 
 ## Global constraints
 
@@ -56,15 +55,15 @@ all of them.
 **Files:** `docs/architecture/state-model.md`, `docs/architecture/naming.md`,
 `go/internal/platform/ids/ids.go`, `ids_test.go`.
 
-- [ ] **Step 1:** Owner approves the four entities and `workers.account_id`
-  in `state-model.md` § Proposed. Move them to "Implemented and persisted"
+- [x] **Step 1:** Owner approves the four entities and `workers.account_id`
+  in `state-model.md` § Approved, not yet built. Move them to "Implemented and persisted"
   only when Task 2 merges.
-- [ ] **Step 2:** Failing test: `ids.Known()` contains `acct`, `lsess`,
+- [x] **Step 2:** Failing test: `ids.Known()` contains `acct`, `login`,
   `join`, `wcred`, and `ids.Valid` accepts a new id of each.
-- [ ] **Step 3:** Add the four prefixes to `ids.go` and `Known()`.
-- [ ] **Step 4:** Add the rows to `naming.md` § Current names (Go type,
+- [x] **Step 3:** Add the four prefixes to `ids.go` and `Known()`.
+- [x] **Step 4:** Add the rows to `naming.md` § Current names (Go type,
   prefix, table, event types from Task 4 and Task 7).
-- [ ] **Step 5:** Record A1–A5 as D-015 in `DECISIONS.md` (on `main`, D-012).
+- [x] **Step 5:** Record A1–A5 as D-015 in `DECISIONS.md` (on `main`, D-012).
 
 ## Task 2: Tables and store
 

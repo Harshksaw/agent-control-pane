@@ -51,12 +51,14 @@ Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
 either — only the number of bytes sent, in the event ledger.
 
-## Proposed, awaiting the owner's approval
+## Approved, not yet built
 
-For D-009 (accounts and worker joining). Design:
+For D-009 (accounts and worker joining), approved by the owner on 12 Oct
+2026 (D-015). Design:
 `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`.
-No table below exists until the owner approves this section and Task 2 of
-`docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md` merges.
+The id prefixes are reserved in `go/internal/platform/ids`. The tables arrive
+with Task 2 of `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`,
+and each entity moves to "Implemented and persisted" when that merges.
 
 ### Account
 
@@ -68,7 +70,7 @@ admin command.
 
 ### LoginSession
 
-One signed-in browser or CLI, `lsess_...`. The client holds a random token;
+One signed-in browser or CLI, `login_...`. The client holds a random token;
 the row holds only its SHA-256, the account, and when it was created, last
 seen, expires (30 days) and was revoked. Logout revokes the row, so it takes
 effect at once. Rows are kept after expiry for audit; a cleanup job may delete
