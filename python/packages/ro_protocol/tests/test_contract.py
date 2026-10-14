@@ -46,3 +46,12 @@ def test_decodes_golden_session_announce() -> None:
     assert a.workspace_dir == "/srv/project"
     assert a.agent_type == "claude-code"
     assert msg.SerializeToString(deterministic=True) == data
+
+
+def test_decodes_golden_rejected_unauthorized() -> None:
+    data = _read("control_plane_message_rejected_unauthorized.binpb")
+    msg = worker_pb2.ControlPlaneMessage.FromString(data)
+    assert msg.WhichOneof("body") == "rejected"
+    assert msg.rejected.reason == worker_pb2.WorkerRejected.REASON_UNAUTHORIZED
+    assert msg.rejected.detail == "hello worker_id does not match the credential"
+    assert msg.SerializeToString(deterministic=True) == data

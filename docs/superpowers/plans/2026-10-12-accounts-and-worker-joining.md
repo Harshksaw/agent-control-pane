@@ -202,15 +202,15 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `workers/gateway/gateway.go`, tests; `worker.proto`
 (`REASON_UNAUTHORIZED = 3`), regenerated bindings.
 
-- [ ] **Step 1:** Failing tests: no `Authorization` header is 401 and no
+- [x] **Step 1:** Failing tests: no `Authorization` header is 401 and no
   upgrade; an unknown or revoked secret is 401; a valid secret plus a hello
   with a different `worker_id` gets `WorkerRejected{REASON_UNAUTHORIZED}`
   then close `4401`; a valid pair registers as before; revoking a credential
   disconnects its live connection.
-- [ ] **Step 2:** Check the secret before `websocket.Accept`; carry the
+- [x] **Step 2:** Check the secret before `websocket.Accept`; carry the
   credential's worker id into `serve` and compare it with the hello.
   `last_used_at` is updated once per connection.
-- [ ] **Step 3:** Proto change, `task generate`, `buf breaking` against
+- [x] **Step 3:** Proto change, `task generate`, `buf breaking` against
   `main`, and a new golden fixture for the rejection.
 
 ## Task 9: `ro-worker join`

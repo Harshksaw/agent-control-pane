@@ -51,7 +51,14 @@ func goldenSessionAnnounce() *workerv1.WorkerMessage {
 	}}}
 }
 
-func checkGolden(t *testing.T, name string, golden func() *workerv1.WorkerMessage) {
+func goldenRejectedUnauthorized() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Rejected{Rejected: &workerv1.WorkerRejected{
+		Reason: workerv1.WorkerRejected_REASON_UNAUTHORIZED,
+		Detail: "hello worker_id does not match the credential",
+	}}}
+}
+
+func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
 	got, err := proto.MarshalOptions{Deterministic: true}.Marshal(golden())
@@ -70,11 +77,11 @@ func checkGolden(t *testing.T, name string, golden func() *workerv1.WorkerMessag
 	if !bytes.Equal(got, want) {
 		t.Fatalf("encoding of the golden %s changed; if intended, rerun with -update and review the diff", name)
 	}
-	var decoded workerv1.WorkerMessage
-	if err := proto.Unmarshal(want, &decoded); err != nil {
+	decoded := golden().ProtoReflect().New().Interface()
+	if err := proto.Unmarshal(want, decoded); err != nil {
 		t.Fatal(err)
 	}
-	if !proto.Equal(&decoded, golden()) {
+	if !proto.Equal(decoded, golden()) {
 		t.Fatalf("fixture %s does not decode to the golden message", name)
 	}
 }
@@ -89,4 +96,8 @@ func TestGoldenSessionOutput(t *testing.T) {
 
 func TestGoldenSessionAnnounce(t *testing.T) {
 	checkGolden(t, "worker_message_session_announce.binpb", goldenSessionAnnounce)
+}
+
+func TestGoldenRejectedUnauthorized(t *testing.T) {
+	checkGolden(t, "control_plane_message_rejected_unauthorized.binpb", goldenRejectedUnauthorized)
 }

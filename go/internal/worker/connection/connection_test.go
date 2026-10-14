@@ -374,3 +374,37 @@ func TestSessionTrafficDoesNotStandInForAcks(t *testing.T) {
 		t.Fatalf("first connection handled %d inputs before the reconnect, want at least 5", n)
 	}
 }
+
+func TestDialSendsTheSecretAsABearerToken(t *testing.T) {
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case got <- r.Header.Get("Authorization"):
+		default:
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = connection.Run(ctx, connection.Config{
+			ControlPlaneURL: srv.URL,
+			Secret:          "rowk_test-secret",
+			Hello:           &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+			Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+			MinBackoff:      10 * time.Millisecond,
+			MaxBackoff:      50 * time.Millisecond,
+		})
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case h := <-got:
+		if h != "Bearer rowk_test-secret" {
+			t.Fatalf("Authorization = %q, want the secret as a bearer token", h)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never dialled")
+	}
+}

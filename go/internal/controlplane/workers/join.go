@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/auth"
@@ -37,6 +38,9 @@ var (
 	ErrWorkerOwnedElsewhere = errors.New("worker belongs to another account")
 	// ErrJoinRateLimited means the IP has failed too many exchanges lately.
 	ErrJoinRateLimited = errors.New("too many failed join attempts; try again later")
+	// ErrWorkerUnauthenticated means a connecting worker presented no live
+	// credential: none, an unknown one, or a revoked one.
+	ErrWorkerUnauthenticated = errors.New("worker credential refused")
 )
 
 // JoinCode is a new code, shown to the person once as XXXX-XXXX.
@@ -181,4 +185,25 @@ func (s *Service) Revoke(ctx context.Context, workerID, accountID string) error 
 	}
 	s.log.Info("worker credential revoked", slog.String(logging.WorkerID, workerID), slog.String("account_id", accountID))
 	return nil
+}
+
+// AuthenticateWorker returns the worker that secret belongs to, if it is a
+// live credential, and records that it was used. The gateway calls it once
+// per connection, before the upgrade.
+func (s *Service) AuthenticateWorker(ctx context.Context, secret string) (string, error) {
+	if !strings.HasPrefix(secret, auth.WorkerSecretPrefix) {
+		return "", ErrWorkerUnauthenticated
+	}
+	c, err := s.store.GetLiveWorkerCredentialByHash(ctx, auth.HashToken(secret))
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrWorkerUnauthenticated
+	}
+	if err != nil {
+		return "", fmt.Errorf("authenticate worker: %w", err)
+	}
+	now := s.clock.Now()
+	if err := s.store.InTx(ctx, func(tx store.Tx) error { return tx.TouchWorkerCredential(ctx, c.ID, now) }); err != nil {
+		return "", fmt.Errorf("authenticate worker %s: %w", c.WorkerID, err)
+	}
+	return c.WorkerID, nil
 }

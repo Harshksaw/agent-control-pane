@@ -37,8 +37,11 @@ var ErrRejected = errors.New("control plane rejected worker hello")
 type Config struct {
 	// ControlPlaneURL is the control plane's base URL (http, https, ws or wss).
 	ControlPlaneURL string
-	Hello           *workerv1.WorkerHello
-	Log             *slog.Logger
+	// Secret is the worker's credential (rowk_…), sent as a bearer token on
+	// every dial. The control plane refuses a connection without a live one.
+	Secret string
+	Hello  *workerv1.WorkerHello
+	Log    *slog.Logger
 	// MinBackoff and MaxBackoff bound the reconnect delay. Zero values use
 	// defaults (500ms, 30s).
 	MinBackoff, MaxBackoff time.Duration
@@ -121,7 +124,11 @@ func Run(ctx context.Context, cfg Config) error {
 func session(ctx context.Context, endpoint string, cfg Config) (established bool, err error) {
 	dctx, cancel := context.WithTimeout(ctx, handshakeTimeout)
 	defer cancel()
-	conn, _, err := websocket.Dial(dctx, endpoint, &websocket.DialOptions{HTTPClient: dialClient})
+	opts := &websocket.DialOptions{HTTPClient: dialClient}
+	if cfg.Secret != "" {
+		opts.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + cfg.Secret}}
+	}
+	conn, _, err := websocket.Dial(dctx, endpoint, opts)
 	if err != nil {
 		return false, fmt.Errorf("dial %s: %w", endpoint, err)
 	}

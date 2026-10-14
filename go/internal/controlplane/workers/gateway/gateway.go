@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -83,10 +84,24 @@ func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTi
 	return &Handler{svc: svc, reg: reg, sessions: sessions, sessionTimeout: sessionTimeout, log: log}
 }
 
+// ServeHTTP authenticates the worker before the upgrade: the request must
+// carry a live credential as "Authorization: Bearer rowk_…", or it is a 401
+// and never becomes a WebSocket (D-009).
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// TODO(auth): authenticate the worker before accepting. Until enrollment
-	// exists, any client that can reach this port can register a worker; the
-	// control plane therefore binds to localhost by default.
+	secret, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	credWorkerID, err := h.svc.AuthenticateWorker(r.Context(), secret)
+	if errors.Is(err, workers.ErrWorkerUnauthenticated) {
+		h.log.Info("worker connection refused: no live credential", slog.String("remote_addr", r.RemoteAddr))
+		w.Header().Set("WWW-Authenticate", `Bearer realm="ro-worker"`)
+		http.Error(w, "worker credential refused; run ro-worker join again", http.StatusUnauthorized)
+		return
+	}
+	if err != nil {
+		h.log.Error("authenticate worker", slog.Any("error", err))
+		http.Error(w, "internal error", http.StatusInternalServerError)
+		return
+	}
+
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		h.log.Warn("worker websocket upgrade failed", slog.Any("error", err))
@@ -107,7 +122,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	defer stopShutdownWatch()
 
-	h.serve(connCtx, r.Context(), conn)
+	h.serve(connCtx, r.Context(), conn, credWorkerID)
 }
 
 // Drain waits until every connection has finished and recorded its session
@@ -125,7 +140,9 @@ func (h *Handler) Drain(ctx context.Context) error {
 }
 
 // serve runs one connection. serverCtx reports control-plane shutdown.
-func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
+// credWorkerID is the worker the connection's credential belongs to; the
+// hello must name the same worker.
+func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, credWorkerID string) {
 	wd := workerws.NewWatchdog(conn, helloTimeout, workerws.CloseProtocolViolation, "expected WorkerHello")
 	defer wd.Stop()
 
@@ -142,6 +159,10 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 	hello := first.GetHello()
 	wd.Stop()
 
+	if hello.GetWorkerId() != credWorkerID {
+		h.reject(ctx, conn, errWrongWorker)
+		return
+	}
 	welcome, err := h.svc.Open(ctx, helloFromProto(hello))
 	if err != nil {
 		h.reject(ctx, conn, err)
@@ -334,9 +355,15 @@ func (h *Handler) closeSession(log *slog.Logger, sessionID string, reason worker
 	}
 }
 
+// errWrongWorker means the hello named a worker other than the one the
+// connection's credential belongs to.
+var errWrongWorker = errors.New("hello worker_id does not match the credential")
+
 func (h *Handler) reject(ctx context.Context, conn *websocket.Conn, err error) {
 	reason := workerv1.WorkerRejected_REASON_INVALID_HELLO
 	switch {
+	case errors.Is(err, errWrongWorker):
+		reason = workerv1.WorkerRejected_REASON_UNAUTHORIZED
 	case errors.Is(err, worker.ErrUnsupportedProtocol):
 		reason = workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION
 	case errors.Is(err, worker.ErrInvalidWorkerID), errors.Is(err, worker.ErrMissingPlatform), errors.Is(err, worker.ErrMissingVersion):

@@ -17,6 +17,7 @@ import (
 	"github.com/coder/websocket"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
@@ -86,11 +87,59 @@ func (f *fakeSessions) WorkerGone(_ context.Context, workerID string) {
 	f.record("gone:" + workerID)
 }
 
+// target is a running gateway: its WebSocket URL, and the service behind it
+// for issuing worker credentials.
+type target struct {
+	url string
+	svc *workers.Service
+	st  *memory.Store
+
+	mu      sync.Mutex
+	secrets map[string]string // worker id → secret, once joined
+}
+
+// testAccount owns every worker the tests join.
+const testAccount = "acct_test"
+
+// secret joins the worker to testAccount the first time, as ro-worker join
+// would, and returns its secret.
+func (tg *target) secret(t *testing.T, workerID string) string {
+	t.Helper()
+	tg.mu.Lock()
+	defer tg.mu.Unlock()
+	if s, ok := tg.secrets[workerID]; ok {
+		return s
+	}
+	ctx := context.Background()
+	c, err := tg.svc.CreateJoinCode(ctx, testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := tg.svc.Join(ctx, workers.JoinRequest{Code: c.Code, WorkerID: workerID, OS: runtime.GOOS, Architecture: runtime.GOARCH}, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg.secrets[workerID] = j.Secret
+	return j.Secret
+}
+
+// bearer is the dial option carrying secret.
+func bearer(secret string) *websocket.DialOptions {
+	return &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + secret}}}
+}
+
 // startGateway serves the real handler over the memory store. sessions may
 // be nil, which means no terminal support.
-func startGateway(t *testing.T, sessions gateway.SessionHandler) (string, *gateway.Registry) {
+func startGateway(t *testing.T, sessions gateway.SessionHandler) (*target, *gateway.Registry) {
 	t.Helper()
-	svc, err := workers.NewService(memory.New(), clock.Real{},
+	st := memory.New()
+	ctx := context.Background()
+	if err := st.InTx(ctx, func(tx store.Tx) error {
+		return tx.CreateAccount(ctx, store.Account{ID: testAccount, Email: "test@example.com", CreatedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := workers.NewService(st, clock.Real{},
 		workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, quiet)
 	if err != nil {
 		t.Fatal(err)
@@ -106,7 +155,8 @@ func startGateway(t *testing.T, sessions gateway.SessionHandler) (string, *gatew
 		defer cancel()
 		_ = gw.Drain(ctx)
 	})
-	return "ws" + strings.TrimPrefix(srv.URL, "http") + gateway.Path, reg
+	url := "ws" + strings.TrimPrefix(srv.URL, "http") + gateway.Path
+	return &target{url: url, svc: svc, st: st, secrets: map[string]string{}}, reg
 }
 
 // testWorker is one connection speaking the real protocol binding.
@@ -118,11 +168,11 @@ type testWorker struct {
 	welcome   *workerv1.WorkerWelcome
 }
 
-func dialWorker(t *testing.T, url, workerID string) *testWorker {
+func dialWorker(t *testing.T, tg *target, workerID string) *testWorker {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, url, nil)
+	conn, _, err := websocket.Dial(ctx, tg.url, bearer(tg.secret(t, workerID)))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
@@ -511,4 +561,93 @@ func TestDisconnectClosesTheLiveConnection(t *testing.T) {
 	eventually(t, "the worker to be offline", func() bool {
 		return errors.Is(reg.Send(w.id, &workerv1.ControlPlaneMessage{}), gateway.ErrWorkerOffline)
 	})
+}
+
+// dialStatus dials with opts and returns the HTTP status of a refused
+// upgrade, or 101 if it was accepted.
+func dialStatus(t *testing.T, url string, opts *websocket.DialOptions) int {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, resp, err := websocket.Dial(ctx, url, opts)
+	if err == nil {
+		conn.CloseNow()
+		return http.StatusSwitchingProtocols
+	}
+	if resp == nil {
+		t.Fatalf("dial: %v", err)
+	}
+	return resp.StatusCode
+}
+
+func TestConnectingNeedsALiveCredential(t *testing.T) {
+	tg, _ := startGateway(t, nil)
+	id := ids.New(ids.Worker)
+	secret := tg.secret(t, id)
+	for name, opts := range map[string]*websocket.DialOptions{
+		"no header":      nil,
+		"not bearer":     {HTTPHeader: http.Header{"Authorization": []string{"Basic " + secret}}},
+		"unknown secret": bearer("rowk_" + strings.Repeat("A", 43)),
+		"a login token":  bearer("rols_" + strings.Repeat("A", 43)),
+	} {
+		if got := dialStatus(t, tg.url, opts); got != http.StatusUnauthorized {
+			t.Errorf("%s: status %d, want 401 before the upgrade", name, got)
+		}
+	}
+	if got := dialStatus(t, tg.url, bearer(secret)); got != http.StatusSwitchingProtocols {
+		t.Errorf("a live secret: status %d, want the upgrade", got)
+	}
+	if err := tg.svc.Revoke(context.Background(), id, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	if got := dialStatus(t, tg.url, bearer(secret)); got != http.StatusUnauthorized {
+		t.Errorf("a revoked secret: status %d, want 401", got)
+	}
+}
+
+func TestHelloForAnotherWorkerIsRejected(t *testing.T) {
+	tg, _ := startGateway(t, nil)
+	mine, other := ids.New(ids.Worker), ids.New(ids.Worker)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, tg.url, bearer(tg.secret(t, mine)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	w := &testWorker{t: t, conn: conn, id: other}
+	w.write(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Hello{Hello: &workerv1.WorkerHello{
+		WorkerId: other, WorkerVersion: "0.0.0-test", SupportedProtocolVersions: []string{worker.ProtocolV1},
+		Os: runtime.GOOS, Architecture: runtime.GOARCH,
+	}}})
+	if r := w.read().GetRejected(); r.GetReason() != workerv1.WorkerRejected_REASON_UNAUTHORIZED {
+		t.Fatalf("reply = %v, want WorkerRejected{REASON_UNAUTHORIZED}", r)
+	}
+	var msg workerv1.ControlPlaneMessage
+	if err := workerws.Read(ctx, conn, &msg); websocket.CloseStatus(err) != workerws.CloseRejected {
+		t.Fatalf("after the rejection: %v, want close %d", err, workerws.CloseRejected)
+	}
+	if _, err := tg.st.GetWorker(context.Background(), other, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("the rejected hello registered the other worker: %v", err)
+	}
+}
+
+// Revoking the credential (the API's revoke route) disconnects the live
+// connection, and the worker cannot come back with the old secret.
+func TestRevokedWorkerIsDisconnectedAndRefused(t *testing.T) {
+	tg, reg := startGateway(t, nil)
+	w := dialWorker(t, tg, ids.New(ids.Worker))
+	eventually(t, "the worker to register", func() bool {
+		return reg.Send(w.id, &workerv1.ControlPlaneMessage{}) == nil
+	})
+	if err := tg.svc.Revoke(context.Background(), w.id, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	reg.Disconnect(w.id)
+	eventually(t, "the worker to be offline", func() bool {
+		return errors.Is(reg.Send(w.id, &workerv1.ControlPlaneMessage{}), gateway.ErrWorkerOffline)
+	})
+	if got := dialStatus(t, tg.url, bearer(tg.secret(t, w.id))); got != http.StatusUnauthorized {
+		t.Errorf("reconnect with the revoked secret: %d, want 401", got)
+	}
 }

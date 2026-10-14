@@ -140,13 +140,34 @@ func (w *welcomes) next(t *testing.T) string {
 	}
 }
 
-func startWorker(t *testing.T, url, id string, w *welcomes) (stop func() error) {
+// join joins the worker to testAccount, as ro-worker join would, and
+// returns its secret.
+func (p plane) join(t *testing.T, id string) string {
+	t.Helper()
+	ctx := context.Background()
+	c, err := p.CreateJoinCode(ctx, testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := p.Join(ctx, workers.JoinRequest{Code: c.Code, WorkerID: id, OS: runtime.GOOS, Architecture: runtime.GOARCH}, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j.Secret
+}
+
+// bearer is the dial option carrying secret.
+func bearer(secret string) *websocket.DialOptions {
+	return &websocket.DialOptions{HTTPHeader: http.Header{"Authorization": []string{"Bearer " + secret}}}
+}
+
+func startWorker(t *testing.T, url, secret, id string, w *welcomes) (stop func() error) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
 		done <- connection.Run(ctx, connection.Config{
-			ControlPlaneURL: url, Hello: hello(id), Log: quiet,
+			ControlPlaneURL: url, Secret: secret, Hello: hello(id), Log: quiet,
 			MinBackoff: 50 * time.Millisecond, MaxBackoff: 200 * time.Millisecond,
 			OnWelcome: w.record,
 		})
@@ -194,7 +215,7 @@ func TestRegisterHeartbeatAndGracefulShutdown(t *testing.T) {
 	srv, svc := controlPlane(t)
 	id := ids.New(ids.Worker)
 	w := newWelcomes()
-	stop := startWorker(t, srv.URL, id, w)
+	stop := startWorker(t, srv.URL, svc.join(t, id), id, w)
 	sessionID := w.next(t)
 
 	v := view(t, svc, id)
@@ -214,12 +235,12 @@ func TestRegisterHeartbeatAndGracefulShutdown(t *testing.T) {
 }
 
 func TestUnsupportedProtocolIsPermanent(t *testing.T) {
-	srv, _ := controlPlane(t)
+	srv, svc := controlPlane(t)
 	h := hello(ids.New(ids.Worker))
 	h.SupportedProtocolVersions = []string{"orchestrator.worker.v99"}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	err := connection.Run(ctx, connection.Config{ControlPlaneURL: srv.URL, Hello: h, Log: quiet})
+	err := connection.Run(ctx, connection.Config{ControlPlaneURL: srv.URL, Secret: svc.join(t, h.WorkerId), Hello: h, Log: quiet})
 	if !errors.Is(err, connection.ErrRejected) {
 		t.Fatalf("err = %v, want ErrRejected", err)
 	}
@@ -229,7 +250,7 @@ func TestReconnectAfterConnectionLossOpensNewSession(t *testing.T) {
 	srv, svc := controlPlane(t)
 	id := ids.New(ids.Worker)
 	w := newWelcomes()
-	startWorker(t, srv.URL, id, w)
+	startWorker(t, srv.URL, svc.join(t, id), id, w)
 	first := w.next(t)
 
 	srv.ln.dropAll() // network failure
@@ -249,7 +270,7 @@ func TestSilentWorkerTimesOut(t *testing.T) {
 	id := ids.New(ids.Worker)
 	ctx := context.Background()
 
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+workerws.Path, nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+workerws.Path, bearer(svc.join(t, id)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,9 +295,9 @@ func TestSilentWorkerTimesOut(t *testing.T) {
 }
 
 func TestFirstFrameMustBeHello(t *testing.T) {
-	srv, _ := controlPlane(t)
+	srv, svc := controlPlane(t)
 	ctx := context.Background()
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+workerws.Path, nil)
+	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):]+workerws.Path, bearer(svc.join(t, ids.New(ids.Worker))))
 	if err != nil {
 		t.Fatal(err)
 	}

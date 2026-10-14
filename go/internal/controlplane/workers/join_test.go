@@ -207,3 +207,34 @@ func equalTypes(got []events.Type, want ...events.Type) bool {
 	}
 	return true
 }
+
+func TestAuthenticateWorkerAcceptsOnlyALiveSecret(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	id := ids.New(ids.Worker)
+	j, err := f.svc.Join(ctx, joinReq(f.code(t, testAccount).Code, id), testIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.svc.AuthenticateWorker(ctx, j.Secret)
+	if err != nil || got != id {
+		t.Fatalf("AuthenticateWorker = %q, %v; want %s", got, err, id)
+	}
+	c, err := f.store.GetLiveWorkerCredentialByHash(ctx, auth.HashToken(j.Secret))
+	if err != nil || c.LastUsedAt == nil || !c.LastUsedAt.Equal(f.clock.Now()) {
+		t.Errorf("last_used_at = %v, %v; want now", c.LastUsedAt, err)
+	}
+	for name, secret := range map[string]string{
+		"empty": "", "a login token": "rols_" + strings.Repeat("A", 43), "unknown": "rowk_" + strings.Repeat("A", 43),
+	} {
+		if _, err := f.svc.AuthenticateWorker(ctx, secret); !errors.Is(err, workers.ErrWorkerUnauthenticated) {
+			t.Errorf("%s: %v, want ErrWorkerUnauthenticated", name, err)
+		}
+	}
+	if err := f.svc.Revoke(ctx, id, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.AuthenticateWorker(ctx, j.Secret); !errors.Is(err, workers.ErrWorkerUnauthenticated) {
+		t.Errorf("revoked: %v, want ErrWorkerUnauthenticated", err)
+	}
+}

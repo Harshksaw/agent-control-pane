@@ -3,6 +3,7 @@ package terminals_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -92,7 +93,9 @@ func connectWorker(t *testing.T, s *stack, workerID string) *fakeWorker {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, _, err := websocket.Dial(ctx, s.url(gateway.Path), nil)
+	conn, _, err := websocket.Dial(ctx, s.url(gateway.Path), &websocket.DialOptions{
+		HTTPHeader: http.Header{"Authorization": []string{"Bearer " + s.join(t, workerID)}},
+	})
 	if err != nil {
 		t.Fatalf("dial worker: %v", err)
 	}
@@ -106,8 +109,33 @@ func connectWorker(t *testing.T, s *stack, workerID string) *fakeWorker {
 	if w.next().GetWelcome() == nil {
 		t.Fatal("want a welcome")
 	}
-	claim(t, s.st, workerID, owner)
 	return w
+}
+
+// join joins the worker to owner, as ro-worker join would, and returns its
+// secret. Joining again rotates the secret.
+func (s *stack) join(t *testing.T, workerID string) string {
+	t.Helper()
+	ctx := context.Background()
+	err := s.st.InTx(ctx, func(tx store.Tx) error {
+		err := tx.CreateAccount(ctx, store.Account{ID: owner, Email: owner + "@example.com", CreatedAt: time.Now()})
+		if errors.Is(err, store.ErrConflict) {
+			return nil
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.ws.CreateJoinCode(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j, err := s.ws.Join(ctx, workers.JoinRequest{Code: c.Code, WorkerID: workerID, OS: runtime.GOOS, Architecture: runtime.GOARCH}, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return j.Secret
 }
 
 // announce announces ro-main and waits for its session id.

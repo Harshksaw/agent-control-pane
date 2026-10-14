@@ -52,4 +52,14 @@ describe("worker protocol v1 contract", () => {
     expect(a.agentType).toBe("claude-code");
     expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
   });
+
+  it("decodes the golden WorkerRejected{REASON_UNAUTHORIZED} written by Go", () => {
+    const bytes = fixture("control_plane_message_rejected_unauthorized.binpb");
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(msg.body.case).toBe("rejected");
+    if (msg.body.case !== "rejected") return;
+    expect(msg.body.value.reason).toBe(workerV1.WorkerRejected_Reason.UNAUTHORIZED);
+    expect(msg.body.value.detail).toBe("hello worker_id does not match the credential");
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+  });
 });
