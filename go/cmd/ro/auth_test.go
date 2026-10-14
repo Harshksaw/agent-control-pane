@@ -1,0 +1,167 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// isolate points the user config dir at a temporary directory and feeds the
+// prompts, so tests never touch the real cli.json.
+func isolate(t *testing.T, input, password string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("RO_CONTROL_PLANE_URL", "")
+	oldIn, oldPw := stdin, readPassword
+	stdin = strings.NewReader(input)
+	readPassword = func() (string, error) { return password, nil }
+	t.Cleanup(func() { stdin, readPassword = oldIn, oldPw })
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, "remote-orchestrator", "cli.json")
+}
+
+func TestLoginStoresTheTokenForThatServer(t *testing.T) {
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Email, Password string }
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/auth/login" || r.Header.Get("Origin") != srv.URL ||
+			body.Email != "owner@example.com" || body.Password != "correct horse battery" {
+			t.Errorf("login request %s %s origin=%q body=%+v", r.Method, r.URL.Path, r.Header.Get("Origin"), body)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "ro_session", Value: "rols_abc", HttpOnly: true})
+		_, _ = w.Write([]byte(`{"id":"acct_x","email":"owner@example.com"}`))
+	}))
+	defer srv.Close()
+	path := isolate(t, "owner@example.com\n", "correct horse battery")
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL + "/", "login"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(out.String(), "owner@example.com") {
+		t.Errorf("output %q does not say who signed in", out.String())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c cliConfig
+	if err := json.Unmarshal(data, &c); err != nil || c.ServerURL != srv.URL || c.Token != "rols_abc" {
+		t.Fatalf("cli.json = %s, %v", data, err)
+	}
+	if runtime.GOOS != "windows" {
+		if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+			t.Errorf("cli.json mode %v, want 0600", fi.Mode().Perm())
+		}
+	}
+}
+
+func TestLoginRefusedWritesNothing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	path := isolate(t, "owner@example.com\n", "wrong password!")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "login"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "incorrect") {
+		t.Fatalf("exit %d: %q", code, errOut.String())
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("a refused login wrote cli.json: %v", err)
+	}
+}
+
+func saveTestConfig(t *testing.T, path, server string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := json.Marshal(cliConfig{ServerURL: server, Token: "rols_abc"})
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusUsesTheSignedInServerAndToken(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer rols_abc" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"control_plane":{"status":"ok"},"workers":{"total":2,"online":1}}`))
+	}))
+	defer srv.Close()
+	saveTestConfig(t, isolate(t, "", ""), srv.URL)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"status"}, &out, &errOut); code != 0 || !strings.Contains(out.String(), "1 online / 2 registered") {
+		t.Fatalf("exit %d: %q %q", code, out.String(), errOut.String())
+	}
+}
+
+func TestUnauthorizedSaysRunLogin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	isolate(t, "", "")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "status"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "run ro login") {
+		t.Fatalf("exit %d: %q", code, errOut.String())
+	}
+}
+
+// A token belongs to the server that issued it; pointing ro elsewhere must
+// not hand it over.
+func TestTheTokenIsNotSentToAnotherServer(t *testing.T) {
+	var got string
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Get("Authorization")
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer other.Close()
+	saveTestConfig(t, isolate(t, "", ""), "https://ro.example.com")
+	var out, errOut bytes.Buffer
+	run([]string{"--control-plane", other.URL, "status"}, &out, &errOut)
+	if got != "" {
+		t.Fatalf("sent %q to a server that did not issue it", got)
+	}
+}
+
+func TestLogoutRevokesAndForgetsTheToken(t *testing.T) {
+	var revoked bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/logout" && r.Header.Get("Authorization") == "Bearer rols_abc" {
+			revoked = true
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	path := isolate(t, "", "")
+	saveTestConfig(t, path, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"logout"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %q", code, errOut.String())
+	}
+	if !revoked {
+		t.Error("logout did not revoke the session on the server")
+	}
+	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("cli.json still exists: %v", err)
+	}
+}
