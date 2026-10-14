@@ -22,6 +22,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
 var (
@@ -74,7 +75,7 @@ type Service struct {
 	clock clock.Clock
 	ttl   time.Duration
 	log   *slog.Logger
-	fails *limiter
+	fails *ratelimit.Limiter
 
 	// setupMu serialises Setup, so two browsers racing to set up cannot both
 	// create a first account. setupToken is empty once an account exists.
@@ -97,7 +98,7 @@ func New(ctx context.Context, st store.Store, clk clock.Clock, cfg Config, log *
 	}
 	s := &Service{
 		store: st, clock: clk, ttl: cfg.SessionTTL, log: log,
-		fails:  newLimiter(maxFailedLogins, failWindow),
+		fails:  ratelimit.New(maxFailedLogins, failWindow),
 		verify: auth.VerifyPassword, dummyVerify: auth.DummyVerify,
 	}
 	n, err := st.CountAccounts(ctx)
@@ -228,7 +229,7 @@ func (s *Service) startSession(ctx context.Context, tx store.Tx, accountID strin
 func (s *Service) Login(ctx context.Context, email, pw, ip string) (Account, Session, error) {
 	now := s.clock.Now()
 	keys := []string{"ip:" + ip, "email:" + strings.ToLower(strings.TrimSpace(email))}
-	if !s.fails.allowed(now, keys...) {
+	if !s.fails.Allowed(now, keys...) {
 		s.log.Warn("login rate limited", slog.String("ip", ip))
 		return Account{}, Session{}, ErrRateLimited
 	}
@@ -237,7 +238,7 @@ func (s *Service) Login(ctx context.Context, email, pw, ip string) (Account, Ses
 		return Account{}, Session{}, err
 	}
 	if reason != "" {
-		s.fails.fail(now, keys...)
+		s.fails.Fail(now, keys...)
 		s.log.Info("login failed", slog.String("reason", reason), slog.String("ip", ip))
 		if a.ID != "" {
 			// Recorded only for a real account; an unknown email has no subject.
