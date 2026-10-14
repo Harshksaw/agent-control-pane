@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-10-12** (Tasks 1–11 merged, including PR #19; manual test next). Keep it current with the rest of the shared context
+Snapshot: **2026-10-13** (Tasks 1–11 merged; manual test next; open-source integration backlog reviewed). Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -85,7 +85,7 @@ metadata and events.
 
 ```mermaid
 flowchart LR
-    subgraph B["Browser · over Tailscale"]
+    subgraph B["Browser · private SSH tunnel<br/>or optional Tailscale"]
         direction TB
         xterm["xterm.js terminal<br/>Task 11 · PR #19"]
         dot["Activity dot<br/>Task 12"]
@@ -263,8 +263,8 @@ session logs go directly to `main` (D-012).
 
 | # | Risk | Plan |
 |---|---|---|
-| R1 | The browser WebSocket goes through the Next.js rewrite. Nobody has checked that it proxies WebSocket upgrades. The WebSocket library also refuses a connection whose browser origin differs from the host it sees, which a proxy causes. | Task 10 tests the stream through the real proxy and allows the web origin through an `RO_` setting. If the rewrite cannot carry it, deploy v0 routes the stream path straight to the control plane. **Resolved in PR #18:** the rewrite carries the upgrade (`next dev` and `next start`); deploy v0 must set `RO_WEB_ORIGINS` to the dashboard's Tailscale `host:port`. |
-| R2 | There is no login on the terminal until D-009. Anyone who reaches the stream URL can type on the VPS. | Phase 1 and deploy v0 stay on Tailscale only, with the control plane bound to `127.0.0.1`. Nothing is public before accounts ship. |
+| R1 | The browser WebSocket goes through the Next.js rewrite. Nobody has checked that it proxies WebSocket upgrades. The WebSocket library also refuses a connection whose browser origin differs from the host it sees, which a proxy causes. | Task 10 tests the stream through the real proxy and allows the web origin through an `RO_` setting. If the rewrite cannot carry it, deployment routes the stream path straight to the control plane. **Resolved in PR #18:** the rewrite carries the upgrade (`next dev` and `next start`). Set `RO_WEB_ORIGINS` to the actual dashboard origin: `http://localhost:3000` for the hand test, the HTTPS domain after D-009 ships. |
+| R2 | There is no login on the terminal until D-009. Anyone who reaches the stream URL can type on the VPS. | Until accounts ship, bind services to `127.0.0.1` and use an SSH tunnel (or optional Tailscale). Public deployment follows D-009, per D-014. |
 | R3 | Claude Code asks for a one-time sign-in the first time it starts on the VPS. | Do it through the web terminal, or once over SSH with `tmux attach`. Documented in Task 12. |
 | R4 | A worker run by systemd has no `TERM`, and tmux will not start without one. | Fixed in PR #11: `pty.Start` sets `xterm-256color` when `TERM` is unset. |
 
@@ -276,7 +276,8 @@ Order recorded in D-014 (12 Oct):
    sessions, one-time join codes, worker secrets, ownership checks. Design:
    `docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md`;
    tasks: `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`.
-   Waiting on the owner's approval of the entities and choices A1–A5.
+   Approved in D-015; Tasks 1–2 merged (PRs #21–#22). The current open
+   work and remaining tasks are in `docs/context/STATUS.md`.
 2. **Deploy on the owner's domain.** Caddy for TLS, the Next.js app on `/`,
    the worker endpoints routed to the control plane, systemd units, Postgres
    backups, and a deploy job on merge to `main`. Tailscale is optional.
@@ -284,7 +285,36 @@ Order recorded in D-014 (12 Oct):
    pages, full CI/CD.
 4. **The product** (`docs/product.md`): a real supervised run with budgets,
    approvals and a review surface that makes a finished run readable in five
-   seconds. Not planned in detail yet.
+   seconds. The staged integration backlog below identifies candidates and
+   validation gates; the managed-run state model and implementation design
+   are still outstanding.
+
+## 8. Open-source integrations for product work
+
+Reviewed 13 Oct (D-016). The detailed assessment, upstream sources and future
+work checkboxes are in
+[Open-source fit and integration backlog](research/2026-10-13-open-source-fit.md).
+These additions follow the existing Phase 1 → auth → domain sequence.
+Candidates are not installed dependencies, and no prototype has passed yet.
+
+| Order | Work | Candidate | Acceptance gate |
+|---|---|---|---|
+| 1 | Second native terminal agent | Codex CLI through `worker/agents` | Input, resize, reconnect and agent mismatch tested through existing tmux/browser flow |
+| 2 | Structured-agent compatibility spike | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
+| 3 | Managed-run model | Our control plane and worker; study OpenHands boundaries | State model approved before tables/messages; ownership, idempotency, leases/fencing, approvals and event recovery defined |
+| 4 | First complete supervised run | Git worktree per execution, Moby client, react-diff-view | Local deadline survives control-plane loss, full execution can be stopped, partial work and Git diff are reviewable, unsupported budget limits are explicit |
+| Conditional | Durable asynchronous dispatch | River inside the control plane | Restart/retry cannot create a duplicate remote execution; execution leases remain authoritative |
+| Conditional | Untrusted execution / configurable policy | gVisor or VM; OPA if policy needs justify it | Isolation validated before admitting untrusted workloads; policy tied to the approved action and execution |
+
+Keep `TerminalSession` separate from managed agent conversations; ACP does
+not automatically attach to today's tmux process. Terminal bytes remain
+unchanged and unpersisted. Queue processing stays in the control plane, the
+only component allowed to access Postgres.
+
+OpenHands and Vibe Kanban are architecture/UX references. OpenCode is a
+possible third provider. Hatchet is an alternative only if multi-step
+workflow needs outgrow the simpler dispatch design. Archived AgentAPI,
+original Daytona and original Zed Codex ACP are not dependency candidates.
 
 ## Related
 

@@ -97,6 +97,11 @@ OPA and additional providers have explicit later triggers. No libraries
 were installed, prototypes run, schemas approved or implementation tasks
 marked complete by this review. The Phase 1 hand test and auth remain next.
 
+For the agent that plans this phase:
+`docs/research/2026-10-13-managed-run-planning-brief.md` (reading order,
+what ACP does and does not cover, corrections to the outside proposal, the
+questions the plan must answer, and the documents it should produce).
+
 Working rule (from the owner): doc-only changes go straight to `main`; PRs are
 for real code changes. Status, roadmap and log updates go to
 `main` too, never into code PRs (D-012).
