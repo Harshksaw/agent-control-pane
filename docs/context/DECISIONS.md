@@ -255,3 +255,31 @@ the same login sessions, linking only from a signed-in session.
 `accounts.password_hash` is nullable for that.
 **Rules out:** open sign-up, first-visitor-is-admin, stateless session
 tokens, and trusting loopback connections without a secret.
+
+## D-016 · 2026-10-13 · Stage open-source adoption behind capability tests
+
+Planning outcome of the owner's request to check the open-source candidates
+against our goals and add worthwhile work to the plan. This records an
+evaluation backlog, not approval of a managed-run schema or a chosen SDK.
+
+Keep the Phase 1 hand test → accounts/worker joining → domain delivery order.
+For the product phase, plan native Codex terminal support, then an ACP v1
+compatibility spike across Claude and Codex with both candidate Go SDKs,
+before designing managed runs or extending `worker.proto`. Keep terminal
+sessions and managed agent conversations separate, following D-002/D-003.
+Moby and react-diff-view are preferred candidates for the first supervised
+run; River is conditional on a durable dispatch requirement and runs only
+inside the control plane. Leases, fencing, stop semantics and budgets remain
+our responsibility. OpenHands is a design reference; gVisor/VM isolation,
+OPA, Hatchet and additional providers depend on concrete later requirements.
+
+**Why:** these integrations address the four product fears without replacing
+the working transport and terminal infrastructure. Protocol conformance is
+not evidence of recovery, process termination or strict spending limits.
+**Rules out:** terminal parsing, treating ACP as attachment to an existing
+tmux process, choosing a Go SDK from its version number, workers consuming
+a Postgres queue directly, duplicate scheduling systems, adopting archived
+AgentAPI/original Daytona/original Zed Codex ACP, and creating orchestration
+tables before the state-model gate.
+**Evidence and gates:** `docs/research/2026-10-13-open-source-fit.md` and
+`docs/roadmap.md` §8. No implementation has started under this decision.

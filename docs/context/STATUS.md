@@ -25,6 +25,7 @@ Last updated: 2026-10-13
 | PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #23; ready once it merges |
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with Task 10**: alone it leaves the dashboard with 401s and no sign-in page |
 | PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25. Unjoined workers become invisible until Tasks 7–9 let them join |
+| PR #27 `auth/task7-join-codes` (draft) | Auth Task 7: join codes, the join exchange, revoke (disconnects the worker); limiter moved to `platform/ratelimit` | Stacked on #26 |
 | `auth/task10-web-pages` (Gemini) | Auth Task 10 UI: setup, login, sign out, add worker; against a mock until Tasks 4–7 land | Handed to Gemini 12 Oct; prompt in log 2026-10-12 |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -63,8 +64,9 @@ worktree.
    the worker is still announcing.
 2. **Auth plan approved** (D-015, 12 Oct). Tasks 1 and 2 merged (PRs #21,
    #22); Task 3 in review (PR #23); Tasks 4 and 5 done as draft PRs #24
-   and #25, stacked. Task 6 (ownership) done as draft PR #26, stacked on
-   #25. Next: Task 7 (join codes).
+   and #25, stacked. Task 6 (ownership) is draft PR #26 and Task 7 (join
+   codes) draft PR #27, each stacked on the one before. Next: Task 8
+   (gateway checks the worker's credential before the upgrade).
    Do the Phase 1 manual test before #25 merges: after it, the dashboard
    needs Task 10's sign-in pages.
    Task 10 (web pages) runs in parallel with Gemini against a mock.
@@ -82,6 +84,18 @@ worktree.
 
 Risks found ahead (browser WebSocket through the Next.js proxy and origin
 check, no login until D-009, Claude Code's first sign-in): `docs/roadmap.md` §6.
+
+## Product integration backlog (after the current delivery sequence)
+
+The open-source assessment is in
+`docs/research/2026-10-13-open-source-fit.md`; the staged order and acceptance
+gates are in `docs/roadmap.md` §8 (D-016). Native Codex terminal support, an
+ACP compatibility spike, then managed-run state/recovery design and a first
+supervised run with worktrees, Moby and a diff review surface are worth
+planning. River is conditional on durable dispatch; gVisor/VM isolation,
+OPA and additional providers have explicit later triggers. No libraries
+were installed, prototypes run, schemas approved or implementation tasks
+marked complete by this review. The Phase 1 hand test and auth remain next.
 
 Working rule (from the owner): doc-only changes go straight to `main`; PRs are
 for real code changes. Status, roadmap and log updates go to
