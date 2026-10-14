@@ -2,6 +2,7 @@ package connection_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -406,5 +407,30 @@ func TestDialSendsTheSecretAsABearerToken(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the worker never dialled")
+	}
+}
+
+// A 401 means the secret was revoked or never valid: retrying cannot help,
+// so Run stops at once instead of reconnecting forever.
+func TestRefusedCredentialStopsRun(t *testing.T) {
+	var dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dials.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := connection.Run(ctx, connection.Config{
+		ControlPlaneURL: srv.URL, Secret: "rowk_revoked",
+		Hello:      &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+	})
+	if !errors.Is(err, connection.ErrCredentialRefused) {
+		t.Fatalf("Run = %v, want ErrCredentialRefused", err)
+	}
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("dialled %d times, want 1", n)
 	}
 }

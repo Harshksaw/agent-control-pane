@@ -2,11 +2,15 @@ package daemon_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -19,11 +23,25 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session/sessiontest"
 )
 
 const sessionID = "tsess_00000000000000000000000000"
+
+// testSecret is the credential the fake control plane accepts.
+const testSecret = "rowk_test-secret"
+
+// saveCredential writes a credential for serverURL into dir, as
+// ro-worker join would.
+func saveCredential(t *testing.T, dir, serverURL string) {
+	t.Helper()
+	if err := identity.SaveCredential(dir, identity.Credential{ServerURL: serverURL, Secret: testSecret}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
@@ -122,6 +140,10 @@ func newFakeControlPlane(t *testing.T) *fakeControlPlane {
 		conns: make(chan *websocket.Conn, 8),
 	}
 	cp.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+testSecret {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
 		conn, err := websocket.Accept(w, r, nil)
 		if err != nil {
 			return
@@ -202,10 +224,12 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	cp := newFakeControlPlane(t)
 	fb := sessiontest.NewBackend([]byte("scrollback"))
 
+	// No RO_CONTROL_PLANE_URL: the worker dials the server it joined.
 	cfg := daemon.Config{
-		ControlPlaneURL: cp.URL, WorkerID: ids.New(ids.Worker), StateDir: t.TempDir(),
+		WorkerID: ids.New(ids.Worker), StateDir: t.TempDir(),
 		MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
 	}
+	saveCredential(t, cfg.StateDir, cp.URL)
 	cfg.Session.Agent = "claude-code"
 	cfg.Session.TmuxSession = "ro-main"
 	cfg.Session.WorkspaceDir = "/srv/repo"
@@ -280,5 +304,161 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 
 	if n := fb.Starts(); n != 1 {
 		t.Fatalf("the terminal was started %d times, want once across a reconnect", n)
+	}
+}
+
+// joinServer answers POST /api/v1/workers/join with status and, on 200, the
+// next of secrets, recording each request body.
+func joinServer(t *testing.T, status int, secrets ...string) (*httptest.Server, chan map[string]string) {
+	t.Helper()
+	bodies := make(chan map[string]string, 8)
+	var n atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/workers/join" {
+			http.NotFound(w, r)
+			return
+		}
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		bodies <- body
+		if status != http.StatusOK {
+			w.Header().Set("Content-Type", "application/problem+json")
+			w.WriteHeader(status)
+			_, _ = w.Write([]byte(`{"title":"refused","status":` + strconv.Itoa(status) + `}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{"worker_id": body["worker_id"], "secret": secrets[int(n.Add(1))-1]})
+	}))
+	t.Cleanup(srv.Close)
+	return srv, bodies
+}
+
+func TestJoinWritesTheCredentialAndASecondJoinReplacesIt(t *testing.T) {
+	srv, bodies := joinServer(t, http.StatusOK, "rowk_first", "rowk_second")
+	cfg := daemon.Config{StateDir: t.TempDir(), DisplayName: "build box"}
+	ctx := context.Background()
+
+	if err := daemon.Join(ctx, cfg, srv.URL+"/", "k7qm-2xra", quietLog()); err != nil {
+		t.Fatal(err)
+	}
+	body := <-bodies
+	id, err := identity.Load(cfg.StateDir)
+	if err != nil {
+		t.Fatalf("join did not create the identity: %v", err)
+	}
+	if body["code"] != "k7qm-2xra" || body["worker_id"] != id.WorkerID || body["display_name"] != "build box" ||
+		body["os"] != runtime.GOOS || body["architecture"] != runtime.GOARCH {
+		t.Errorf("request = %v", body)
+	}
+	c, err := identity.LoadCredential(cfg.StateDir)
+	if err != nil || c.ServerURL != srv.URL || c.Secret != "rowk_first" {
+		t.Fatalf("credential = %+v, %v; want the server URL without the slash and the secret", c, err)
+	}
+
+	if err := daemon.Join(ctx, cfg, srv.URL, "AAAA-BBBB", quietLog()); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := identity.LoadCredential(cfg.StateDir); c.Secret != "rowk_second" {
+		t.Errorf("after a second join the secret is %q, want rowk_second", c.Secret)
+	}
+}
+
+func TestJoinExplainsARefusal(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusNotFound:        "unknown, used or expired",
+		http.StatusForbidden:       "another account",
+		http.StatusTooManyRequests: "too many",
+	} {
+		srv, _ := joinServer(t, status)
+		cfg := daemon.Config{StateDir: t.TempDir()}
+		err := daemon.Join(context.Background(), cfg, srv.URL, "AAAA-BBBB", quietLog())
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%d: err = %v, want it to say %q", status, err, want)
+		}
+		if _, err := identity.LoadCredential(cfg.StateDir); err == nil {
+			t.Errorf("%d: a refused join wrote a credential", status)
+		}
+	}
+}
+
+func TestJoinNeedsAnHTTPServerURL(t *testing.T) {
+	cfg := daemon.Config{StateDir: t.TempDir()}
+	for _, server := range []string{"", "ro.example.com", "ftp://ro.example.com"} {
+		if err := daemon.Join(context.Background(), cfg, server, "AAAA-BBBB", quietLog()); err == nil {
+			t.Errorf("server %q accepted", server)
+		}
+	}
+}
+
+func runConfig(t *testing.T) daemon.Config {
+	t.Helper()
+	cfg := daemon.Config{WorkerID: ids.New(ids.Worker), StateDir: t.TempDir()}
+	cfg.Session.Agent = "claude-code"
+	cfg.Session.TmuxSession = "ro-main"
+	cfg.Session.WorkspaceDir = "/srv/repo"
+	return cfg
+}
+
+func TestRunWithoutACredentialPrintsTheJoinCommand(t *testing.T) {
+	cfg := runConfig(t)
+	err := daemon.RunWithBackend(context.Background(), cfg, quietLog(), sessiontest.NewBackend(nil))
+	if err == nil || !strings.Contains(err.Error(), "ro-worker join --server") {
+		t.Fatalf("err = %v, want the join command", err)
+	}
+}
+
+func TestRunStopsWhenTheCredentialIsRefused(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := runConfig(t)
+	saveCredential(t, cfg.StateDir, srv.URL)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := daemon.RunWithBackend(ctx, cfg, quietLog(), sessiontest.NewBackend(nil))
+	if !errors.Is(err, connection.ErrCredentialRefused) {
+		t.Fatalf("err = %v, want ErrCredentialRefused", err)
+	}
+}
+
+// RO_CONTROL_PLANE_URL still overrides the joined server's URL.
+func TestControlPlaneURLOverridesTheCredential(t *testing.T) {
+	var dialled atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		dialled.Store(true)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	cfg := runConfig(t)
+	cfg.ControlPlaneURL = srv.URL
+	saveCredential(t, cfg.StateDir, "http://127.0.0.1:1")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = daemon.RunWithBackend(ctx, cfg, quietLog(), sessiontest.NewBackend(nil))
+	if !dialled.Load() {
+		t.Fatal("the worker did not dial RO_CONTROL_PLANE_URL")
+	}
+}
+
+func TestASecondWorkerOnTheSameStateDirRefusesToStart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the state-directory lock uses flock")
+	}
+	cfg := runConfig(t)
+	saveCredential(t, cfg.StateDir, "http://127.0.0.1:1")
+	release, err := identity.LockStateDir(cfg.StateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	err = daemon.RunWithBackend(context.Background(), cfg, quietLog(), sessiontest.NewBackend(nil))
+	if !errors.Is(err, identity.ErrStateDirLocked) {
+		t.Fatalf("run: %v, want ErrStateDirLocked", err)
+	}
+	err = daemon.Join(context.Background(), cfg, "http://127.0.0.1:1", "AAAA-BBBB", quietLog())
+	if !errors.Is(err, identity.ErrStateDirLocked) {
+		t.Fatalf("join: %v, want ErrStateDirLocked", err)
 	}
 }

@@ -218,14 +218,14 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `go/cmd/ro-worker/main.go`, `go/internal/worker/identity/credential.go`,
 `worker/connection/connection.go`, `worker/daemon/daemon.go`, tests.
 
-- [ ] **Step 1:** Failing tests: `join` against an `httptest` server writes
+- [x] **Step 1:** Failing tests: `join` against an `httptest` server writes
   `credential.json` with mode 0600 and the server URL; a second `join`
   replaces it; `run` with no credential exits with the join hint; the dialer
   sends `Authorization: Bearer`; a 401 makes `run` return
   `ErrCredentialRefused`, which `main` turns into exit status 3.
-- [ ] **Step 2:** Implement. `credential.json` holds `server_url` and
+- [x] **Step 2:** Implement. `credential.json` holds `server_url` and
   `secret`. `RO_CONTROL_PLANE_URL` still overrides the URL.
-- [ ] **Step 3:** Fold in the state-directory lock from STATUS (an exclusive
+- [x] **Step 3:** Fold in the state-directory lock from STATUS (an exclusive
   `flock` on `RO_WORKER_STATE_DIR/lock`), since `join` and `run` both write
   there. A second `ro-worker` refuses to start.
 

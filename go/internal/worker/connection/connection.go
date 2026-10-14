@@ -33,6 +33,11 @@ import (
 // same hello will fail again, so Run stops.
 var ErrRejected = errors.New("control plane rejected worker hello")
 
+// ErrCredentialRefused means the control plane answered 401: the worker's
+// secret was revoked or never valid. Retrying cannot help; the worker must
+// join again, so Run stops.
+var ErrCredentialRefused = errors.New("worker credential refused; run ro-worker join again")
+
 // Config configures the connection.
 type Config struct {
 	// ControlPlaneURL is the control plane's base URL (http, https, ws or wss).
@@ -79,8 +84,9 @@ const unsentLimit = 2 * workerws.MaxFrameBytes
 
 const handshakeTimeout = 10 * time.Second
 
-// Run keeps a session open until ctx ends. It returns nil on shutdown and a
-// wrapped ErrRejected if the control plane refuses the worker.
+// Run keeps a session open until ctx ends. It returns nil on shutdown, a
+// wrapped ErrRejected if the control plane refuses the hello, and
+// ErrCredentialRefused if it refuses the worker's secret.
 func Run(ctx context.Context, cfg Config) error {
 	endpoint, err := endpointURL(cfg.ControlPlaneURL)
 	if err != nil {
@@ -99,7 +105,7 @@ func Run(ctx context.Context, cfg Config) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrRejected) {
+		if errors.Is(err, ErrRejected) || errors.Is(err, ErrCredentialRefused) {
 			return err
 		}
 		if established {
@@ -128,8 +134,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	if cfg.Secret != "" {
 		opts.HTTPHeader = http.Header{"Authorization": []string{"Bearer " + cfg.Secret}}
 	}
-	conn, _, err := websocket.Dial(dctx, endpoint, opts)
+	conn, resp, err := websocket.Dial(dctx, endpoint, opts)
 	if err != nil {
+		if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+			return false, ErrCredentialRefused
+		}
 		return false, fmt.Errorf("dial %s: %w", endpoint, err)
 	}
 	defer conn.CloseNow()
