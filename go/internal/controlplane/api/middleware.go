@@ -34,6 +34,14 @@ func (h *handlers) requireSession(next http.HandlerFunc) http.Handler {
 	})
 }
 
+// accountID is the signed-in account's id, which requireSession put in the
+// context. It is empty if the account is missing, and the services refuse an
+// empty account rather than answer for every account.
+func accountID(r *http.Request) string {
+	a, _ := accounts.FromContext(r.Context())
+	return a.ID
+}
+
 // sessionToken returns the Bearer token if the request has an Authorization
 // header, else the session cookie. A Bearer header, when present, is the only
 // credential considered.

@@ -114,7 +114,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Aggregate status of the control plane and what it depends on. */
+        /**
+         * Aggregate status of the control plane and what it depends on.
+         * @description Worker counts cover only the caller's workers.
+         */
         get: operations["getSystemStatus"];
         put?: never;
         post?: never;
@@ -131,7 +134,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All registered workers with derived online/offline status. */
+        /**
+         * The caller's workers with derived online/offline status.
+         * @description Only workers the signed-in account owns. A worker that has never
+         *     joined an account belongs to no one and is not listed.
+         */
         get: operations["listWorkers"];
         put?: never;
         post?: never;
@@ -166,10 +173,13 @@ export interface paths {
         };
         /**
          * The worker's terminal sessions, live and ended, newest first.
-         * @description The dashboard uses this to find the session to open. An unknown worker
-         *     has no sessions: the response is an empty list, not 404. A live
-         *     session's terminal is streamed over the WebSocket
-         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
+         * @description The dashboard uses this to find the session to open. A worker the
+         *     caller does not own is 404, exactly like one that does not exist; an
+         *     owned worker with no sessions is an empty list. A live session's
+         *     terminal is streamed over the WebSocket
+         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described
+         *     here), which also answers 404, before the upgrade, for a session on a
+         *     worker the caller does not own.
          */
         get: operations["listWorkerSessions"];
         put?: never;
@@ -588,7 +598,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
-            /** @description No such worker */
+            /** @description No such worker, or another account's */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -622,6 +632,15 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
 }

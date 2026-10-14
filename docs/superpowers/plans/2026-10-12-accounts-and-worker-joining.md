@@ -173,11 +173,11 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `api/api.go`, `terminals/routes.go`, `terminals/stream.go`,
 `workers/service.go`, tests.
 
-- [ ] **Step 1:** Failing tests with two accounts: B's worker list is empty;
+- [x] **Step 1:** Failing tests with two accounts: B's worker list is empty;
   `GET /workers/{A's}` and `/workers/{A's}/sessions` are 404 for B; B
   opening A's stream gets 404 before the upgrade; `system/status` counts
   only the caller's workers.
-- [ ] **Step 2:** Pass the account into the reads; delete the `TODO(auth)` in
+- [x] **Step 2:** Pass the account into the reads; delete the `TODO(auth)` in
   `stream.go`.
 
 ## Task 7: Join codes
