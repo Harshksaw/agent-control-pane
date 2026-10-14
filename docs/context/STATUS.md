@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-12 (evening)
+Last updated: 2026-10-13
 
 ## Where we are
 
@@ -24,9 +24,15 @@ Last updated: 2026-10-12 (evening)
 | PR #23 `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review; CodeRabbit's one finding (cap argon2 costs from a stored hash) fixed |
 | PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #23; ready once it merges |
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with Task 10**: alone it leaves the dashboard with 401s and no sign-in page |
+| PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25. Unjoined workers become invisible until Tasks 7–9 let them join |
 | `auth/task10-web-pages` (Gemini) | Auth Task 10 UI: setup, login, sign out, add worker; against a mock until Tasks 4–7 land | Handed to Gemini 12 Oct; prompt in log 2026-10-12 |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
+
+Merged branches still to delete (13 Oct; the agent's delete was blocked by
+the permission classifier, so the owner runs it): `auth/task1-schema-gate`,
+`auth/task2-tables-store`, `phase1/task11-review-fixes`, locally and on
+GitHub.
 
 Branch cleanup completed on 12 Oct at the owner's request: deleted 15 local
 and 15 remote branches. Only `main` remains on GitHub; local branches are
@@ -57,7 +63,8 @@ worktree.
    the worker is still announcing.
 2. **Auth plan approved** (D-015, 12 Oct). Tasks 1 and 2 merged (PRs #21,
    #22); Task 3 in review (PR #23); Tasks 4 and 5 done as draft PRs #24
-   and #25, stacked. Next: Task 6 (ownership) and Task 7 (join codes).
+   and #25, stacked. Task 6 (ownership) done as draft PR #26, stacked on
+   #25. Next: Task 7 (join codes).
    Do the Phase 1 manual test before #25 merges: after it, the dashboard
    needs Task 10's sign-in pages.
    Task 10 (web pages) runs in parallel with Gemini against a mock.
