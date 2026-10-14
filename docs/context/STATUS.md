@@ -26,6 +26,8 @@ Last updated: 2026-10-13
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with Task 10**: alone it leaves the dashboard with 401s and no sign-in page |
 | PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25. Unjoined workers become invisible until Tasks 7–9 let them join |
 | PR #27 `auth/task7-join-codes` (draft) | Auth Task 7: join codes, the join exchange, revoke (disconnects the worker); limiter moved to `platform/ratelimit` | Stacked on #26 |
+| PR #28 `auth/task8-gateway-auth` (draft) | Auth Task 8: 401 before the upgrade without a live worker secret; hello must match it (`REASON_UNAUTHORIZED`) | Stacked on #27. **Merge with #29** |
+| PR #29 `auth/task9-worker-join` (draft) | Auth Task 9: `ro-worker join`, `credential.json`, exit 3 on a revoked secret, state-dir lock | Stacked on #28 |
 | `auth/task10-web-pages` (Gemini) | Auth Task 10 UI: setup, login, sign out, add worker; against a mock until Tasks 4–7 land | Handed to Gemini 12 Oct; prompt in log 2026-10-12 |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -64,9 +66,19 @@ worktree.
    the worker is still announcing.
 2. **Auth plan approved** (D-015, 12 Oct). Tasks 1 and 2 merged (PRs #21,
    #22); Task 3 in review (PR #23); Tasks 4 and 5 done as draft PRs #24
-   and #25, stacked. Task 6 (ownership) is draft PR #26 and Task 7 (join
-   codes) draft PR #27, each stacked on the one before. Next: Task 8
-   (gateway checks the worker's credential before the upgrade).
+   and #25, stacked. Tasks 6–9 are draft PRs #26–#29, each stacked on the
+   one before. Left: Task 10 (Gemini's sign-in pages; its work sits
+   uncommitted in `.worktrees/auth-task10-web-pages`), Task 11 (`ro login`),
+   Task 12 (end to end).
+   **Merging:** the owner asked (13 Oct) to keep committing and merging, but
+   the agent's `gh pr merge` is blocked by the permission classifier ("merge
+   without review"), so the owner merges, in order: #23, #24, then #25 with
+   Task 10, #26, #27, then #28 with #29. Retarget each next PR to `main` as
+   its base merges.
+   **For the domain deploy (D-014):** the reverse proxy must send both
+   `/api/v1/*` and `/worker/v1/*` to the control plane; workers dial
+   `wss://<domain>/worker/v1/connect`. The join command the dashboard shows
+   is `ro-worker join --server https://<domain> --code …`.
    Do the Phase 1 manual test before #25 merges: after it, the dashboard
    needs Task 10's sign-in pages.
    Task 10 (web pages) runs in parallel with Gemini against a mock.
