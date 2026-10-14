@@ -11,13 +11,17 @@
 //	GET /api/v1/workers/{id}
 //	GET /api/v1/workers/{id}/sessions   a worker's terminal sessions
 //	GET /api/v1/sessions/{id}/stream    WebSocket: one terminal session
+//	POST /api/v1/join-codes             a one-time code to join a worker (join.go)
+//	POST /api/v1/workers/join           ro-worker exchanges the code for its secret
+//	POST /api/v1/workers/{id}/revoke    revoke a worker's credential and disconnect it
 //
 // Reserved (501 until implemented): projects, objectives, executions,
 // approvals. Versioning is by path prefix; a breaking change is /api/v2.
 //
-// Every /api/ route needs a login session except setup, login and logout
-// (middleware.go), and every state-changing /api/ request passes the origin
-// check. /health and /ready are open. Reads see only the caller's workers
+// Every /api/ route needs a login session except setup, login, logout and the
+// worker's join exchange (middleware.go), and every state-changing /api/
+// request except that exchange passes the origin check, since it comes from
+// ro-worker, not a browser (design §5.1). /health and /ready are open. Reads see only the caller's workers
 // and their sessions; any other worker is a 404, never a 403.
 package api
 
@@ -60,7 +64,14 @@ type Deps struct {
 	WebOrigins []string
 	// SecureCookie sets Secure on the session cookie (RO_COOKIE_SECURE).
 	SecureCookie bool
-	Log          *slog.Logger
+	// Connections disconnects a worker whose credential is revoked.
+	Connections Disconnecter
+	Log         *slog.Logger
+}
+
+// Disconnecter closes a worker's live connection, if it has one.
+type Disconnecter interface {
+	Disconnect(workerID string)
 }
 
 // Routes registers the public API on mux.
@@ -80,6 +91,8 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("GET /api/v1/system/status", need(h.systemStatus))
 	a.Handle("GET /api/v1/workers", need(h.listWorkers))
 	a.Handle("GET /api/v1/workers/{id}", need(h.getWorker))
+	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
+	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
 	if d.Terminals != nil {
 		// The session check runs before the WebSocket upgrade.
 		a.Handle("GET /api/v1/sessions/{id}/stream", need(d.Terminals.ServeStream))
@@ -93,6 +106,9 @@ func Routes(mux *http.ServeMux, d Deps) {
 		problem(w, http.StatusNotFound, "Not Found", "no such API route")
 	}))
 	mux.Handle("/api/", h.checkOrigin(a))
+	// The join exchange needs neither a session nor an Origin: the single-use
+	// code and the per-IP limit protect it.
+	mux.HandleFunc("POST /api/v1/workers/join", h.joinWorker)
 }
 
 type handlers struct{ Deps }

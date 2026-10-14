@@ -184,16 +184,16 @@ Events: `account.created`, `account.login_succeeded`,
 
 **Files:** `go/internal/controlplane/workers/join.go`, tests; `api` routes.
 
-- [ ] **Step 1:** Failing tests: `POST /join-codes` returns a code that works
+- [x] **Step 1:** Failing tests: `POST /join-codes` returns a code that works
   once; a second exchange is 404; after 15 minutes it is 404; joining a
   worker another account owns is 403 and leaves the code unused; re-joining
   your own worker revokes the old secret and returns a new one; the
   exchange is rate-limited per IP; `POST /workers/{id}/revoke` revokes it
   and closes the live connection.
-- [ ] **Step 2:** Implement `CreateJoinCode` and `Join` in one transaction
+- [x] **Step 2:** Implement `CreateJoinCode` and `Join` in one transaction
   (use code, claim worker, revoke old credential, insert new one, append
   `worker.joined`).
-- [ ] **Step 3:** The response to `POST /join-codes` includes the exact
+- [x] **Step 3:** The response to `POST /join-codes` includes the exact
   command, built from the request's host:
   `ro-worker join --server https://<host> --code XXXX-XXXX`.
 

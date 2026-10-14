@@ -144,7 +144,8 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Accounts: accts, WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
+		Terminals: streams, Accounts: accts, Connections: reg,
+		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
 	})
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)

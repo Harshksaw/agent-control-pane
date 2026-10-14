@@ -185,14 +185,17 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 	}}})
 	unregister := h.reg.Register(workerID, out)
 
-	// A newer connection from the same worker retires this one. Close it so
-	// the read loop ends; the session was already ended as superseded when
-	// the newer one opened.
+	// A newer connection from the same worker retires this one, and revoking
+	// the worker's credential disconnects it. Close it so the read loop ends;
+	// a superseded session was already ended when the newer one opened.
 	go func() {
 		select {
 		case <-out.Retired():
 			log.Info("worker connection replaced by a newer one; closing")
 			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
+		case <-out.Revoked():
+			log.Info("worker credential revoked; closing")
+			_ = conn.Close(workerws.CloseSessionEnded, "worker credential revoked")
 		case <-writerCtx.Done():
 		}
 	}()

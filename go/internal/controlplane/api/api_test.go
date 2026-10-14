@@ -45,6 +45,7 @@ type env struct {
 	st      *memory.Store
 	workers *workers.Service
 	terms   *terminals.Service
+	reg     *gateway.Registry
 	accts   *accounts.Service
 	ownerID string // the first account, once signIn has run
 }
@@ -61,21 +62,22 @@ func newEnv(t *testing.T, o envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reg := gateway.NewRegistry()
 	d := api.Deps{
-		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts,
+		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts, Connections: reg,
 		WebOrigins: o.origins, SecureCookie: o.secureCookie, Log: log,
 	}
 	var terms *terminals.Service
 	if o.terminals {
 		terms = terminals.New(st, clock.Real{}, log)
 		hub := terminals.NewHub()
-		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
+		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, reg, log), nil, log)
 	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, accts: accts}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, reg: reg, accts: accts}
 }
 
 // signIn creates the first account, or signs in to it, and returns a

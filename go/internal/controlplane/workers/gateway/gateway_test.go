@@ -482,3 +482,33 @@ func TestOfflineNoticePrecedesTheReplacementsAssignment(t *testing.T) {
 	}
 	eventually(t, "gone, then announce, then assigned", func() bool { return slices.Equal(fake.Calls(), want) })
 }
+
+// Revoking a worker's credential disconnects its live connection; a worker
+// that is not connected, or a second call, is a no-op.
+func TestDisconnectClosesTheLiveConnection(t *testing.T) {
+	url, reg := startGateway(t, nil)
+	w := dialWorker(t, url, ids.New(ids.Worker))
+	eventually(t, "the worker to register", func() bool {
+		return reg.Send(w.id, &workerv1.ControlPlaneMessage{}) == nil
+	})
+	reg.Disconnect(ids.New(ids.Worker))
+
+	reg.Disconnect(w.id)
+	reg.Disconnect(w.id)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		var msg workerv1.ControlPlaneMessage
+		err := workerws.Read(ctx, w.conn, &msg)
+		if err == nil {
+			continue // the probe sent above
+		}
+		if got := websocket.CloseStatus(err); got != workerws.CloseSessionEnded {
+			t.Fatalf("closed with %v (%v), want %d", got, err, workerws.CloseSessionEnded)
+		}
+		break
+	}
+	eventually(t, "the worker to be offline", func() bool {
+		return errors.Is(reg.Send(w.id, &workerv1.ControlPlaneMessage{}), gateway.ErrWorkerOffline)
+	})
+}
