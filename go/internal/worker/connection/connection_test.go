@@ -434,3 +434,35 @@ func TestRefusedCredentialStopsRun(t *testing.T) {
 		t.Fatalf("dialled %d times, want 1", n)
 	}
 }
+
+// A hello rejected as unauthorized means the secret belongs to another
+// worker: as hopeless as a 401, so it is ErrCredentialRefused (exit 3).
+func TestUnauthorizedHelloIsARefusedCredential(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		var hello workerv1.WorkerMessage
+		if err := workerws.Read(r.Context(), conn, &hello); err != nil {
+			return
+		}
+		_ = workerws.Write(r.Context(), conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Rejected{
+			Rejected: &workerv1.WorkerRejected{Reason: workerv1.WorkerRejected_REASON_UNAUTHORIZED},
+		}})
+		_ = conn.Close(workerws.CloseRejected, "rejected")
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := connection.Run(ctx, connection.Config{
+		ControlPlaneURL: srv.URL, Secret: "rowk_other-worker",
+		Hello:      &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+	})
+	if !errors.Is(err, connection.ErrCredentialRefused) || !errors.Is(err, connection.ErrRejected) {
+		t.Fatalf("Run = %v, want ErrCredentialRefused wrapping ErrRejected", err)
+	}
+}

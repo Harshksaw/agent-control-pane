@@ -5,13 +5,14 @@
 // Usage:
 //
 //	ro-worker                                          run (default)
-//	ro-worker join --server https://<host> --code XXXX-XXXX
+//	ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]
 //	ro-worker version
 //
 // join exchanges a code from the dashboard's "Add worker" for this worker's
 // secret and stores it in credential.json; run needs it. When the control
-// plane refuses the secret (revoked), run exits with status 3 so a service
-// manager can stop restarting it.
+// plane refuses the secret (revoked), or the hello as unauthorized, run
+// exits with status 3 so a service manager can stop restarting it.
+// --allow-http permits a plain http:// server on another machine.
 package main
 
 import (
@@ -82,6 +83,7 @@ func join(args []string) error {
 	fl.SetOutput(io.Discard)
 	server := fl.String("server", "", "the control plane's URL, e.g. https://ro.example.com")
 	code := fl.String("code", "", "the join code shown on the dashboard")
+	allowHTTP := fl.Bool("allow-http", false, "allow a plain http:// server on another machine")
 	if err := fl.Parse(args); err != nil || *server == "" || *code == "" || fl.NArg() > 0 {
 		return errors.New(joinUsage)
 	}
@@ -95,7 +97,7 @@ func join(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := daemon.Join(ctx, cfg, *server, *code, log); err != nil {
+	if err := daemon.Join(ctx, cfg, *server, *code, *allowHTTP, log); err != nil {
 		return err
 	}
 	fmt.Println("Joined. Start the worker with: ro-worker")

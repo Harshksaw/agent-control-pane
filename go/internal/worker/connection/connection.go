@@ -296,7 +296,12 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.Worker
 	case *workerv1.ControlPlaneMessage_Welcome:
 		return b.Welcome, nil
 	case *workerv1.ControlPlaneMessage_Rejected:
-		return nil, fmt.Errorf("%w: %s: %s", ErrRejected, b.Rejected.GetReason(), b.Rejected.GetDetail())
+		err := fmt.Errorf("%w: %s: %s", ErrRejected, b.Rejected.GetReason(), b.Rejected.GetDetail())
+		if b.Rejected.GetReason() == workerv1.WorkerRejected_REASON_UNAUTHORIZED {
+			// The secret belongs to another worker: as hopeless as a 401.
+			err = fmt.Errorf("%w (%w)", ErrCredentialRefused, err)
+		}
+		return nil, err
 	default:
 		return nil, fmt.Errorf("unexpected handshake reply %T", b)
 	}

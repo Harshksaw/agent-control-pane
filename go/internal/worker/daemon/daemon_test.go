@@ -339,7 +339,7 @@ func TestJoinWritesTheCredentialAndASecondJoinReplacesIt(t *testing.T) {
 	cfg := daemon.Config{StateDir: t.TempDir(), DisplayName: "build box"}
 	ctx := context.Background()
 
-	if err := daemon.Join(ctx, cfg, srv.URL+"/", "k7qm-2xra", quietLog()); err != nil {
+	if err := daemon.Join(ctx, cfg, srv.URL+"/", "k7qm-2xra", false, quietLog()); err != nil {
 		t.Fatal(err)
 	}
 	body := <-bodies
@@ -356,7 +356,7 @@ func TestJoinWritesTheCredentialAndASecondJoinReplacesIt(t *testing.T) {
 		t.Fatalf("credential = %+v, %v; want the server URL without the slash and the secret", c, err)
 	}
 
-	if err := daemon.Join(ctx, cfg, srv.URL, "AAAA-BBBB", quietLog()); err != nil {
+	if err := daemon.Join(ctx, cfg, srv.URL, "AAAA-BBBB", false, quietLog()); err != nil {
 		t.Fatal(err)
 	}
 	if c, _ := identity.LoadCredential(cfg.StateDir); c.Secret != "rowk_second" {
@@ -372,7 +372,7 @@ func TestJoinExplainsARefusal(t *testing.T) {
 	} {
 		srv, _ := joinServer(t, status)
 		cfg := daemon.Config{StateDir: t.TempDir()}
-		err := daemon.Join(context.Background(), cfg, srv.URL, "AAAA-BBBB", quietLog())
+		err := daemon.Join(context.Background(), cfg, srv.URL, "AAAA-BBBB", false, quietLog())
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%d: err = %v, want it to say %q", status, err, want)
 		}
@@ -384,10 +384,22 @@ func TestJoinExplainsARefusal(t *testing.T) {
 
 func TestJoinNeedsAnHTTPServerURL(t *testing.T) {
 	cfg := daemon.Config{StateDir: t.TempDir()}
-	for _, server := range []string{"", "ro.example.com", "ftp://ro.example.com"} {
-		if err := daemon.Join(context.Background(), cfg, server, "AAAA-BBBB", quietLog()); err == nil {
+	for _, server := range []string{"", "ro.example.com", "ftp://ro.example.com", "http://ro.example.com", "http://192.0.2.10:8080"} {
+		if err := daemon.Join(context.Background(), cfg, server, "AAAA-BBBB", false, quietLog()); err == nil {
 			t.Errorf("server %q accepted", server)
 		}
+	}
+	// Plain http to another machine is refused before anything is sent,
+	// unless allowed.
+	err := daemon.Join(context.Background(), cfg, "http://ro.example.com", "AAAA-BBBB", false, quietLog())
+	if err == nil || !strings.Contains(err.Error(), "--allow-http") {
+		t.Errorf("http to another machine: err = %v, want it to mention --allow-http", err)
+	}
+	// This machine is fine over http (the tests above join 127.0.0.1). For
+	// localhost, only check it is not refused as remote: nothing listens.
+	err = daemon.Join(context.Background(), cfg, "http://localhost:1", "AAAA-BBBB", false, quietLog())
+	if err == nil || strings.Contains(err.Error(), "--allow-http") {
+		t.Errorf("http to localhost: err = %v, want a connection error, not the http refusal", err)
 	}
 }
 
@@ -457,7 +469,7 @@ func TestASecondWorkerOnTheSameStateDirRefusesToStart(t *testing.T) {
 	if !errors.Is(err, identity.ErrStateDirLocked) {
 		t.Fatalf("run: %v, want ErrStateDirLocked", err)
 	}
-	err = daemon.Join(context.Background(), cfg, "http://127.0.0.1:1", "AAAA-BBBB", quietLog())
+	err = daemon.Join(context.Background(), cfg, "http://127.0.0.1:1", "AAAA-BBBB", false, quietLog())
 	if !errors.Is(err, identity.ErrStateDirLocked) {
 		t.Fatalf("join: %v, want ErrStateDirLocked", err)
 	}

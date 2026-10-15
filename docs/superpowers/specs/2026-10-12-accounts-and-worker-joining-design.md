@@ -169,8 +169,12 @@ Rules:
 - `ro-worker` with no `credential.json` refuses to start and prints the join
   command to run. A 401 on connect means the secret was revoked: the worker
   logs `worker credential refused; run ro-worker join again` and exits with
-  status 3 instead of retrying forever. A systemd unit can stop restarting
-  on that code.
+  status 3 instead of retrying forever. A hello rejected as
+  `REASON_UNAUTHORIZED` (the secret belongs to another worker) exits 3 too.
+  A systemd unit can stop restarting on that code.
+- `ro-worker join` refuses a plain `http://` server that is not on the same
+  machine, since the code and the secret would cross the network in clear;
+  `--allow-http` overrides it on a trusted network.
 
 ### 4.4 Ownership on reads and the stream
 

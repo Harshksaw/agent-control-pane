@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"runtime"
@@ -23,12 +24,17 @@ const joinTimeout = 30 * time.Second
 // Join exchanges a join code for this worker's secret and stores it, with
 // the server URL, in credential.json (design §4.3). The worker's identity is
 // created first if this machine has none. Joining again replaces the
-// credential: the control plane revokes the old secret.
-func Join(ctx context.Context, cfg Config, server, code string, log *slog.Logger) error {
+// credential: the control plane revokes the old secret. Plain http:// is
+// refused for a server that is not on this machine, since the code and then
+// the secret would cross the network in clear, unless allowHTTP.
+func Join(ctx context.Context, cfg Config, server, code string, allowHTTP bool, log *slog.Logger) error {
 	server = strings.TrimRight(server, "/")
 	u, err := url.Parse(server)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return fmt.Errorf("--server must be the control plane's URL, e.g. https://ro.example.com (got %q)", server)
+	}
+	if u.Scheme == "http" && !allowHTTP && !loopbackHost(u.Hostname()) {
+		return fmt.Errorf("--server %s is plain http to another machine, which would send the secret in clear; use https, or pass --allow-http on a network you trust", server)
 	}
 	release, err := identity.LockStateDir(cfg.StateDir)
 	if err != nil {
@@ -84,4 +90,13 @@ func Join(ctx context.Context, cfg Config, server, code string, log *slog.Logger
 	log.Info("worker joined", slog.String(logging.WorkerID, workerID), slog.String("server", server),
 		slog.String("state_dir", cfg.StateDir))
 	return nil
+}
+
+// loopbackHost reports whether host names this machine.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
