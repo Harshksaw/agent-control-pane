@@ -85,14 +85,18 @@ sequenceDiagram
     CP-->>B: {"needed": true}
     B->>CP: POST /api/v1/auth/setup {setup_token, email, password}
     CP->>CP: check token, create account, start login session
-    CP-->>B: Set-Cookie ro_session=…; 204
+    CP-->>B: Set-Cookie ro_session=…; 200 {account}
     Note over CP: setup_token is spent; /setup now answers needed=false
 ```
 
 The setup token exists because the site is public. Without it, whoever reached
 `/setup` first after deploy would own the system. The token is printed at
 startup only while no account exists, lives in memory only, and changes on
-every restart. `RO_SETUP_TOKEN` can set it instead, for scripted installs.
+every restart. `RO_SETUP_TOKEN` can set it instead, for scripted installs;
+a configured token is not printed, since the operator already has it.
+Setup re-checks that no account exists under a Postgres advisory lock that
+every account creation takes, so it cannot race the admin command (which
+runs in its own process) into making a second account.
 
 ### 4.2 Login and every request after
 
@@ -110,6 +114,14 @@ every restart. `RO_SETUP_TOKEN` can set it instead, for scripted installs.
   updated at most once a minute.
 - `POST /api/v1/auth/logout` revokes the session and clears the cookie.
   `GET /api/v1/auth/me` returns the account, or 401.
+- An open terminal stream re-checks its login session every 30 s. Once the
+  session is revoked (logout, password reset) or expired, the server closes
+  the socket with code 1008 and reason `signed out`; the tab's reconnect
+  then gets a 401 and should go to `/login`. Shutdown closes with 1001.
+- A login that races a password reset re-reads the account under a row lock
+  before starting its session, and fails if the hash changed: the reset
+  wins, and its new hash is not overwritten by a hash upgrade of the old
+  password.
 
 The cookie reaches the control plane because the dashboard proxies
 `/api/v1/*` on the same origin (`next.config.ts`). The browser never talks to
@@ -145,7 +157,13 @@ Rules:
   rate-limited per IP.
 - Joining a `worker_id` that **another** account owns is refused. Joining one
   that the same account owns rotates its secret, which is how a worker is
-  repaired after its credential file is lost.
+  repaired after its credential file is lost. The old secret is revoked and
+  a connection still using it is closed.
+- The join command's `--server` is the browser's host: `X-Forwarded-Host`
+  behind the dashboard, accepted only if it is a plain host[:port] that
+  `RO_WEB_ORIGINS` allows (the command is pasted into a shell), else the
+  request's `Host`.
+- Join and login limits key an IPv6 client by its /64.
 - A worker that existed before this change has no owner. Its first join claims
   it.
 - `ro-worker` with no `credential.json` refuses to start and prints the join
@@ -188,7 +206,20 @@ Rules:
   longer than 256 bytes are rejected before hashing.
 - Login is rate-limited per IP and per email, in memory: 10 attempts per
   15 minutes, then 429. This is enough for one control plane; a shared
-  limiter waits for more than one instance.
+  limiter waits for more than one instance. An attempt counts before its
+  password is hashed and is refunded if it succeeds, so a parallel burst
+  cannot slip past the limit.
+- At most four password hashes run at once (19 MiB each); further logins
+  wait for a slot, or give up when their request does.
+- A password over 256 bytes fails a login but still costs one full hash, so
+  a long password does not tell a real account from an unknown email.
+- `account.login_failed` is written in the background, so a failure costs
+  the same for a real account as for an unknown email, and a failed write
+  does not change the answer.
+- The per-IP key is the rightmost non-loopback `X-Forwarded-For` hop when the
+  peer is loopback. Next.js adds itself to that header only when it is
+  absent, so it trusts whatever a direct client sends: Next must only be
+  reachable through Caddy, which replaces the header (§10).
 
 ### 5.3 Tokens and secrets
 
@@ -282,7 +313,9 @@ has to be undone:
 1. **Deploy on the owner's domain (D-014).** Caddy terminates TLS and serves
    the domain. `/` and `/api/v1/*` go to the Next.js app. `/worker/v1/*` and
    `/api/v1/workers/join` go to the control plane, so remote workers can
-   reach it. The control plane binds to `127.0.0.1`. Build the web app with
+   reach it. The control plane binds to `127.0.0.1`, and so does the Next.js
+   app: Caddy must be the only way in, because Caddy replaces a client's
+   `X-Forwarded-For` and Next does not (§5.2). Build the web app with
    the right `RO_CONTROL_PLANE_URL` (the rewrite is fixed at build). Set
    `RO_WEB_ORIGINS` to the domain. systemd units for all three, and Postgres
    backups.

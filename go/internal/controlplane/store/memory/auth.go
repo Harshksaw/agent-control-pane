@@ -74,6 +74,17 @@ func (m *Store) GetLiveWorkerCredentialByHash(_ context.Context, hash []byte) (s
 	return store.WorkerCredential{}, store.ErrNotFound
 }
 
+// LockAccounts needs no lock here: InTx already runs one transaction at a time.
+func (t *tx) LockAccounts(context.Context) (int, error) { return len(t.state.accounts), nil }
+
+func (t *tx) GetAccountForUpdate(_ context.Context, id string) (store.Account, error) {
+	a, ok := t.state.accounts[id]
+	if !ok {
+		return store.Account{}, store.ErrNotFound
+	}
+	return a, nil
+}
+
 func (t *tx) CreateAccount(_ context.Context, a store.Account) error {
 	if _, ok := t.state.accounts[a.ID]; ok {
 		return fmt.Errorf("create account %s: %w (duplicate id)", a.ID, store.ErrConflict)

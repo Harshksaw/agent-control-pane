@@ -3,6 +3,8 @@
 package ratelimit
 
 import (
+	"net"
+	"slices"
 	"sync"
 	"time"
 )
@@ -22,8 +24,12 @@ func New(max int, window time.Duration) *Limiter {
 	return &Limiter{max: max, window: window, fails: map[string][]time.Time{}}
 }
 
-// Allowed reports whether every key is under its limit at now.
-func (l *Limiter) Allowed(now time.Time, keys ...string) bool {
+// Reserve counts an attempt against every key before it is checked, and
+// reports false, counting nothing, if any key is already at its limit.
+// Counting first matters: a burst of parallel attempts would otherwise all
+// pass the check while the first ones are still being verified. An attempt
+// that succeeds, or never ran, is handed back with Refund.
+func (l *Limiter) Reserve(now time.Time, keys ...string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, k := range keys {
@@ -31,21 +37,32 @@ func (l *Limiter) Allowed(now time.Time, keys ...string) bool {
 			return false
 		}
 	}
-	return true
-}
-
-// Fail records a failed attempt against every key.
-func (l *Limiter) Fail(now time.Time, keys ...string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
 	for _, k := range keys {
-		l.fails[k] = append(l.recent(k, now), now)
+		l.fails[k] = append(l.fails[k], now)
 	}
 	// Keys that went quiet would otherwise stay forever; sweep them now and
 	// then, so memory is bounded by the attempts of the last window.
 	if len(l.fails) > 1024 {
 		for k := range l.fails {
 			l.recent(k, now)
+		}
+	}
+	return true
+}
+
+// Refund removes the attempt that Reserve counted at now.
+func (l *Limiter) Refund(now time.Time, keys ...string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		ts := l.fails[k]
+		if i := slices.IndexFunc(ts, now.Equal); i >= 0 {
+			ts = slices.Delete(ts, i, i+1)
+		}
+		if len(ts) == 0 {
+			delete(l.fails, k)
+		} else {
+			l.fails[k] = ts
 		}
 	}
 }
@@ -65,4 +82,14 @@ func (l *Limiter) recent(k string, now time.Time) []time.Time {
 	}
 	l.fails[k] = ts
 	return ts
+}
+
+// IPKey is the limiter key for a client address. An IPv6 client is keyed by
+// its /64, since one host commonly holds a whole /64 and could otherwise
+// rotate through addresses to reset its count.
+func IPKey(ip string) string {
+	if a := net.ParseIP(ip); a != nil && a.To4() == nil {
+		return "ip:" + a.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return "ip:" + ip
 }

