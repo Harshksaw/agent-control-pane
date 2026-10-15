@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net"
@@ -8,6 +9,8 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 )
@@ -40,6 +43,52 @@ func (h *handlers) requireSession(next http.HandlerFunc) http.Handler {
 func accountID(r *http.Request) string {
 	a, _ := accounts.FromContext(r.Context())
 	return a.ID
+}
+
+// DefaultSessionRecheck is how often a long-lived request re-checks its
+// login session.
+const DefaultSessionRecheck = 30 * time.Second
+
+// requireLiveSession is requireSession for a long-lived request, the
+// terminal stream. Checking only before the upgrade would let a stream
+// opened before logout, expiry or a password reset outlive it, so the
+// session is re-checked every SessionRecheck and, once it has ended, the
+// request's context is cancelled with cause accounts.ErrUnauthenticated.
+// A failed check that is not a verdict (the database is down) keeps the
+// stream; the next check decides.
+func (h *handlers) requireLiveSession(next http.HandlerFunc) http.Handler {
+	return h.requireSession(func(w http.ResponseWriter, r *http.Request) {
+		every := h.SessionRecheck
+		if every <= 0 {
+			every = DefaultSessionRecheck
+		}
+		ctx, cancel := context.WithCancelCause(r.Context())
+		token := sessionToken(r)
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer cancel(nil)
+		wg.Go(func() {
+			tick := time.NewTicker(every)
+			defer tick.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-tick.C:
+				}
+				_, err := h.Accounts.Resolve(ctx, token)
+				switch {
+				case errors.Is(err, accounts.ErrUnauthenticated):
+					h.Log.Info("login session ended; closing stream", slog.String("path", r.URL.Path))
+					cancel(err)
+					return
+				case err != nil && ctx.Err() == nil:
+					h.Log.Warn("re-check login session", slog.Any("error", err))
+				}
+			}
+		})
+		next(w, r.WithContext(ctx))
+	})
 }
 
 // sessionToken returns the Bearer token if the request has an Authorization
@@ -110,9 +159,15 @@ func originAllowed(origin, host string, patterns []string) bool {
 // clientIP is the address login attempts are limited by. The control plane
 // binds to loopback and the dashboard proxies /api/v1/* to it, so a loopback
 // peer is a local proxy: then the client is the rightmost address in
-// X-Forwarded-For that is not loopback itself. Each proxy appends the peer it
-// saw, so entries to the left of that one are the client's own claims and are
+// X-Forwarded-For that is not loopback itself, and entries to its left are
 // ignored. A peer that is not loopback is the client.
+//
+// This trusts the hop in front of the dashboard to set the header. Next.js
+// does not: it adds the peer only when the request has no X-Forwarded-For,
+// so a client talking to Next directly can name any address and dodge the
+// per-IP limit (the per-email limit still holds). The deploy (design §10)
+// therefore puts Caddy in front, which replaces X-Forwarded-For from
+// untrusted clients, and Next must not be reachable except through it.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
