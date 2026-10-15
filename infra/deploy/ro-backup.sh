@@ -26,5 +26,7 @@ if [ "$(wc -c <"$out.tmp")" -lt 1024 ]; then
 fi
 mv "$out.tmp" "$out"
 # Only after a good dump: old ones are removed.
-find "$dir" -name 'remote-orchestrator-*.dump' -mtime +"$keep" -delete
+# -mtime +N matches ages of N+1 full days or more, so N = keep - 1 removes
+# dumps once they are keep days old.
+find "$dir" -name 'remote-orchestrator-*.dump' -mtime +"$((keep - 1))" -delete
 echo "backup written: $out"

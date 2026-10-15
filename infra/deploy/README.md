@@ -69,9 +69,11 @@ systemd units, and syntax-checks the backup script.
    restart. Then replace `ro.example.com` in `nginx/ro.conf`, install and
    link it, and `sudo nginx -t && sudo systemctl reload nginx`.
 7. Open `https://<host>`; it goes to `/setup`. Use the token from the journal.
-8. Add worker on the dashboard, run the shown `ro-worker join` on the worker
-   machine **as the same user the service runs as** (it writes the credential
-   to that user's default state directory, where the service looks), then
+8. Add worker on the dashboard, then on the worker machine, **as the user
+   the service runs as and with the service's environment file** (so `join`
+   writes the credential where the service reads it):
+   `set -a; . /etc/remote-orchestrator/worker.env; set +a`, then the shown
+   `ro-worker join …`. Then
    `systemctl enable --now ro-worker`. Stopping the service leaves tmux and the
    agent running (`KillMode=process`); `tmux kill-session -t ro-main` ends them.
 9. `systemctl enable --now ro-backup.timer`; run `ro-backup.service` once and
