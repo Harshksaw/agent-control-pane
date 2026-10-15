@@ -7,7 +7,7 @@
 //	GET /ready                  readiness: dependencies needed to serve are up
 //	/api/v1/auth/...            setup, login, logout, me (auth.go)
 //	GET /api/v1/system/status   aggregate status for the UI and `ro status`
-//	GET /api/v1/workers         workers with derived online/offline status
+//	GET /api/v1/workers         the caller's workers with derived online/offline status
 //	GET /api/v1/workers/{id}
 //	GET /api/v1/workers/{id}/sessions   a worker's terminal sessions
 //	GET /api/v1/sessions/{id}/stream    WebSocket: one terminal session
@@ -17,7 +17,8 @@
 //
 // Every /api/ route needs a login session except setup, login and logout
 // (middleware.go), and every state-changing /api/ request passes the origin
-// check. /health and /ready are open.
+// check. /health and /ready are open. Reads see only the caller's workers
+// and their sessions; any other worker is a 404, never a 403.
 package api
 
 import (
@@ -157,7 +158,7 @@ func (h *handlers) systemStatus(w http.ResponseWriter, r *http.Request) {
 		resp.ContextEngine.Status = "unavailable"
 	}
 	if resp.Database.Status == "ok" {
-		views, err := h.Workers.List(ctx)
+		views, err := h.Workers.List(ctx, accountID(r))
 		if err != nil {
 			h.Log.Error("system status: list workers", slog.Any("error", err))
 		}
@@ -224,7 +225,7 @@ type listWorkersResponse struct {
 }
 
 func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
-	views, err := h.Workers.List(r.Context())
+	views, err := h.Workers.List(r.Context(), accountID(r))
 	if err != nil {
 		h.internalError(w, "list workers", err)
 		return
@@ -237,7 +238,7 @@ func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
-	v, err := h.Workers.Get(r.Context(), r.PathValue("id"))
+	v, err := h.Workers.Get(r.Context(), r.PathValue("id"), accountID(r))
 	if errors.Is(err, store.ErrNotFound) {
 		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
 		return

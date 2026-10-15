@@ -13,8 +13,6 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
-	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
-	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 )
 
@@ -209,17 +207,9 @@ func TestOpenStreamClosesOnLogout(t *testing.T) {
 	e := newEnv(t, envOptions{terminals: true, recheck: 20 * time.Millisecond})
 	token := e.signIn(t)
 
-	// An exited session: the stream reports it and stays open, with no
-	// worker needed.
-	workerID := ids.New(ids.Worker)
-	now := time.Now()
-	if err := e.store.InTx(ctx, func(tx store.Tx) error {
-		_, err := tx.UpsertWorker(ctx, worker.Worker{ID: workerID, FirstSeenAt: now, LastConnectedAt: now})
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	rec, err := e.terms.Ensure(ctx, workerID, "ro-main", "claude", "/work")
+	// An exited session on the owner's worker: the stream reports it and
+	// stays open, with no worker connection needed.
+	rec, err := e.terms.Ensure(ctx, e.openWorker(t, e.ownerID), "ro-main", "claude", "/work")
 	if err != nil {
 		t.Fatal(err)
 	}

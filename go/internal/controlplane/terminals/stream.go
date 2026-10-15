@@ -29,9 +29,9 @@ const maxClientFrame = 1 << 20
 //	GET /api/v1/sessions/{id}/stream     WebSocket, binary frames (wire.go)
 //	GET /api/v1/workers/{id}/sessions    discovery, JSON (routes.go)
 //
-// The API layer lets a request through only with a login session (D-009).
-// TODO(auth): Task 6 also checks that the session's worker belongs to the
-// caller, answering 404 before the upgrade if not.
+// The API layer lets a request through only with a login session (D-009),
+// and both routes answer 404 for a worker or session the caller does not own,
+// the stream before it upgrades.
 type Endpoints struct {
 	streams        sync.WaitGroup
 	svc            *Service
@@ -58,7 +58,7 @@ func NewEndpoints(svc *Service, hub *Hub, bridge *Bridge, originPatterns []strin
 // the worker returns.
 func (e *Endpoints) ServeStream(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
-	rec, err := e.svc.Get(r.Context(), sessionID)
+	rec, err := e.svc.GetOwned(r.Context(), sessionID, accountID(r))
 	if errors.Is(err, store.ErrNotFound) {
 		problem(w, http.StatusNotFound, "Not Found", "no terminal session with that id")
 		return

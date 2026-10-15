@@ -13,6 +13,7 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -42,10 +43,11 @@ type envOptions struct {
 
 type env struct {
 	srv     *httptest.Server
+	st      *memory.Store
 	workers *workers.Service
-	accts   *accounts.Service
-	store   *memory.Store
 	terms   *terminals.Service
+	accts   *accounts.Service
+	ownerID string // the first account, once signIn has run
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -74,7 +76,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, workers: svc, accts: accts, store: st, terms: terms}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, accts: accts}
 }
 
 // signIn creates the first account, or signs in to it, and returns a
@@ -82,17 +84,54 @@ func newEnv(t *testing.T, o envOptions) *env {
 func (e *env) signIn(t *testing.T) string {
 	t.Helper()
 	ctx := context.Background()
+	var a accounts.Account
 	var s accounts.Session
 	var err error
 	if tok := e.accts.SetupToken(); tok != "" {
-		_, s, err = e.accts.Setup(ctx, tok, testEmail, testPassword)
+		a, s, err = e.accts.Setup(ctx, tok, testEmail, testPassword)
 	} else {
-		_, s, err = e.accts.Login(ctx, testEmail, testPassword, "192.0.2.1")
+		a, s, err = e.accts.Login(ctx, testEmail, testPassword, "192.0.2.1")
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.ownerID = a.ID
 	return s.Token
+}
+
+// addAccount creates another account, signs in to it, and returns its
+// session token and id.
+func (e *env) addAccount(t *testing.T, email string) (token, id string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := e.accts.CreateAccount(ctx, email, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	a, s, err := e.accts.Login(ctx, email, testPassword, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Token, a.ID
+}
+
+// openWorker connects a new worker and, unless accountID is empty, makes
+// that account its owner, as a join would.
+func (e *env) openWorker(t *testing.T, accountID string) string {
+	t.Helper()
+	ctx := context.Background()
+	id := ids.New(ids.Worker)
+	if _, err := e.workers.Open(ctx, worker.Hello{
+		WorkerID: id, WorkerVersion: "0.1.0", SupportedProtocolVersions: []string{worker.ProtocolV1},
+		OS: "linux", Architecture: "amd64",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if accountID != "" {
+		if err := e.st.InTx(ctx, func(tx store.Tx) error { return tx.ClaimWorker(ctx, id, accountID) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
 }
 
 // get makes a signed-in GET with the session cookie.
@@ -138,13 +177,7 @@ func TestHealthAndReady(t *testing.T) {
 func TestSystemStatusAndWorkers(t *testing.T) {
 	e := newEnv(t, envOptions{ce: errors.New("context engine down")})
 	tok := e.signIn(t)
-	id := ids.New(ids.Worker)
-	if _, err := e.workers.Open(context.Background(), worker.Hello{
-		WorkerID: id, WorkerVersion: "0.1.0", SupportedProtocolVersions: []string{worker.ProtocolV1},
-		OS: "linux", Architecture: "amd64",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	id := e.openWorker(t, e.ownerID)
 
 	var st struct {
 		ContextEngine struct{ Status string } `json:"context_engine"`
@@ -190,11 +223,72 @@ func TestTerminalRoutesAreRegistered(t *testing.T) {
 	var list struct {
 		Sessions []any `json:"sessions"`
 	}
-	if code := e.get(t, tok, "/api/v1/workers/"+ids.New(ids.Worker)+"/sessions", &list); code != 200 || list.Sessions == nil {
+	id := e.openWorker(t, e.ownerID)
+	if code := e.get(t, tok, "/api/v1/workers/"+id+"/sessions", &list); code != 200 || list.Sessions == nil {
 		t.Fatalf("sessions route = %d %+v, want 200 and an empty list", code, list)
 	}
 	var p map[string]any
+	if code := e.get(t, tok, "/api/v1/workers/"+ids.New(ids.Worker)+"/sessions", &p); code != 404 || p["title"] != "Not Found" {
+		t.Fatalf("sessions of an unknown worker = %d %v, want a 404 problem", code, p)
+	}
 	if code := e.get(t, tok, "/api/v1/sessions/tsess_00000000000000000000000000/stream", &p); code != 404 || p["title"] != "Not Found" {
 		t.Fatalf("stream of an unknown session = %d %v, want a 404 problem", code, p)
+	}
+}
+
+// TestAnotherAccountsWorkersAreHidden checks ownership on every read: a
+// worker another account owns, or that nobody has claimed, looks exactly like
+// one that does not exist.
+func TestAnotherAccountsWorkersAreHidden(t *testing.T) {
+	e := newEnv(t, envOptions{terminals: true})
+	a := e.signIn(t)
+	b, bID := e.addAccount(t, "second@example.com")
+	aWorker := e.openWorker(t, e.ownerID)
+	unclaimed := e.openWorker(t, "")
+	bWorker := e.openWorker(t, bID)
+	sess, err := e.terms.Ensure(context.Background(), aWorker, "ro-main", "claude-code", "/srv/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type list struct {
+		Workers []struct{ ID string }
+	}
+	type status struct {
+		Workers struct{ Total, Online int }
+	}
+	for _, c := range []struct {
+		name, token, mine string
+	}{{"A", a, aWorker}, {"B", b, bWorker}} {
+		var l list
+		if code := e.get(t, c.token, "/api/v1/workers", &l); code != 200 || len(l.Workers) != 1 || l.Workers[0].ID != c.mine {
+			t.Errorf("%s lists %d %+v, want only %s", c.name, code, l, c.mine)
+		}
+		var st status
+		e.get(t, c.token, "/api/v1/system/status", &st)
+		if st.Workers.Total != 1 || st.Workers.Online != 1 {
+			t.Errorf("%s system status workers = %+v, want 1 of 1", c.name, st.Workers)
+		}
+	}
+
+	for _, path := range []string{
+		"/api/v1/workers/" + aWorker,
+		"/api/v1/workers/" + aWorker + "/sessions",
+		"/api/v1/workers/" + unclaimed,
+		"/api/v1/workers/" + unclaimed + "/sessions",
+		"/api/v1/sessions/" + sess.ID + "/stream",
+	} {
+		var p map[string]any
+		if code := e.get(t, b, path, &p); code != 404 || p["title"] != "Not Found" {
+			t.Errorf("B: %s = %d %v, want a 404 problem", path, code, p)
+		}
+	}
+
+	if code := e.get(t, a, "/api/v1/workers/"+aWorker+"/sessions", nil); code != 200 {
+		t.Errorf("A: own sessions = %d", code)
+	}
+	// A plain GET passes the ownership check and then fails the upgrade.
+	if code := e.get(t, a, "/api/v1/sessions/"+sess.ID+"/stream", nil); code != http.StatusUpgradeRequired {
+		t.Errorf("A: own stream without an upgrade = %d, want 426", code)
 	}
 }
