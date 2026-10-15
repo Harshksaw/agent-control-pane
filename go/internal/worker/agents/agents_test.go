@@ -21,6 +21,23 @@ func TestGetClaudeCode(t *testing.T) {
 	}
 }
 
+func TestGetCodex(t *testing.T) {
+	a, err := agents.Get("codex")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if prog, args := a.AgentCommand(); a.Name() != "codex" || prog != "codex" || len(args) != 0 {
+		t.Fatalf("codex adapter = %q runs %q %v, want codex running codex with no arguments", a.Name(), prog, args)
+	}
+}
+
+// Worker capabilities list every adapter, sorted.
+func TestNamesListsBothAgents(t *testing.T) {
+	if got := agents.Names(); !slices.Equal(got, []string{"claude-code", "codex"}) {
+		t.Fatalf("Names() = %v, want [claude-code codex]", got)
+	}
+}
+
 func TestGetUnknownAdapter(t *testing.T) {
 	if _, err := agents.Get("nope"); err == nil {
 		t.Fatal("want an error for an unknown adapter")

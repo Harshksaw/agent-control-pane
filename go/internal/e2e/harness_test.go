@@ -57,13 +57,15 @@ func startControlPlane(t *testing.T) *controlPlane {
 	srv.Config.BaseContext = func(net.Listener) context.Context { return ctx }
 	srv.Start()
 	t.Cleanup(func() {
+		// Stop new connections first, so none can start while Drain waits;
+		// Close does not wait for hijacked WebSockets, which Drain then does.
 		cancel()
+		srv.Close()
 		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer dcancel()
 		if err := st.Drain(dctx); err != nil {
 			t.Errorf("control plane did not drain: %v", err)
 		}
-		srv.Close()
 	})
 	return &controlPlane{URL: srv.URL, stack: st}
 }

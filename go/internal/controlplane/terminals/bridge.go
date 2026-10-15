@@ -240,6 +240,11 @@ func (b *Bridge) Resize(workerID, sessionID string, cols, rows uint16) error {
 // current connection reaches RecordInput. If input is ever recorded on
 // another path, add that check to RecordInput.
 func (b *Bridge) Input(ctx context.Context, workerID, sessionID string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err // the viewer's request has ended; send nothing
+	}
+	// Bytes that are sent are counted even if ctx ends meanwhile.
+	ctx = context.WithoutCancel(ctx)
 	b.mu.Lock()
 	_, ended := b.ended[sessionID]
 	a, ok := b.assigned[sessionID]

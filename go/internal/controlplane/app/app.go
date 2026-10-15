@@ -116,6 +116,16 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Failed-login events are written in the background. Wait for them on
+	// every way out, with a budget of their own, before the deferred
+	// db.Close above runs.
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := st.Accounts.Drain(dctx); err != nil {
+			log.Warn("failed-login events did not finish writing", slog.Any("error", err))
+		}
+	}()
 	if n, err := st.Workers.RecoverAfterRestart(ctx); err != nil {
 		return fmt.Errorf("recover worker sessions: %w", err)
 	} else if n > 0 {
