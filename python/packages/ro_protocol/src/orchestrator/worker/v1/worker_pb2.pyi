@@ -98,9 +98,11 @@ class WorkerRejected(_message.Message):
         REASON_UNSPECIFIED: _ClassVar[WorkerRejected.Reason]
         REASON_UNSUPPORTED_PROTOCOL_VERSION: _ClassVar[WorkerRejected.Reason]
         REASON_INVALID_HELLO: _ClassVar[WorkerRejected.Reason]
+        REASON_UNAUTHORIZED: _ClassVar[WorkerRejected.Reason]
     REASON_UNSPECIFIED: WorkerRejected.Reason
     REASON_UNSUPPORTED_PROTOCOL_VERSION: WorkerRejected.Reason
     REASON_INVALID_HELLO: WorkerRejected.Reason
+    REASON_UNAUTHORIZED: WorkerRejected.Reason
     REASON_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     reason: WorkerRejected.Reason

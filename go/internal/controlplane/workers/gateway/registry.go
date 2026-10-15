@@ -24,15 +24,25 @@ const outboundCapacity = 256
 type Outbound struct {
 	ch      chan *workerv1.ControlPlaneMessage
 	retired chan struct{} // closed when a newer connection replaces this one
+
+	revokeOnce sync.Once
+	revoked    chan struct{} // closed when the worker's credential is revoked
 }
 
 func newOutbound(n int) *Outbound {
-	return &Outbound{ch: make(chan *workerv1.ControlPlaneMessage, n), retired: make(chan struct{})}
+	return &Outbound{ch: make(chan *workerv1.ControlPlaneMessage, n), retired: make(chan struct{}), revoked: make(chan struct{})}
 }
 
 // Retired is closed when a newer connection from the same worker replaces
 // this one. The gateway then closes this connection.
 func (o *Outbound) Retired() <-chan struct{} { return o.retired }
+
+// Revoked is closed when the worker's credential is revoked. The gateway
+// then closes this connection.
+func (o *Outbound) Revoked() <-chan struct{} { return o.revoked }
+
+// revoke closes Revoked, once.
+func (o *Outbound) revoke() { o.revokeOnce.Do(func() { close(o.revoked) }) }
 
 // enqueue queues msg without blocking and reports whether it was accepted.
 // The channel is never closed, so a late enqueue after the connection ends is
@@ -130,6 +140,18 @@ func (r *Registry) route(workerID string, o *Outbound, fn func()) bool {
 	}
 	fn()
 	return true
+}
+
+// Disconnect closes the worker's live connection, if it has one, because its
+// credential was revoked. Calling it again, or for a worker that is not
+// connected, does nothing.
+func (r *Registry) Disconnect(workerID string) {
+	r.mu.Lock()
+	o, ok := r.conns[workerID]
+	r.mu.Unlock()
+	if ok {
+		o.revoke()
+	}
 }
 
 // Send queues msg for the worker's live connection. It never blocks.

@@ -4,8 +4,8 @@
 // directory. Hostnames are never used as identity: machines get renamed and
 // reimaged, and two machines can share a name.
 //
-// Today the identity is self-asserted. Enrollment will bind it to a
-// credential issued by the control plane (see SECURITY.md).
+// The identity is bound to the account by `ro-worker join`, which stores the
+// credential the control plane issues next to it (credential.go).
 package identity
 
 import (
@@ -66,22 +66,23 @@ func LoadOrCreate(dir string, now time.Time) (Identity, bool, error) {
 		return Identity{}, false, err
 	}
 	id = Identity{WorkerID: ids.NewAt(ids.Worker, now), CreatedAt: now.UTC()}
-	if err := write(dir, id); err != nil {
+	if err := writeJSON(dir, FileName, id); err != nil {
 		return Identity{}, false, err
 	}
 	return id, true, nil
 }
 
-func write(dir string, id Identity) error {
+// writeJSON writes v to name in dir, readable by the owner only.
+func writeJSON(dir, name string, v any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}
-	data, err := json.MarshalIndent(id, "", "  ")
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	// Write-then-rename so a crash never leaves a half-written identity.
-	tmp, err := os.CreateTemp(dir, FileName+".*")
+	// Write-then-rename so a crash never leaves a half-written file.
+	tmp, err := os.CreateTemp(dir, name+".*")
 	if err != nil {
 		return err
 	}
@@ -101,5 +102,5 @@ func write(dir string, id Identity) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), filepath.Join(dir, FileName))
+	return os.Rename(tmp.Name(), filepath.Join(dir, name))
 }

@@ -86,7 +86,7 @@ tasks:
       - go -C {{.GO}} run ./cmd/control-plane
 
   dev:worker:
-    desc: Run ro-worker against the local control plane
+    desc: Run ro-worker against the local control plane (join it first; see .env.example)
     deps: [_need:go]
     cmds:
       - go -C {{.GO}} run ./cmd/ro-worker

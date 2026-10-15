@@ -27,8 +27,10 @@ var ErrNotFound = errors.New("not found")
 var ErrConflict = errors.New("conflict")
 
 // ErrForbidden is returned when a write would act on another account's
-// entity, such as claiming a worker someone else owns. API handlers turn it
-// into a 404, never a 403 (D-009).
+// entity, such as claiming a worker someone else owns. Reads hide such an
+// entity as a 404 (D-009); the one 403 is a join exchange naming a worker
+// another account owns, whose caller holds a valid code and the worker's own
+// id (plan Task 7).
 var ErrForbidden = errors.New("forbidden")
 
 // Store is the transactional persistence interface.

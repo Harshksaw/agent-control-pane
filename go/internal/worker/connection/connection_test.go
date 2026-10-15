@@ -2,6 +2,7 @@ package connection_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -372,5 +373,96 @@ func TestSessionTrafficDoesNotStandInForAcks(t *testing.T) {
 	// some other reason, which would prove nothing about the watchdog.
 	if n := handled.Load(); n < 5 {
 		t.Fatalf("first connection handled %d inputs before the reconnect, want at least 5", n)
+	}
+}
+
+func TestDialSendsTheSecretAsABearerToken(t *testing.T) {
+	got := make(chan string, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case got <- r.Header.Get("Authorization"):
+		default:
+		}
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = connection.Run(ctx, connection.Config{
+			ControlPlaneURL: srv.URL,
+			Secret:          "rowk_test-secret",
+			Hello:           &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+			Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
+			MinBackoff:      10 * time.Millisecond,
+			MaxBackoff:      50 * time.Millisecond,
+		})
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case h := <-got:
+		if h != "Bearer rowk_test-secret" {
+			t.Fatalf("Authorization = %q, want the secret as a bearer token", h)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never dialled")
+	}
+}
+
+// A 401 means the secret was revoked or never valid: retrying cannot help,
+// so Run stops at once instead of reconnecting forever.
+func TestRefusedCredentialStopsRun(t *testing.T) {
+	var dials atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		dials.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := connection.Run(ctx, connection.Config{
+		ControlPlaneURL: srv.URL, Secret: "rowk_revoked",
+		Hello:      &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+	})
+	if !errors.Is(err, connection.ErrCredentialRefused) {
+		t.Fatalf("Run = %v, want ErrCredentialRefused", err)
+	}
+	if n := dials.Load(); n != 1 {
+		t.Fatalf("dialled %d times, want 1", n)
+	}
+}
+
+// A hello rejected as unauthorized means the secret belongs to another
+// worker: as hopeless as a 401, so it is ErrCredentialRefused (exit 3).
+func TestUnauthorizedHelloIsARefusedCredential(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		var hello workerv1.WorkerMessage
+		if err := workerws.Read(r.Context(), conn, &hello); err != nil {
+			return
+		}
+		_ = workerws.Write(r.Context(), conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Rejected{
+			Rejected: &workerv1.WorkerRejected{Reason: workerv1.WorkerRejected_REASON_UNAUTHORIZED},
+		}})
+		_ = conn.Close(workerws.CloseRejected, "rejected")
+	}))
+	t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := connection.Run(ctx, connection.Config{
+		ControlPlaneURL: srv.URL, Secret: "rowk_other-worker",
+		Hello:      &workerv1.WorkerHello{WorkerId: "wrk_test", SupportedProtocolVersions: []string{"v1"}},
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MinBackoff: 10 * time.Millisecond, MaxBackoff: 50 * time.Millisecond,
+	})
+	if !errors.Is(err, connection.ErrCredentialRefused) || !errors.Is(err, connection.ErrRejected) {
+		t.Fatalf("Run = %v, want ErrCredentialRefused wrapping ErrRejected", err)
 	}
 }

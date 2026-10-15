@@ -98,6 +98,9 @@ message WorkerRejected {
     REASON_UNSPECIFIED = 0;
     REASON_UNSUPPORTED_PROTOCOL_VERSION = 1;
     REASON_INVALID_HELLO = 2;
+    // The hello's worker_id is not the worker the connection's credential
+    // belongs to. The worker must not retry with the same identity.
+    REASON_UNAUTHORIZED = 3;
   }
 }
 
