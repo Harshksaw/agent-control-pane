@@ -2265,7 +2265,7 @@ Each task above is tested alone. This one proves they connect, which is the fail
 **Interfaces:**
 - Consumes: everything above. The test builds the real control plane in process (`app` wiring with the memory store) and a real `connection.Run` whose session runtime uses a fake PTY: an `io.Pipe` pair standing in for the PTY master, with a `Capture` that returns fixed scrollback.
 
-- [ ] **Step 1: Write the test**
+- [x] **Step 1: Write the test**
 
 ```go
 func TestKeystrokeAndOutputCrossTheWholePath(t *testing.T) {
@@ -2317,12 +2317,14 @@ func TestReconnectKeepsTheSessionAndReattaches(t *testing.T) {
 
 Write the helpers in the same file. `DropConnection` closes the worker's websocket from the control-plane side, the way a network failure would. Use short reconnect backoff in the test config.
 
-- [ ] **Step 2: Run it**
+*As built (14 Oct):* the tests live in `go/internal/e2e/terminal_test.go`, written after auth, so they sign in and join the worker first; the helpers are shared with auth Task 12 in `harness_test.go`. The drop is a TCP proxy between worker and control plane that the test cuts (`tcpProxy.Cut`), which is closer to a network failure than closing from the control plane. A third test covers a tab opened while the worker is away.
+
+- [x] **Step 2: Run it**
 
 Run: `go -C go test -race ./internal/e2e/ -v`
 Expected: PASS. A failure here means two tasks disagree; fix the task that broke its stated interface, not the test.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```bash
 git add go/internal/e2e

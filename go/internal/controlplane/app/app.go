@@ -16,6 +16,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -111,50 +112,25 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 		}
 	}
 
-	svc, err := workers.NewService(db, clock.Real{}, workers.Config{
-		HeartbeatInterval: cfg.HeartbeatInterval, SessionTimeout: cfg.SessionTimeout,
-	}, log)
+	st, err := NewStack(ctx, db, cfg, log)
 	if err != nil {
 		return err
 	}
-	if n, err := svc.RecoverAfterRestart(ctx); err != nil {
+	if n, err := st.Workers.RecoverAfterRestart(ctx); err != nil {
 		return fmt.Errorf("recover worker sessions: %w", err)
 	} else if n > 0 {
 		log.Info("ended worker sessions left open by previous run", slog.Int("count", n))
 	}
-
-	// Accounts (D-009): every /api/ route but sign-in needs a session.
-	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken}, log)
-	if err != nil {
-		return err
-	}
 	// A generated token is printed, since the log is the only way to learn
 	// it. A configured one is not: the operator has it, and logs travel.
-	switch token := accts.SetupToken(); {
+	switch token := st.Accounts.SetupToken(); {
 	case token == "":
 	case cfg.SetupToken != "":
 		log.Warn("setup required; use RO_SETUP_TOKEN (open /setup on the dashboard)")
 	default:
 		log.Warn("setup required; setup token: " + token + " (open /setup on the dashboard)")
 	}
-
-	// Terminal sessions: the bridge is the gateway's session handler, which
-	// turns on the terminal_sessions feature in every welcome.
-	terms := terminals.New(db, clock.Real{}, log)
-	hub := terminals.NewHub()
-	reg := gateway.NewRegistry()
-	bridge := terminals.NewBridge(terms, hub, reg, log)
-
-	streams := terminals.NewEndpoints(terms, hub, bridge, cfg.WebOrigins, log)
-
-	mux := http.NewServeMux()
-	api.Routes(mux, api.Deps{
-		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Accounts: accts, Connections: reg,
-		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
-	})
-	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
-	mux.Handle("GET "+gateway.Path, gw)
+	svc, mux, gw, streams := st.Workers, st.Handler, st.gateway, st.streams
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
@@ -222,4 +198,62 @@ func Migrate(ctx context.Context, cfg Config, log *slog.Logger, cmd string) erro
 	default:
 		return fmt.Errorf("unknown migrate command %q (want up or status)", cmd)
 	}
+}
+
+// Database is the store the control plane runs on, which it can also ping.
+type Database interface {
+	store.Store
+	Ping(ctx context.Context) error
+}
+
+// Stack is the control plane's HTTP surface (the public API and the worker
+// gateway on one handler) and the services behind it, wired over db. Serve
+// runs it on PostgreSQL; end-to-end tests run it on the memory store.
+type Stack struct {
+	Handler  http.Handler
+	Workers  *workers.Service
+	Accounts *accounts.Service
+
+	gateway *gateway.Handler
+	streams *terminals.Endpoints
+}
+
+// NewStack wires the control plane over db.
+func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*Stack, error) {
+	svc, err := workers.NewService(db, clock.Real{}, workers.Config{
+		HeartbeatInterval: cfg.HeartbeatInterval, SessionTimeout: cfg.SessionTimeout,
+	}, log)
+	if err != nil {
+		return nil, err
+	}
+	// Accounts (D-009): every /api/ route but sign-in needs a session.
+	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken}, log)
+	if err != nil {
+		return nil, err
+	}
+
+	// Terminal sessions: the bridge is the gateway's session handler, which
+	// turns on the terminal_sessions feature in every welcome.
+	terms := terminals.New(db, clock.Real{}, log)
+	hub := terminals.NewHub()
+	reg := gateway.NewRegistry()
+	bridge := terminals.NewBridge(terms, hub, reg, log)
+	streams := terminals.NewEndpoints(terms, hub, bridge, cfg.WebOrigins, log)
+
+	mux := http.NewServeMux()
+	api.Routes(mux, api.Deps{
+		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
+		Terminals: streams, Accounts: accts, Connections: reg,
+		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
+	})
+	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
+	mux.Handle("GET "+gateway.Path, gw)
+	return &Stack{Handler: mux, Workers: svc, Accounts: accts, gateway: gw, streams: streams}, nil
+}
+
+// Drain waits for worker connections and terminal streams to finish, after
+// their context has ended.
+func (s *Stack) Drain(ctx context.Context) {
+	_ = s.gateway.Drain(ctx)
+	_ = s.streams.Drain(ctx)
 }

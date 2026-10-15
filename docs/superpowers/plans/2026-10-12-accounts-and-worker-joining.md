@@ -258,14 +258,16 @@ Events: `account.created`, `account.login_succeeded`,
 
 ## Task 12: End to end
 
-**Files:** `go/internal/e2e/auth_test.go` (or next to Task 13 of Phase 1).
+**Files:** `go/internal/e2e/auth_test.go`, with the shared harness in
+`go/internal/e2e/harness_test.go` (the control plane is `app.NewStack` on
+the memory store).
 
-- [ ] **Step 1:** One test with a real control plane (memory store) and a
+- [x] **Step 1:** One test with a real control plane (memory store) and a
   real worker connection (fake pty backend): setup → login → create join code
   → `join` → worker connects → the owner lists and streams the session → a
   second account gets 404 → revoke → the worker is disconnected and exits
   with status 3.
-- [ ] **Step 2:** Run it 5 times under `-race`.
+- [x] **Step 2:** Run it 5 times under `-race`.
 
 ## Manual verification (on the VPS, before deploy)
 
