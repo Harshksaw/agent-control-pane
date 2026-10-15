@@ -120,7 +120,8 @@ func (h *handlers) publicHost(r *http.Request) string {
 // plainHost reports whether s is non-empty and only has the characters of a
 // host name, an IP address and a port.
 func plainHost(s string) bool {
-	return s != "" && !strings.ContainsFunc(s, func(c rune) bool {
-		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-:[]", c))
-	})
+	allowed := func(c rune) bool {
+		return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-:[]", c)
+	}
+	return s != "" && !strings.ContainsFunc(s, func(c rune) bool { return !allowed(c) })
 }
