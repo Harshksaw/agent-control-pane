@@ -46,7 +46,7 @@ func (h *handlers) createJoinCode(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, joinCodeJSON{
 		Code: c.Code, ExpiresAt: c.ExpiresAt,
-		Command: "ro-worker join --server https://" + h.publicHost(r) + " --code " + c.Code,
+		Command: joinCommand(h.publicHost(r), c.Code),
 	})
 }
 
@@ -114,7 +114,22 @@ func (h *handlers) publicHost(r *http.Request) string {
 			return fwd
 		}
 	}
-	return r.Host
+	if plainHost(r.Host) {
+		return r.Host
+	}
+	// Go accepts a Host header with shell syntax in it; never echo one.
+	return "CONTROL_PLANE_HOST"
+}
+
+// joinCommand is the command the dashboard shows. host is a plain
+// host[:port]; an IPv6 address is quoted, since a shell would read its
+// brackets as a glob.
+func joinCommand(host, code string) string {
+	server := "https://" + host
+	if strings.ContainsAny(host, "[]") {
+		server = "'" + server + "'"
+	}
+	return "ro-worker join --server " + server + " --code " + code
 }
 
 // plainHost reports whether s is non-empty and only has the characters of a

@@ -163,6 +163,15 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.reject(ctx, conn, errWrongWorker)
 		return
 	}
+	// Check again before Open: a credential revoked while the hello was on
+	// its way must not get to replace the worker's current connection.
+	if err := h.svc.CheckWorkerCredential(ctx, secret); err != nil {
+		if errors.Is(err, workers.ErrWorkerUnauthenticated) {
+			err = errCredentialRevoked
+		}
+		h.reject(ctx, conn, err)
+		return
+	}
 	welcome, err := h.svc.Open(ctx, helloFromProto(hello))
 	if err != nil {
 		h.reject(ctx, conn, err)
@@ -221,15 +230,17 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		}
 	}()
 
-	// A revoke that committed after the check before the upgrade found no
-	// connection to disconnect, and the hello may take up to helloTimeout.
-	// Revoke commits before it disconnects, so checking again once
-	// registered catches it whichever comes first.
+	// A revoke that committed after the check before Open found no
+	// connection to disconnect. Revoke commits before it disconnects, so
+	// checking again once registered catches it whichever comes first. If
+	// the check cannot be made, the connection closes: nothing checks the
+	// credential again for its lifetime, and the worker reconnects.
 	switch err := h.svc.CheckWorkerCredential(ctx, secret); {
 	case errors.Is(err, workers.ErrWorkerUnauthenticated):
 		out.revoke()
 	case err != nil:
-		log.Warn("re-check worker credential", slog.Any("error", err))
+		log.Warn("re-check worker credential; closing", slog.Any("error", err))
+		_ = conn.Close(websocket.StatusInternalError, "credential check failed; reconnect")
 	}
 
 	reason := h.loop(ctx, serverCtx, conn, workerID, welcome.SessionID, out, log)
@@ -370,10 +381,14 @@ func (h *Handler) closeSession(log *slog.Logger, sessionID string, reason worker
 // connection's credential belongs to.
 var errWrongWorker = errors.New("hello worker_id does not match the credential")
 
+// errCredentialRevoked means the credential was revoked after the check
+// before the upgrade, while the hello was on its way.
+var errCredentialRevoked = errors.New("worker credential revoked")
+
 func (h *Handler) reject(ctx context.Context, conn *websocket.Conn, err error) {
 	reason := workerv1.WorkerRejected_REASON_INVALID_HELLO
 	switch {
-	case errors.Is(err, errWrongWorker):
+	case errors.Is(err, errWrongWorker), errors.Is(err, errCredentialRevoked):
 		reason = workerv1.WorkerRejected_REASON_UNAUTHORIZED
 	case errors.Is(err, worker.ErrUnsupportedProtocol):
 		reason = workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION

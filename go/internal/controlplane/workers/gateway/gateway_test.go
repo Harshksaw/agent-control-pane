@@ -664,8 +664,9 @@ func TestRevokedWorkerIsDisconnectedAndRefused(t *testing.T) {
 
 // A revoke that commits after the credential check but before the hello,
 // when the connection is not yet registered and so cannot be disconnected,
-// still closes it once it registers.
-func TestRevokeBeforeHelloStillCloses(t *testing.T) {
+// is caught before the hello opens a session: the hello is rejected as
+// unauthorized, and nothing is registered for the worker.
+func TestRevokeBeforeHelloIsRejected(t *testing.T) {
 	tg, reg := startGateway(t, nil)
 	id := ids.New(ids.Worker)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -685,17 +686,14 @@ func TestRevokeBeforeHelloStillCloses(t *testing.T) {
 		WorkerId: id, WorkerVersion: "0.0.0-test", SupportedProtocolVersions: []string{worker.ProtocolV1},
 		Os: runtime.GOOS, Architecture: runtime.GOARCH,
 	}}})
-	for {
-		var msg workerv1.ControlPlaneMessage
-		err := workerws.Read(ctx, conn, &msg)
-		if err == nil {
-			continue // the welcome
-		}
-		// The reason tells this close from the session timing out.
-		var ce websocket.CloseError
-		if !errors.As(err, &ce) || ce.Code != workerws.CloseSessionEnded || ce.Reason != "worker credential revoked" {
-			t.Fatalf("closed with %v, want %d \"worker credential revoked\"", err, workerws.CloseSessionEnded)
-		}
-		break
+	if r := w.read().GetRejected(); r.GetReason() != workerv1.WorkerRejected_REASON_UNAUTHORIZED {
+		t.Fatalf("reply = %v, want WorkerRejected{REASON_UNAUTHORIZED}", r)
+	}
+	var msg workerv1.ControlPlaneMessage
+	if err := workerws.Read(ctx, conn, &msg); websocket.CloseStatus(err) != workerws.CloseRejected {
+		t.Fatalf("after the rejection: %v, want close %d", err, workerws.CloseRejected)
+	}
+	if !errors.Is(reg.Send(id, &workerv1.ControlPlaneMessage{}), gateway.ErrWorkerOffline) {
+		t.Error("the revoked connection was registered")
 	}
 }
