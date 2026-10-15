@@ -279,7 +279,9 @@ has to be undone:
 
 ## 10. After this plan
 
-1. **Deploy on the owner's domain (D-014).** Caddy terminates TLS and serves
+1. **Deploy on the owner's domain (D-014).** *Superseded by the proposed
+   plan `docs/superpowers/plans/2026-10-14-deploy-on-domain.md`, which uses
+   the VPS's existing nginx and routes `/api/` to the control plane.* Caddy terminates TLS and serves
    the domain. `/` and `/api/v1/*` go to the Next.js app. `/worker/v1/*` and
    `/api/v1/workers/join` go to the control plane, so remote workers can
    reach it. The control plane binds to `127.0.0.1`. Build the web app with
