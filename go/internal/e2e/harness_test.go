@@ -60,14 +60,19 @@ func startControlPlane(t *testing.T) *controlPlane {
 		cancel()
 		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer dcancel()
-		st.Drain(dctx)
+		if err := st.Drain(dctx); err != nil {
+			t.Errorf("control plane did not drain: %v", err)
+		}
 		srv.Close()
 	})
 	return &controlPlane{URL: srv.URL, stack: st}
 }
 
-// user is a signed-in browser: its session cookie, sent with the dashboard's
-// Origin as the dashboard's proxy would.
+// user is a signed-in browser: its session cookie, and on API requests an
+// Origin naming the control plane itself, which the origin check accepts.
+// The stream is dialled without an Origin (allowed for a WebSocket client
+// that is not a browser), so RO_WEB_ORIGINS is not exercised here; the api
+// and terminals packages test it.
 type user struct {
 	t     *testing.T
 	cp    *controlPlane

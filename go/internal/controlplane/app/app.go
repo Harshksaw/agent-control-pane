@@ -252,8 +252,14 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 }
 
 // Drain waits for worker connections and terminal streams to finish, after
-// their context has ended.
-func (s *Stack) Drain(ctx context.Context) {
-	_ = s.gateway.Drain(ctx)
-	_ = s.streams.Drain(ctx)
+// their context has ended, and reports any that did not.
+func (s *Stack) Drain(ctx context.Context) error {
+	var errs []error
+	if err := s.gateway.Drain(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("worker connections: %w", err))
+	}
+	if err := s.streams.Drain(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("terminal streams: %w", err))
+	}
+	return errors.Join(errs...)
 }

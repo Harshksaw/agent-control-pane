@@ -58,6 +58,10 @@ func TestReconnectKeepsTheSessionAndReattaches(t *testing.T) {
 	tb := owner.openStream(sess.ID, 100, 30)
 	tb.ReadSnapshot()
 
+	// Hold the reconnect until the tab has been told: with a near-zero
+	// backoff the worker could re-register before the old connection's
+	// departure is processed, and then no offline frame is due.
+	proxy.Pause()
 	proxy.Cut()
 	for {
 		f := tb.readFrame()
@@ -68,6 +72,7 @@ func TestReconnectKeepsTheSessionAndReattaches(t *testing.T) {
 			t.Fatalf("frame %#x after the drop, want the worker-offline frame", f[0])
 		}
 	}
+	proxy.Resume()
 
 	if got := tb.ReadSnapshot(); got != scrollback {
 		t.Fatalf("re-attach snapshot = %q, want the scrollback", got)
@@ -110,7 +115,9 @@ func TestTabOpenedWhileTheWorkerIsAwayAttachesOnReturn(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	tb := owner.openStream(sess.ID, 80, 24)
+	// Not the terminal's default 80x24, so the size check below proves the
+	// waiting tab's size was used.
+	tb := owner.openStream(sess.ID, 132, 43)
 	for {
 		f := tb.readFrame()
 		if f[0] == 0x05 {
@@ -124,7 +131,7 @@ func TestTabOpenedWhileTheWorkerIsAwayAttachesOnReturn(t *testing.T) {
 	if got := tb.ReadSnapshot(); got != scrollback {
 		t.Fatalf("snapshot on the worker's return = %q, want the scrollback", got)
 	}
-	if size := w.backend.LastSize(); size.Cols != 80 || size.Rows != 24 {
-		t.Errorf("terminal size after attach = %+v, want the tab's 80x24", size)
+	if size := w.backend.LastSize(); size.Cols != 132 || size.Rows != 43 {
+		t.Errorf("terminal size after attach = %+v, want the tab's 132x43", size)
 	}
 }
