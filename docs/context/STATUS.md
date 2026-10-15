@@ -24,8 +24,8 @@ Last updated: 2026-10-15 (afternoon)
 
 | PR / branch | What | State |
 |---|---|---|
-| PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review. Install waits on the owner's choices P1–P6 in the deploy plan. Found and fixed an nginx header-inheritance bug that let a forged `X-Forwarded-For` through |
-| `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs against a mock agent; real adapters handshake-only | In progress; PR to follow |
+| PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review. Install waits on the owner's choices P1–P6. High-effort review done; its 5 findings fixed (two would have broken the install: the worker's state dir, and certbot ordering) |
+| PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
 | `design/supervised-runs` | State-model proposal (AgentRun, Execution, ApprovalRequest), `failure-model.md`, design spec, task plan | Drafted; PR after the spike's results |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |

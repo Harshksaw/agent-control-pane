@@ -302,7 +302,7 @@ Candidates are not installed dependencies, and no prototype has passed yet.
 | Order | Work | Candidate | Acceptance gate |
 |---|---|---|---|
 | 1 | ✅ Second native terminal agent (PR #36, 15 Oct) | Codex CLI through `worker/agents` | Input, resize, reconnect and agent mismatch tested through existing tmux/browser flow |
-| 2 | Structured-agent compatibility spike (in progress, `spike/acp-compatibility`) | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
+| 2 | Structured-agent compatibility spike (PR #40: mock matrix and handshakes done; real prompts await quota approval) | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
 | 3 | Managed-run model (proposal drafted, `design/supervised-runs`) | Our control plane and worker; study OpenHands boundaries | State model approved before tables/messages; ownership, idempotency, leases/fencing, approvals and event recovery defined |
 | 4 | First complete supervised run | Git worktree per execution, Moby client, react-diff-view | Local deadline survives control-plane loss, full execution can be stopped, partial work and Git diff are reviewable, unsupported budget limits are explicit |
 | Conditional | Durable asynchronous dispatch | River inside the control plane | Restart/retry cannot create a duplicate remote execution; execution leases remain authoritative |
