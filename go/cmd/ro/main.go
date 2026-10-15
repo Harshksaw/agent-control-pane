@@ -103,6 +103,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		c.token = saved.Token
 	}
 	if err := cmd.run(ctx, c, cmdArgs); err != nil {
+		if ctx.Err() != nil {
+			fmt.Fprintln(stderr, "ro: interrupted")
+			return 130
+		}
 		fmt.Fprintln(stderr, "ro:", err)
 		return 1
 	}

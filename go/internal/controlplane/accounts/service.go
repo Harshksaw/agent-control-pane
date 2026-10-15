@@ -279,6 +279,19 @@ func (s *Service) Login(ctx context.Context, email, pw, ip string) (Account, Ses
 	return Account{}, Session{}, ErrInvalidCredentials
 }
 
+// Drain waits until failed-login events still being written are done, or
+// ctx expires. The control plane calls it before it closes the store.
+func (s *Service) Drain(ctx context.Context) error {
+	done := make(chan struct{})
+	go func() { s.background.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // recordFailure writes the account.login_failed event in the background.
 // Waiting for it would make a failed login slower for a real account than
 // for an unknown email, and a failed write would turn the answer into a 500.
@@ -303,14 +316,19 @@ func (s *Service) login(ctx context.Context, email, pw string, now time.Time) (a
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		// The hash may have changed since the check: a password reset that
 		// commits first must win, not be outlived by a session started with
-		// the old password, or overwritten by its upgraded hash.
+		// the old password, or overwritten by its upgraded hash. A change
+		// that still matches the password (a parallel login upgraded the
+		// same hash) is not a failure; that login already did the upgrade.
 		cur, err := tx.GetAccountForUpdate(ctx, a.ID)
 		if err != nil {
 			return err
 		}
 		if cur.PasswordHash != a.PasswordHash {
-			reason = "password_changed"
-			return nil
+			if ok, _, _ := s.verify(pw, cur.PasswordHash); !ok {
+				reason = "password_changed"
+				return nil
+			}
+			rehash = ""
 		}
 		if rehash != "" {
 			// Upgrade a hash made with weaker settings, now that we have the password.
