@@ -11,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -21,74 +23,167 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 )
 
+const (
+	testEmail    = "owner@example.com"
+	testPassword = "correct horse battery"
+)
+
 type probe struct{ err error }
 
 func (p probe) Ping(context.Context) error   { return p.err }
 func (p probe) Health(context.Context) error { return p.err }
 
-func newServer(t *testing.T, db, ce error) (*httptest.Server, *workers.Service) {
+type envOptions struct {
+	db, ce       error    // database and context engine health
+	terminals    bool     // register the terminal routes
+	origins      []string // RO_WEB_ORIGINS
+	secureCookie bool
+	recheck      time.Duration // how often an open stream re-checks its session
+}
+
+type env struct {
+	srv     *httptest.Server
+	st      *memory.Store
+	workers *workers.Service
+	terms   *terminals.Service
+	accts   *accounts.Service
+	ownerID string // the first account, once signIn has run
+}
+
+func newEnv(t *testing.T, o envOptions) *env {
 	t.Helper()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	svc, err := workers.NewService(memory.New(), clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, log)
+	st := memory.New()
+	svc, err := workers.NewService(st, clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, log)
 	if err != nil {
 		t.Fatal(err)
 	}
+	accts, err := accounts.New(context.Background(), st, clock.Real{}, accounts.Config{}, log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := api.Deps{
+		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts,
+		WebOrigins: o.origins, SecureCookie: o.secureCookie, SessionRecheck: o.recheck, Log: log,
+	}
+	var terms *terminals.Service
+	if o.terminals {
+		terms = terminals.New(st, clock.Real{}, log)
+		hub := terminals.NewHub()
+		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
+	}
 	mux := http.NewServeMux()
-	api.Routes(mux, api.Deps{Database: probe{db}, Workers: svc, ContextEngine: probe{ce}, Log: log})
+	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return srv, svc
+	return &env{srv: srv, st: st, workers: svc, terms: terms, accts: accts}
 }
 
-func get(t *testing.T, url string, into any) int {
+// signIn creates the first account, or signs in to it, and returns a
+// session token.
+func (e *env) signIn(t *testing.T) string {
 	t.Helper()
-	resp, err := http.Get(url)
+	ctx := context.Background()
+	var a accounts.Account
+	var s accounts.Session
+	var err error
+	if tok := e.accts.SetupToken(); tok != "" {
+		a, s, err = e.accts.Setup(ctx, tok, testEmail, testPassword)
+	} else {
+		a, s, err = e.accts.Login(ctx, testEmail, testPassword, "192.0.2.1")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.ownerID = a.ID
+	return s.Token
+}
+
+// addAccount creates another account, signs in to it, and returns its
+// session token and id.
+func (e *env) addAccount(t *testing.T, email string) (token, id string) {
+	t.Helper()
+	ctx := context.Background()
+	if _, err := e.accts.CreateAccount(ctx, email, testPassword); err != nil {
+		t.Fatal(err)
+	}
+	a, s, err := e.accts.Login(ctx, email, testPassword, "192.0.2.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.Token, a.ID
+}
+
+// openWorker connects a new worker and, unless accountID is empty, makes
+// that account its owner, as a join would.
+func (e *env) openWorker(t *testing.T, accountID string) string {
+	t.Helper()
+	ctx := context.Background()
+	id := ids.New(ids.Worker)
+	if _, err := e.workers.Open(ctx, worker.Hello{
+		WorkerID: id, WorkerVersion: "0.1.0", SupportedProtocolVersions: []string{worker.ProtocolV1},
+		OS: "linux", Architecture: "amd64",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if accountID != "" {
+		if err := e.st.InTx(ctx, func(tx store.Tx) error { return tx.ClaimWorker(ctx, id, accountID) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
+
+// get makes a signed-in GET with the session cookie.
+func (e *env) get(t *testing.T, token, path string, into any) int {
+	t.Helper()
+	req, err := http.NewRequest("GET", e.srv.URL+path, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: "ro_session", Value: token})
+	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	if into != nil {
 		if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
-			t.Fatalf("decode %s: %v", url, err)
+			t.Fatalf("decode %s: %v", path, err)
 		}
 	}
 	return resp.StatusCode
 }
 
 func TestHealthAndReady(t *testing.T) {
-	srv, _ := newServer(t, nil, nil)
-	if code := get(t, srv.URL+"/health", nil); code != 200 {
+	e := newEnv(t, envOptions{})
+	if code := e.get(t, "", "/health", nil); code != 200 {
 		t.Errorf("/health = %d", code)
 	}
 	var ready map[string]any
-	if code := get(t, srv.URL+"/ready", &ready); code != 200 || ready["status"] != "ready" {
+	if code := e.get(t, "", "/ready", &ready); code != 200 || ready["status"] != "ready" {
 		t.Errorf("/ready = %d %v", code, ready)
 	}
 
-	down, _ := newServer(t, errors.New("down"), nil)
-	if code := get(t, down.URL+"/health", nil); code != 200 {
+	down := newEnv(t, envOptions{db: errors.New("down")})
+	if code := down.get(t, "", "/health", nil); code != 200 {
 		t.Errorf("/health must not depend on the database, got %d", code)
 	}
-	if code := get(t, down.URL+"/ready", &ready); code != 503 || ready["status"] != "not_ready" {
+	if code := down.get(t, "", "/ready", &ready); code != 503 || ready["status"] != "not_ready" {
 		t.Errorf("/ready with db down = %d %v", code, ready)
 	}
 }
 
 func TestSystemStatusAndWorkers(t *testing.T) {
-	srv, svc := newServer(t, nil, errors.New("context engine down"))
-	id := ids.New(ids.Worker)
-	if _, err := svc.Open(context.Background(), worker.Hello{
-		WorkerID: id, WorkerVersion: "0.1.0", SupportedProtocolVersions: []string{worker.ProtocolV1},
-		OS: "linux", Architecture: "amd64",
-	}); err != nil {
-		t.Fatal(err)
-	}
+	e := newEnv(t, envOptions{ce: errors.New("context engine down")})
+	tok := e.signIn(t)
+	id := e.openWorker(t, e.ownerID)
 
 	var st struct {
 		ContextEngine struct{ Status string } `json:"context_engine"`
 		Workers       struct{ Total, Online int }
 	}
-	get(t, srv.URL+"/api/v1/system/status", &st)
+	e.get(t, tok, "/api/v1/system/status", &st)
 	if st.ContextEngine.Status != "unavailable" || st.Workers.Total != 1 || st.Workers.Online != 1 {
 		t.Errorf("system status = %+v", st)
 	}
@@ -96,53 +191,104 @@ func TestSystemStatusAndWorkers(t *testing.T) {
 	var list struct {
 		Workers []struct{ ID, Status string }
 	}
-	get(t, srv.URL+"/api/v1/workers", &list)
+	e.get(t, tok, "/api/v1/workers", &list)
 	if len(list.Workers) != 1 || list.Workers[0].ID != id || list.Workers[0].Status != "online" {
 		t.Errorf("workers = %+v", list)
 	}
-	if code := get(t, srv.URL+"/api/v1/workers/"+id, nil); code != 200 {
+	if code := e.get(t, tok, "/api/v1/workers/"+id, nil); code != 200 {
 		t.Errorf("get worker = %d", code)
 	}
-	if code := get(t, srv.URL+"/api/v1/workers/"+ids.New(ids.Worker), nil); code != 404 {
+	if code := e.get(t, tok, "/api/v1/workers/"+ids.New(ids.Worker), nil); code != 404 {
 		t.Errorf("unknown worker = %d", code)
 	}
 }
 
 func TestReservedRoutes(t *testing.T) {
-	srv, _ := newServer(t, nil, nil)
+	e := newEnv(t, envOptions{})
+	tok := e.signIn(t)
 	for _, p := range []string{"/api/v1/projects", "/api/v1/objectives/obj_x", "/api/v1/executions", "/api/v1/approvals"} {
-		if code := get(t, srv.URL+p, nil); code != http.StatusNotImplemented {
+		if code := e.get(t, tok, p, nil); code != http.StatusNotImplemented {
 			t.Errorf("%s = %d, want 501", p, code)
 		}
 	}
-	if code := get(t, srv.URL+"/api/v1/nope", nil); code != http.StatusNotFound {
+	if code := e.get(t, tok, "/api/v1/nope", nil); code != http.StatusNotFound {
 		t.Errorf("unknown route = %d", code)
 	}
 }
 
 func TestTerminalRoutesAreRegistered(t *testing.T) {
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	st := memory.New()
-	svc, err := workers.NewService(st, clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, log)
-	if err != nil {
-		t.Fatal(err)
-	}
-	terms := terminals.New(st, clock.Real{}, log)
-	hub := terminals.NewHub()
-	e := terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
-	mux := http.NewServeMux()
-	api.Routes(mux, api.Deps{Database: probe{}, Workers: svc, ContextEngine: probe{}, Terminals: e, Log: log})
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
+	e := newEnv(t, envOptions{terminals: true})
+	tok := e.signIn(t)
 
 	var list struct {
 		Sessions []any `json:"sessions"`
 	}
-	if code := get(t, srv.URL+"/api/v1/workers/"+ids.New(ids.Worker)+"/sessions", &list); code != 200 || list.Sessions == nil {
+	id := e.openWorker(t, e.ownerID)
+	if code := e.get(t, tok, "/api/v1/workers/"+id+"/sessions", &list); code != 200 || list.Sessions == nil {
 		t.Fatalf("sessions route = %d %+v, want 200 and an empty list", code, list)
 	}
 	var p map[string]any
-	if code := get(t, srv.URL+"/api/v1/sessions/tsess_00000000000000000000000000/stream", &p); code != 404 || p["title"] != "Not Found" {
+	if code := e.get(t, tok, "/api/v1/workers/"+ids.New(ids.Worker)+"/sessions", &p); code != 404 || p["title"] != "Not Found" {
+		t.Fatalf("sessions of an unknown worker = %d %v, want a 404 problem", code, p)
+	}
+	if code := e.get(t, tok, "/api/v1/sessions/tsess_00000000000000000000000000/stream", &p); code != 404 || p["title"] != "Not Found" {
 		t.Fatalf("stream of an unknown session = %d %v, want a 404 problem", code, p)
+	}
+}
+
+// TestAnotherAccountsWorkersAreHidden checks ownership on every read: a
+// worker another account owns, or that nobody has claimed, looks exactly like
+// one that does not exist.
+func TestAnotherAccountsWorkersAreHidden(t *testing.T) {
+	e := newEnv(t, envOptions{terminals: true})
+	a := e.signIn(t)
+	b, bID := e.addAccount(t, "second@example.com")
+	aWorker := e.openWorker(t, e.ownerID)
+	unclaimed := e.openWorker(t, "")
+	bWorker := e.openWorker(t, bID)
+	sess, err := e.terms.Ensure(context.Background(), aWorker, "ro-main", "claude-code", "/srv/a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type list struct {
+		Workers []struct{ ID string }
+	}
+	type status struct {
+		Workers struct{ Total, Online int }
+	}
+	for _, c := range []struct {
+		name, token, mine string
+	}{{"A", a, aWorker}, {"B", b, bWorker}} {
+		var l list
+		if code := e.get(t, c.token, "/api/v1/workers", &l); code != 200 || len(l.Workers) != 1 || l.Workers[0].ID != c.mine {
+			t.Errorf("%s lists %d %+v, want only %s", c.name, code, l, c.mine)
+		}
+		var st status
+		e.get(t, c.token, "/api/v1/system/status", &st)
+		if st.Workers.Total != 1 || st.Workers.Online != 1 {
+			t.Errorf("%s system status workers = %+v, want 1 of 1", c.name, st.Workers)
+		}
+	}
+
+	for _, path := range []string{
+		"/api/v1/workers/" + aWorker,
+		"/api/v1/workers/" + aWorker + "/sessions",
+		"/api/v1/workers/" + unclaimed,
+		"/api/v1/workers/" + unclaimed + "/sessions",
+		"/api/v1/sessions/" + sess.ID + "/stream",
+	} {
+		var p map[string]any
+		if code := e.get(t, b, path, &p); code != 404 || p["title"] != "Not Found" {
+			t.Errorf("B: %s = %d %v, want a 404 problem", path, code, p)
+		}
+	}
+
+	if code := e.get(t, a, "/api/v1/workers/"+aWorker+"/sessions", nil); code != 200 {
+		t.Errorf("A: own sessions = %d", code)
+	}
+	// A plain GET passes the ownership check and then fails the upgrade.
+	if code := e.get(t, a, "/api/v1/sessions/"+sess.ID+"/stream", nil); code != http.StatusUpgradeRequired {
+		t.Errorf("A: own stream without an upgrade = %d, want 426", code)
 	}
 }

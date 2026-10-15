@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -31,8 +33,9 @@ var commands = []command{
 	{"version", "print the ro version", cmdVersion},
 	{"status", "show control plane, context engine and worker status", cmdStatus},
 	{"worker status", "show this machine's worker as the control plane sees it", cmdWorkerStatus},
+	{"login", "sign in to a control plane (stores a token in cli.json)", cmdLogin},
+	{"logout", "sign out and forget the token", cmdLogout},
 	// Planned. Listed so the command surface is visible; not implemented.
-	{"login", "authenticate with a control plane", nil},
 	{"project", "manage projects", nil},
 	{"objective", "create and inspect objectives", nil},
 	{"workers", "list and manage workers", nil},
@@ -47,7 +50,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("ro", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cpURL := fs.String("control-plane", envOr("RO_CONTROL_PLANE_URL", "http://127.0.0.1:8080"), "control plane base URL (env RO_CONTROL_PLANE_URL)")
+	cpURL := fs.String("control-plane", "", "control plane base URL (env RO_CONTROL_PLANE_URL; default: the one you signed in to, else http://127.0.0.1:8080)")
 	asJSON := fs.Bool("json", false, "print raw JSON")
 	fs.Usage = func() { usage(fs, stderr) }
 	if err := fs.Parse(args); err != nil {
@@ -69,9 +72,36 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ro: %q is planned but not implemented yet\n", cmd.name)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// No deadline on the whole command: login waits for a person to type.
+	// Each request has its own (requestTimeout); Ctrl-C cancels.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	c := &client{base: strings.TrimRight(*cpURL, "/"), json: *asJSON, out: stdout, http: &http.Client{}}
+	saved, err := loadCLIConfig()
+	if errors.Is(err, errUnreadableConfig) {
+		// Not fatal: login replaces the file, and other commands work signed out.
+		fmt.Fprintf(stderr, "ro: ignoring %v; run ro login\n", err)
+		saved, err = cliConfig{}, nil
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "ro:", err)
+		return 1
+	}
+	base := *cpURL
+	for _, u := range []string{os.Getenv("RO_CONTROL_PLANE_URL"), saved.ServerURL, "http://127.0.0.1:8080"} {
+		if base == "" {
+			base = u
+		}
+	}
+	c := &client{base: strings.TrimRight(base, "/"), json: *asJSON, out: stdout, saved: saved, http: &http.Client{
+		Timeout: requestTimeout,
+		// Never follow a redirect: Go would resend the Authorization header
+		// to the same host on another scheme or port.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	// The token goes only to the server that issued it.
+	if saved.Token != "" && c.base == strings.TrimRight(saved.ServerURL, "/") {
+		c.token = saved.Token
+	}
 	if err := cmd.run(ctx, c, cmdArgs); err != nil {
 		fmt.Fprintln(stderr, "ro:", err)
 		return 1
@@ -118,18 +148,16 @@ func usage(fs *flag.FlagSet, w io.Writer) {
 	fs.PrintDefaults()
 }
 
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
-}
+// requestTimeout bounds each request to the control plane.
+var requestTimeout = 10 * time.Second
 
 type client struct {
-	base string
-	json bool
-	out  io.Writer
-	http *http.Client
+	base  string
+	token string    // login session token for base, if signed in
+	saved cliConfig // what cli.json holds, possibly for another server
+	json  bool
+	out   io.Writer
+	http  *http.Client
 }
 
 var errNotFound = errors.New("not found")
@@ -139,6 +167,9 @@ func (c *client) get(ctx context.Context, path string, v any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
 		return err
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -151,6 +182,9 @@ func (c *client) get(ctx context.Context, path string, v any) error {
 	}
 	if resp.StatusCode == http.StatusNotFound {
 		return errNotFound
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return fmt.Errorf("not signed in to %s; run ro login", c.base)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GET %s: HTTP %d: %s", path, resp.StatusCode, strings.TrimSpace(string(body)))

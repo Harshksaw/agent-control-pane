@@ -54,6 +54,14 @@ const (
 	maxSaltKey = 64 // bytes, for each of salt and key
 )
 
+// Floors on a stored hash's salt and key. A short key makes a wrong password
+// match by chance (one byte: one in 256), so a corrupt or planted row must
+// not be able to lower them.
+const (
+	minSalt = 8
+	minKey  = 16
+)
+
 // CheckPassword reports whether pw meets the length rules.
 func CheckPassword(pw string) error {
 	switch {
@@ -85,20 +93,24 @@ func hashWith(pw string, p params) string {
 // VerifyPassword reports whether pw matches the PHC hash, and whether the
 // hash was made with weaker settings than today's, so the caller should
 // store a fresh HashPassword after a successful login. A malformed hash is
-// an error. An oversized pw fails without being hashed.
+// an error. An oversized pw always fails, but costs the same hash as any
+// other: skipping it would make a login with a long password fast for a real
+// account and slow for an unknown one, revealing which emails exist.
 func VerifyPassword(pw, phc string) (ok, needsRehash bool, err error) {
 	p, salt, want, err := parsePHC(phc)
 	if err != nil {
 		return false, false, err
 	}
-	if len(pw) > MaxPasswordBytes {
-		return false, false, nil
+	tooLong := len(pw) > MaxPasswordBytes
+	if tooLong {
+		pw = "" // hash something short instead of the oversized input
 	}
 	got := argon2.IDKey([]byte(pw), salt, p.time, p.memory, p.threads, uint32(len(want)))
-	if subtle.ConstantTimeCompare(got, want) != 1 {
+	if tooLong || subtle.ConstantTimeCompare(got, want) != 1 {
 		return false, false, nil
 	}
-	return true, p.memory < current.memory || p.time < current.time, nil
+	return true, p.memory < current.memory || p.time < current.time || p.threads != current.threads ||
+		len(salt) != saltLen || len(want) != keyLen, nil
 }
 
 // dummyHash is verified against for unknown emails, so a login for an email
@@ -126,10 +138,10 @@ func parsePHC(phc string) (p params, salt, key []byte, err error) {
 		return p, nil, nil, fmt.Errorf("%w: parameters %q", errMalformed, parts[3])
 	}
 	b64 := base64.RawStdEncoding
-	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) == 0 || len(salt) > maxSaltKey {
+	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) < minSalt || len(salt) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: salt", errMalformed)
 	}
-	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) == 0 || len(key) > maxSaltKey {
+	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) < minKey || len(key) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: key", errMalformed)
 	}
 	return p, salt, key, nil

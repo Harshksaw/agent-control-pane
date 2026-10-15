@@ -20,6 +20,7 @@ import (
 	"github.com/coder/websocket"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
@@ -37,9 +38,26 @@ const (
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-func controlPlane(t *testing.T) (*server, *workers.Service) {
+// testAccount owns the workers that view reads back: reads are scoped to an
+// account (D-009).
+const testAccount = "acct_test"
+
+// plane is the control plane's worker service and the store behind it.
+type plane struct {
+	*workers.Service
+	st *memory.Store
+}
+
+func controlPlane(t *testing.T) (*server, plane) {
 	t.Helper()
-	svc, err := workers.NewService(memory.New(), clock.Real{}, workers.Config{HeartbeatInterval: interval, SessionTimeout: timeout}, quiet)
+	st := memory.New()
+	ctx := context.Background()
+	if err := st.InTx(ctx, func(tx store.Tx) error {
+		return tx.CreateAccount(ctx, store.Account{ID: testAccount, Email: "test@example.com", CreatedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := workers.NewService(st, clock.Real{}, workers.Config{HeartbeatInterval: interval, SessionTimeout: timeout}, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,7 +68,7 @@ func controlPlane(t *testing.T) (*server, *workers.Service) {
 	srv.Listener = tl
 	srv.Start()
 	t.Cleanup(srv.Close)
-	return &server{srv, tl}, svc
+	return &server{srv, tl}, plane{svc, st}
 }
 
 type server struct {
@@ -158,9 +176,14 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func view(t *testing.T, svc *workers.Service, id string) workers.View {
+// view claims the worker for testAccount, as a join would, and reads it.
+func view(t *testing.T, p plane, id string) workers.View {
 	t.Helper()
-	v, err := svc.Get(context.Background(), id)
+	ctx := context.Background()
+	if err := p.st.InTx(ctx, func(tx store.Tx) error { return tx.ClaimWorker(ctx, id, testAccount) }); err != nil {
+		t.Fatal(err)
+	}
+	v, err := p.Get(ctx, id, testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
@@ -28,9 +29,19 @@ type fixture struct {
 	clock *clock.Fake
 }
 
+// testAccount owns the workers the tests read back: reads are scoped to an
+// account (D-009).
+const testAccount = "acct_test"
+
 func setup(t *testing.T) fixture {
 	t.Helper()
 	st := memory.New()
+	ctx := context.Background()
+	if err := st.InTx(ctx, func(tx store.Tx) error {
+		return tx.CreateAccount(ctx, store.Account{ID: testAccount, Email: "test@example.com", CreatedAt: time.Now()})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	clk := clock.NewFake(time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC))
 	svc, err := workers.NewService(st, clk, workers.Config{HeartbeatInterval: interval, SessionTimeout: timeout},
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -47,13 +58,23 @@ func hello() worker.Hello {
 	}
 }
 
-func (f fixture) status(t *testing.T, id string) worker.Status {
+// view claims the worker for testAccount, as a join would, and reads it.
+func (f fixture) view(t *testing.T, id string) workers.View {
 	t.Helper()
-	v, err := f.svc.Get(context.Background(), id)
+	ctx := context.Background()
+	if err := f.store.InTx(ctx, func(tx store.Tx) error { return tx.ClaimWorker(ctx, id, testAccount) }); err != nil {
+		t.Fatal(err)
+	}
+	v, err := f.svc.Get(ctx, id, testAccount)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return v.Status
+	return v
+}
+
+func (f fixture) status(t *testing.T, id string) worker.Status {
+	t.Helper()
+	return f.view(t, id).Status
 }
 
 func (f fixture) eventTypes(t *testing.T, workerID string) []events.Type {
@@ -158,7 +179,7 @@ func TestMissedHeartbeatsExpireSession(t *testing.T) {
 	if err != nil || n != 1 {
 		t.Fatalf("ExpireStale = %d, %v", n, err)
 	}
-	v, _ := f.svc.Get(ctx, h.WorkerID)
+	v := f.view(t, h.WorkerID)
 	if v.Session.EndReason != worker.EndHeartbeatTimeout {
 		t.Errorf("end reason = %q", v.Session.EndReason)
 	}
@@ -227,7 +248,7 @@ func TestOpenRejectsInvalidHello(t *testing.T) {
 	if _, err := f.svc.Open(context.Background(), h); !errors.Is(err, worker.ErrUnsupportedProtocol) {
 		t.Fatalf("err = %v", err)
 	}
-	views, _ := f.svc.List(context.Background())
+	views, _ := f.store.ListWorkers(context.Background(), "")
 	if len(views) != 0 {
 		t.Errorf("rejected hello created a worker: %+v", views)
 	}
@@ -237,5 +258,32 @@ func TestNewServiceValidatesConfig(t *testing.T) {
 	_, err := workers.NewService(memory.New(), clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: time.Second}, slog.Default())
 	if err == nil {
 		t.Fatal("expected error when timeout does not exceed interval")
+	}
+}
+
+func TestReadsAreScopedToTheAccount(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	mine, unclaimed := hello(), hello()
+	for _, h := range []worker.Hello{mine, unclaimed} {
+		if _, err := f.svc.Open(ctx, h); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.view(t, mine.WorkerID) // claims it
+
+	views, err := f.svc.List(ctx, testAccount)
+	if err != nil || len(views) != 1 || views[0].Worker.ID != mine.WorkerID {
+		t.Errorf("List = %+v, %v; want only %s", views, err, mine.WorkerID)
+	}
+	if _, err := f.svc.Get(ctx, unclaimed.WorkerID, testAccount); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Get of an unclaimed worker: %v, want ErrNotFound", err)
+	}
+	// The store reads an empty account as "any account"; the service must not.
+	if views, err := f.svc.List(ctx, ""); err == nil {
+		t.Errorf("List with no account = %+v, want an error", views)
+	}
+	if _, err := f.svc.Get(ctx, mine.WorkerID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Get with no account: %v, want ErrNotFound", err)
 	}
 }

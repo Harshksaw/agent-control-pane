@@ -22,7 +22,10 @@ Last updated: 2026-10-14 (night)
 | Branch / PR | What | State |
 |---|---|---|
 | ~~PR #23~~ merged 14 Oct `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Merged; review follow-up is PR #32 |
-| PR #32 `auth/redaction-followup` | #23 follow-up: mask tokens in any logged value (headers, URLs, structs, `[]byte`, glued text); refuse password hashes with a salt under 8 or key under 16 bytes; rehash on any parameter change | Base `main`; independent of the stack |
+| PR #32 `auth/redaction-followup` | #23 follow-up: mask tokens in any logged value (headers, URLs, structs, `[]byte`, glued text); refuse password hashes with a salt under 8 or key under 16 bytes; rehash on any parameter change | Base `main`; independent of the stack. CI green; CodeRabbit's one finding (a panicking `MarshalJSON` could crash logging) fixed |
+| PR #34 `auth/task12-e2e` (draft) | Auth Task 12 and Phase 1 Task 13: end-to-end tests in `go/internal/e2e` (real control plane via new `app.NewStack` on the memory store, real worker with the fake terminal): setup → join → stream → isolation → revoke; keystrokes/output; reconnect; tab opened while the worker is away | Stacked on #29; 20/20 runs under `-race`. Merge after #28/#29 |
+| PR #35 `web/bind-loopback` | Dashboard binds `127.0.0.1` by default (`RO_WEB_HOST`): `next dev/start` bound every interface and port 3000 is open in this VPS's firewall, which would publish the API (no login on `main` yet) | Base `main`; small, merge soon |
+| PR #33 `test/flaky-superseded` | Fix the race in gateway test `TestSupersededConnectionDoesNotReportWorkerGone` (test only) | Base `main`; 300/300 runs pass |
 | PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Review fixed 14 Oct (incl. the blocker), CI green. Ready for the owner |
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. Review fixed 14 Oct: open streams close on logout/expiry/reset (1008 "signed out"); X-Forwarded-For limit documented (Caddy must front Next). CI green. **Merge with #31**: alone it leaves the dashboard with 401s and no sign-in page |
 | PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25; #25 merged in 14 Oct. Unjoined workers become invisible until Tasks 7–9 let them join |
@@ -63,6 +66,12 @@ needs; the auth UI test's mock; `/login` → `/setup`). Gemini's Radix plan
 `minimumReleaseAgeExclude` it added.
 
 ## Next steps, in order
+
+**Deploy plan proposed (14 Oct):** `docs/superpowers/plans/2026-10-14-deploy-on-domain.md`.
+nginx instead of Caddy (nginx already serves five `*.harshsaw.ca` sites on
+80/443), and nginx sends `/api/` straight to the control plane. **Owner to
+choose P1–P6** there (host name, proxy, routing, database, worker, port
+3000). Starts after the auth stack merges.
 
 1. **First test by hand on the VPS**, privately over an SSH tunnel (no
    Tailscale needed; there is no login until D-009 ships, so nothing may

@@ -23,6 +23,9 @@ import (
 // owned through the old session is still its own.
 var ErrSessionEnded = errors.New("worker session has ended")
 
+// errNoAccount means a read that must be scoped to an account was given none.
+var errNoAccount = errors.New("workers: no account to scope the read to")
+
 // SupportedProtocols lists protocol versions in server preference order.
 var SupportedProtocols = []string{worker.ProtocolV1}
 
@@ -269,10 +272,14 @@ type View struct {
 	Session *worker.Session // most recent session, open or not
 }
 
-// List returns all workers with derived status.
-func (s *Service) List(ctx context.Context) ([]View, error) {
-	// TODO(auth): Task 6 passes the caller's account; "" lists every worker.
-	recs, err := s.store.ListWorkers(ctx, "")
+// List returns the account's workers with derived status. An empty
+// accountID is an error rather than every worker: the API always knows the
+// caller, so a missing one is a bug that must not widen the answer.
+func (s *Service) List(ctx context.Context, accountID string) ([]View, error) {
+	if accountID == "" {
+		return nil, errNoAccount
+	}
+	recs, err := s.store.ListWorkers(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -284,10 +291,14 @@ func (s *Service) List(ctx context.Context) ([]View, error) {
 	return out, nil
 }
 
-// Get returns one worker with derived status, or store.ErrNotFound.
-func (s *Service) Get(ctx context.Context, id string) (View, error) {
-	// TODO(auth): Task 6 passes the caller's account, so a foreign worker is 404.
-	r, err := s.store.GetWorker(ctx, id, "")
+// Get returns one of the account's workers with derived status. Another
+// account's worker, an unclaimed one, and one asked for with no account are
+// all store.ErrNotFound, so a worker's existence is never revealed.
+func (s *Service) Get(ctx context.Context, id, accountID string) (View, error) {
+	if accountID == "" {
+		return View{}, store.ErrNotFound
+	}
+	r, err := s.store.GetWorker(ctx, id, accountID)
 	if err != nil {
 		return View{}, err
 	}

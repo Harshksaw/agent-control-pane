@@ -2,10 +2,12 @@ package terminals
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 )
@@ -45,11 +47,15 @@ func toSessionJSON(r store.TerminalSessionRecord) sessionJSON {
 }
 
 // ListForWorker serves GET /api/v1/workers/{id}/sessions: the worker's
-// terminal sessions, live and ended, newest first. An unknown worker has
-// none, which is an empty list rather than an error.
+// terminal sessions, live and ended, newest first. A worker the caller does
+// not own, or that does not exist, is a 404.
 func (e *Endpoints) ListForWorker(w http.ResponseWriter, r *http.Request) {
 	workerID := r.PathValue("id")
-	recs, err := e.svc.List(r.Context(), workerID)
+	recs, err := e.svc.ListOwned(r.Context(), workerID, accountID(r))
+	if errors.Is(err, store.ErrNotFound) {
+		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
+		return
+	}
 	if err != nil {
 		e.log.Error("list terminal sessions", slog.String(logging.WorkerID, workerID), slog.Any("error", err))
 		problem(w, http.StatusInternalServerError, "Internal Server Error", "")
@@ -62,4 +68,11 @@ func (e *Endpoints) ListForWorker(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
+}
+
+// accountID is the signed-in account's id, which the API's session check put
+// in the context, or empty if there is none.
+func accountID(r *http.Request) string {
+	a, _ := accounts.FromContext(r.Context())
+	return a.ID
 }

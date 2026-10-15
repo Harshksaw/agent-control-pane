@@ -137,15 +137,15 @@ Events: `account.created`, `account.login_succeeded`,
 `account.login_failed` (payload: reason only, never the password),
 `login_session.revoked`; subject kind `account`.
 
-- [ ] **Step 1:** Failing tests with the memory store and a fake clock:
+- [x] **Step 1:** Failing tests with the memory store and a fake clock:
   setup works once and only with the token; login of an unknown email and of
   a wrong password give the same error and both call the hasher; an expired
   or revoked session does not resolve; `Resolve` touches `last_seen_at` at
   most once a minute; the eleventh attempt in 15 minutes is
   `ErrRateLimited`; a weak-parameter hash is rehashed on login.
-- [ ] **Step 2:** Implement. The setup token is generated in `New` when
+- [x] **Step 2:** Implement. The setup token is generated in `New` when
   `CountAccounts` is 0, or taken from `RO_SETUP_TOKEN`.
-- [ ] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
+- [x] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
   while no account exists.
 
 ## Task 5: HTTP auth layer
@@ -154,18 +154,18 @@ Events: `account.created`, `account.login_succeeded`,
 `api.go`; `protocol/openapi/public/v1/openapi.yaml`;
 `packages/ts/api-client/src/index.ts`.
 
-- [ ] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
+- [x] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
   session is 401 with a problem body; `/health` and `/ready` stay 200; a
   POST without a matching Origin is 403 and with a Bearer token is allowed;
   login sets a cookie with `HttpOnly`, `SameSite=Lax`, and `Secure` when
   configured; logout clears it and the old cookie stops working.
-- [ ] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
+- [x] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
   context), `CheckOrigin` for unsafe methods, and the routes in design §6 for
   `/auth/*`.
-- [ ] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
+- [x] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
   security scheme, and 401 on every protected path. `task generate`; add
   `getMe`, `login`, `logout`, `getSetup`, `setup` to the TS client.
-- [ ] **Step 4:** The stream endpoint requires a session before
+- [x] **Step 4:** The stream endpoint requires a session before
   `websocket.Accept`.
 
 ## Task 6: Ownership
@@ -173,11 +173,11 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `api/api.go`, `terminals/routes.go`, `terminals/stream.go`,
 `workers/service.go`, tests.
 
-- [ ] **Step 1:** Failing tests with two accounts: B's worker list is empty;
+- [x] **Step 1:** Failing tests with two accounts: B's worker list is empty;
   `GET /workers/{A's}` and `/workers/{A's}/sessions` are 404 for B; B
   opening A's stream gets 404 before the upgrade; `system/status` counts
   only the caller's workers.
-- [ ] **Step 2:** Pass the account into the reads; delete the `TODO(auth)` in
+- [x] **Step 2:** Pass the account into the reads; delete the `TODO(auth)` in
   `stream.go`.
 
 ## Task 7: Join codes
@@ -250,11 +250,11 @@ Events: `account.created`, `account.login_succeeded`,
 
 **Files:** `go/cmd/ro/main.go`, `go/cmd/ro/auth.go`, tests.
 
-- [ ] **Step 1:** Failing tests: `ro login` prompts for email and password,
+- [x] **Step 1:** Failing tests: `ro login` prompts for email and password,
   stores the session token in `<user config>/remote-orchestrator/cli.json`
   (0600); `ro status` sends it as Bearer; on 401 it says
   `run ro login`; `ro logout` revokes and deletes it.
-- [ ] **Step 2:** Implement. The token is a normal LoginSession (30 days).
+- [x] **Step 2:** Implement. The token is a normal LoginSession (30 days).
 
 ## Task 12: End to end
 

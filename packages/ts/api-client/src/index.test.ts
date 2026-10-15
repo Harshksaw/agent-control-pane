@@ -58,4 +58,61 @@ describe("api client", () => {
     expect((err as ApiError).status).toBe(404);
     expect((err as ApiError).problem?.title).toBe("Not Found");
   });
+
+  it("signs in with a JSON POST and returns the account", async () => {
+    const seen: { url: string; init: RequestInit | undefined }[] = [];
+    const account = { id: "acct_00000000000000000000000000", email: "owner@example.com" };
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), init });
+      return new Response(JSON.stringify(account), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(
+      client.login({ email: account.email, password: "correct horse battery" }),
+    ).resolves.toEqual(account);
+    await expect(
+      client.setup({ setup_token: "t", email: account.email, password: "correct horse battery" }),
+    ).resolves.toEqual(account);
+    expect(seen.map((s) => [s.url, s.init?.method])).toEqual([
+      ["/api/v1/auth/login", "POST"],
+      ["/api/v1/auth/setup", "POST"],
+    ]);
+    const [first] = seen;
+    expect(JSON.parse(String(first?.init?.body))).toEqual({
+      email: account.email,
+      password: "correct horse battery",
+    });
+    expect(new Headers(first?.init?.headers).get("content-type")).toBe("application/json");
+  });
+
+  it("reads setup state and the signed-in account", async () => {
+    const { f, calls } = fakeFetch(200, { needed: true });
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.getSetup()).resolves.toEqual({ needed: true });
+    await client.getMe().catch(() => undefined);
+    expect(calls).toEqual(["/api/v1/auth/setup", "/api/v1/auth/me"]);
+  });
+
+  it("signs out with an empty 204", async () => {
+    const methods: (string | undefined)[] = [];
+    const f: typeof fetch = async (_input, init) => {
+      methods.push(init?.method);
+      return new Response(null, { status: 204 });
+    };
+    await expect(createApiClient({ baseUrl: "", fetch: f }).logout()).resolves.toBeUndefined();
+    expect(methods).toEqual(["POST"]);
+  });
+
+  it("reports 401 as ApiError so the UI can send the user to sign in", async () => {
+    const problem = { type: "about:blank", title: "Unauthorized", status: 401 };
+    const { f } = fakeFetch(401, problem, "application/problem+json");
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .getMe()
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(401);
+  });
 });
