@@ -39,6 +39,9 @@ const (
 	WorkerRejected_REASON_UNSPECIFIED                  WorkerRejected_Reason = 0
 	WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION WorkerRejected_Reason = 1
 	WorkerRejected_REASON_INVALID_HELLO                WorkerRejected_Reason = 2
+	// The hello's worker_id is not the worker the connection's credential
+	// belongs to. The worker must not retry with the same identity.
+	WorkerRejected_REASON_UNAUTHORIZED WorkerRejected_Reason = 3
 )
 
 // Enum value maps for WorkerRejected_Reason.
@@ -47,11 +50,13 @@ var (
 		0: "REASON_UNSPECIFIED",
 		1: "REASON_UNSUPPORTED_PROTOCOL_VERSION",
 		2: "REASON_INVALID_HELLO",
+		3: "REASON_UNAUTHORIZED",
 	}
 	WorkerRejected_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":                  0,
 		"REASON_UNSUPPORTED_PROTOCOL_VERSION": 1,
 		"REASON_INVALID_HELLO":                2,
+		"REASON_UNAUTHORIZED":                 3,
 	}
 )
 
@@ -1502,14 +1507,15 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x0eserver_version\x18\x02 \x01(\tR\rserverVersion\x12:\n" +
 	"\x19selected_protocol_version\x18\x03 \x01(\tR\x17selectedProtocolVersion\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x04 \x01(\rR\x18heartbeatIntervalSeconds\x12\x1a\n" +
-	"\bfeatures\x18\x05 \x03(\tR\bfeatures\"\xd4\x01\n" +
+	"\bfeatures\x18\x05 \x03(\tR\bfeatures\"\xed\x01\n" +
 	"\x0eWorkerRejected\x12E\n" +
 	"\x06reason\x18\x01 \x01(\x0e2-.orchestrator.worker.v1.WorkerRejected.ReasonR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"c\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"|\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12'\n" +
 	"#REASON_UNSUPPORTED_PROTOCOL_VERSION\x10\x01\x12\x18\n" +
-	"\x14REASON_INVALID_HELLO\x10\x02\"Y\n" +
+	"\x14REASON_INVALID_HELLO\x10\x02\x12\x17\n" +
+	"\x13REASON_UNAUTHORIZED\x10\x03\"Y\n" +
 	"\x0fWorkerHeartbeat\x12*\n" +
 	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12\x1a\n" +
 	"\bsequence\x18\x02 \x01(\x04R\bsequence\"0\n" +

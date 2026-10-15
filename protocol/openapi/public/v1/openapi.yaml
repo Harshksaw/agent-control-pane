@@ -248,6 +248,85 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/join-codes:
+    post:
+      operationId: createJoinCode
+      summary: A one-time code that joins one worker to the caller's account.
+      description: |
+        The code works once and expires after 15 minutes. `command` is the
+        exact line to run on the new machine, built from the host the
+        browser used.
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "201":
+          description: The code, shown once
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JoinCode" }
+  /api/v1/workers/join:
+    post:
+      operationId: joinWorker
+      summary: ro-worker exchanges a join code for its long-term secret.
+      description: |
+        Called by `ro-worker join`, not a browser: it needs no session and no
+        Origin. Joining a worker the code's account already owns revokes its
+        old secret and issues a new one. Failed attempts are limited per
+        address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/JoinRequest" }
+      responses:
+        "200":
+          description: Joined. The secret is shown once and never stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JoinedWorker" }
+        "400":
+          description: The body is malformed, the worker id is not valid, or os or architecture is missing
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403":
+          description: The worker belongs to another account. The code stays unused.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: The code is unknown, used or expired. The three are not told apart.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: Too many failed attempts from this address
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/workers/{id}/revoke:
+    post:
+      operationId: revokeWorker
+      summary: Revoke the worker's credential and disconnect it.
+      description: The worker can connect again only after it joins again.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "204":
+          description: Revoked
+        "404":
+          description: No such worker, or another account's
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 security:
   - cookieAuth: []
   - bearerAuth: []
@@ -278,6 +357,30 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    JoinCode:
+      type: object
+      required: [code, expires_at, command]
+      properties:
+        code: { type: string, pattern: "^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$" }
+        expires_at: { type: string, format: date-time }
+        command:
+          type: string
+          description: e.g. `ro-worker join --server https://ro.example.com --code K7QM-2XRA`
+    JoinRequest:
+      type: object
+      required: [code, worker_id, os, architecture]
+      properties:
+        code: { type: string, description: "As shown; case and the dash do not matter" }
+        worker_id: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+        display_name: { type: string }
+        os: { type: string }
+        architecture: { type: string }
+    JoinedWorker:
+      type: object
+      required: [worker_id, secret]
+      properties:
+        worker_id: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+        secret: { type: string, description: "The worker's key (`rowk_…`), shown once" }
     Account:
       type: object
       required: [id, email]

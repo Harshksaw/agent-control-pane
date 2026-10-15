@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -46,6 +48,8 @@ type env struct {
 	st      *memory.Store
 	workers *workers.Service
 	terms   *terminals.Service
+	reg     *gateway.Registry
+	conns   *disconnects
 	accts   *accounts.Service
 	ownerID string // the first account, once signIn has run
 }
@@ -62,21 +66,43 @@ func newEnv(t *testing.T, o envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	reg := gateway.NewRegistry()
+	conns := &disconnects{Registry: reg}
 	d := api.Deps{
-		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts,
+		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts, Connections: conns,
 		WebOrigins: o.origins, SecureCookie: o.secureCookie, SessionRecheck: o.recheck, Log: log,
 	}
 	var terms *terminals.Service
 	if o.terminals {
 		terms = terminals.New(st, clock.Real{}, log)
 		hub := terminals.NewHub()
-		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
+		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, reg, log), nil, log)
 	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, accts: accts}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, reg: reg, conns: conns, accts: accts}
+}
+
+// disconnects records the workers the API disconnects, then disconnects them.
+type disconnects struct {
+	*gateway.Registry
+	mu  sync.Mutex
+	ids []string
+}
+
+func (d *disconnects) Disconnect(workerID string) {
+	d.mu.Lock()
+	d.ids = append(d.ids, workerID)
+	d.mu.Unlock()
+	d.Registry.Disconnect(workerID)
+}
+
+func (d *disconnects) list() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.ids)
 }
 
 // signIn creates the first account, or signs in to it, and returns a

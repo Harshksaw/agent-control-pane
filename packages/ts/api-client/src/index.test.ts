@@ -106,6 +106,38 @@ describe("api client", () => {
     expect(methods).toEqual(["POST"]);
   });
 
+  it("creates a join code with a POST", async () => {
+    const code = {
+      code: "K7QM-2XRA",
+      expires_at: "2026-10-13T10:15:00Z",
+      command: "ro-worker join --server https://ro.example.com --code K7QM-2XRA",
+    };
+    const seen: { url: string; method: string | undefined }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method });
+      return new Response(JSON.stringify(code), {
+        status: 201,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    await expect(createApiClient({ baseUrl: "", fetch: f }).createJoinCode()).resolves.toEqual(
+      code,
+    );
+    expect(seen).toEqual([{ url: "/api/v1/join-codes", method: "POST" }]);
+  });
+
+  it("revokes a worker with an empty 204 and escapes the id", async () => {
+    const seen: { url: string; method: string | undefined }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method });
+      return new Response(null, { status: 204 });
+    };
+    await expect(
+      createApiClient({ baseUrl: "", fetch: f }).revokeWorker("worker_a/b"),
+    ).resolves.toBeUndefined();
+    expect(seen).toEqual([{ url: "/api/v1/workers/worker_a%2Fb/revoke", method: "POST" }]);
+  });
+
   it("reports 401 as ApiError so the UI can send the user to sign in", async () => {
     const problem = { type: "about:blank", title: "Unauthorized", status: 401 };
     const { f } = fakeFetch(401, problem, "application/problem+json");

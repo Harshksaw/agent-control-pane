@@ -9,7 +9,9 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"runtime"
@@ -29,8 +31,10 @@ import (
 
 // Config is ro-worker's configuration. See .env.example.
 type Config struct {
-	LogLevel        string
-	LogFormat       string
+	LogLevel  string
+	LogFormat string
+	// ControlPlaneURL, if set (RO_CONTROL_PLANE_URL), overrides the server
+	// URL that `ro-worker join` stored with the credential.
 	ControlPlaneURL string
 	// WorkerID overrides the persisted identity. Intended for tests and
 	// ephemeral cloud workers whose identity is assigned externally.
@@ -50,7 +54,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 	c := Config{
 		LogLevel:        e.String("RO_LOG_LEVEL", "info"),
 		LogFormat:       e.String("RO_LOG_FORMAT", "json"),
-		ControlPlaneURL: e.String("RO_CONTROL_PLANE_URL", "http://127.0.0.1:8080"),
+		ControlPlaneURL: e.String("RO_CONTROL_PLANE_URL", ""),
 		WorkerID:        e.String("RO_WORKER_ID", ""),
 		StateDir:        e.String("RO_WORKER_STATE_DIR", ""),
 		DisplayName:     e.String("RO_WORKER_DISPLAY_NAME", ""),
@@ -120,6 +124,23 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	} else {
 		rt = session.NewWithBackend(cfg.Session, log, b)
 	}
+	release, err := identity.LockStateDir(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	cred, err := identity.LoadCredential(cfg.StateDir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("this worker has not joined an account (no %s in %s); on the dashboard choose Add worker, then run: ro-worker join --server https://<your domain> --code XXXX-XXXX",
+			identity.CredentialFileName, cfg.StateDir)
+	}
+	if err != nil {
+		return err
+	}
+	serverURL := cred.ServerURL
+	if cfg.ControlPlaneURL != "" {
+		serverURL = cfg.ControlPlaneURL
+	}
 	workerID, err := ResolveWorkerID(cfg, log)
 	if err != nil {
 		return err
@@ -140,7 +161,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	}
 	log.Info("ro-worker starting", slog.String("version", version.Version),
 		slog.String("os", runtime.GOOS), slog.String("architecture", runtime.GOARCH),
-		slog.String("control_plane_url", cfg.ControlPlaneURL),
+		slog.String("control_plane_url", serverURL),
 		slog.String("agent_type", cfg.Session.Agent), slog.String("tmux_session", cfg.Session.TmuxSession),
 		slog.String("workspace_dir", cfg.Session.WorkspaceDir))
 
@@ -152,12 +173,15 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	defer func() { _ = rt.Close() }()
 
 	err = connection.Run(ctx, connection.Config{
-		ControlPlaneURL: cfg.ControlPlaneURL, Hello: hello, Log: log,
+		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
 		Session: rt,
 	})
-	if err == nil {
+	switch {
+	case err == nil:
 		log.Info("ro-worker stopped")
+	case errors.Is(err, connection.ErrCredentialRefused):
+		log.Error("worker credential refused; run ro-worker join again")
 	}
 	return err
 }

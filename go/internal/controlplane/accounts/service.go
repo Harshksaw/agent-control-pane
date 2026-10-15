@@ -22,6 +22,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
 var (
@@ -79,7 +80,7 @@ type Service struct {
 	clock clock.Clock
 	ttl   time.Duration
 	log   *slog.Logger
-	fails *limiter
+	fails *ratelimit.Limiter
 
 	// setupMu serialises Setup, so two browsers racing to set up cannot both
 	// create a first account. setupToken is empty once an account exists.
@@ -107,7 +108,7 @@ func New(ctx context.Context, st store.Store, clk clock.Clock, cfg Config, log *
 	}
 	s := &Service{
 		store: st, clock: clk, ttl: cfg.SessionTTL, log: log,
-		fails:  newLimiter(maxFailedLogins, failWindow),
+		fails:  ratelimit.New(maxFailedLogins, failWindow),
 		verify: auth.VerifyPassword, dummyVerify: auth.DummyVerify,
 		hashSlots: make(chan struct{}, maxConcurrentHashes),
 	}
@@ -257,18 +258,18 @@ func (s *Service) startSession(ctx context.Context, tx store.Tx, accountID strin
 // limit before it is checked, and is handed back if it succeeds.
 func (s *Service) Login(ctx context.Context, email, pw, ip string) (Account, Session, error) {
 	now := s.clock.Now()
-	keys := []string{"ip:" + ip, "email:" + strings.ToLower(strings.TrimSpace(email))}
-	if !s.fails.reserve(now, keys...) {
+	keys := []string{ratelimit.IPKey(ip), "email:" + strings.ToLower(strings.TrimSpace(email))}
+	if !s.fails.Reserve(now, keys...) {
 		s.log.Warn("login rate limited", slog.String("ip", ip))
 		return Account{}, Session{}, ErrRateLimited
 	}
 	a, sess, reason, err := s.login(ctx, email, pw, now)
 	switch {
 	case err != nil:
-		s.fails.refund(now, keys...) // not the caller's failure
+		s.fails.Refund(now, keys...) // not the caller's failure
 		return Account{}, Session{}, err
 	case reason == "":
-		s.fails.refund(now, keys...)
+		s.fails.Refund(now, keys...)
 		return Account{ID: a.ID, Email: a.Email}, sess, nil
 	}
 	s.log.Info("login failed", slog.String("reason", reason), slog.String("ip", ip))

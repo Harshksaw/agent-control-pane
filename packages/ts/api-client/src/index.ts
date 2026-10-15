@@ -9,6 +9,7 @@ export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
 export type Account = components["schemas"]["Account"];
+export type JoinCode = components["schemas"]["JoinCode"];
 export type SetupState = { needed: boolean };
 export type LoginRequest = { email: string; password: string };
 export type SetupRequest = { setup_token: string; email: string; password: string };
@@ -46,6 +47,10 @@ export interface ApiClient {
   logout(init?: RequestInit): Promise<void>;
   /** The signed-in account. ApiError 401 means signed out. */
   getMe(init?: RequestInit): Promise<Account>;
+  /** A one-time code, valid 15 minutes, and the command that joins a new machine with it. */
+  createJoinCode(init?: RequestInit): Promise<JoinCode>;
+  /** Revokes the worker's credential and disconnects it; it must join again. */
+  revokeWorker(id: string, init?: RequestInit): Promise<void>;
 }
 
 export function createApiClient({
@@ -107,5 +112,9 @@ export function createApiClient({
       await send("POST", "/api/v1/auth/logout", undefined, init);
     },
     getMe: (init) => get<Account>("/api/v1/auth/me", init),
+    createJoinCode: (init) => post<JoinCode>("/api/v1/join-codes", undefined, init),
+    revokeWorker: async (id, init) => {
+      await send("POST", `/api/v1/workers/${encodeURIComponent(id)}/revoke`, undefined, init);
+    },
   };
 }

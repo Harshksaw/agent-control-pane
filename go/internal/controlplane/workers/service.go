@@ -16,6 +16,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
 // ErrSessionEnded means the session no longer exists as a live session. The
@@ -44,6 +45,8 @@ type Service struct {
 	clock clock.Clock
 	cfg   Config
 	log   *slog.Logger
+
+	joinFails *ratelimit.Limiter // failed join-code exchanges per IP (join.go)
 }
 
 // NewService returns a Service.
@@ -51,7 +54,10 @@ func NewService(st store.Store, clk clock.Clock, cfg Config, log *slog.Logger) (
 	if cfg.HeartbeatInterval <= 0 || cfg.SessionTimeout <= cfg.HeartbeatInterval {
 		return nil, fmt.Errorf("session timeout (%v) must exceed heartbeat interval (%v)", cfg.SessionTimeout, cfg.HeartbeatInterval)
 	}
-	return &Service{store: st, clock: clk, cfg: cfg, log: log}, nil
+	return &Service{
+		store: st, clock: clk, cfg: cfg, log: log,
+		joinFails: ratelimit.New(maxFailedJoins, joinFailWindow),
+	}, nil
 }
 
 // Welcome is the result of a successful Open.

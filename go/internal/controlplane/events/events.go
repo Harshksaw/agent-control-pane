@@ -33,6 +33,10 @@ const (
 	AccountLoginFailed    Type = "account.login_failed"    // payload: reason only
 	AccountPasswordReset  Type = "account.password_reset"  // payload: login_sessions_revoked
 	LoginSessionRevoked   Type = "login_session.revoked"   // subject: the account; payload: login_session_id
+
+	// Worker joining (D-009). Payloads never carry a code or secret.
+	WorkerJoined            Type = "worker.joined"             // payload: account_id, join_code_id, worker_credential_id
+	WorkerCredentialRevoked Type = "worker.credential_revoked" // payload: account_id (the owner who revoked)
 )
 
 // SubjectKind is the kind of entity an event is about.

@@ -184,16 +184,16 @@ Events: `account.created`, `account.login_succeeded`,
 
 **Files:** `go/internal/controlplane/workers/join.go`, tests; `api` routes.
 
-- [ ] **Step 1:** Failing tests: `POST /join-codes` returns a code that works
+- [x] **Step 1:** Failing tests: `POST /join-codes` returns a code that works
   once; a second exchange is 404; after 15 minutes it is 404; joining a
   worker another account owns is 403 and leaves the code unused; re-joining
   your own worker revokes the old secret and returns a new one; the
   exchange is rate-limited per IP; `POST /workers/{id}/revoke` revokes it
   and closes the live connection.
-- [ ] **Step 2:** Implement `CreateJoinCode` and `Join` in one transaction
+- [x] **Step 2:** Implement `CreateJoinCode` and `Join` in one transaction
   (use code, claim worker, revoke old credential, insert new one, append
   `worker.joined`).
-- [ ] **Step 3:** The response to `POST /join-codes` includes the exact
+- [x] **Step 3:** The response to `POST /join-codes` includes the exact
   command, built from the request's host:
   `ro-worker join --server https://<host> --code XXXX-XXXX`.
 
@@ -202,15 +202,15 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `workers/gateway/gateway.go`, tests; `worker.proto`
 (`REASON_UNAUTHORIZED = 3`), regenerated bindings.
 
-- [ ] **Step 1:** Failing tests: no `Authorization` header is 401 and no
+- [x] **Step 1:** Failing tests: no `Authorization` header is 401 and no
   upgrade; an unknown or revoked secret is 401; a valid secret plus a hello
   with a different `worker_id` gets `WorkerRejected{REASON_UNAUTHORIZED}`
   then close `4401`; a valid pair registers as before; revoking a credential
   disconnects its live connection.
-- [ ] **Step 2:** Check the secret before `websocket.Accept`; carry the
+- [x] **Step 2:** Check the secret before `websocket.Accept`; carry the
   credential's worker id into `serve` and compare it with the hello.
   `last_used_at` is updated once per connection.
-- [ ] **Step 3:** Proto change, `task generate`, `buf breaking` against
+- [x] **Step 3:** Proto change, `task generate`, `buf breaking` against
   `main`, and a new golden fixture for the rejection.
 
 ## Task 9: `ro-worker join`
@@ -218,14 +218,14 @@ Events: `account.created`, `account.login_succeeded`,
 **Files:** `go/cmd/ro-worker/main.go`, `go/internal/worker/identity/credential.go`,
 `worker/connection/connection.go`, `worker/daemon/daemon.go`, tests.
 
-- [ ] **Step 1:** Failing tests: `join` against an `httptest` server writes
+- [x] **Step 1:** Failing tests: `join` against an `httptest` server writes
   `credential.json` with mode 0600 and the server URL; a second `join`
   replaces it; `run` with no credential exits with the join hint; the dialer
   sends `Authorization: Bearer`; a 401 makes `run` return
   `ErrCredentialRefused`, which `main` turns into exit status 3.
-- [ ] **Step 2:** Implement. `credential.json` holds `server_url` and
+- [x] **Step 2:** Implement. `credential.json` holds `server_url` and
   `secret`. `RO_CONTROL_PLANE_URL` still overrides the URL.
-- [ ] **Step 3:** Fold in the state-directory lock from STATUS (an exclusive
+- [x] **Step 3:** Fold in the state-directory lock from STATUS (an exclusive
   `flock` on `RO_WORKER_STATE_DIR/lock`), since `join` and `run` both write
   there. A second `ro-worker` refuses to start.
 

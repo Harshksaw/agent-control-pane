@@ -190,10 +190,95 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/join-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A one-time code that joins one worker to the caller's account.
+         * @description The code works once and expires after 15 minutes. `command` is the
+         *     exact line to run on the new machine, built from the host the
+         *     browser used.
+         */
+        post: operations["createJoinCode"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * ro-worker exchanges a join code for its long-term secret.
+         * @description Called by `ro-worker join`, not a browser: it needs no session and no
+         *     Origin. Joining a worker the code's account already owns revokes its
+         *     old secret and issues a new one. Failed attempts are limited per
+         *     address.
+         */
+        post: operations["joinWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/{id}/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Revoke the worker's credential and disconnect it.
+         * @description The worker can connect again only after it joins again.
+         */
+        post: operations["revokeWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        JoinCode: {
+            code: string;
+            /** Format: date-time */
+            expires_at: string;
+            /** @description e.g. `ro-worker join --server https://ro.example.com --code K7QM-2XRA` */
+            command: string;
+        };
+        JoinRequest: {
+            /** @description As shown; case and the dash do not matter */
+            code: string;
+            worker_id: string;
+            display_name?: string;
+            os: string;
+            architecture: string;
+        };
+        JoinedWorker: {
+            worker_id: string;
+            /** @description The worker's key (`rowk_…`), shown once */
+            secret: string;
+        };
         Account: {
             id: string;
             email: string;
@@ -632,6 +717,120 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    createJoinCode: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The code, shown once */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinCode"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+        };
+    };
+    joinWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Joined. The secret is shown once and never stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JoinedWorker"];
+                };
+            };
+            /** @description The body is malformed, the worker id is not valid, or os or architecture is missing */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The worker belongs to another account. The code stays unused. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The code is unknown, used or expired. The three are not told apart. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed attempts from this address */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    revokeWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Revoked */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
             /** @description No such worker, or another account's */
             404: {
                 headers: {

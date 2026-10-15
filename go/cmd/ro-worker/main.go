@@ -4,13 +4,23 @@
 //
 // Usage:
 //
-//	ro-worker           run (default)
+//	ro-worker                                          run (default)
+//	ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]
 //	ro-worker version
+//
+// join exchanges a code from the dashboard's "Add worker" for this worker's
+// secret and stores it in credential.json; run needs it. When the control
+// plane refuses the secret (revoked), or the hello as unauthorized, run
+// exits with status 3 so a service manager can stop restarting it.
+// --allow-http permits a plain http:// server on another machine.
 package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"syscall"
@@ -18,23 +28,40 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/config"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
 )
+
+// exitCredentialRefused is the exit status when the control plane refuses
+// the worker's secret. Retrying cannot help; the worker must join again.
+const exitCredentialRefused = 3
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "ro-worker:", err)
-		os.Exit(1)
+		os.Exit(exitCode(err))
 	}
 }
 
+func exitCode(err error) int {
+	if errors.Is(err, connection.ErrCredentialRefused) {
+		return exitCredentialRefused
+	}
+	return 1
+}
+
+const joinUsage = "usage: ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]"
+
 func run(args []string) error {
 	if len(args) > 0 {
-		if args[0] == "version" {
+		switch args[0] {
+		case "version":
 			fmt.Printf("ro-worker %s (%s)\n", version.Version, version.Commit)
 			return nil
+		case "join":
+			return join(args[1:])
 		}
-		return fmt.Errorf("unknown command %q; usage: ro-worker [version]", args[0])
+		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version]", args[0])
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
 	if err != nil {
@@ -49,4 +76,30 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return daemon.Run(ctx, cfg, log)
+}
+
+func join(args []string) error {
+	fl := flag.NewFlagSet("join", flag.ContinueOnError)
+	fl.SetOutput(io.Discard)
+	server := fl.String("server", "", "the control plane's URL, e.g. https://ro.example.com")
+	code := fl.String("code", "", "the join code shown on the dashboard")
+	allowHTTP := fl.Bool("allow-http", false, "allow a plain http:// server on another machine")
+	if err := fl.Parse(args); err != nil || *server == "" || *code == "" || fl.NArg() > 0 {
+		return errors.New(joinUsage)
+	}
+	cfg, err := daemon.LoadConfig(config.FromOS())
+	if err != nil {
+		return err
+	}
+	log, err := logging.New(os.Stderr, logging.Options{Service: "ro-worker", Level: cfg.LogLevel, Format: cfg.LogFormat})
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := daemon.Join(ctx, cfg, *server, *code, *allowHTTP, log); err != nil {
+		return err
+	}
+	fmt.Println("Joined. Start the worker with: ro-worker")
+	return nil
 }
