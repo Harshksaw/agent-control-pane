@@ -212,7 +212,10 @@ func cmdLogin(ctx context.Context, c *client, _ []string) error {
 	// days with nothing left here to revoke it.
 	if old := c.saved; old.Token != "" && old.Token != token {
 		if err := revoke(ctx, c.http, strings.TrimRight(old.ServerURL, "/"), old.Token); err != nil {
-			fmt.Fprintf(c.out, "Note: the previous session on %s could not be revoked (%v); it expires on its own.\n", old.ServerURL, err)
+			fmt.Fprintf(c.out, "Note: signed in, but the previous session on %s could not be revoked (%v); it expires on its own.\n", old.ServerURL, err)
+			if ctx.Err() != nil {
+				return ctx.Err() // interrupted: exit 130, though the new login is saved
+			}
 		}
 	}
 	fmt.Fprintf(c.out, "Signed in to %s as %s.\n", c.base, a.Email)

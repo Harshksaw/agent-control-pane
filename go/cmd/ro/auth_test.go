@@ -23,6 +23,7 @@ func isolate(t *testing.T, input, password string) string {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("AppData", filepath.Join(home, "AppData")) // os.UserConfigDir on Windows
 	t.Setenv("RO_CONTROL_PLANE_URL", "")
 	oldIn, oldPw := stdin, readPassword
 	stdin = strings.NewReader(input)
@@ -274,10 +275,10 @@ func TestCorruptConfigDoesNotBreakLogin(t *testing.T) {
 // Signing in again revokes the session the new one replaces, on the server
 // that issued it.
 func TestLoginRevokesTheTokenItReplaces(t *testing.T) {
-	var revoked string
+	revoked := make(chan string, 1)
 	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/auth/logout" {
-			revoked = r.Header.Get("Authorization")
+			revoked <- r.Header.Get("Authorization")
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
@@ -292,8 +293,13 @@ func TestLoginRevokesTheTokenItReplaces(t *testing.T) {
 	if code := run([]string{"--control-plane", srv.URL, "login"}, &out, &errOut); code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut.String())
 	}
-	if revoked != "Bearer rols_abc" {
-		t.Errorf("old server saw logout %q, want the replaced token revoked", revoked)
+	select {
+	case got := <-revoked:
+		if got != "Bearer rols_abc" {
+			t.Errorf("old server saw logout %q, want the replaced token revoked", got)
+		}
+	default:
+		t.Error("the replaced token was not revoked")
 	}
 }
 
