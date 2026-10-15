@@ -141,6 +141,18 @@ func (t *tx) RevokeLoginSession(_ context.Context, id string, at time.Time) erro
 	return nil
 }
 
+func (t *tx) RevokeLoginSessions(_ context.Context, accountID string, at time.Time) (int, error) {
+	n := 0
+	for id, l := range t.state.logins {
+		if l.AccountID == accountID && l.RevokedAt == nil {
+			l.RevokedAt = pgTimePtr(&at)
+			t.state.logins[id] = l
+			n++
+		}
+	}
+	return n, nil
+}
+
 func (t *tx) InsertJoinCode(_ context.Context, jc store.JoinCode) error {
 	if _, ok := t.state.accounts[jc.AccountID]; !ok {
 		return fmt.Errorf("insert join code %s: unknown account %s", jc.ID, jc.AccountID)

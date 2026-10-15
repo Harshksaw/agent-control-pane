@@ -114,12 +114,12 @@ only by internal callers such as expiry).
 `NormalizeJoinCode(s string) (string, error)` (case, dashes, Crockford
 look-alikes `O→0`, `I/L→1`).
 
-- [ ] **Step 1:** Failing tests: round trip; a wrong password fails; a hash
+- [x] **Step 1:** Failing tests: round trip; a wrong password fails; a hash
   with lower parameters reports `needsRehash`; passwords under 12 characters
   or over 256 bytes are refused; tokens carry the prefix and 32 bytes of
   entropy; codes are `XXXX-XXXX` and normalize back.
-- [ ] **Step 2:** Implement.
-- [ ] **Step 3:** Logging redaction test: a log line containing `rols_…` or
+- [x] **Step 2:** Implement.
+- [x] **Step 3:** Logging redaction test: a log line containing `rols_…` or
   `rowk_…` is masked by the logging package's handler.
 
 ## Task 4: Accounts service
@@ -137,15 +137,15 @@ Events: `account.created`, `account.login_succeeded`,
 `account.login_failed` (payload: reason only, never the password),
 `login_session.revoked`; subject kind `account`.
 
-- [ ] **Step 1:** Failing tests with the memory store and a fake clock:
+- [x] **Step 1:** Failing tests with the memory store and a fake clock:
   setup works once and only with the token; login of an unknown email and of
   a wrong password give the same error and both call the hasher; an expired
   or revoked session does not resolve; `Resolve` touches `last_seen_at` at
   most once a minute; the eleventh attempt in 15 minutes is
   `ErrRateLimited`; a weak-parameter hash is rehashed on login.
-- [ ] **Step 2:** Implement. The setup token is generated in `New` when
+- [x] **Step 2:** Implement. The setup token is generated in `New` when
   `CountAccounts` is 0, or taken from `RO_SETUP_TOKEN`.
-- [ ] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
+- [x] **Step 3:** `app.go` logs `setup required; setup token: …` at startup
   while no account exists.
 
 ## Task 5: HTTP auth layer
@@ -154,18 +154,18 @@ Events: `account.created`, `account.login_succeeded`,
 `api.go`; `protocol/openapi/public/v1/openapi.yaml`;
 `packages/ts/api-client/src/index.ts`.
 
-- [ ] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
+- [x] **Step 1:** Failing tests: each existing `/api/v1/*` route without a
   session is 401 with a problem body; `/health` and `/ready` stay 200; a
   POST without a matching Origin is 403 and with a Bearer token is allowed;
   login sets a cookie with `HttpOnly`, `SameSite=Lax`, and `Secure` when
   configured; logout clears it and the old cookie stops working.
-- [ ] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
+- [x] **Step 2:** `RequireSession` middleware (cookie or Bearer → account in
   context), `CheckOrigin` for unsafe methods, and the routes in design §6 for
   `/auth/*`.
-- [ ] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
+- [x] **Step 3:** OpenAPI: new paths, a `cookieAuth` and a `bearerAuth`
   security scheme, and 401 on every protected path. `task generate`; add
   `getMe`, `login`, `logout`, `getSetup`, `setup` to the TS client.
-- [ ] **Step 4:** The stream endpoint requires a session before
+- [x] **Step 4:** The stream endpoint requires a session before
   `websocket.Accept`.
 
 ## Task 6: Ownership

@@ -17,6 +17,7 @@ var authTests = map[string]func(*testing.T, store.Store){
 	"AccountEmailUniqueIgnoringCase":     testAccountEmail,
 	"AccountPasswordAndLogin":            testAccountPasswordAndLogin,
 	"LoginSessionLiveUntilRevokedOrDue":  testLoginSessions,
+	"RevokeLoginSessionsOfOneAccount":    testRevokeAccountSessions,
 	"JoinCodeWorksOnce":                  testJoinCodeOnce,
 	"JoinCodeExpires":                    testJoinCodeExpiry,
 	"JoinCodeConcurrentUseOneWins":       testJoinCodeConcurrent,
@@ -151,6 +152,39 @@ func testLoginSessions(t *testing.T, s store.Store) {
 	}
 	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.TouchLoginSession(ctx, ls.ID, seen) }); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("touching a revoked session: err = %v, want ErrNotFound", err)
+	}
+}
+
+func testRevokeAccountSessions(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	a, b := createAccount(t, s, "a@example.com"), createAccount(t, s, "b@example.com")
+	newLogin := func(accountID string) store.LoginSession {
+		return store.LoginSession{
+			ID: ids.New(ids.LoginSession), AccountID: accountID, TokenHash: secretHash(),
+			CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(time.Hour),
+		}
+	}
+	a1, a2, b1 := newLogin(a.ID), newLogin(a.ID), newLogin(b.ID)
+	tx(t, s, func(tx store.Tx) error {
+		for _, ls := range []store.LoginSession{a1, a2, b1} {
+			if err := tx.InsertLoginSession(ctx, ls); err != nil {
+				return err
+			}
+		}
+		return tx.RevokeLoginSession(ctx, a2.ID, t0)
+	})
+	tx(t, s, func(tx store.Tx) error {
+		n, err := tx.RevokeLoginSessions(ctx, a.ID, t0.Add(time.Minute))
+		if err == nil && n != 1 {
+			t.Errorf("revoked %d sessions, want 1 (the other was already revoked)", n)
+		}
+		return err
+	})
+	if _, err := s.GetLiveLoginSessionByHash(ctx, a1.TokenHash, t0); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a's session after revoking all: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetLiveLoginSessionByHash(ctx, b1.TokenHash, t0); err != nil {
+		t.Errorf("b's session after revoking a's: %v", err)
 	}
 }
 
