@@ -133,6 +133,9 @@ func WriteMockReport(results []*harness.Result, dir string) error {
 					tag = "FAIL"
 				}
 				fmt.Fprintf(&b, "- [%s] %s", tag, c.Name)
+				if c.Info {
+					fmt.Fprintf(&b, " = `%t`", c.OK)
+				}
 				if c.Detail != "" {
 					fmt.Fprintf(&b, ": `%s`", strings.ReplaceAll(c.Detail, "`", "'"))
 				}
@@ -263,7 +266,7 @@ func WriteRealReport(results []*RealResult, dir string) error {
 
 	var b strings.Builder
 	b.WriteString(header("Real ACP adapters: handshake only"))
-	b.WriteString("Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. **No `session/prompt` was sent** (asserted from the wire transcript). Emails are redacted.\n\n")
+	b.WriteString("Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers supplied in `mcpServers`; the Claude adapter still started servers from the user's local configuration), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. **No `session/prompt` was sent** (asserted from the wire transcript). Emails, organisation and plan are redacted.\n\n")
 	b.WriteString("| Adapter | SDK | init | session/new | protocol | prompt sent | tree size | survivors after SDK shutdown | left at end |\n|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range red {
 		initS, sessS, proto := "ok", "ok", "-"

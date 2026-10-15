@@ -43,7 +43,7 @@ ACP_SPIKE_REAL=1 go test ./internal/matrix -run TestRealHandshake -v
 `TestMockMatrix` fails on any failed check. It also fails if a mock agent
 (matched by exact executable path) or any child the mock started (matched by
 the `ACP_SPIKE_MOCK_CHILD=1` environment entry) is still alive afterwards, or
-if goroutines do not return to their baseline count.
+if, after waiting, more than two goroutines above the starting count remain.
 
 ## Layout
 

@@ -5,7 +5,7 @@ Generated 2026-10-15T18:37:52Z by `go run ./cmd/spike` (or the matrix test) on l
 - `coder`: github.com/coder/acp-go-sdk v0.13.5
 - `caelis`: github.com/caelis-labs/acp-go-sdk v1.5.0 (schema 1.25.0)
 
-Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. **No `session/prompt` was sent** (asserted from the wire transcript). Emails are redacted.
+Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers supplied in `mcpServers`; the Claude adapter still started servers from the user's local configuration), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. **No `session/prompt` was sent** (asserted from the wire transcript). Emails, organisation and plan are redacted.
 
 | Adapter | SDK | init | session/new | protocol | prompt sent | tree size | survivors after SDK shutdown | left at end |
 |---|---|---|---|---|---|---|---|---|

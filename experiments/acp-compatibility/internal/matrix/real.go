@@ -57,13 +57,15 @@ type RealResult struct {
 	TreeBeforeShutdown []proctree.Proc `json:"treeBeforeShutdown"`
 	ShutdownMS         int64           `json:"shutdownMs"`
 	ShutdownErr        string          `json:"shutdownErr,omitempty"`
-	SurvivorsAfterSDK  []proctree.Proc `json:"survivorsAfterSdkShutdown"`
-	HarnessKill        []string        `json:"harnessKill,omitempty"`
-	LeftAtEnd          []proctree.Proc `json:"leftAtEnd"`
-	Lifecycle          string          `json:"lifecycle"`
-	StderrTail         string          `json:"stderrTail,omitempty"`
-	Frames             []wire.Frame    `json:"-"`
-	PromptSent         bool            `json:"promptSent"` // always false; asserted
+	// CleanupInconclusive is set when the tree could not be inspected.
+	CleanupInconclusive string          `json:"cleanupInconclusive,omitempty"`
+	SurvivorsAfterSDK   []proctree.Proc `json:"survivorsAfterSdkShutdown"`
+	HarnessKill         []string        `json:"harnessKill,omitempty"`
+	LeftAtEnd           []proctree.Proc `json:"leftAtEnd"`
+	Lifecycle           string          `json:"lifecycle"`
+	StderrTail          string          `json:"stderrTail,omitempty"`
+	Frames              []wire.Frame    `json:"-"`
+	PromptSent          bool            `json:"promptSent"` // always false; asserted
 }
 
 // RunReal performs initialize + session/new against each adapter with each
@@ -177,7 +179,12 @@ func runRealOne(ctx context.Context, d harness.Driver, a Adapter) *RealResult {
 		}
 	}
 
-	// Shut down with the SDK path and verify the whole tree is gone.
+	// Shut down with the SDK path and verify the whole tree is gone. Without
+	// a valid agent PID the tree is empty and "no survivors" would mean
+	// nothing, so the cleanup evidence is marked inconclusive instead.
+	if c.AgentPID() <= 0 {
+		r.CleanupInconclusive = "agent PID unknown; process-tree cleanup not verified"
+	}
 	tree := proctree.Tree(c.AgentPID())
 	r.TreeBeforeShutdown = tree
 	t2 := time.Now()
@@ -205,12 +212,18 @@ func nonNil(p []proctree.Proc) []proctree.Proc {
 
 var (
 	emailRE = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
-	orgRE   = regexp.MustCompile(`"organization":"[^"]*"`)
+	// The account details adapters report in _auth/status_update: the
+	// organisation, the subscription plan, and a label naming the plan.
+	// JSON may put whitespace around the colon.
+	accountRE = regexp.MustCompile(`"(organization|plan|label)"\s*:\s*"[^"]*"`)
 )
 
 func redact(s string) string {
 	s = emailRE.ReplaceAllString(s, "<redacted-email>")
-	return orgRE.ReplaceAllString(s, `"organization":"<redacted>"`)
+	return accountRE.ReplaceAllStringFunc(s, func(m string) string {
+		key := m[:strings.Index(m[1:], `"`)+2]
+		return key + `:"<redacted>"`
+	})
 }
 
 func redactJSON(b json.RawMessage) json.RawMessage {

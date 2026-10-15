@@ -1,10 +1,10 @@
-{"seq":1,"atMs":1,"dir":"c2a","raw":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":{"auth":{},"fs":{}},"clientInfo":{"name":"acp-spike-coder","version":"0.1.0"},"protocolVersion":1}}}
-{"seq":2,"atMs":10,"dir":"a2c","raw":{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"auth":{},"mcpCapabilities":{},"promptCapabilities":{},"sessionCapabilities":{}},"agentInfo":{"name":"acp-spike-mockagent","version":"0.1.0"},"authMethods":[],"protocolVersion":1}}}
-{"seq":3,"atMs":10,"dir":"c2a","raw":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/TestMockMatrix3221223552/001/coder-tool-call","mcpServers":[]}}}
-{"seq":4,"atMs":11,"dir":"a2c","raw":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"mock-session-1"}}}
-{"seq":5,"atMs":11,"dir":"c2a","raw":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"text":"scenario:tool","type":"text"}],"sessionId":"mock-session-1"}}}
-{"seq":6,"atMs":13,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"kind":"execute","rawInput":{"command":"echo hello"},"sessionUpdate":"tool_call","status":"pending","title":"Run mock tool","toolCallId":"call-tool-1"}}}}
-{"seq":7,"atMs":13,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"sessionUpdate":"tool_call_update","status":"in_progress","toolCallId":"call-tool-1"}}}}
-{"seq":8,"atMs":14,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"content":[{"content":{"text":"hello","type":"text"},"type":"content"}],"rawOutput":{"exitCode":0},"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"call-tool-1"}}}}
-{"seq":9,"atMs":14,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"content":{"text":"tool done","type":"text"},"sessionUpdate":"agent_message_chunk"}}}}
-{"seq":10,"atMs":14,"dir":"a2c","raw":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}
+{"seq":1,"atMs":0,"dir":"c2a","raw":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":{"auth":{},"fs":{}},"clientInfo":{"name":"acp-spike-coder","version":"0.1.0"},"protocolVersion":1}}}
+{"seq":2,"atMs":1,"dir":"a2c","raw":{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"auth":{},"mcpCapabilities":{},"promptCapabilities":{},"sessionCapabilities":{}},"agentInfo":{"name":"acp-spike-mockagent","version":"0.1.0"},"authMethods":[],"protocolVersion":1}}}
+{"seq":3,"atMs":1,"dir":"c2a","raw":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-spike-mock-1821194040/coder-tool-call","mcpServers":[]}}}
+{"seq":4,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"mock-session-1"}}}
+{"seq":5,"atMs":2,"dir":"c2a","raw":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"text":"scenario:tool","type":"text"}],"sessionId":"mock-session-1"}}}
+{"seq":6,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"kind":"execute","rawInput":{"command":"echo hello"},"sessionUpdate":"tool_call","status":"pending","title":"Run mock tool","toolCallId":"call-tool-1"}}}}
+{"seq":7,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"sessionUpdate":"tool_call_update","status":"in_progress","toolCallId":"call-tool-1"}}}}
+{"seq":8,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"content":[{"content":{"text":"hello","type":"text"},"type":"content"}],"rawOutput":{"exitCode":0},"sessionUpdate":"tool_call_update","status":"completed","toolCallId":"call-tool-1"}}}}
+{"seq":9,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"content":{"text":"tool done","type":"text"},"sessionUpdate":"agent_message_chunk"}}}}
+{"seq":10,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}}

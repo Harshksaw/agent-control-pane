@@ -26,6 +26,13 @@ func TestRedact(t *testing.T) {
 	if got := redact(in); got != want {
 		t.Fatalf("got %s", got)
 	}
+	// Spaced JSON, as stderr may carry, and the plan fields of
+	// _auth/status_update.
+	in = `{"organization" : "Private Co", "plan": "team", "label":"Claude Team", "kind":"account"}`
+	want = `{"organization":"<redacted>", "plan":"<redacted>", "label":"<redacted>", "kind":"account"}`
+	if got := redact(in); got != want {
+		t.Fatalf("spaced: got %s\nwant %s", got, want)
+	}
 }
 
 // TestRealHandshake probes the real adapters (initialize + session/new only,
