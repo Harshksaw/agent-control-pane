@@ -21,6 +21,15 @@ Then read the documents for the area you're touching:
 | Phase 1 task plan (checkboxes) | `docs/superpowers/plans/2026-09-30-remote-claude-session.md` |
 | The whole journey, with diagrams | `docs/roadmap.md` (update its status colours when a PR merges) |
 
+## Who does what
+
+Decided by the owner (D-017). **Claude Code:** design, specs and plans, core
+logic and backend: control plane, worker, gateway, CLI, protocol, data,
+auth, and the API contract (OpenAPI, `@ro/api-client`). **Gemini or Codex:**
+UI in `apps/web` and `packages/ui`, meaning pages, components, styling and UI tests,
+built against that contract. If your work needs a change on the other side,
+write it up as a task in the plan or `STATUS.md` instead of doing it.
+
 ## Keep the shared context current
 
 Context lives in the repo, not in any one agent's chat history. Whenever you

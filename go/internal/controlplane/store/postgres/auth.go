@@ -53,6 +53,23 @@ func (s *Store) GetLiveWorkerCredentialByHash(ctx context.Context, hash []byte) 
 		WHERE secret_hash = $1 AND revoked_at IS NULL`, hash))
 }
 
+func (t *tx) LockAccounts(ctx context.Context) (int, error) {
+	// A transaction-level advisory lock: the admin command runs in its own
+	// process, so an in-memory mutex cannot serialise it with setup.
+	if _, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('accounts/create', 0))`); err != nil {
+		return 0, fmt.Errorf("lock accounts: %w", err)
+	}
+	var n int
+	if err := t.QueryRow(ctx, `SELECT count(*) FROM accounts`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count accounts: %w", err)
+	}
+	return n, nil
+}
+
+func (t *tx) GetAccountForUpdate(ctx context.Context, id string) (store.Account, error) {
+	return one(scanAccount, "get account for update")(t.Query(ctx, `SELECT `+accountCols+` FROM accounts WHERE id = $1 FOR UPDATE`, id))
+}
+
 func (t *tx) CreateAccount(ctx context.Context, a store.Account) error {
 	_, err := t.Exec(ctx, `
 		INSERT INTO accounts (id, email, password_hash, created_at, last_login_at)

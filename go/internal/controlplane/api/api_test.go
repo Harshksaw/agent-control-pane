@@ -38,6 +38,7 @@ type envOptions struct {
 	terminals    bool     // register the terminal routes
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
+	recheck      time.Duration // how often an open stream re-checks its session
 }
 
 type env struct {
@@ -65,7 +66,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	reg := gateway.NewRegistry()
 	d := api.Deps{
 		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts, Connections: reg,
-		WebOrigins: o.origins, SecureCookie: o.secureCookie, Log: log,
+		WebOrigins: o.origins, SecureCookie: o.secureCookie, SessionRecheck: o.recheck, Log: log,
 	}
 	var terms *terminals.Service
 	if o.terminals {

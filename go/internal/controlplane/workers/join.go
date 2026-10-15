@@ -84,7 +84,9 @@ type Joined struct {
 //
 // A bad request returns the worker package's validation errors. A failed
 // exchange (ErrInvalidJoinCode) counts against ip; once ip has too many,
-// every exchange from it is ErrJoinRateLimited for a while.
+// every exchange from it is ErrJoinRateLimited for a while. Each exchange
+// counts before the code is checked and is handed back unless it failed
+// that way, so parallel guesses cannot slip past the limit.
 func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined, error) {
 	if !ids.Valid(ids.Worker, req.WorkerID) {
 		return Joined{}, worker.ErrInvalidWorkerID
@@ -94,12 +96,11 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 	}
 	now := s.clock.Now()
 	key := "ip:" + ip
-	if !s.joinFails.Allowed(now, key) {
+	if !s.joinFails.Reserve(now, key) {
 		return Joined{}, ErrJoinRateLimited
 	}
 	code, err := auth.NormalizeJoinCode(req.Code)
 	if err != nil {
-		s.joinFails.Fail(now, key)
 		return Joined{}, ErrInvalidJoinCode
 	}
 
@@ -146,11 +147,11 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 		}))
 		return tx.AppendEvents(ctx, evts...)
 	})
+	if !errors.Is(err, ErrInvalidJoinCode) {
+		s.joinFails.Refund(now, key)
+	}
 	switch {
-	case errors.Is(err, ErrInvalidJoinCode):
-		s.joinFails.Fail(now, key)
-		return Joined{}, err
-	case errors.Is(err, ErrWorkerOwnedElsewhere):
+	case errors.Is(err, ErrInvalidJoinCode), errors.Is(err, ErrWorkerOwnedElsewhere):
 		return Joined{}, err
 	case err != nil:
 		return Joined{}, fmt.Errorf("join worker %s: %w", req.WorkerID, err)

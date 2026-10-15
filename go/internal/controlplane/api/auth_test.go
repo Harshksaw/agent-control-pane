@@ -2,12 +2,17 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/coder/websocket"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 )
 
@@ -191,5 +196,50 @@ func TestLoginRateLimitIs429(t *testing.T) {
 	}
 	if resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
 		t.Errorf("11th failed login = %d, Retry-After %q; want 429 with Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
+	}
+}
+
+// An open terminal stream ends when its login session does: logout, expiry
+// and a password reset all revoke or outdate the session, and the stream's
+// periodic re-check closes the socket with "signed out" (D-015 A3).
+func TestOpenStreamClosesOnLogout(t *testing.T) {
+	ctx := context.Background()
+	e := newEnv(t, envOptions{terminals: true, recheck: 20 * time.Millisecond})
+	token := e.signIn(t)
+
+	// An exited session on the owner's worker: the stream reports it and
+	// stays open, with no worker connection needed.
+	rec, err := e.terms.Ensure(ctx, e.openWorker(t, e.ownerID), "ro-main", "claude", "/work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.terms.RecordExit(ctx, rec.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	dctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	h := http.Header{"Cookie": {api.SessionCookie + "=" + token}}
+	conn, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(e.srv.URL, "http")+"/api/v1/sessions/"+rec.ID+"/stream",
+		&websocket.DialOptions{HTTPHeader: h})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := conn.Write(dctx, websocket.MessageBinary, []byte{0x02, 0, 80, 0, 24}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := conn.Read(dctx); err != nil { // the exited status
+		t.Fatal(err)
+	}
+	// Still open across several re-checks while signed in.
+	time.Sleep(100 * time.Millisecond)
+
+	if err := e.accts.Logout(ctx, token); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = conn.Read(dctx)
+	if websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
+		t.Fatalf("read after logout: err = %v, want close %d (signed out)", err, websocket.StatusPolicyViolation)
 	}
 }

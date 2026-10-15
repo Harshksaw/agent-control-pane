@@ -7,24 +7,28 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
-func TestLimiterCountsFailuresPerKeyInAWindow(t *testing.T) {
+func TestLimiterCountsAttemptsPerKeyInAWindow(t *testing.T) {
 	l := ratelimit.New(2, time.Minute)
 	t0 := time.Date(2026, 10, 13, 9, 0, 0, 0, time.UTC)
-	l.Fail(t0, "ip:a")
-	if !l.Allowed(t0, "ip:a") {
-		t.Fatal("one failure of two must be allowed")
+	t1 := t0.Add(time.Second)
+	if !l.Reserve(t0, "ip:a") || !l.Reserve(t1, "ip:a") {
+		t.Fatal("two attempts of two must be allowed")
 	}
-	l.Fail(t0.Add(time.Second), "ip:a")
-	if l.Allowed(t0.Add(time.Second), "ip:a") {
-		t.Fatal("two failures must reach the limit")
+	if l.Reserve(t1, "ip:a") {
+		t.Fatal("a third attempt must be refused")
 	}
-	if l.Allowed(t0.Add(time.Second), "ip:b", "ip:a") {
+	if l.Reserve(t1, "ip:b", "ip:a") {
 		t.Fatal("any key at its limit must refuse")
 	}
-	if !l.Allowed(t0.Add(time.Second), "ip:b") {
-		t.Fatal("another key is unaffected")
+	if !l.Reserve(t1, "ip:b") {
+		t.Fatal("another key is unaffected, and a refused reserve counted nothing on it")
 	}
-	if !l.Allowed(t0.Add(time.Minute+time.Second), "ip:a") {
-		t.Fatal("failures older than the window are forgotten")
+	l.Refund(t1, "ip:a")
+	if !l.Reserve(t1, "ip:a") {
+		t.Fatal("a refunded attempt frees its place")
 	}
+	if !l.Reserve(t0.Add(time.Minute+time.Second), "ip:a") {
+		t.Fatal("attempts older than the window are forgotten")
+	}
+	l.Refund(t0.Add(time.Hour), "ip:unknown") // refunding nothing is harmless
 }

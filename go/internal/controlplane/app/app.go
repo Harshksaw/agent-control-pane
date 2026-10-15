@@ -128,7 +128,13 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	if token := accts.SetupToken(); token != "" {
+	// A generated token is printed, since the log is the only way to learn
+	// it. A configured one is not: the operator has it, and logs travel.
+	switch token := accts.SetupToken(); {
+	case token == "":
+	case cfg.SetupToken != "":
+		log.Warn("setup required; use RO_SETUP_TOKEN (open /setup on the dashboard)")
+	default:
 		log.Warn("setup required; setup token: " + token + " (open /setup on the dashboard)")
 	}
 
