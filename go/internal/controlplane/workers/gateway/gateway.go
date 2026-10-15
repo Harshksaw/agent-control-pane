@@ -122,7 +122,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	})
 	defer stopShutdownWatch()
 
-	h.serve(connCtx, r.Context(), conn, credWorkerID)
+	h.serve(connCtx, r.Context(), conn, credWorkerID, secret)
 }
 
 // Drain waits until every connection has finished and recorded its session
@@ -140,9 +140,9 @@ func (h *Handler) Drain(ctx context.Context) error {
 }
 
 // serve runs one connection. serverCtx reports control-plane shutdown.
-// credWorkerID is the worker the connection's credential belongs to; the
-// hello must name the same worker.
-func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, credWorkerID string) {
+// credWorkerID is the worker the connection's credential, secret, belongs
+// to; the hello must name the same worker.
+func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, credWorkerID, secret string) {
 	wd := workerws.NewWatchdog(conn, helloTimeout, workerws.CloseProtocolViolation, "expected WorkerHello")
 	defer wd.Stop()
 
@@ -220,6 +220,17 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		case <-writerCtx.Done():
 		}
 	}()
+
+	// A revoke that committed after the check before the upgrade found no
+	// connection to disconnect, and the hello may take up to helloTimeout.
+	// Revoke commits before it disconnects, so checking again once
+	// registered catches it whichever comes first.
+	switch err := h.svc.CheckWorkerCredential(ctx, secret); {
+	case errors.Is(err, workers.ErrWorkerUnauthenticated):
+		out.revoke()
+	case err != nil:
+		log.Warn("re-check worker credential", slog.Any("error", err))
+	}
 
 	reason := h.loop(ctx, serverCtx, conn, workerID, welcome.SessionID, out, log)
 

@@ -178,9 +178,16 @@ type Tx interface {
 	// or unknown session is an error wrapping ErrNotFound.
 	EndTerminalSession(ctx context.Context, id string, at time.Time) error
 
+	// LockAccounts serialises account creation until the transaction ends,
+	// across processes, and returns how many accounts exist. First-run
+	// setup uses the count to be sure it creates the first account.
+	LockAccounts(ctx context.Context) (int, error)
 	// CreateAccount stores a new account. An email already in use, in any
 	// case, is ErrConflict.
 	CreateAccount(ctx context.Context, a Account) error
+	// GetAccountForUpdate returns one account and locks it until the
+	// transaction ends.
+	GetAccountForUpdate(ctx context.Context, id string) (Account, error)
 	// SetPasswordHash replaces an account's password hash.
 	SetPasswordHash(ctx context.Context, accountID, hash string) error
 	// TouchLogin records a successful sign-in.

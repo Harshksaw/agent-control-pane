@@ -651,3 +651,41 @@ func TestRevokedWorkerIsDisconnectedAndRefused(t *testing.T) {
 		t.Errorf("reconnect with the revoked secret: %d, want 401", got)
 	}
 }
+
+// A revoke that commits after the credential check but before the hello,
+// when the connection is not yet registered and so cannot be disconnected,
+// still closes it once it registers.
+func TestRevokeBeforeHelloStillCloses(t *testing.T) {
+	tg, reg := startGateway(t, nil)
+	id := ids.New(ids.Worker)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	conn, _, err := websocket.Dial(ctx, tg.url, bearer(tg.secret(t, id)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	if err := tg.svc.Revoke(ctx, id, testAccount); err != nil {
+		t.Fatal(err)
+	}
+	reg.Disconnect(id) // as the revoke route does; nothing is registered yet
+
+	w := &testWorker{t: t, conn: conn, id: id}
+	w.write(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Hello{Hello: &workerv1.WorkerHello{
+		WorkerId: id, WorkerVersion: "0.0.0-test", SupportedProtocolVersions: []string{worker.ProtocolV1},
+		Os: runtime.GOOS, Architecture: runtime.GOARCH,
+	}}})
+	for {
+		var msg workerv1.ControlPlaneMessage
+		err := workerws.Read(ctx, conn, &msg)
+		if err == nil {
+			continue // the welcome
+		}
+		// The reason tells this close from the session timing out.
+		var ce websocket.CloseError
+		if !errors.As(err, &ce) || ce.Code != workerws.CloseSessionEnded || ce.Reason != "worker credential revoked" {
+			t.Fatalf("closed with %v, want %d \"worker credential revoked\"", err, workerws.CloseSessionEnded)
+		}
+		break
+	}
+}

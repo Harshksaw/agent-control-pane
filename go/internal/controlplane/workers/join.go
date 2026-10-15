@@ -14,6 +14,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
 // Joining a worker to an account (design §4.3): a signed-in person creates a
@@ -88,7 +89,9 @@ type Joined struct {
 //
 // A bad request returns the worker package's validation errors. A failed
 // exchange (ErrInvalidJoinCode) counts against ip; once ip has too many,
-// every exchange from it is ErrJoinRateLimited for a while.
+// every exchange from it is ErrJoinRateLimited for a while. Each exchange
+// counts before the code is checked and is handed back unless it failed
+// that way, so parallel guesses cannot slip past the limit.
 func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined, error) {
 	if !ids.Valid(ids.Worker, req.WorkerID) {
 		return Joined{}, worker.ErrInvalidWorkerID
@@ -97,13 +100,12 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 		return Joined{}, worker.ErrMissingPlatform
 	}
 	now := s.clock.Now()
-	key := "ip:" + ip
-	if !s.joinFails.Allowed(now, key) {
+	key := ratelimit.IPKey(ip)
+	if !s.joinFails.Reserve(now, key) {
 		return Joined{}, ErrJoinRateLimited
 	}
 	code, err := auth.NormalizeJoinCode(req.Code)
 	if err != nil {
-		s.joinFails.Fail(now, key)
 		return Joined{}, ErrInvalidJoinCode
 	}
 
@@ -150,11 +152,11 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 		}))
 		return tx.AppendEvents(ctx, evts...)
 	})
+	if !errors.Is(err, ErrInvalidJoinCode) {
+		s.joinFails.Refund(now, key)
+	}
 	switch {
-	case errors.Is(err, ErrInvalidJoinCode):
-		s.joinFails.Fail(now, key)
-		return Joined{}, err
-	case errors.Is(err, ErrWorkerOwnedElsewhere):
+	case errors.Is(err, ErrInvalidJoinCode), errors.Is(err, ErrWorkerOwnedElsewhere):
 		return Joined{}, err
 	case err != nil:
 		return Joined{}, fmt.Errorf("join worker %s: %w", req.WorkerID, err)
@@ -202,8 +204,23 @@ func (s *Service) AuthenticateWorker(ctx context.Context, secret string) (string
 		return "", fmt.Errorf("authenticate worker: %w", err)
 	}
 	now := s.clock.Now()
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return tx.TouchWorkerCredential(ctx, c.ID, now) }); err != nil {
+	err = s.store.InTx(ctx, func(tx store.Tx) error { return tx.TouchWorkerCredential(ctx, c.ID, now) })
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrWorkerUnauthenticated // revoked since the lookup
+	}
+	if err != nil {
 		return "", fmt.Errorf("authenticate worker %s: %w", c.WorkerID, err)
 	}
 	return c.WorkerID, nil
+}
+
+// CheckWorkerCredential reports whether secret is still a live credential,
+// as ErrWorkerUnauthenticated if not. Unlike AuthenticateWorker it records
+// nothing.
+func (s *Service) CheckWorkerCredential(ctx context.Context, secret string) error {
+	_, err := s.store.GetLiveWorkerCredentialByHash(ctx, auth.HashToken(secret))
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrWorkerUnauthenticated
+	}
+	return err
 }

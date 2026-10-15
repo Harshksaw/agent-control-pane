@@ -41,6 +41,9 @@ func (o *Outbound) Retired() <-chan struct{} { return o.retired }
 // then closes this connection.
 func (o *Outbound) Revoked() <-chan struct{} { return o.revoked }
 
+// revoke closes Revoked, once.
+func (o *Outbound) revoke() { o.revokeOnce.Do(func() { close(o.revoked) }) }
+
 // enqueue queues msg without blocking and reports whether it was accepted.
 // The channel is never closed, so a late enqueue after the connection ends is
 // harmless: the frame is simply never written.
@@ -147,7 +150,7 @@ func (r *Registry) Disconnect(workerID string) {
 	o, ok := r.conns[workerID]
 	r.mu.Unlock()
 	if ok {
-		o.revokeOnce.Do(func() { close(o.revoked) })
+		o.revoke()
 	}
 }
 

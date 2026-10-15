@@ -66,7 +66,10 @@ type Deps struct {
 	SecureCookie bool
 	// Connections disconnects a worker whose credential is revoked.
 	Connections Disconnecter
-	Log         *slog.Logger
+	// SessionRecheck is how often an open terminal stream re-checks its
+	// login session; DefaultSessionRecheck if zero.
+	SessionRecheck time.Duration
+	Log            *slog.Logger
 }
 
 // Disconnecter closes a worker's live connection, if it has one.
@@ -94,8 +97,9 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
 	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
 	if d.Terminals != nil {
-		// The session check runs before the WebSocket upgrade.
-		a.Handle("GET /api/v1/sessions/{id}/stream", need(d.Terminals.ServeStream))
+		// The session check runs before the WebSocket upgrade, and again
+		// while the stream is open.
+		a.Handle("GET /api/v1/sessions/{id}/stream", h.requireLiveSession(d.Terminals.ServeStream))
 		a.Handle("GET /api/v1/workers/{id}/sessions", need(d.Terminals.ListForWorker))
 	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
