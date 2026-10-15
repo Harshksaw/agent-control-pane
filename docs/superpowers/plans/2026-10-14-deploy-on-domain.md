@@ -1,6 +1,6 @@
 # Deploy on the owner's domain (D-014): plan
 
-Status: **proposed, awaiting the owner's choices (§1).** Written 14 Oct by
+Status: **proposed, awaiting the owner's choices (§1).** Files: `infra/deploy/`. Written 14 Oct by
 Claude Code after the auth review fixes. Starts once the auth stack
 (#24–#30, #31) has merged; D-014 rules out a public address before that.
 
@@ -41,57 +41,15 @@ Port 8080 is taken on this VPS (`acp-hub-1`), hence 8180. Everything binds
 
 ## 3. Files (a PR adds them under `infra/deploy/`)
 
-### nginx site: `infra/deploy/nginx/ro.harshsaw.ca.conf`
+### nginx site: `infra/deploy/nginx/ro.conf`
 
-```nginx
-upstream ro_control_plane { server 127.0.0.1:8180; keepalive 16; }
-upstream ro_web           { server 127.0.0.1:3000; keepalive 16; }
-
-map $http_upgrade $ro_connection { default upgrade; '' ''; }
-
-server {
-    listen 80; listen [::]:80;
-    server_name ro.harshsaw.ca;
-    return 301 https://$host$request_uri;
-}
-
-server {
-    listen 443 ssl http2; listen [::]:443 ssl http2;
-    server_name ro.harshsaw.ca;
-    ssl_certificate     /etc/letsencrypt/live/ro.harshsaw.ca/fullchain.pem;
-    ssl_certificate_key /etc/letsencrypt/live/ro.harshsaw.ca/privkey.pem;
-    add_header Strict-Transport-Security "max-age=63072000" always;
-
-    client_max_body_size 1m;
-
-    # Replace, never append, the client's forwarding headers: the control
-    # plane trusts the nearest non-loopback X-Forwarded-For hop.
-    proxy_set_header Host              $host;
-    proxy_set_header X-Forwarded-For   $remote_addr;
-    proxy_set_header X-Forwarded-Host  $host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_http_version 1.1;
-
-    location /api/ {
-        proxy_pass http://ro_control_plane;
-        proxy_set_header Upgrade    $http_upgrade;   # terminal stream
-        proxy_set_header Connection $ro_connection;
-        proxy_read_timeout 1h;                       # an open terminal
-        proxy_buffering off;
-    }
-    location /worker/ {
-        proxy_pass http://ro_control_plane;
-        proxy_set_header Upgrade    $http_upgrade;
-        proxy_set_header Connection $ro_connection;
-        proxy_read_timeout 1h;
-    }
-    location / {
-        proxy_pass http://ro_web;
-        proxy_set_header Upgrade    $http_upgrade;   # Next dev overlay only
-        proxy_set_header Connection $ro_connection;
-    }
-}
-```
+The tested file is in the repository (`infra/deploy/`, with a README and
+`check.sh`). An earlier version of this section set `Upgrade`/`Connection`
+inside the `/api/` and `/worker/` locations. nginx then drops *every*
+server-level `proxy_set_header` in those locations, including the
+`X-Forwarded-For` replacement. A live test through nginx showed the control
+plane logging a client's forged address. All headers now live at server
+level, and `check.sh` refuses a location-level `proxy_set_header`.
 
 The control plane's origin check compares `Origin` with the `Host` it
 receives, which nginx passes unchanged. So `RO_WEB_ORIGINS` only needs the

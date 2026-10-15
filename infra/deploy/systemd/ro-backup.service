@@ -1,0 +1,8 @@
+[Unit]
+Description=Remote Orchestrator database backup
+
+[Service]
+Type=oneshot
+User=ubuntu
+EnvironmentFile=/etc/remote-orchestrator/backup.env
+ExecStart=/opt/remote-orchestrator/bin/ro-backup.sh

@@ -1,0 +1,68 @@
+# Deploying on a domain
+
+Files for the deploy in
+[`docs/superpowers/plans/2026-10-14-deploy-on-domain.md`](../../docs/superpowers/plans/2026-10-14-deploy-on-domain.md):
+nginx in front of the control plane and the dashboard on one host name,
+systemd units for all three processes, and a nightly database backup.
+The plan's choices P1–P6 are the owner's; these files assume the proposed
+answers and use `ro.example.com` where the host name goes.
+
+```text
+browser ─https─▶ nginx :443 ─┬─ /api/     ─▶ control plane 127.0.0.1:8180  (REST + terminal WebSocket)
+ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0.1:8180  (worker WebSocket)
+                             └─ /         ─▶ Next.js       127.0.0.1:3000  (pages)
+```
+
+| File | Installs to |
+|---|---|
+| `nginx/ro.conf` | `/etc/nginx/sites-available/<host>`, linked into `sites-enabled` |
+| `systemd/ro-control-plane.service` | `/etc/systemd/system/` |
+| `systemd/ro-web.service` | `/etc/systemd/system/` |
+| `systemd/ro-worker.service` | `/etc/systemd/system/` |
+| `systemd/ro-backup.service`, `ro-backup.timer` | `/etc/systemd/system/` |
+| `ro-backup.sh` | `/opt/remote-orchestrator/bin/` |
+| `env/*.env.example` | `/etc/remote-orchestrator/*.env`, mode 0600, edited |
+
+## Rules these files keep
+
+- **Only nginx listens publicly.** The control plane, the dashboard (`RO_WEB_HOST=127.0.0.1`)
+  and PostgreSQL bind loopback.
+- **nginx replaces `X-Forwarded-For`** with the real peer. The per-IP login
+  and join limits trust the nearest non-loopback hop. Every `proxy_set_header`
+  is at server level: nginx copies them into a location only if that location
+  sets none of its own, so a single location-level `Upgrade` header would drop
+  the replacement and pass a forged address through. `check.sh` refuses that.
+- **`/api/` goes straight to the control plane**, not through Next's rewrite,
+  which passes a client's `X-Forwarded-For` on unchanged.
+- **A revoked worker stops**: `ro-worker` exits 3 and `RestartPreventExitStatus=3`
+  keeps systemd from restarting it. `KillMode=process` leaves tmux, and the
+  agent in it, running across worker restarts.
+- **No setup token in the environment**: the control plane prints a one-time
+  token at first start (`journalctl -u ro-control-plane`).
+
+## Check
+
+```sh
+infra/deploy/check.sh
+```
+
+This tests the nginx site in a throwaway configuration (self-signed
+certificate, loopback ports; the live nginx is untouched), verifies the
+systemd units, and syntax-checks the backup script.
+
+## Install (after the auth stack has merged, D-014)
+
+1. DNS A record for the host name to the VPS.
+2. Database: create the role and database, then
+   `RO_DATABASE_URL=… /opt/remote-orchestrator/bin/control-plane migrate up`.
+3. Build: `go build -o /opt/remote-orchestrator/bin/ ./cmd/...` from `go/`; check out
+   the repository at `/opt/remote-orchestrator/src` and run
+   `RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build` there.
+4. Copy the env examples to `/etc/remote-orchestrator/`, fill them in, `chmod 600`.
+5. Install the units, `systemctl daemon-reload`, `systemctl enable --now ro-control-plane ro-web`.
+6. nginx: replace `ro.example.com`, install the site, `sudo certbot --nginx -d <host>`,
+   `sudo nginx -t && sudo systemctl reload nginx`.
+7. Open `https://<host>`; it goes to `/setup`. Use the token from the journal.
+8. Add worker on the dashboard, run the shown `ro-worker join` on the worker
+   machine, then `systemctl enable --now ro-worker`.
+9. `systemctl enable --now ro-backup.timer`; run `ro-backup.service` once and check the file.
