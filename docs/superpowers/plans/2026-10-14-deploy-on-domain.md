@@ -119,13 +119,15 @@ logged.
    nginx sends `/api/` past Next in production.
 4. Install the env files and units, then `systemctl enable --now
    ro-control-plane ro-web`.
-5. nginx: install the site, then `sudo certbot --nginx -d ro.harshsaw.ca`,
-   `nginx -t`, and reload.
+5. nginx: get the certificate first, with `sudo certbot certonly --nginx -d
+   ro.harshsaw.ca` while the site is not installed (certbot runs `nginx -t`,
+   which fails on a site whose certificate doesn't exist yet). Then install
+   the site, `nginx -t`, and reload.
 6. First run: open `https://ro.harshsaw.ca`. It redirects to `/setup`. Use
    the token from the journal.
 7. Worker: Add worker on the dashboard, run the shown `ro-worker join`
    command on the VPS, then `systemctl enable --now ro-worker`.
-8. Backups: a systemd timer runs `pg_dump | gzip` nightly into
+8. Backups: a systemd timer runs `pg_dump -Fc` (custom format, no pipe) nightly into
    `/home/ubuntu/backups/remote-orchestrator/` and keeps 14 days.
 9. If P6 is approved, remove the `--dport 3000` firewall rule.
 

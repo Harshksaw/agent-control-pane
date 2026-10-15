@@ -53,16 +53,28 @@ systemd units, and syntax-checks the backup script.
 ## Install (after the auth stack has merged, D-014)
 
 1. DNS A record for the host name to the VPS.
-2. Database: create the role and database, then
-   `RO_DATABASE_URL=… /opt/remote-orchestrator/bin/control-plane migrate up`.
+2. Database: make the PostgreSQL container come back after a reboot
+   (`docker update --restart unless-stopped remote-orchestrator-postgres-1`;
+   the dev `compose.yaml` sets no restart policy), create the role and
+   database, then `RO_DATABASE_URL=… /opt/remote-orchestrator/bin/control-plane migrate up`.
 3. Build: `go build -o /opt/remote-orchestrator/bin/ ./cmd/...` from `go/`; check out
    the repository at `/opt/remote-orchestrator/src` and run
    `RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build` there.
 4. Copy the env examples to `/etc/remote-orchestrator/`, fill them in, `chmod 600`.
 5. Install the units, `systemctl daemon-reload`, `systemctl enable --now ro-control-plane ro-web`.
-6. nginx: replace `ro.example.com`, install the site, `sudo certbot --nginx -d <host>`,
-   `sudo nginx -t && sudo systemctl reload nginx`.
+6. nginx, certificate first: `sudo certbot certonly --nginx -d <host>` while
+   the site is **not** yet installed. certbot's nginx plugin runs `nginx -t`,
+   which fails on a site whose certificate files don't exist yet, and a
+   failing config would take the other sites down with it on the next
+   restart. Then replace `ro.example.com` in `nginx/ro.conf`, install and
+   link it, and `sudo nginx -t && sudo systemctl reload nginx`.
 7. Open `https://<host>`; it goes to `/setup`. Use the token from the journal.
 8. Add worker on the dashboard, run the shown `ro-worker join` on the worker
-   machine, then `systemctl enable --now ro-worker`.
-9. `systemctl enable --now ro-backup.timer`; run `ro-backup.service` once and check the file.
+   machine **as the same user the service runs as** (it writes the credential
+   to that user's default state directory, where the service looks), then
+   `systemctl enable --now ro-worker`. Stopping the service leaves tmux and the
+   agent running (`KillMode=process`); `tmux kill-session -t ro-main` ends them.
+9. `systemctl enable --now ro-backup.timer`; run `ro-backup.service` once and
+   check the `.dump` file. Restore: `pg_restore -d <database> <file>`. A
+   failed or tiny dump fails the unit and is never kept, and old dumps are
+   removed only after a good one.

@@ -28,13 +28,20 @@ http {
 }
 CONF
 nginx -t -p "$t" -c "$t/nginx.conf"
-# A location with its own proxy_set_header drops every inherited one,
-# including the X-Forwarded-For replacement.
-if awk '/^[[:space:]]*location[[:space:]]/{in_loc=1} in_loc && /proxy_set_header/{bad=1} /^    }/{in_loc=0} END{exit !bad}' "$here/nginx/ro.conf"; then
-	echo "nginx/ro.conf: proxy_set_header inside a location drops the server-level headers" >&2
+# A location with its own proxy_set_header (or add_header) drops every
+# inherited one: the X-Forwarded-For replacement (or HSTS) would be lost.
+if awk '/^[[:space:]]*location[[:space:]]/{in_loc=1} in_loc && /(proxy_set_header|add_header)/{bad=1} /^    }/{in_loc=0} END{exit !bad}' "$here/nginx/ro.conf"; then
+	echo "nginx/ro.conf: proxy_set_header or add_header inside a location drops the server-level ones" >&2
 	exit 1
 fi
-systemd-analyze verify "$here"/systemd/*.service "$here"/systemd/*.timer 2>&1 |
-	grep -E "ro-(control-plane|web|worker|backup)" | grep -vE "is not executable|No such file|Failed to load" || true
+# Before install the binaries and env files do not exist; anything else
+# systemd-analyze says about our units is an error.
+problems=$(systemd-analyze verify "$here"/systemd/*.service "$here"/systemd/*.timer 2>&1 |
+	grep -E "ro-(control-plane|web|worker|backup)" |
+	grep -vE "Command /opt/remote-orchestrator/bin/[a-z-]+(\.sh)? is not executable|/etc/remote-orchestrator/[a-z-]+\.env|Unit ro-backup\.service not found" || true)
+if [ -n "$problems" ]; then
+	echo "$problems" >&2
+	exit 1
+fi
 sh -n "$here/ro-backup.sh"
 echo "deploy files: ok"
