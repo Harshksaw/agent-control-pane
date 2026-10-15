@@ -308,8 +308,10 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.Worker
 }
 
 // dialClient dials the control plane with the unsent-bytes cap applied to
-// every connection. Otherwise it behaves like http.DefaultClient (proxy from
-// the environment, TLS defaults).
+// every connection, and never follows a redirect: the handshake carries the
+// worker's secret, which Go would resend to the same host on another scheme
+// or port. Otherwise it behaves like http.DefaultClient (proxy from the
+// environment, TLS defaults).
 var dialClient = func() *http.Client {
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	d := &net.Dialer{
@@ -320,8 +322,12 @@ var dialClient = func() *http.Client {
 		},
 	}
 	tr.DialContext = d.DialContext
-	return &http.Client{Transport: tr}
+	return &http.Client{Transport: tr, CheckRedirect: noRedirects}
 }()
+
+// noRedirects makes a client return a redirect as the response instead of
+// following it.
+func noRedirects(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // endpointURL turns a control-plane base URL into the worker WebSocket URL.
 func endpointURL(base string) (string, error) {

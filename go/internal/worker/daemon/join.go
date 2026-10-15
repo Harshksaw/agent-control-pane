@@ -21,6 +21,13 @@ import (
 // joinTimeout bounds the whole exchange.
 const joinTimeout = 30 * time.Second
 
+// joinClient never follows a redirect. A 307 or 308 would resend the join
+// code in the body to wherever it points, plain http included, past the
+// --allow-http check made on --server.
+var joinClient = &http.Client{
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
 // Join exchanges a join code for this worker's secret and stores it, with
 // the server URL, in credential.json (design §4.3). The worker's identity is
 // created first if this machine has none. Joining again replaces the
@@ -57,7 +64,7 @@ func Join(ctx context.Context, cfg Config, server, code string, allowHTTP bool, 
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := joinClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("join %s: %w", server, err)
 	}

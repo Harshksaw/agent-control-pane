@@ -474,3 +474,22 @@ func TestASecondWorkerOnTheSameStateDirRefusesToStart(t *testing.T) {
 		t.Fatalf("join: %v, want ErrStateDirLocked", err)
 	}
 }
+
+// A redirect from the join endpoint is not followed: a 307 would resend the
+// code in the body to another URL, plain http included.
+func TestJoinDoesNotFollowRedirects(t *testing.T) {
+	var leaked atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { leaked.Store(true) }))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	cfg := daemon.Config{StateDir: t.TempDir()}
+	if err := daemon.Join(context.Background(), cfg, srv.URL, "AAAA-BBBB", false, quietLog()); err == nil {
+		t.Error("a redirected join succeeded")
+	}
+	if leaked.Load() {
+		t.Error("the join code followed the redirect")
+	}
+}
