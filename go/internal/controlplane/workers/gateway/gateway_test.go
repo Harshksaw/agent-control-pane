@@ -394,8 +394,11 @@ func TestSupersededConnectionDoesNotReportWorkerGone(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var msg workerv1.ControlPlaneMessage
-	if err := workerws.Read(ctx, old.conn, &msg); websocket.CloseStatus(err) != workerws.CloseSessionEnded {
-		t.Fatalf("old connection read: %v, want close %d (superseded)", err, workerws.CloseSessionEnded)
+	// The reason tells this close from the heartbeat watchdog's.
+	var ce websocket.CloseError
+	if err := workerws.Read(ctx, old.conn, &msg); !errors.As(err, &ce) || ce.Code != workerws.CloseSessionEnded ||
+		!strings.HasPrefix(ce.Reason, "superseded") {
+		t.Fatalf("old connection read: %v, want close %d \"superseded…\"", err, workerws.CloseSessionEnded)
 	}
 	select {
 	case <-fake.gone:

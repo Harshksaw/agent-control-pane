@@ -112,3 +112,44 @@ func TestFullQueueIsReportedNotBlocked(t *testing.T) {
 		t.Fatalf("err = %v, want ErrQueueFull", err)
 	}
 }
+
+// Admit runs open and registers under one lock: a failing open registers
+// nothing, and a second Admit waits until the first has registered.
+func TestAdmitOpensAndRegistersAsOneStep(t *testing.T) {
+	reg := gateway.NewRegistry()
+	if _, err := reg.Admit("worker_x", gateway.NewOutboundForTest(1), func() error { return errors.New("refused") }); err == nil {
+		t.Fatal("a failing open still admitted")
+	}
+	if err := reg.Send("worker_x", &workerv1.ControlPlaneMessage{}); !errors.Is(err, gateway.ErrWorkerOffline) {
+		t.Fatalf("after a failed admit: send = %v, want offline", err)
+	}
+
+	first, second := gateway.NewOutboundForTest(4), gateway.NewOutboundForTest(4)
+	inOpen := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = reg.Admit("worker_x", first, func() error { close(inOpen); <-release; return nil })
+	}()
+	<-inOpen
+	secondDone := make(chan struct{})
+	go func() {
+		defer close(secondDone)
+		_, _ = reg.Admit("worker_x", second, func() error { return nil })
+	}()
+	select {
+	case <-secondDone:
+		t.Fatal("a second admit ran while the first was still opening")
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	<-done
+	<-secondDone
+	// Registered in open order: the second replaced the first.
+	select {
+	case <-first.Retired():
+	default:
+		t.Fatal("the first connection was not retired by the second")
+	}
+}

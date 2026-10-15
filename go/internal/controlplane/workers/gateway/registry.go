@@ -61,22 +61,46 @@ type Registry struct {
 	mu        sync.Mutex
 	conns     map[string]*Outbound
 	lifecycle map[string]*sync.Mutex
+	admission map[string]*sync.Mutex
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex)}
+	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex), admission: make(map[string]*sync.Mutex)}
 }
 
-func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
+func (r *Registry) lifecycleLock(workerID string) *sync.Mutex { return r.lock(r.lifecycle, workerID) }
+
+func (r *Registry) lock(locks map[string]*sync.Mutex, workerID string) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	l, ok := r.lifecycle[workerID]
+	l, ok := locks[workerID]
 	if !ok {
 		l = &sync.Mutex{}
-		r.lifecycle[workerID] = l
+		locks[workerID] = l
 	}
 	return l
+}
+
+// Admit runs open and then Register, one connection of the worker at a
+// time, so connections register in the order their sessions were opened.
+// The gateway opens the worker's session in open (ending the previous one
+// as superseded); without this an older, slower connection could register
+// after a newer one and retire it, leaving the registry pointing at a
+// session the store has ended. If open fails, nothing is registered.
+//
+// This is a separate lock from the lifecycle lock that Register and
+// unregister's gone take, so a connection's welcome is not held up while an
+// earlier connection is still announcing that it has gone; only its
+// registration waits for that, as with Register.
+func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unregister func(gone func()), err error) {
+	a := r.lock(r.admission, workerID)
+	a.Lock()
+	defer a.Unlock()
+	if err := open(); err != nil {
+		return nil, err
+	}
+	return r.Register(workerID, o), nil
 }
 
 // Register makes o the worker's live connection and retires the one it
