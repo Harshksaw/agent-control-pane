@@ -92,7 +92,7 @@ func loadCLIConfig() (cliConfig, error) {
 	}
 	var c cliConfig
 	if err := json.Unmarshal(data, &c); err != nil {
-		return cliConfig{}, fmt.Errorf("%w %s: %v", errUnreadableConfig, path, err)
+		return cliConfig{}, fmt.Errorf("%w %s: %w", errUnreadableConfig, path, err)
 	}
 	return c, nil
 }
