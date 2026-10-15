@@ -78,6 +78,26 @@ func TestPasswordMalformedHash(t *testing.T) {
 	}
 }
 
+// A corrupt or planted hash must not turn one login into a memory or CPU
+// exhaustion: costs above sane caps are refused before hashing.
+func TestPasswordHashCostsAreCapped(t *testing.T) {
+	const tail = "$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g"
+	for _, params := range []string{
+		"m=4294967295,t=2,p=1", // 4 TiB
+		"m=19456,t=1000000,p=1",
+		"m=19456,t=2,p=255",
+	} {
+		phc := "$argon2id$v=19$" + params + tail
+		if ok, _, err := VerifyPassword("correct horse battery", phc); ok || err == nil {
+			t.Errorf("verify against %s = %v, %v; want false and an error", params, ok, err)
+		}
+	}
+	long := "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$" + strings.Repeat("A", 1000)
+	if ok, _, err := VerifyPassword("correct horse battery", long); ok || err == nil {
+		t.Errorf("verify against a 750-byte key = %v, %v; want false and an error", ok, err)
+	}
+}
+
 func TestDummyVerifyRuns(t *testing.T) {
 	DummyVerify() // must not panic; its cost is the point, not its result
 }
