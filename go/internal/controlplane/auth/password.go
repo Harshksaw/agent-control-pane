@@ -85,17 +85,20 @@ func hashWith(pw string, p params) string {
 // VerifyPassword reports whether pw matches the PHC hash, and whether the
 // hash was made with weaker settings than today's, so the caller should
 // store a fresh HashPassword after a successful login. A malformed hash is
-// an error. An oversized pw fails without being hashed.
+// an error. An oversized pw always fails, but costs the same hash as any
+// other: skipping it would make a login with a long password fast for a real
+// account and slow for an unknown one, revealing which emails exist.
 func VerifyPassword(pw, phc string) (ok, needsRehash bool, err error) {
 	p, salt, want, err := parsePHC(phc)
 	if err != nil {
 		return false, false, err
 	}
-	if len(pw) > MaxPasswordBytes {
-		return false, false, nil
+	tooLong := len(pw) > MaxPasswordBytes
+	if tooLong {
+		pw = "" // hash something short instead of the oversized input
 	}
 	got := argon2.IDKey([]byte(pw), salt, p.time, p.memory, p.threads, uint32(len(want)))
-	if subtle.ConstantTimeCompare(got, want) != 1 {
+	if tooLong || subtle.ConstantTimeCompare(got, want) != 1 {
 		return false, false, nil
 	}
 	return true, p.memory < current.memory || p.time < current.time, nil
