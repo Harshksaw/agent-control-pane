@@ -193,8 +193,14 @@ Rules:
 - `SameSite=Lax` keeps the cookie off cross-site POSTs.
 - Every non-GET request under `/api/v1/` must carry an `Origin` matching
   `RO_WEB_ORIGINS` (already used for the stream). Requests with a Bearer
-  token are exempt: the CLI sends no Origin, and a Bearer header can't be
-  forged cross-site.
+  token are exempt: a signed-in CLI sends no Origin, and a Bearer header
+  can't be forged cross-site. `ro login` has no token yet, so it sends the
+  server's own URL as `Origin`, which the check accepts.
+- The CLI never follows redirects, since Go would resend its `Authorization`
+  header to the same host on another scheme or port. Each request has its
+  own 10 s timeout; none runs while the password prompt waits. `ro logout`
+  forgets the token only once the server has revoked it (or answers 401),
+  and refuses when the saved token belongs to another server.
 - The worker join exchange (`POST /api/v1/workers/join`) is also exempt,
   since it comes from a worker, not a browser. It is protected by the
   single-use code and rate limits.
@@ -314,7 +320,9 @@ has to be undone:
 
 ## 10. After this plan
 
-1. **Deploy on the owner's domain (D-014).** Caddy terminates TLS and serves
+1. **Deploy on the owner's domain (D-014).** *Superseded by the proposed
+   plan `docs/superpowers/plans/2026-10-14-deploy-on-domain.md`, which uses
+   the VPS's existing nginx and routes `/api/` to the control plane.* Caddy terminates TLS and serves
    the domain. `/` and `/api/v1/*` go to the Next.js app. `/worker/v1/*` and
    `/api/v1/workers/join` go to the control plane, so remote workers can
    reach it. The control plane binds to `127.0.0.1`, and so does the Next.js

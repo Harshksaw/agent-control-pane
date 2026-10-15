@@ -48,3 +48,23 @@ func TestOriginAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestJoinCommandIsSafeToPaste(t *testing.T) {
+	for host, want := range map[string]string{
+		"ro.example.com":     "ro-worker join --server https://ro.example.com --code AAAA-BBBB",
+		"127.0.0.1:8080":     "ro-worker join --server https://127.0.0.1:8080 --code AAAA-BBBB",
+		"[2001:db8::1]:8443": "ro-worker join --server 'https://[2001:db8::1]:8443' --code AAAA-BBBB",
+	} {
+		if got := joinCommand(host, "AAAA-BBBB"); got != want {
+			t.Errorf("joinCommand(%q) = %q, want %q", host, got, want)
+		}
+	}
+	// A Host header with shell syntax, which Go accepts, is never echoed.
+	h := &handlers{}
+	r := httptest.NewRequest("POST", "/api/v1/join-codes", nil)
+	r.RemoteAddr = "203.0.113.7:5555"
+	r.Host = "x;id"
+	if got := h.publicHost(r); got != "CONTROL_PLANE_HOST" {
+		t.Errorf("publicHost with Host %q = %q, want the placeholder", r.Host, got)
+	}
+}

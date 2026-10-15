@@ -250,11 +250,11 @@ Events: `account.created`, `account.login_succeeded`,
 
 **Files:** `go/cmd/ro/main.go`, `go/cmd/ro/auth.go`, tests.
 
-- [ ] **Step 1:** Failing tests: `ro login` prompts for email and password,
+- [x] **Step 1:** Failing tests: `ro login` prompts for email and password,
   stores the session token in `<user config>/remote-orchestrator/cli.json`
   (0600); `ro status` sends it as Bearer; on 401 it says
   `run ro login`; `ro logout` revokes and deletes it.
-- [ ] **Step 2:** Implement. The token is a normal LoginSession (30 days).
+- [x] **Step 2:** Implement. The token is a normal LoginSession (30 days).
 
 ## Task 12: End to end
 

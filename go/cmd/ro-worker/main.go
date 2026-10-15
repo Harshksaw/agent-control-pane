@@ -50,7 +50,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-const joinUsage = "usage: ro-worker join --server https://<host> --code XXXX-XXXX"
+const joinUsage = "usage: ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]"
 
 func run(args []string) error {
 	if len(args) > 0 {
