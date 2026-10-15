@@ -8,10 +8,12 @@ package logging
 
 import (
 	"context"
+	"encoding"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
+	"reflect"
 	"regexp"
 	"strings"
 )
@@ -72,12 +74,29 @@ func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[RED
 // its place. An error always becomes its masked message. Values without a
 // token keep their own form. This covers headers, URLs, slices, structs
 // and []byte, which a check of strings alone misses.
-func redactAny(v any) (string, bool) {
-	switch v := v.(type) {
+func redactAny(v any) (out string, replaced bool) {
+	// This runs before slog's own panic recovery, so a method that panics
+	// here (a typed-nil error's Error, a MarshalText) must not take the
+	// program down. fmt recovers such panics itself, so its text is the
+	// fallback.
+	defer func() {
+		if recover() != nil {
+			out, replaced = redact(fmt.Sprintf("%+v", v)), true
+		}
+	}()
+	switch x := v.(type) {
 	case error:
-		return redact(v.Error()), true
-	case []byte:
-		s := string(v)
+		return redact(x.Error()), true
+	case encoding.TextMarshaler:
+		// The text handler prints MarshalText's output.
+		if b, err := x.MarshalText(); err == nil && secretToken.Match(b) {
+			return redact(string(b)), true
+		}
+	}
+	// Any byte slice, named or not: the text handler prints it as a string,
+	// while fmt shows numbers and JSON base64, so neither check below sees it.
+	if rv := reflect.ValueOf(v); rv.Kind() == reflect.Slice && rv.Type().Elem().Kind() == reflect.Uint8 {
+		s := string(rv.Bytes())
 		return redact(s), secretToken.MatchString(s)
 	}
 	s := fmt.Sprintf("%+v", v) // fmt recovers a panicking String or Format
@@ -86,9 +105,8 @@ func redactAny(v any) (string, bool) {
 	}
 	b, err, panicked := marshalJSON(v)
 	if panicked {
-		// slog recovers a panic inside its own handler, but this runs before
-		// it, and the JSON handler would call MarshalJSON again: log the
-		// formatted text instead.
+		// The JSON handler would call MarshalJSON again: log the formatted
+		// text instead.
 		return redact(s), true
 	}
 	if err == nil && secretToken.Match(b) {

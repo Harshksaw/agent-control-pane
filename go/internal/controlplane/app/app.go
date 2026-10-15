@@ -128,6 +128,16 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	// Failed-login events are written in the background. Wait for them on
+	// every way out, with a budget of their own, before the deferred
+	// db.Close above runs.
+	defer func() {
+		dctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := accts.Drain(dctx); err != nil {
+			log.Warn("failed-login events did not finish writing", slog.Any("error", err))
+		}
+	}()
 	// A generated token is printed, since the log is the only way to learn
 	// it. A configured one is not: the operator has it, and logs travel.
 	switch token := accts.SetupToken(); {

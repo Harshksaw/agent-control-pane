@@ -26,6 +26,7 @@ func TestLookup(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
+	isolate(t, "", "")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/system/status" {
 			http.NotFound(w, r)
@@ -59,6 +60,7 @@ func TestPlannedAndUnknownCommands(t *testing.T) {
 }
 
 func TestControlPlaneDown(t *testing.T) {
+	isolate(t, "", "")
 	var out, errOut bytes.Buffer
 	if code := run([]string{"--control-plane", "http://127.0.0.1:1", "status"}, &out, &errOut); code != 1 ||
 		!strings.Contains(errOut.String(), "unreachable") {
