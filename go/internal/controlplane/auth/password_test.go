@@ -1,10 +1,14 @@
 package auth
 
 import (
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"runtime"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/argon2"
 )
 
 func TestPasswordRoundTrip(t *testing.T) {
@@ -120,4 +124,45 @@ func TestPasswordHashCostsAreCapped(t *testing.T) {
 
 func TestDummyVerifyRuns(t *testing.T) {
 	DummyVerify() // must not panic; its cost is the point, not its result
+}
+
+// A stored hash with a tiny salt or key is refused: a one-byte key would let
+// one wrong password in 256 through.
+func TestPasswordShortSaltOrKeyIsMalformed(t *testing.T) {
+	b64 := base64.RawStdEncoding
+	salt, key := b64.EncodeToString(make([]byte, 16)), b64.EncodeToString(make([]byte, 32))
+	for name, phc := range map[string]string{
+		"1-byte key":  "$argon2id$v=19$m=19456,t=2,p=1$" + salt + "$" + b64.EncodeToString([]byte{7}),
+		"15-byte key": "$argon2id$v=19$m=19456,t=2,p=1$" + salt + "$" + b64.EncodeToString(make([]byte, 15)),
+		"4-byte salt": "$argon2id$v=19$m=19456,t=2,p=1$" + b64.EncodeToString(make([]byte, 4)) + "$" + key,
+	} {
+		if ok, _, err := VerifyPassword("correct horse battery", phc); ok || err == nil {
+			t.Errorf("%s: verify = %v, %v; want false and an error", name, ok, err)
+		}
+	}
+}
+
+// Any setting that differs from today's, not only weaker memory or passes,
+// asks for a fresh hash after a successful login.
+func TestPasswordOtherParametersNeedRehash(t *testing.T) {
+	const pw = "correct horse battery"
+	b64 := base64.RawStdEncoding
+	salt := []byte("0123456789abcdef")
+	for name, h := range map[string]string{
+		"2 lanes": fmt.Sprintf("$argon2id$v=19$m=19456,t=2,p=2$%s$%s", b64.EncodeToString(salt),
+			b64.EncodeToString(argon2.IDKey([]byte(pw), salt, 2, 19456, 2, 32))),
+		"16-byte key": fmt.Sprintf("$argon2id$v=19$m=19456,t=2,p=1$%s$%s", b64.EncodeToString(salt),
+			b64.EncodeToString(argon2.IDKey([]byte(pw), salt, 2, 19456, 1, 16))),
+		"8-byte salt": fmt.Sprintf("$argon2id$v=19$m=19456,t=2,p=1$%s$%s", b64.EncodeToString(salt[:8]),
+			b64.EncodeToString(argon2.IDKey([]byte(pw), salt[:8], 2, 19456, 1, 32))),
+	} {
+		ok, rehash, err := VerifyPassword(pw, h)
+		if !ok || !rehash || err != nil {
+			t.Errorf("%s: verify = %v, rehash %v, %v; want true, true", name, ok, rehash, err)
+		}
+	}
+	h, _ := HashPassword(pw)
+	if ok, rehash, _ := VerifyPassword(pw, h); !ok || rehash {
+		t.Errorf("today's hash: ok %v rehash %v; want true, false", ok, rehash)
+	}
 }
