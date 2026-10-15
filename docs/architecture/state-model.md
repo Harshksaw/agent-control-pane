@@ -127,25 +127,30 @@ line of the review page. It is not agent output.
 
 One physical attempt at an AgentRun on one worker: the thing that holds a
 worktree and processes. v1 makes exactly one Execution per AgentRun and
-never retries on its own; a retry, when it comes, is a **new** Execution
+never retries on its own. A retry, when it comes, is a **new** Execution
 with the next `attempt` number, a new worktree and a new branch.
 
-That is why there is no Lease table and no separate generation counter. An
-Execution is never handed to a second owner, so its id *is* the fencing
-token: every message about work carries the execution id, the control plane
-accepts it only while that Execution is not ended, and a stale worker
-reporting on an ended Execution is refused (Invariant 8). The lease itself
-is two columns, `lease_expires_at` (renewed by the owning worker's reports)
-and the worker it is held by.
+**Ownership without a Lease table.** An Execution has exactly one possible
+writer: the worker it was dispatched to, presenting that worker's live
+credential. There is nothing to fence between writers, so v1 has no lease
+generation. A retry's new id is what keeps an old attempt's reports apart.
 
-Holds the run, `attempt`, the worker, `state` (dispatched, accepted,
-running, stopping, ended), `lease_expires_at`, the highest event sequence
-received (`last_seq`, for ordering and de-duplication on reconnect), the
-worktree path and branch, and once ended: `end_reason`, `termination`
-(`verified` when the worker confirmed every process is gone, `unverified`
-when the control plane gave up on a lost worker), usage as reported, and a
-diff summary (base and head commits, files changed, lines, bytes and the
-SHA-256 of the diff).
+Liveness is not stored. The control plane keeps "last heard" per execution
+in memory: every heartbeat of its worker renews it. It decides only what
+the page shows ("unreachable"). The execution is recorded as `lost` only
+after its own deadline plus a grace period. Late reports from its worker
+are still accepted and marked `received_late` (design §3).
+
+Holds:
+- the run, `attempt`, the worker;
+- `state`: dispatched, accepted, running, stopping, ended;
+- `last_contiguous_seq` of its events;
+- the worktree path and branch;
+- once ended: `end_reason`, `termination` (`verified` when the worker
+  confirmed its cgroup or container is empty, `unverified` otherwise),
+  `received_late`, usage as reported, and a diff summary (base and head
+  commits, files changed, lines, bytes, the diff's SHA-256);
+- integrity errors, if any (a seq reused with different content).
 
 ### ApprovalRequest (`appr_`, new prefix)
 
@@ -158,20 +163,32 @@ the review page, and they outlive the run.
 
 ### What the Event ledger holds for a run
 
-The structured timeline, with `subject_kind = execution` and the worker's
-per-execution sequence number: execution started, tool call started and
-finished (title, kind, status, paths; not tool output bodies), approval
-asked and answered, usage reported, limit reached, cancel requested, ended.
-The agent's final summary message is kept; intermediate message text and
-tool output are not stored in v1. Text passes the log redactor before it is
-stored. Retention: kept with the run until the owner deletes the run.
+The structured timeline, with `subject_kind = execution`:
+- execution started;
+- tool call started and finished (title, kind, status, paths; not tool
+  output bodies);
+- approval asked and answered;
+- usage reported;
+- limit reached;
+- cancel requested;
+- gap (with the seq range it covers);
+- ended.
 
-Events for one execution form a hash chain (each records the SHA-256 of the
-previous one), and the worker keeps the chain head too, so a quiet edit of
-the stored record is detectable by comparing with the worker. This is
-tamper-*evident*, not tamper-proof: someone controlling both the database
-and the worker can rewrite both (stated in "What this does not protect you
-from").
+The agent's final summary message is kept. Intermediate message text and
+tool output are not stored in v1. Text passes the log redactor before it
+is stored. Retention: kept with the run until the owner deletes the run.
+
+**Change to the Event table.** `events.seq` today is the ledger's global
+identity. Runs need a **per-subject sequence** as well, the worker's seq:
+- a new nullable `subject_seq` column;
+- a partial unique index on `(subject_kind, subject_id, subject_seq)`
+  where it is set.
+
+Existing events leave it null.
+
+**Not tamper-evident in v1** (design §10): the ledger is append-only in
+code. Someone with database access can still edit it, and the
+documentation says so.
 
 ### Cut for v1, and why
 
@@ -179,7 +196,9 @@ from").
   Project earns a table when several runs need to share configuration
   (how to test, how to deploy) or desired state.
 - **Objective, WorkUnit**: nothing yet pursues a goal across several runs.
-- **Lease** as a table: see Execution.
+- **Lease** as a table, and a lease generation: v1 has one possible writer
+  per Execution (see Execution). A generation comes with moving an
+  Execution between workers, if that is ever needed.
 - **Checkpoint**: nothing resumes a half-finished execution in v1.
 - **Artifact** as a table: the only artifact is the diff, summarised on the
   Execution. Its bytes stay on the worker and are streamed through the

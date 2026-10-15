@@ -26,8 +26,16 @@ Milestones, in order of payoff:
   `usage_update` and `PromptResponse.usage`, how the turn ends on
   `session/cancel`, and whether an isolated `CLAUDE_CONFIG_DIR` /
   `CODEX_HOME` holding only credentials keeps the user's plugins and MCP
-  servers out. Fear: ⚠ $ ■. Verify: transcripts redacted as in #40, and
-  the spike's RESULTS updated.
+  servers out. Also check:
+  - pinning the session mode through `configOptions`, and that the
+    adapter reports the mode back;
+  - whether the adapter can run with a repository's own agent settings
+    (`.claude/settings.json`) not loaded;
+  - what an OAuth token refresh does to the copied credentials and to the
+    owner's own CLI login.
+
+  Fear: ⚠ $ ■. Verify: transcripts redacted as in #40, and the spike's
+  RESULTS updated.
 
 ## Milestone A: one run, end to end, host isolation
 
@@ -41,64 +49,102 @@ Milestones, in order of payoff:
   `Classify(toolCall) → allow | deny | ask`. Fear: ■ ⚠. Verify: table tests
   for every legal and illegal transition, and policy tests per tool kind,
   including an unknown kind going to a human.
-- [ ] **A3. Migration and store.** `00004_runs.sql` (agent_runs,
-  executions, approval_requests). Store methods, with the memory and
-  Postgres contract suite. `(execution_id, seq)` unique in the ledger;
-  hash-chain columns. Fear: ?. Verify: contract tests on both stores. An
-  update to an ended execution is refused (fencing). Duplicate seqs are
-  ignored.
+- [ ] **A3. Migration and store.** `00004_runs.sql`: agent_runs,
+  executions and approval_requests; `events.subject_seq` with a partial
+  unique index. Store methods, with the memory and Postgres contract suite.
+  Fear: ?. Verify: contract tests on both stores:
+  - only `last_contiguous_seq + 1` is accepted;
+  - a gap event advances past its range;
+  - an identical repeat is ignored;
+  - a different repeat is an integrity error;
+  - a report from another worker is refused.
 - [ ] **A4. Protocol.** `orchestrator.execution.v1` messages (design §4),
   oneof fields in worker.v1, and the `managed_runs` feature. Fear: all.
   Verify: `buf breaking` clean; contract fixtures decoded in Go, TS and
   Python; old workers without the feature are never sent runs.
-- [ ] **A5. Worker executor: workspace and ACP.** Worktree and branch per
-  execution; an isolated agent config directory per execution (design
-  §8); the ACP client on `caelis-labs/acp-go-sdk`, with the agent started
-  by our launcher so we own its PID; and translating ACP updates (raw
-  JSON for usage) into seq-numbered events with an on-disk bounded buffer. Fear:
+- [ ] **A5. Worker executor: workspace and ACP.**
+  - A worktree and branch per execution.
+  - An isolated agent config directory per execution (design §8).
+  - The execution record written and fsynced before any process starts.
+  - The ACP client on `caelis-labs/acp-go-sdk`, with the agent started by
+    our launcher so we own its PID, and the session mode pinned and
+    checked.
+  - ACP updates (raw JSON for usage) translated into seq-numbered events,
+    each fsynced to a bounded on-disk buffer before sending; gap events
+    cover their range. Fear:
   ?. Verify: against the spike's mock agent, the event order is preserved,
   the buffer bound degrades with a `gap` event, and the buffer survives a
   worker restart.
-- [ ] **A6. Worker executor: stopping.** Every execution in its own systemd
-  user scope (process-group fallback, labelled). Cancel, deadline and
-  shutdown share one escalation path (explicit `session/cancel` → stop the
-  scope → kill → verify the cgroup is empty). Unfinished executions are
-  stopped on start (failure model F4). Fear: ■. Verify: the spike's
-  non-cooperative mock agent with a `setsid` child: the scope stop leaves
-  nothing, and `termination = verified`. In the fallback, the same child is
-  reported as `unverified` with its PID.
+- [ ] **A6. Worker executor: stopping.**
+  - Every execution in its own systemd scope with `RuntimeMaxSec =
+    duration + grace` (process-group fallback, labelled, with an
+    environment-tag check before any kill).
+  - Lingering, or a delegated system service, checked at start; managed
+    runs are advertised only then.
+  - Cancel, deadline, revoke (the exit-3 path), the worker's own shutdown
+    and an `unknown` execution all share one escalation: explicit
+    `session/cancel` → stop the scope → kill → verify the cgroup is empty.
+  - Unfinished executions are stopped on start (failure model F4).
+
+  Fear: ■. Verify:
+  - the spike's non-cooperative mock agent with a `setsid` child: the
+    scope stop leaves nothing, and `termination = verified`;
+  - SIGKILL the worker mid-run: the scope still ends at `RuntimeMaxSec`;
+  - in the fallback, the child is reported as `unverified` with its PID.
 - [ ] **A7. Worker executor: approvals.** Policy evaluated locally; "ask"
-  goes to the control plane; expiry or an unreachable control plane →
-  deny. Fear: ⚠. Verify: the mock agent's permission scenarios: allow,
-  deny, repeated, cancelled while pending, expiry with the control plane
-  gone.
-- [ ] **A8. Control plane: runs service.** Create run → choose the worker
-  (v1: the owner names it) → dispatch. Ingest events (dedup, ack, chain).
-  Lease renewal and expiry (judged only after one full lease since start,
-  F1). Cancel intent. Approval routing. Fencing on reconnect
-  (`ExecutionStatus`). Fear: ■ ? ⚠. Verify: unit tests with a fake worker,
-  and an end-to-end test in `go/internal/e2e` (as in #34) with the mock
-  ACP agent: create, run, approve, finish; cancel mid-tool; deadline;
-  control plane restarts mid-run and the events are replayed exactly once;
-  worker lost → `lost`, then it returns and its late reports are refused.
+  goes to the control plane (queued while it is away). One expiry rule:
+  deny at expiry, never on a blip. A human's decision is applied only if
+  the request is still pending, and the worker's answer is the record.
+  Repositories carrying agent settings files are refused, unless A0 shows
+  they can be ignored. Fear: ⚠. Verify: the mock agent's permission
+  scenarios:
+  - allow, deny, repeated, and cancelled while pending;
+  - a 10 s blip during a pending request does not deny it;
+  - a decision arriving after expiry is recorded as too late.
+- [ ] **A8. Control plane: runs service.**
+  - Create run → choose the worker (v1: the owner names it) → dispatch.
+  - Ingest events (contiguous, ack, integrity errors).
+  - "Last heard" in memory, renewed by heartbeats; unreachable after
+    2 min; `lost` only after deadline + grace; late reports accepted and
+    marked.
+  - The reconnect sequence (continue / cancel / unknown; re-send pending
+    dispatches and cancels).
+  - Cancel intent and approval routing.
+
+  Fear: ■ ? ⚠. Verify: unit tests with a fake worker, and an end-to-end
+  test in `go/internal/e2e` (as in #34) with the mock ACP agent:
+  - create, run, approve, finish;
+  - cancel mid-tool;
+  - the deadline;
+  - the control plane restarts mid-run, and events are replayed exactly
+    once;
+  - a database outage longer than 2 min doesn't make a connected run
+    unreachable;
+  - an unreachable worker returns after `lost`: its late report is
+    accepted and replaces `lost`.
 - [ ] **A9. API.** `POST /api/v1/runs`, `GET /api/v1/runs`,
   `GET /api/v1/runs/{id}`, `GET /api/v1/runs/{id}/events`,
   `POST /api/v1/runs/{id}/cancel`, `POST /api/v1/approvals/{id}` (allow /
   deny). OpenAPI and the TS client regenerated. Ownership: another
   account gets 404 everywhere. Fear: ■ ⚠ ?. Verify: API tests, including
   ownership and idempotent cancel.
-- [ ] **A10. Diff pull-through.** The worker computes the diff (untracked,
-  renames, binary, capped) and uploads it on a bulk HTTPS connection
-  authenticated by its credential, on request. The control plane relays
-  it without storing it and checks it against the recorded sha256. Fear:
-  ?. Verify: a test with each file kind; truncation at the cap; a worker
-  offline → a clear error; a changed diff detected.
+- [ ] **A10. Diff pull-through.** On request, the worker computes the diff
+  (untracked, renames, binary, capped) and streams it in chunks over its
+  existing connection, through the outbound queue, so heartbeats aren't
+  starved. The control plane relays it without storing it and checks it
+  against the recorded sha256. Fear: ?. Verify:
+  - a test with each file kind;
+  - truncation at the cap;
+  - heartbeats keep flowing during a maximum-size diff;
+  - a worker offline gives a clear error;
+  - a changed diff is detected.
 
 ## Milestone B: the first ten minutes, on localhost
 
 - [ ] **B1. `task dev` joins a local worker automatically** and prints the
-  setup token. Fear: (adoption). Verify: a fresh clone through `task dev`
-  reaches a joined worker without manual steps.
+  setup token. This is a *developer* path: it needs the repo's toolchains.
+  Fear: (adoption). Verify: a fresh clone through `task dev` reaches a
+  joined worker without manual steps.
 - [ ] **B2 (UI, Gemini/Codex). Runs list and New run form.** Contract: A9.
 - [ ] **B3 (UI, Gemini/Codex). The review page:** task, outcome, stop
   reason, termination, wall clock, usage, approvals, timeline, diff
@@ -107,16 +153,20 @@ Milestones, in order of payoff:
 - [ ] **B4 (UI, Gemini/Codex). Approvals inbox** with allow and deny. Contract: A9.
 - [ ] **B5. Quickstart docs:** README opens with the pain, then the
   ten-minute path to a supervised run. Includes "What this does not protect
-  you from" (failure model).
+  you from" (failure model), the supported platforms, and enabling
+  lingering.
+- [ ] **B6. An install path** (one command, no toolchains) for the
+  product's measure, which counts installs. Planned separately.
 
 ## Milestone C: container isolation
 
 - [ ] **C1. Spike: Moby client on this VPS (arm64).** Mounts, limits,
   cleanup, image availability. Fear: ⚠ ■. Verify: notes with versions.
 - [ ] **C2. Container runtime behind the executor's isolation boundary.**
-  Per-execution clone with `--shared`, the container with only the clone
-  mounted, provider credentials as in design §8, and nothing of the
-  worker's inside. Fear: ⚠ ■. Verify: two executions cannot see each
+  Per-execution `git clone --no-local --single-branch`. The container
+  mounts only the clone (read-only for the `read-only` policy). Provider
+  credentials as in design §8, and nothing of the worker's inside. Recheck
+  the OAuth refresh with copied credentials. Fear: ⚠ ■. Verify: two executions cannot see each
   other's files; `docker kill` leaves nothing; the credential copy is
   deleted at the end.
 
