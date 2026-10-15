@@ -54,7 +54,7 @@ dies.
 | | |
 |---|---|
 | Noticed by | The control plane: nothing heard for 2 minutes. |
-| Runs (proposed) | Shown as **unreachable**, which is not final. Only after the execution's deadline plus a grace period (default 5 min) is it recorded as `lost`, with `termination = unverified`. By then the work has ended on its own: the scope's `RuntimeMaxSec` holds even if the worker died. |
+| Runs (proposed) | Shown as **unreachable**, which is not final. Only after the execution's deadline plus a grace period (default 5 min) plus the 5 s stop window is it recorded as `lost`, with `termination = unverified`. By then the work has ended on its own, even if the worker died: the scope's `RuntimeMaxSec` + `TimeoutStopSec` on the host, the in-container `timeout -k` in a container. This doesn't hold in the labelled process-group fallback. |
 | If the worker comes back | It sends its buffered events and, if the execution finished meanwhile, its end report. Both are **accepted**, marked `received_late`, and the true outcome replaces `lost`. The timeline shows that it was late. |
 | Guaranteed | An unreachable worker never blocks the control plane, and its true record is never thrown away. |
 | Not guaranteed | Knowing the outcome before the worker returns. If the machine never returns, the run stays `lost`, termination unverified. |
@@ -81,7 +81,7 @@ dies.
 
 | | |
 |---|---|
-| Wall clock | Enforced twice: by the worker's monotonic timer (the clean path, F5) and by systemd's `RuntimeMaxSec` on the scope (the backstop, which needs no worker). Then `outcome = limit_reached`, `stop_reason = wall_clock`. |
+| Wall clock | Enforced twice: by the worker's monotonic timer (the clean path, F5), and by a backstop that needs no worker: systemd's `RuntimeMaxSec` with `TimeoutStopSec=5s` on the scope, or `timeout -k 5s` as the container's entrypoint. A process ignoring SIGTERM is SIGKILLed at most 5 s later (checked on this VPS). Then `outcome = limit_reached`, `stop_reason = wall_clock`. |
 | Tokens | Only if the adapter reports usage (not yet seen live; plan task A0). Checked as reports arrive, so it can overshoot by up to one model turn. Labelled "best effort". |
 | Money | No ceiling in v1. Cost is shown only if reported. A real ceiling needs a provider-side hard cap or enforcement on the model request path. |
 
@@ -99,7 +99,8 @@ dies.
 |---|---|
 | Dispatch | The execution id is the dispatch id. The worker writes and fsyncs its execution record before starting any process, and answers a repeat with that record's state (`accepted`, `running`, or `ended` + the end report). Nothing starts twice. |
 | Events | The control plane accepts only `last_contiguous_seq + 1`. A repeat with identical content is ignored. **A repeat with different content is an integrity error:** recorded and shown on the run, never silently dropped. This can happen if a power loss lost a sent-but-unsynced event, which fsync-before-send prevents. |
-| Wrong sender | A report about an execution from any worker but its own is refused. |
+| Wrong sender | A report about an execution from any worker but its own is refused. So is a report from a superseded connection of the right worker: only the current connection is routed (#33), and the state-directory lock means one process per worker identity. |
+| Gap over accepted events | After a lost ack, a gap may cover seqs already stored. Stored events are kept; the gap applies only past `last_contiguous_seq`. |
 
 ### F9. The worker's event buffer fills (control plane away for long)
 

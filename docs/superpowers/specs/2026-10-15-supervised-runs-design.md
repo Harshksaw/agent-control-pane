@@ -96,9 +96,11 @@ true:
   shows **unreachable**. This is not an outcome: nothing is decided, and
   the run can still finish.
 - **Lost:** only after the execution's own deadline plus a grace period
-  (default 5 min) does the control plane record `lost`, with termination
-  unverified. By then the worker's own containment has ended the processes
-  even if the worker died (§5).
+  (default 5 min) plus the stop window does the control plane record
+  `lost`, with termination unverified. By then the containment has ended
+  the processes even if the worker died (§5). This holds on Linux with
+  systemd or in a container. In the labelled process-group fallback it is
+  not guaranteed.
 - **Late reports are accepted:** if the worker comes back after that, its
   buffered events and its end report are stored and marked
   `received_late`. Its true outcome replaces `lost`, and the timeline
@@ -132,6 +134,12 @@ heard" lives in memory, and nothing is final before the deadline.
   their seq range (`covers: [a, b]`). The control plane advances
   `last_contiguous` past it, so the stream stays contiguous and the
   timeline says what is missing.
+- **A gap may overlap what was already accepted.** If an ack was lost, the
+  worker may compact events the control plane already stored. Events
+  already accepted are kept as they are. The gap applies only to the seqs
+  past `last_contiguous`, and the control plane advances to `b`. A gap
+  wholly at or below `last_contiguous` is an identical repeat and is
+  ignored. Accepted content is never replaced.
 
 ## 4. The worker protocol (additive)
 
@@ -150,6 +158,16 @@ negotiated. Nothing is renumbered, and no terminal frame changes.
 | CP → worker | `ApprovalDecision` | approval id, allow once / deny, by whom: an *intent*, applied only if the request is still pending on the worker |
 | CP → worker | `ExecutionCancel` | execution id (idempotent) |
 | worker → CP | `ExecutionEnded` | outcome, stop reason, termination (verified / unverified + leftover pids), usage, diff summary |
+
+**Only the current connection speaks for a worker.** Execution messages go
+through the same gateway routing as terminal messages today (#33):
+- a message from a superseded connection is dropped, never applied;
+- the worker's state-directory lock means one worker identity runs one
+  process, so two live sessions of the same worker can't both hold an
+  execution.
+
+That fences an old session without a generation number. A worker whose
+credential is revoked can't connect at all.
 
 **Reconnect, in order:**
 1. Hello.
@@ -179,16 +197,28 @@ it.
   end. A pending intent is re-sent on every reconnect (§4).
 - **One cgroup per execution.**
   - **Host isolation:** a systemd scope (`systemd-run --user --scope -p
-    RuntimeMaxSec=<duration + grace>`). **(VPS)** Stopping a scope killed
-    a `setsid` child that escaped its process group. systemd killed a
-    scope at its `RuntimeMaxSec`, with no other process involved.
-  - **Container isolation:** the container, with `docker run --stop-timeout`
-    and the same duration enforced by the worker.
+    RuntimeMaxSec=<duration + grace> -p TimeoutStopSec=5s`). **(VPS)**
+    Checked on this machine:
+    - stopping a scope killed a `setsid` child that escaped its process
+      group;
+    - systemd stopped a scope at its `RuntimeMaxSec` with no other process
+      involved;
+    - a child ignoring SIGTERM was SIGKILLed at `RuntimeMaxSec +
+      TimeoutStopSec` (gone by 5 s with 2 s + 2 s).
+  - **The hard bound** is therefore *duration + grace + stop window* (5 s).
+    `lost` is judged only after that (§3).
+  - **Container isolation:** the container's cgroup belongs to the Docker
+    daemon, not to the worker's scope, and `--stop-timeout` only sets the
+    wait after a stop request. So the deadline goes *inside* the container,
+    where it needs no worker: the entrypoint is an init (`tini`) running
+    `timeout -k 5s <duration + grace> <adapter>`. When it fires, PID 1
+    exits and Docker removes every process in the container. The worker
+    still enforces the duration itself for the clean path.
   - **(spike)** Neither ACP SDK's own stop is enough: Coder kills only the
     agent, Caelis its process group. A child outside the group survived
     both.
-- **The deadline outlives the worker.** `RuntimeMaxSec` is enforced by
-  systemd, not by `ro-worker`. If the worker is SIGKILLed, OOM-killed, or
+- **The deadline outlives the worker.** `RuntimeMaxSec` (host) and the
+  in-container `timeout` (container) are enforced without `ro-worker`. If the worker is SIGKILLed, OOM-killed, or
   exits 3 after a revoke, every execution still ends at its deadline. This
   is the policy for "the supervisor itself dies" that the spike asked for.
 - **Lingering is required for user scopes.** A user's systemd manager, and
@@ -320,7 +350,7 @@ arm64 support for the runner image on this VPS is checked in Milestone C
 
 | Limit | v1 | How |
 |---|---|---|
-| Wall clock | **Hard** | The scope's `RuntimeMaxSec` (systemd), backed by the worker's escalation. Default 30 min, max set by the owner. |
+| Wall clock | **Hard**, within duration + grace + 5 s | The scope's `RuntimeMaxSec` + `TimeoutStopSec` (host) or the in-container `timeout -k` (container), backed by the worker's escalation. Default 30 min, max set by the owner. |
 | Tokens | Best effort, **(untested)** | From the adapters' source, both emit ACP `usage_update`. Claude also puts totals in `PromptResponse.usage`, which Caelis's typed API drops, so the executor reads the raw JSON **(spike)**. Not yet seen live (A0). Checked as reports arrive, so it can overshoot by one turn. Labelled as such. |
 | Money | **Display only** | Shown if reported. No ceiling until a provider hard cap or request-path enforcement exists. |
 

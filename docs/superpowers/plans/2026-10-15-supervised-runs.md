@@ -55,9 +55,12 @@ Milestones, in order of payoff:
   Fear: ?. Verify: contract tests on both stores:
   - only `last_contiguous_seq + 1` is accepted;
   - a gap event advances past its range;
+  - commit, lost ack, compaction into a gap overlapping stored events,
+    reconnect: stored events are kept and replay doesn't stall;
   - an identical repeat is ignored;
   - a different repeat is an integrity error;
-  - a report from another worker is refused.
+  - a report from another worker, or from a superseded connection of the
+    same worker, is refused.
 - [ ] **A4. Protocol.** `orchestrator.execution.v1` messages (design §4),
   oneof fields in worker.v1, and the `managed_runs` feature. Fear: all.
   Verify: `buf breaking` clean; contract fixtures decoded in Go, TS and
@@ -77,8 +80,8 @@ Milestones, in order of payoff:
   worker restart.
 - [ ] **A6. Worker executor: stopping.**
   - Every execution in its own systemd scope with `RuntimeMaxSec =
-    duration + grace` (process-group fallback, labelled, with an
-    environment-tag check before any kill).
+    duration + grace` and `TimeoutStopSec=5s` (process-group fallback,
+    labelled, with an environment-tag check before any kill).
   - Lingering, or a delegated system service, checked at start; managed
     runs are advertised only then.
   - Cancel, deadline, revoke (the exit-3 path), the worker's own shutdown
@@ -90,6 +93,8 @@ Milestones, in order of payoff:
   - the spike's non-cooperative mock agent with a `setsid` child: the
     scope stop leaves nothing, and `termination = verified`;
   - SIGKILL the worker mid-run: the scope still ends at `RuntimeMaxSec`;
+  - a child that ignores SIGTERM: the cgroup is empty within
+    `RuntimeMaxSec + TimeoutStopSec`;
   - in the fallback, the child is reported as `unverified` with its PID.
 - [ ] **A7. Worker executor: approvals.** Policy evaluated locally; "ask"
   goes to the control plane (queued while it is away). One expiry rule:
@@ -165,8 +170,11 @@ Milestones, in order of payoff:
 - [ ] **C2. Container runtime behind the executor's isolation boundary.**
   Per-execution `git clone --no-local --single-branch`. The container
   mounts only the clone (read-only for the `read-only` policy). Provider
-  credentials as in design §8, and nothing of the worker's inside. Recheck
-  the OAuth refresh with copied credentials. Fear: ⚠ ■. Verify: two executions cannot see each
+  credentials as in design §8, and nothing of the worker's inside. The
+  entrypoint is `tini` + `timeout -k 5s <duration + grace>`, so the
+  deadline needs no worker. Recheck the OAuth refresh with copied
+  credentials. Verify also: SIGKILL the worker during a container run, and
+  the container stops by the configured limit. Fear: ⚠ ■. Verify: two executions cannot see each
   other's files; `docker kill` leaves nothing; the credential copy is
   deleted at the end.
 
