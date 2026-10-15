@@ -283,3 +283,20 @@ AgentAPI/original Daytona/original Zed Codex ACP, and creating orchestration
 tables before the state-model gate.
 **Evidence and gates:** `docs/research/2026-10-13-open-source-fit.md` and
 `docs/roadmap.md` §8. No implementation has started under this decision.
+
+## D-017 · 2026-10-14 · Claude Code builds logic and design; Gemini or Codex build the UI
+
+The owner's division of work between agents. Claude Code takes design
+(specs, plans, state model, protocol), core logic and backend
+implementation: the control plane, worker, gateway, CLI, protocol, data
+and auth logic, and the API client contract. Gemini or Codex take UI work
+in `apps/web` and `packages/ui`: pages, components, styling, and UI tests.
+
+Claude Code still writes the contract the UI builds on (OpenAPI,
+`@ro/api-client`, the plan's task text for UI work). It reviews UI PRs
+for contract and security issues, not for look and feel.
+
+**Why:** the owner wants Claude's time on the hard core of the system.
+**Rules out:** Claude Code building or restyling pages and components. If
+a backend change needs UI follow-up, Claude Code writes it up as a task
+for Gemini or Codex (in the plan or STATUS) instead of doing it.

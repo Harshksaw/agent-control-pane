@@ -29,7 +29,7 @@ Last updated: 2026-10-14
 | PR #28 `auth/task8-gateway-auth` (draft) | Auth Task 8: 401 before the upgrade without a live worker secret; hello must match it (`REASON_UNAUTHORIZED`) | Stacked on #27. **Merge with #29** |
 | PR #29 `auth/task9-worker-join` (draft) | Auth Task 9: `ro-worker join`, `credential.json`, exit 3 on a revoked secret, state-dir lock | Stacked on #28 |
 | PR #30 `auth/task11-ro-login` (draft) | Auth Task 11: `ro login` / `ro logout`, token in `cli.json` sent only to its server | Based on #25 (not the 6–9 stack); can merge right after #25 |
-| PR #31 `auth/task10-web-pages` (draft) | Auth Task 10: setup, login, sign out, add worker (pages by Gemini) | Based on #25 (merged in, not rebased); `lib/auth.ts` uses `@ro/api-client`. **Merge with #25.** `createJoinCode` calls the route directly until #27 adds it to the client. Playwright UI test not rerun: port 3199 held by a stale `next-server` (PID 1357152, from 12 Oct) the agent was not allowed to stop |
+| PR #31 `auth/task10-web-pages` (draft) | Auth Task 10: setup, login, sign out, add worker (pages by Gemini) | Based on #25 (merged in, not rebased); `lib/auth.ts` uses `@ro/api-client`. **Merge with #25.** `createJoinCode` calls the route directly until #27 adds it to the client (UI follow-up for Gemini/Codex, D-017). Playwright UI test not rerun: port 3199 held by a stale `next-server` (PID 1357152, from 12 Oct) the agent was not allowed to stop |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
 
