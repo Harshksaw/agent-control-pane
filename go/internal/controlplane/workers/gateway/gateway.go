@@ -142,15 +142,10 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 	hello := first.GetHello()
 	wd.Stop()
 
-	welcome, err := h.svc.Open(ctx, helloFromProto(hello))
-	if err != nil {
-		h.reject(ctx, conn, err)
-		return
-	}
 	workerID := hello.GetWorkerId()
-	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID))
 
-	// From here on only the writer goroutine writes to conn.
+	// From here on only the writer goroutine writes to conn, except reject
+	// below, which runs while nothing has been queued.
 	out := newOutbound(outboundCapacity)
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
@@ -174,16 +169,33 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn) {
 	if h.sessions != nil {
 		features = []string{workerws.FeatureTerminalSessions}
 	}
-	// A fresh queue always has room, and the welcome is queued before the
-	// connection is registered, so it is the first frame the worker reads.
-	out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{Welcome: &workerv1.WorkerWelcome{
-		WorkerSessionId:          welcome.SessionID,
-		ServerVersion:            version.Version,
-		SelectedProtocolVersion:  welcome.ProtocolVersion,
-		HeartbeatIntervalSeconds: uint32(welcome.HeartbeatInterval / time.Second),
-		Features:                 features,
-	}}})
-	unregister := h.reg.Register(workerID, out)
+	// Opening the session and registering the connection are admitted as
+	// one step per worker, so registration follows the order sessions were
+	// opened in. A fresh queue always has room, and the welcome is queued
+	// before the connection is registered, so it is the first frame the
+	// worker reads.
+	var welcome workers.Welcome
+	unregister, err := h.reg.Admit(workerID, out, func() error {
+		var err error
+		if welcome, err = h.svc.Open(ctx, helloFromProto(hello)); err != nil {
+			return err
+		}
+		out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{Welcome: &workerv1.WorkerWelcome{
+			WorkerSessionId:          welcome.SessionID,
+			ServerVersion:            version.Version,
+			SelectedProtocolVersion:  welcome.ProtocolVersion,
+			HeartbeatIntervalSeconds: uint32(welcome.HeartbeatInterval / time.Second),
+			Features:                 features,
+		}}})
+		return nil
+	})
+	if err != nil {
+		stopWriter()
+		<-writerDone
+		h.reject(ctx, conn, err)
+		return
+	}
+	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID))
 
 	// A newer connection from the same worker retires this one. Close it so
 	// the read loop ends; the session was already ended as superseded when
