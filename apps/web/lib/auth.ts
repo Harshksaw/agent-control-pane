@@ -1,18 +1,15 @@
 /**
- * Auth client for the Next.js web application.
+ * Sign-in for the dashboard, on top of @ro/api-client (lib/api.ts).
  *
- * Uses plain fetch against /api/v1/auth/* and /api/v1/join-codes proxied by Next.js.
- * Cookies (ro_session) are managed by the browser with HttpOnly and SameSite=Lax.
+ * The session lives in the HttpOnly ro_session cookie, which the browser
+ * sends on its own for same-origin requests; this code never sees it.
  */
+import { type Account, ApiError, type SetupState } from "@ro/api-client";
 
-export interface Account {
-  id: string;
-  email: string;
-}
+import { api } from "./api";
 
-export interface SetupStatus {
-  needed: boolean;
-}
+export type { Account };
+export type SetupStatus = SetupState;
 
 export interface JoinCodeResponse {
   code: string;
@@ -20,6 +17,7 @@ export interface JoinCodeResponse {
   command: string;
 }
 
+/** A refused request, with the server's explanation as the message. */
 export class AuthError extends Error {
   constructor(
     message: string,
@@ -31,137 +29,95 @@ export class AuthError extends Error {
   }
 }
 
-async function parseError(res: Response): Promise<AuthError> {
-  let detail: string | undefined;
+function toAuthError(err: unknown): unknown {
+  if (!(err instanceof ApiError)) return err;
+  const detail = err.problem?.detail || err.problem?.title;
+  return new AuthError(detail || `Request failed with status ${err.status}`, err.status, detail);
+}
+
+async function call<T>(p: Promise<T>): Promise<T> {
   try {
-    const data = (await res.json()) as { title?: string; detail?: string };
-    detail = data.detail || data.title;
-  } catch {
-    // Non-JSON response
+    return await p;
+  } catch (err) {
+    throw toAuthError(err);
   }
-  const message = detail || `Request failed with status ${res.status}`;
-  return new AuthError(message, res.status, detail);
 }
 
-/** Check if initial first-run setup is required. */
-export async function checkSetup(init?: RequestInit): Promise<SetupStatus> {
-  const res = await fetch("/api/v1/auth/setup", {
-    method: "GET",
-    credentials: "same-origin",
-    ...init,
-  });
-  if (!res.ok) {
-    throw await parseError(res);
-  }
-  return (await res.json()) as SetupStatus;
+/** Whether first-run setup is still open. */
+export function checkSetup(init?: RequestInit): Promise<SetupStatus> {
+  return call(api.getSetup(init));
 }
 
-/** Fetch currently authenticated account. Returns null if 401 (signed out). */
+/** The signed-in account, or null when signed out (401). */
 export async function getMe(init?: RequestInit): Promise<Account | null> {
-  const res = await fetch("/api/v1/auth/me", {
-    method: "GET",
-    credentials: "same-origin",
-    ...init,
-  });
-  if (res.status === 401) {
-    return null;
+  try {
+    return await api.getMe(init);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return null;
+    throw toAuthError(err);
   }
-  if (!res.ok) {
-    throw await parseError(res);
-  }
-  return (await res.json()) as Account;
 }
 
-/** Complete first-run setup by claiming the initial account. */
+/** Creates the first account with the setup token and signs in. */
 export async function setup(
   params: { setupToken: string; email: string; password: string },
   init?: RequestInit,
 ): Promise<void> {
-  const res = await fetch("/api/v1/auth/setup", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
-    body: JSON.stringify({
-      setup_token: params.setupToken,
-      email: params.email,
-      password: params.password,
-    }),
-    ...init,
-  });
-  if (!res.ok) {
-    throw await parseError(res);
-  }
+  await call(
+    api.setup(
+      { setup_token: params.setupToken, email: params.email, password: params.password },
+      init,
+    ),
+  );
 }
 
-/** Authenticate using email and password. Sets the ro_session cookie. */
+/** Signs in; the server sets the session cookie. */
 export async function login(
   params: { email: string; password: string },
   init?: RequestInit,
 ): Promise<void> {
-  const res = await fetch("/api/v1/auth/login", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
-    body: JSON.stringify({
-      email: params.email,
-      password: params.password,
-    }),
-    ...init,
-  });
-  if (!res.ok) {
-    throw await parseError(res);
-  }
+  await call(api.login(params, init));
 }
 
-/** Revoke the current login session and clear the session cookie. */
+/** Signs out. Already signed out (401) counts as done. */
 export async function logout(init?: RequestInit): Promise<void> {
-  const res = await fetch("/api/v1/auth/logout", {
-    method: "POST",
-    credentials: "same-origin",
-    ...init,
-  });
-  if (!res.ok && res.status !== 401) {
-    throw await parseError(res);
+  try {
+    await api.logout(init);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 401) return;
+    throw toAuthError(err);
   }
 }
 
-/** Generate a single-use join code to enroll a new worker machine. */
+/**
+ * A one-time code, and the command that joins a new machine with it.
+ * POST /api/v1/join-codes and the client's createJoinCode arrive with auth
+ * Task 7 (#27); until that merges this calls the route directly.
+ */
 export async function createJoinCode(init?: RequestInit): Promise<JoinCodeResponse> {
-  const res = await fetch("/api/v1/join-codes", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: {
-      "Content-Type": "application/json",
-      ...init?.headers,
-    },
+  const res = await globalThis.fetch("/api/v1/join-codes", {
     ...init,
+    method: "POST",
+    headers: { Accept: "application/json", ...init?.headers },
   });
   if (!res.ok) {
-    throw await parseError(res);
+    let detail: string | undefined;
+    if (res.headers.get("content-type")?.includes("application/problem+json")) {
+      const p = (await res.json()) as { title?: string; detail?: string };
+      detail = p.detail || p.title;
+    }
+    throw new AuthError(detail || `Request failed with status ${res.status}`, res.status, detail);
   }
   return (await res.json()) as JoinCodeResponse;
 }
 
 /**
- * Determine where an incoming user should be directed:
- * - "/" if authenticated
- * - "/setup" if signed out and first-run setup is required
- * - "/login" if signed out and setup is already completed
+ * Where a visitor belongs: "/" when signed in, else "/setup" while first-run
+ * setup is open, else "/login".
  */
 export async function resolveEntryRoute(): Promise<"/setup" | "/login" | "/"> {
   const me = await getMe().catch(() => null);
-  if (me !== null) {
-    return "/";
-  }
-  const setupStatus = await checkSetup().catch(() => ({ needed: false }));
-  if (setupStatus.needed) {
-    return "/setup";
-  }
-  return "/login";
+  if (me !== null) return "/";
+  const s = await checkSetup().catch(() => ({ needed: false }));
+  return s.needed ? "/setup" : "/login";
 }
