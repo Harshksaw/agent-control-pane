@@ -137,6 +137,11 @@ func (e *Endpoints) ServeStream(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		if ctx.Err() != nil {
+			// Signed out or shutting down: the socket is closing, and a client
+			// that ignores the close frame must not keep typing meanwhile.
+			return
+		}
 		if typ != websocket.MessageBinary {
 			_ = conn.Close(websocket.StatusUnsupportedData, "binary frames only")
 			return

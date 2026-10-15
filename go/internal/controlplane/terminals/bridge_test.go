@@ -3,6 +3,7 @@ package terminals_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"testing"
@@ -284,4 +285,24 @@ func TestTabOpenedBetweenAnnounceAndAssignedIsAttachedWithoutAnOfflineNotice(t *
 		t.Fatal("Assigned did not attach the waiting tab")
 	}
 	expectOnly(t, hub, &tab{t: t, conn: conn, id: viewerID})
+}
+
+// Input from a viewer whose request has ended (signed out, shutting down)
+// is not sent; input sent on a live request is counted even if the request
+// ends straight after.
+func TestInputAfterTheRequestEndsIsNotSent(t *testing.T) {
+	f := newFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := f.bridge.Input(ctx, f.workerID, f.sessionID, []byte("ls\r")); !errors.Is(err, context.Canceled) {
+		t.Fatalf("input on an ended request: err = %v, want context.Canceled", err)
+	}
+	f.noMoreToWorker(t)
+
+	if err := f.bridge.Input(context.Background(), f.workerID, f.sessionID, []byte("pwd\r")); err != nil {
+		t.Fatal(err)
+	}
+	if in := f.nextToWorker(t).GetSessionInput(); string(in.GetData()) != "pwd\r" {
+		t.Fatalf("worker got %v, want the live input", in)
+	}
 }
