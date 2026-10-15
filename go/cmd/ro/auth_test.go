@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // isolate points the user config dir at a temporary directory and feeds the
@@ -163,5 +164,108 @@ func TestLogoutRevokesAndForgetsTheToken(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("cli.json still exists: %v", err)
+	}
+}
+
+// The request timeout must not start before the password prompt: a person
+// typing slowly is not an unreachable control plane.
+func TestSlowPasswordEntryDoesNotTimeOut(t *testing.T) {
+	old := requestTimeout
+	requestTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { requestTimeout = old })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "ro_session", Value: "rols_abc"})
+		_, _ = w.Write([]byte(`{"email":"owner@example.com"}`))
+	}))
+	defer srv.Close()
+	isolate(t, "owner@example.com\n", "")
+	readPassword = func() (string, error) { time.Sleep(200 * time.Millisecond); return "correct horse battery", nil }
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "login"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+}
+
+// A failed logout keeps the token, so it can be retried; the session is
+// still live on the server.
+func TestLogoutKeepsTheTokenWhenTheServerFails(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+	path := isolate(t, "", "")
+	saveTestConfig(t, path, srv.URL)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"logout"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "still signed in") {
+		t.Fatalf("exit %d: %q; want a failure that says still signed in", code, errOut.String())
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("cli.json removed after a failed logout: %v", err)
+	}
+}
+
+// Logging out of another server than the saved one must not forget the
+// saved token, which would stay live with no way to revoke it from here.
+func TestLogoutOfAnotherServerKeepsTheSavedToken(t *testing.T) {
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer other.Close()
+	path := isolate(t, "", "")
+	saveTestConfig(t, path, "https://ro.example.com")
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", other.URL, "logout"}, &out, &errOut); code != 1 || !strings.Contains(errOut.String(), "signed in to https://ro.example.com") {
+		t.Fatalf("exit %d: %q", code, errOut.String())
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("cli.json removed: %v", err)
+	}
+}
+
+// A redirect is not followed: Go would resend the token to the same host
+// on another scheme or port.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	var leaked bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		leaked = r.Header.Get("Authorization") != ""
+	}))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+r.URL.Path, http.StatusFound)
+	}))
+	defer srv.Close()
+	saveTestConfig(t, isolate(t, "", ""), srv.URL)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"status"}, &out, &errOut); code != 1 {
+		t.Errorf("status through a redirect: exit %d, want 1", code)
+	}
+	if leaked {
+		t.Error("the token followed the redirect")
+	}
+}
+
+// A corrupt cli.json is reported, not fatal: login still works and replaces it.
+func TestCorruptConfigDoesNotBreakLogin(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "ro_session", Value: "rols_new"})
+		_, _ = w.Write([]byte(`{"email":"owner@example.com"}`))
+	}))
+	defer srv.Close()
+	path := isolate(t, "owner@example.com\n", "correct horse battery")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "login"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if !strings.Contains(errOut.String(), "unreadable cli.json") {
+		t.Errorf("stderr %q does not mention the unreadable file", errOut.String())
+	}
+	if c, err := loadCLIConfig(); err != nil || c.Token != "rols_new" {
+		t.Errorf("after login: %+v, %v", c, err)
 	}
 }

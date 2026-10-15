@@ -12,7 +12,9 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -70,9 +72,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "ro: %q is planned but not implemented yet\n", cmd.name)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// No deadline on the whole command: login waits for a person to type.
+	// Each request has its own (requestTimeout); Ctrl-C cancels.
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	saved, err := loadCLIConfig()
+	if errors.Is(err, errUnreadableConfig) {
+		// Not fatal: login replaces the file, and other commands work signed out.
+		fmt.Fprintf(stderr, "ro: ignoring %v; run ro login\n", err)
+		saved, err = cliConfig{}, nil
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "ro:", err)
 		return 1
@@ -83,7 +92,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			base = u
 		}
 	}
-	c := &client{base: strings.TrimRight(base, "/"), json: *asJSON, out: stdout, http: &http.Client{}}
+	c := &client{base: strings.TrimRight(base, "/"), json: *asJSON, out: stdout, saved: saved, http: &http.Client{
+		Timeout: requestTimeout,
+		// Never follow a redirect: Go would resend the Authorization header
+		// to the same host on another scheme or port.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	// The token goes only to the server that issued it.
 	if saved.Token != "" && c.base == strings.TrimRight(saved.ServerURL, "/") {
 		c.token = saved.Token
@@ -134,9 +148,13 @@ func usage(fs *flag.FlagSet, w io.Writer) {
 	fs.PrintDefaults()
 }
 
+// requestTimeout bounds each request to the control plane.
+var requestTimeout = 10 * time.Second
+
 type client struct {
 	base  string
-	token string // login session token for base, if signed in
+	token string    // login session token for base, if signed in
+	saved cliConfig // what cli.json holds, possibly for another server
 	json  bool
 	out   io.Writer
 	http  *http.Client

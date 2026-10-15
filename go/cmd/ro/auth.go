@@ -11,8 +11,10 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"golang.org/x/term"
 )
@@ -32,14 +34,39 @@ type cliConfig struct {
 // Prompt input; tests replace them.
 var (
 	stdin        io.Reader = os.Stdin
-	readPassword           = func() (string, error) {
-		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			return readLine(stdin)
-		}
-		b, err := term.ReadPassword(int(os.Stdin.Fd()))
-		return string(b), err
-	}
+	readPassword           = readTerminalPassword
 )
+
+// readTerminalPassword reads a password without echo. Ctrl-C while it waits
+// would leave the terminal not echoing, so a signal restores it first.
+func readTerminalPassword() (string, error) {
+	fd := int(os.Stdin.Fd())
+	if !term.IsTerminal(fd) {
+		return readLine(stdin)
+	}
+	old, err := term.GetState(fd)
+	if err != nil {
+		return "", err
+	}
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+	done := make(chan struct{})
+	defer func() { signal.Stop(sig); close(done) }()
+	go func() {
+		select {
+		case <-sig:
+			_ = term.Restore(fd, old)
+			fmt.Fprintln(os.Stderr)
+			os.Exit(130)
+		case <-done:
+		}
+	}()
+	b, err := term.ReadPassword(fd)
+	return string(b), err
+}
+
+// errUnreadableConfig means cli.json exists but is not valid.
+var errUnreadableConfig = errors.New("unreadable " + cliConfigName)
 
 func cliConfigPath() (string, error) {
 	dir, err := os.UserConfigDir()
@@ -65,7 +92,7 @@ func loadCLIConfig() (cliConfig, error) {
 	}
 	var c cliConfig
 	if err := json.Unmarshal(data, &c); err != nil {
-		return cliConfig{}, fmt.Errorf("parse %s: %w", path, err)
+		return cliConfig{}, fmt.Errorf("%w %s: %v", errUnreadableConfig, path, err)
 	}
 	return c, nil
 }
@@ -179,10 +206,16 @@ func cmdLogin(ctx context.Context, c *client, _ []string) error {
 	return nil
 }
 
-// cmdLogout revokes the session on the server and forgets it here.
+// cmdLogout revokes the session on the server and forgets it here. The
+// token is forgotten only once the server has revoked it (or says it is
+// already dead): forgetting a live token would leave it usable by anyone
+// who copied it, with no way left to revoke it from here.
 func cmdLogout(ctx context.Context, c *client, _ []string) error {
 	if c.token == "" {
-		return removeCLIConfig()
+		if c.saved.Token != "" {
+			return fmt.Errorf("signed in to %s, not %s; run ro --control-plane %s logout", c.saved.ServerURL, c.base, c.saved.ServerURL)
+		}
+		return removeCLIConfig() // nothing saved, or an unreadable file
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+"/api/v1/auth/logout", nil)
 	if err != nil {
@@ -191,9 +224,14 @@ func cmdLogout(ctx context.Context, c *client, _ []string) error {
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("control plane unreachable at %s: %w", c.base, err)
+		return fmt.Errorf("control plane unreachable at %s: %w; still signed in", c.base, err)
 	}
 	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent, http.StatusOK, http.StatusUnauthorized: // revoked, or already dead
+	default:
+		return fmt.Errorf("logout: HTTP %d from %s; still signed in, try again", resp.StatusCode, c.base)
+	}
 	if err := removeCLIConfig(); err != nil {
 		return err
 	}
