@@ -11,6 +11,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
@@ -28,9 +29,9 @@ const maxClientFrame = 1 << 20
 //	GET /api/v1/sessions/{id}/stream     WebSocket, binary frames (wire.go)
 //	GET /api/v1/workers/{id}/sessions    discovery, JSON (routes.go)
 //
-// TODO(auth): D-009 adds login and checks that the session's worker belongs
-// to the caller. Until then the control plane binds to 127.0.0.1 and the
-// dashboard is reached over a private network only (roadmap risk R2).
+// The API layer lets a request through only with a login session (D-009).
+// TODO(auth): Task 6 also checks that the session's worker belongs to the
+// caller, answering 404 before the upgrade if not.
 type Endpoints struct {
 	streams        sync.WaitGroup
 	svc            *Service
@@ -82,10 +83,28 @@ func (e *Endpoints) ServeStream(w http.ResponseWriter, r *http.Request) {
 	conn.SetReadLimit(maxClientFrame)
 
 	ctx := r.Context()
-	stop := context.AfterFunc(ctx, func() { _ = conn.Close(websocket.StatusGoingAway, "control plane shutting down") })
-	defer stop()
+	// Once ctx ends the socket closes with a reason, and the handler waits
+	// for that close handshake. Reads and writes on the socket use connCtx,
+	// which ctx does not cancel: the library drops the connection when an
+	// I/O context ends, which would beat the close and lose its reason.
+	connCtx := context.WithoutCancel(ctx)
+	closed := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		defer close(closed)
+		if errors.Is(context.Cause(ctx), accounts.ErrUnauthenticated) {
+			// The login session ended while the stream was open.
+			_ = conn.Close(websocket.StatusPolicyViolation, "signed out")
+			return
+		}
+		_ = conn.Close(websocket.StatusGoingAway, "control plane shutting down")
+	})
+	defer func() {
+		if !stop() {
+			<-closed
+		}
+	}()
 
-	first, ok := e.firstResize(ctx, conn)
+	first, ok := e.firstResize(connCtx, conn)
 	if !ok {
 		return
 	}
@@ -95,8 +114,8 @@ func (e *Endpoints) ServeStream(w http.ResponseWriter, r *http.Request) {
 		// The agent has exited. Say so once and keep the socket open, so the
 		// tab shows the stopped state instead of reconnecting in a loop.
 		j, _ := json.Marshal(statusJSON{State: stateExited, LastOutputUnixMs: rec.EndedAt.UnixMilli()})
-		_ = conn.Write(ctx, websocket.MessageBinary, EncodeStatus(j))
-		e.discard(ctx, conn)
+		_ = conn.Write(connCtx, websocket.MessageBinary, EncodeStatus(j))
+		e.discard(connCtx, conn)
 		return
 	}
 
@@ -114,7 +133,7 @@ func (e *Endpoints) ServeStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	for {
-		typ, frame, err := conn.Read(ctx)
+		typ, frame, err := conn.Read(connCtx)
 		if err != nil {
 			return
 		}

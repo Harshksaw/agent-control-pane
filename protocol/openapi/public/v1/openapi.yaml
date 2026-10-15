@@ -14,6 +14,15 @@ info:
 
     Errors use RFC 9457 problem details (`application/problem+json`).
 
+    Authentication: every `/api/v1/` route needs a login session except
+    `/api/v1/auth/setup`, `/api/v1/auth/login` and `/api/v1/auth/logout`.
+    Browsers send the `ro_session` cookie set by setup or login; the CLI sends
+    the same token as `Authorization: Bearer`. A Bearer header, when present,
+    is the only credential considered. Without a session the answer is 401.
+    State-changing requests must carry an `Origin` that is the control plane
+    itself or listed in `RO_WEB_ORIGINS`, unless they carry a Bearer token;
+    otherwise the answer is 403.
+
     Reserved and not implemented (return 501): `/api/v1/projects`,
     `/api/v1/objectives`, `/api/v1/executions`, `/api/v1/approvals`.
 servers:
@@ -24,6 +33,7 @@ paths:
     get:
       operationId: getHealth
       summary: Liveness. The process is serving; dependencies are not checked.
+      security: []
       responses:
         "200":
           description: Alive
@@ -34,6 +44,7 @@ paths:
     get:
       operationId: getReady
       summary: Readiness. Dependencies required to serve traffic are reachable.
+      security: []
       responses:
         "200":
           description: Ready
@@ -45,11 +56,117 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Ready" }
+  /api/v1/auth/setup:
+    get:
+      operationId: getSetup
+      summary: Whether first-run setup is still open (no account exists yet).
+      security: []
+      responses:
+        "200":
+          description: Setup state
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needed]
+                properties:
+                  needed: { type: boolean }
+    post:
+      operationId: setup
+      summary: Create the first account with the setup token from the control-plane log, and sign in.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_token, email, password]
+              properties:
+                setup_token: { type: string }
+                email: { type: string }
+                password: { type: string, minLength: 12, description: "At least 12 characters, at most 256 bytes." }
+      responses:
+        "200":
+          description: Account created and signed in; sets the `ro_session` cookie.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: Wrong setup token, or a disallowed Origin
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: Setup is already done
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with email and password.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string }
+                password: { type: string }
+      responses:
+        "200":
+          description: Signed in; sets the `ro_session` cookie, valid for 30 days.
+          headers:
+            Set-Cookie: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401":
+          description: Email or password is incorrect. The same answer for both.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "429":
+          description: Too many failed attempts from this address or for this email
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Revoke the current session, if any, and clear the cookie.
+      security: []
+      responses:
+        "204": { description: Signed out }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+  /api/v1/auth/me:
+    get:
+      operationId: getMe
+      summary: The signed-in account.
+      responses:
+        "200":
+          description: Account
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Account" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
   /api/v1/system/status:
     get:
       operationId: getSystemStatus
       summary: Aggregate status of the control plane and what it depends on.
       responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "200":
           description: Status. Always 200 when the control plane is up; inspect fields.
           content:
@@ -60,6 +177,7 @@ paths:
       operationId: listWorkers
       summary: All registered workers with derived online/offline status.
       responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "200":
           description: Workers
           content:
@@ -80,6 +198,7 @@ paths:
           required: true
           schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
       responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "200":
           description: Worker
           content:
@@ -105,6 +224,7 @@ paths:
           required: true
           schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
       responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
         "200":
           description: Terminal sessions
           content:
@@ -116,8 +236,42 @@ paths:
                   sessions:
                     type: array
                     items: { $ref: "#/components/schemas/TerminalSession" }
+security:
+  - cookieAuth: []
+  - bearerAuth: []
 components:
+  securitySchemes:
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: ro_session
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The login session token (`rols_…`), as the CLI sends it.
+  responses:
+    Unauthorized:
+      description: No live login session
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ForbiddenOrigin:
+      description: A state-changing request from an Origin that is not allowed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    BadRequest:
+      description: The body is malformed, or an email or password does not meet the rules
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
   schemas:
+    Account:
+      type: object
+      required: [id, email]
+      properties:
+        id: { type: string, pattern: "^acct_[0-9a-z]{26}$" }
+        email: { type: string }
     Health:
       type: object
       required: [status]

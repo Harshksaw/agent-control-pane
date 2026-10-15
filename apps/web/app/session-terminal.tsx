@@ -96,7 +96,7 @@ function useSession(): Discovery {
   return found;
 }
 
-export function SessionTerminal() {
+export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = {}) {
   const found = useSession();
   const sessionId = found.kind === "found" ? found.session.id : null;
 
@@ -116,8 +116,24 @@ export function SessionTerminal() {
         <p className="mt-3 rounded-lg border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
           {found.kind === "loading" && "Looking for a terminal session…"}
           {found.kind === "unreachable" && "Can't reach the control plane. Retrying…"}
-          {found.kind === "none" &&
-            "No terminal session yet. Start ro-worker with RO_WORKSPACE_DIR set."}
+          {found.kind === "none" && (
+            <span>
+              No terminal session yet.{" "}
+              {onAddWorker ? (
+                <button
+                  type="button"
+                  data-testid="terminal-add-worker-button"
+                  onClick={onAddWorker}
+                  className="font-medium text-zinc-900 underline hover:text-zinc-700 dark:text-zinc-100 dark:hover:text-zinc-300"
+                >
+                  Add a worker
+                </button>
+              ) : (
+                "Add a worker"
+              )}{" "}
+              or start ro-worker with RO_WORKSPACE_DIR set.
+            </span>
+          )}
         </p>
       )}
     </section>
