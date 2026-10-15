@@ -60,8 +60,8 @@ func startStackOn(t *testing.T, ln net.Listener, originPatterns ...string) *stac
 
 	mux := http.NewServeMux()
 	mux.Handle("GET "+gateway.Path, gw)
-	mux.HandleFunc("GET /api/v1/sessions/{id}/stream", e.ServeStream)
-	mux.HandleFunc("GET /api/v1/workers/{id}/sessions", e.ListForWorker)
+	mux.Handle("GET /api/v1/sessions/{id}/stream", signedIn(owner, e.ServeStream))
+	mux.Handle("GET /api/v1/workers/{id}/sessions", signedIn(owner, e.ListForWorker))
 	srv := httptest.NewUnstartedServer(mux)
 	if ln != nil {
 		_ = srv.Listener.Close()
@@ -106,6 +106,7 @@ func connectWorker(t *testing.T, s *stack, workerID string) *fakeWorker {
 	if w.next().GetWelcome() == nil {
 		t.Fatal("want a welcome")
 	}
+	claim(t, s.st, workerID, owner)
 	return w
 }
 
@@ -419,6 +420,6 @@ func TestStreamOriginCheck(t *testing.T) {
 // gateway records the end of the worker session after WorkerGone has told
 // the viewers, so once it is recorded the bridge has seen the worker go.
 func isOffline(s *stack, workerID string) bool {
-	v, err := s.ws.Get(context.Background(), workerID)
+	v, err := s.ws.Get(context.Background(), workerID, owner)
 	return err == nil && v.Session != nil && v.Session.EndedAt != nil
 }

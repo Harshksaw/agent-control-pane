@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port ${RO_WEB_PORT:-3000}",
+    "dev": "next dev --hostname ${RO_WEB_HOST:-127.0.0.1} --port ${RO_WEB_PORT:-3000}",
     "build": "next build",
-    "start": "next start --port ${RO_WEB_PORT:-3000}",
+    "start": "next start --hostname ${RO_WEB_HOST:-127.0.0.1} --port ${RO_WEB_PORT:-3000}",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc",
     "test": "vitest run"
