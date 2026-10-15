@@ -204,8 +204,23 @@ func (s *Service) AuthenticateWorker(ctx context.Context, secret string) (string
 		return "", fmt.Errorf("authenticate worker: %w", err)
 	}
 	now := s.clock.Now()
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return tx.TouchWorkerCredential(ctx, c.ID, now) }); err != nil {
+	err = s.store.InTx(ctx, func(tx store.Tx) error { return tx.TouchWorkerCredential(ctx, c.ID, now) })
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrWorkerUnauthenticated // revoked since the lookup
+	}
+	if err != nil {
 		return "", fmt.Errorf("authenticate worker %s: %w", c.WorkerID, err)
 	}
 	return c.WorkerID, nil
+}
+
+// CheckWorkerCredential reports whether secret is still a live credential,
+// as ErrWorkerUnauthenticated if not. Unlike AuthenticateWorker it records
+// nothing.
+func (s *Service) CheckWorkerCredential(ctx context.Context, secret string) error {
+	_, err := s.store.GetLiveWorkerCredentialByHash(ctx, auth.HashToken(secret))
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrWorkerUnauthenticated
+	}
+	return err
 }
