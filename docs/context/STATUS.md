@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-14
+Last updated: 2026-10-14 (night)
 
 ## Where we are
 
@@ -21,14 +21,15 @@ Last updated: 2026-10-14
 
 | Branch / PR | What | State |
 |---|---|---|
-| ~~PR #23~~ merged 14 Oct `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review; CodeRabbit's one finding (cap argon2 costs from a stored hash) fixed |
-| PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #23; ready once it merges |
-| PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with #31**: alone it leaves the dashboard with 401s and no sign-in page |
-| PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25. Unjoined workers become invisible until Tasks 7–9 let them join |
-| PR #27 `auth/task7-join-codes` (draft) | Auth Task 7: join codes, the join exchange, revoke (disconnects the worker); limiter moved to `platform/ratelimit` | Stacked on #26 |
-| PR #28 `auth/task8-gateway-auth` (draft) | Auth Task 8: 401 before the upgrade without a live worker secret; hello must match it (`REASON_UNAUTHORIZED`) | Stacked on #27. **Merge with #29** |
-| PR #29 `auth/task9-worker-join` (draft) | Auth Task 9: `ro-worker join`, `credential.json`, exit 3 on a revoked secret, state-dir lock | Stacked on #28 |
-| PR #30 `auth/task11-ro-login` (draft) | Auth Task 11: `ro login` / `ro logout`, token in `cli.json` sent only to its server | Based on #25 (not the 6–9 stack); can merge right after #25 |
+| ~~PR #23~~ merged 14 Oct `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Merged; review follow-up is PR #32 |
+| PR #32 `auth/redaction-followup` | #23 follow-up: mask tokens in any logged value (headers, URLs, structs, `[]byte`, glued text); refuse password hashes with a salt under 8 or key under 16 bytes; rehash on any parameter change | Base `main`; independent of the stack |
+| PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Review fixed 14 Oct (incl. the blocker), CI green. Ready for the owner |
+| PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. Review fixed 14 Oct: open streams close on logout/expiry/reset (1008 "signed out"); X-Forwarded-For limit documented (Caddy must front Next). CI green. **Merge with #31**: alone it leaves the dashboard with 401s and no sign-in page |
+| PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25; #25 merged in 14 Oct. Unjoined workers become invisible until Tasks 7–9 let them join |
+| PR #27 `auth/task7-join-codes` (draft) | Auth Task 7: join codes, the join exchange, revoke (disconnects the worker); limiter moved to `platform/ratelimit` | Stacked on #26. Review fixed 14 Oct: limiter counts before checking; re-join closes the old connection; forwarded host checked; IPv6 keyed by /64 |
+| PR #28 `auth/task8-gateway-auth` (draft) | Auth Task 8: 401 before the upgrade without a live worker secret; hello must match it (`REASON_UNAUTHORIZED`) | Stacked on #27. Review fixed 14 Oct: a revoke before the hello still closes the connection; touch race is 401. **Merge with #29** |
+| PR #29 `auth/task9-worker-join` (draft) | Auth Task 9: `ro-worker join`, `credential.json`, exit 3 on a revoked secret, state-dir lock | Stacked on #28. Review fixed 14 Oct: unauthorized hello exits 3; remote plain-http join needs `--allow-http` |
+| PR #30 `auth/task11-ro-login` (draft) | Auth Task 11: `ro login` / `ro logout`, token in `cli.json` sent only to its server | Based on #25 (not the 6–9 stack); can merge right after #25. Review fixed 14 Oct, incl. the blocker (login timed out at the password prompt) |
 | PR #31 `auth/task10-web-pages` (draft) | Auth Task 10: setup, login, sign out, add worker (pages by Gemini) | Based on #25 (merged in, not rebased); `lib/auth.ts` uses `@ro/api-client`. **Merge with #25.** `createJoinCode` calls the route directly until #27 adds it to the client (UI follow-up for Gemini/Codex, D-017). Playwright UI test not rerun: port 3199 held by a stale `next-server` (PID 1357152, from 12 Oct) the agent was not allowed to stop |
 | `ci/harden-workflow` | CI: workflow_dispatch, main concurrency, build checks | 1 commit, local only (not pushed), no PR |
 | CI steps for `lint:names` and `Install tmux` | `.github/workflows/ci.yml`. Not pushed: the agent's GitHub token has no `workflow` scope | Owner to add, e.g. on `ci/harden-workflow` |
@@ -51,11 +52,15 @@ files were verified unchanged; inspect them separately before removing any
 worktree.
 
 **Review of the open auth PRs (14 Oct):** findings in
-`docs/context/log/2026-10-14.md`. #23 merged (redaction follow-up needed).
-Blockers in #24 (an over-long password reveals which emails exist) and #30
-(login times out while typing); fixes needed in #25, #27, #28; #26 and #29
-ready. #31 is merged into #25's branch. UI fixes are listed there for
-Gemini/Codex. Fix before merging the rest.
+`docs/context/log/2026-10-14.md`. **All backend findings are fixed** and
+pushed (14 Oct, night), each branch merged into the next (#24 → #25 → #26
+→ #27 → #28 → #29; #25 → #30); the #23 follow-up is PR #32. CI green on
+#24 and #25; #26–#30 get CI when retargeted to `main`. Merge order is
+unchanged. Still open for Gemini/Codex (D-017): the UI items in the log
+(401 mid-session → `/login`, which a stream closed with 1008 now also
+needs; the auth UI test's mock; `/login` → `/setup`). Gemini's Radix plan
+(`ui/radix-primitives`) should pin `lucide-react` 1.56.0 and drop the
+`minimumReleaseAgeExclude` it added.
 
 ## Next steps, in order
 
