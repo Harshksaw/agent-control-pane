@@ -26,7 +26,7 @@ Last updated: 2026-10-15 (afternoon)
 |---|---|---|
 | PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review. Install waits on the owner's choices P1–P6. High-effort review done; its 5 findings fixed (two would have broken the install: the worker's state dir, and certbot ordering) |
 | PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
-| `design/supervised-runs` | State-model proposal (AgentRun, Execution, ApprovalRequest), `failure-model.md`, design spec, task plan | Drafted; PR after the spike's results |
+| PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence). Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |
 
@@ -44,8 +44,8 @@ heads already on `main`). They were left untouched; the owner decides.
 2. **Deploy (D-014):** owner chooses P1–P6 in
    `docs/superpowers/plans/2026-10-14-deploy-on-domain.md`, then install
    from `infra/deploy/` (#39).
-3. **Supervised runs:** review the design PR (state model, failure model,
-   spec, plan), approve or change the proposed decisions, then Milestone A.
+3. **Supervised runs:** review #41 (state model, failure model, spec, plan)
+   and #40 (spike). Approve or change spec §13, allow A0, then Milestone A.
 4. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
    with 1008 "signed out" should go to `/login`; `/login` → `/setup` while
    setup is open; the auth UI test's mock to match the API; Phase 1 Task 12
