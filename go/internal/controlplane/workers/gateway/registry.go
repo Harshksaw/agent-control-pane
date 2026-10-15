@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"hash/fnv"
 	"sync"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -71,6 +72,19 @@ type Registry struct {
 	mu        sync.Mutex
 	conns     map[string]*Outbound
 	lifecycle map[string]*sync.Mutex
+	// admission serialises Admit per worker. It is a fixed set of striped
+	// locks, not a map, so a client sending hellos for endless invented
+	// worker IDs cannot grow it; workers sharing a stripe only wait for each
+	// other's admission, which is short.
+	admission [admissionStripes]sync.Mutex
+}
+
+const admissionStripes = 64
+
+func (r *Registry) admissionLock(workerID string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(workerID))
+	return &r.admission[h.Sum32()%admissionStripes]
 }
 
 // NewRegistry returns an empty Registry.
@@ -87,6 +101,27 @@ func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
 		r.lifecycle[workerID] = l
 	}
 	return l
+}
+
+// Admit runs open and then Register, one connection of the worker at a
+// time, so connections register in the order their sessions were opened.
+// The gateway opens the worker's session in open (ending the previous one
+// as superseded); without this an older, slower connection could register
+// after a newer one and retire it, leaving the registry pointing at a
+// session the store has ended. If open fails, nothing is registered.
+//
+// This is a separate lock from the lifecycle lock that Register and
+// unregister's gone take, so a connection's welcome is not held up while an
+// earlier connection is still announcing that it has gone; only its
+// registration waits for that, as with Register.
+func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unregister func(gone func()), err error) {
+	a := r.admissionLock(workerID)
+	a.Lock()
+	defer a.Unlock()
+	if err := open(); err != nil {
+		return nil, err
+	}
+	return r.Register(workerID, o), nil
 }
 
 // Register makes o the worker's live connection and retires the one it

@@ -113,13 +113,16 @@ bounded escalation path; an acknowledgement alone is insufficient.
 These are future work items. Write each implementation spec and task plan
 when its prerequisite is satisfied; keep Phase 1 and auth checkboxes intact.
 
-- [ ] **Native Codex terminal adapter, after the current delivery sequence.**
+- [x] **Native Codex terminal adapter, after the current delivery sequence.**
   Add `go/internal/worker/agents/codex.go`, register `codex`, and extend
   `agents_test.go` and worker configuration documentation. Reuse
   `AgentCommand()` and the existing tmux runtime. Verify lookup and sorted
   capabilities under `-race`, then exercise input, resize, reconnect and
   agent mismatch in the browser with a real Codex CLI. Use a different tmux
   name for a different agent; do not repurpose a live Claude session.
+  *Done 15 Oct (`agents/codex`): checked with Codex CLI 0.162.1 through the
+  real control plane, worker and tmux: input, resize, reconnect without
+  restarting the agent, and the mismatch refusal.*
 
 - [ ] **ACP compatibility spike before extending `worker.proto`.**
   Use a disposable standalone Go module under

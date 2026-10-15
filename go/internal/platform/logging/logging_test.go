@@ -123,3 +123,37 @@ func TestRedactionSurvivesAPanickingMarshaler(t *testing.T) {
 		}
 	}
 }
+
+type nilErr struct{ msg string }
+
+func (e *nilErr) Error() string { return e.msg }
+
+type rawBytes []byte
+
+type textToken struct{ tok string }
+
+func (t textToken) MarshalText() ([]byte, error) { return []byte(t.tok), nil }
+func (t textToken) MarshalJSON() ([]byte, error) { return []byte(`"opaque"`), nil }
+
+// Cases the first version missed: a typed-nil error (its Error panics), a
+// named byte slice, and a type whose text form differs from its JSON.
+func TestRedactionEdgeCases(t *testing.T) {
+	const tok = "rowk_" + "c2VjcmV0LXNlY3JldC1zZWNyZXQtc2VjcmV0LXNlY3I"
+	for _, format := range []string{"json", "text"} {
+		var buf bytes.Buffer
+		log, err := New(&buf, Options{Service: "control-plane", Level: "info", Format: format})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var typedNil *nilErr
+		log.Info("typed nil", "err", typedNil)
+		log.Info("named bytes", "v", rawBytes("secret="+tok))
+		log.Info("text form", "v", textToken{tok: tok})
+		if strings.Contains(buf.String(), tok[5:]) {
+			t.Errorf("%s: log leaks the token: %s", format, buf.String())
+		}
+		if !strings.Contains(buf.String(), "typed nil") {
+			t.Errorf("%s: the typed-nil record was not written: %s", format, buf.String())
+		}
+	}
+}
