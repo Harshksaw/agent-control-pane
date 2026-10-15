@@ -387,7 +387,16 @@ func TestSupersededConnectionDoesNotReportWorkerGone(t *testing.T) {
 	old := dialWorker(t, url, workerID)
 	fresh := dialWorker(t, url, workerID)
 
-	_ = old.conn.Close(websocket.StatusNormalClosure, "superseded")
+	// The welcome is sent before the connection registers, so fresh's
+	// handshake returning does not mean it has replaced old yet; closing old
+	// before then would rightly report the worker gone. The gateway closing
+	// old as superseded is the sign that fresh is registered.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var msg workerv1.ControlPlaneMessage
+	if err := workerws.Read(ctx, old.conn, &msg); websocket.CloseStatus(err) != workerws.CloseSessionEnded {
+		t.Fatalf("old connection read: %v, want close %d (superseded)", err, workerws.CloseSessionEnded)
+	}
 	select {
 	case <-fake.gone:
 		t.Fatal("WorkerGone ran for a superseded connection")
