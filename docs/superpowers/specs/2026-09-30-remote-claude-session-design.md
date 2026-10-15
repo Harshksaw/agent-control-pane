@@ -243,7 +243,7 @@ New worker settings, following the existing `RO_` convention in `.env.example`
 and read through `platform/config`:
 
 ```text
-RO_AGENT            default "claude-code"   selects the adapter
+RO_AGENT            default "claude-code"   selects the adapter: claude-code or codex
 RO_TMUX_SESSION     default "ro-main"       tmux session name
 RO_WORKSPACE_DIR    required                directory the agent runs in
 RO_SNAPSHOT_LINES   default 2000            capture-pane scrollback depth
