@@ -21,7 +21,7 @@ Last updated: 2026-10-14
 
 | Branch / PR | What | State |
 |---|---|---|
-| PR #23 `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review; CodeRabbit's one finding (cap argon2 costs from a stored hash) fixed |
+| ~~PR #23~~ merged 14 Oct `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Owner to review; CodeRabbit's one finding (cap argon2 costs from a stored hash) fixed |
 | PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Stacked on #23; ready once it merges |
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. **Merge with #31**: alone it leaves the dashboard with 401s and no sign-in page |
 | PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25. Unjoined workers become invisible until Tasks 7–9 let them join |
@@ -49,6 +49,13 @@ commits. Tasks 4, 6, and 8 still contain staged changes to 21, 27, and 31
 paths, including Go code deletions and reversions. Their staged and working
 files were verified unchanged; inspect them separately before removing any
 worktree.
+
+**Review of the open auth PRs (14 Oct):** findings in
+`docs/context/log/2026-10-14.md`. #23 merged (redaction follow-up needed).
+Blockers in #24 (an over-long password reveals which emails exist) and #30
+(login times out while typing); fixes needed in #25, #27, #28; #26 and #29
+ready. #31 is merged into #25's branch. UI fixes are listed there for
+Gemini/Codex. Fix before merging the rest.
 
 ## Next steps, in order
 
