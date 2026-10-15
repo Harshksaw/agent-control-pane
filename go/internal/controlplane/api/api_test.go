@@ -37,12 +37,15 @@ type envOptions struct {
 	terminals    bool     // register the terminal routes
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
+	recheck      time.Duration // how often an open stream re-checks its session
 }
 
 type env struct {
 	srv     *httptest.Server
 	workers *workers.Service
 	accts   *accounts.Service
+	store   *memory.Store
+	terms   *terminals.Service
 }
 
 func newEnv(t *testing.T, o envOptions) *env {
@@ -59,10 +62,11 @@ func newEnv(t *testing.T, o envOptions) *env {
 	}
 	d := api.Deps{
 		Database: probe{o.db}, Workers: svc, ContextEngine: probe{o.ce}, Accounts: accts,
-		WebOrigins: o.origins, SecureCookie: o.secureCookie, Log: log,
+		WebOrigins: o.origins, SecureCookie: o.secureCookie, SessionRecheck: o.recheck, Log: log,
 	}
+	var terms *terminals.Service
 	if o.terminals {
-		terms := terminals.New(st, clock.Real{}, log)
+		terms = terminals.New(st, clock.Real{}, log)
 		hub := terminals.NewHub()
 		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, gateway.NewRegistry(), log), nil, log)
 	}
@@ -70,7 +74,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, workers: svc, accts: accts}
+	return &env{srv: srv, workers: svc, accts: accts, store: st, terms: terms}
 }
 
 // signIn creates the first account, or signs in to it, and returns a
