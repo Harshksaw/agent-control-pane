@@ -22,7 +22,8 @@ Last updated: 2026-10-14 (night)
 | Branch / PR | What | State |
 |---|---|---|
 | ~~PR #23~~ merged 14 Oct `auth/task3-crypto` | Auth Task 3: argon2id passwords, `rols_`/`rowk_` tokens, join codes, token masking in logs | Merged; review follow-up is PR #32 |
-| PR #32 `auth/redaction-followup` | #23 follow-up: mask tokens in any logged value (headers, URLs, structs, `[]byte`, glued text); refuse password hashes with a salt under 8 or key under 16 bytes; rehash on any parameter change | Base `main`; independent of the stack |
+| PR #32 `auth/redaction-followup` | #23 follow-up: mask tokens in any logged value (headers, URLs, structs, `[]byte`, glued text); refuse password hashes with a salt under 8 or key under 16 bytes; rehash on any parameter change | Base `main`; independent of the stack. CI green; CodeRabbit's one finding (a panicking `MarshalJSON` could crash logging) fixed |
+| PR #33 `test/flaky-superseded` | Fix the race in gateway test `TestSupersededConnectionDoesNotReportWorkerGone` (test only) | Base `main`; 300/300 runs pass |
 | PR #24 `auth/task4-accounts-service` (draft) | Auth Task 4: setup, login, logout, resolve, rate limit, admin create/reset | Review fixed 14 Oct (incl. the blocker), CI green. Ready for the owner |
 | PR #25 `auth/task5-http-auth` (draft) | Auth Task 5: session on every API route, origin check, auth routes, OpenAPI, TS client | Stacked on #24. Review fixed 14 Oct: open streams close on logout/expiry/reset (1008 "signed out"); X-Forwarded-For limit documented (Caddy must front Next). CI green. **Merge with #31**: alone it leaves the dashboard with 401s and no sign-in page |
 | PR #26 `auth/task6-ownership` (draft) | Auth Task 6: reads and the stream see only the caller's workers; foreign, unclaimed or unknown is 404 | Stacked on #25; #25 merged in 14 Oct. Unjoined workers become invisible until Tasks 7–9 let them join |
