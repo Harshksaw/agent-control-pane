@@ -1,0 +1,57 @@
+//go:build linux
+
+package matrix
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"reflect"
+	"testing"
+)
+
+func TestDroppedKeys(t *testing.T) {
+	wire := json.RawMessage(`{"a":1,"caps":{"fork":{},"x":false,"list":{}},"models":{"m":[1]},"arr":[{"k":1,"z":2}],"n":null}`)
+	dec := json.RawMessage(`{"a":1,"caps":{"list":{}},"arr":[{"k":1}]}`)
+	got := droppedKeys(wire, dec)
+	want := []string{".arr[].z", ".caps.fork", ".models"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v want %v", got, want)
+	}
+}
+
+func TestRedact(t *testing.T) {
+	in := `{"email":"someone@example.com","organization":"Acme"}`
+	want := `{"email":"<redacted-email>","organization":"<redacted>"}`
+	if got := redact(in); got != want {
+		t.Fatalf("got %s", got)
+	}
+}
+
+// TestRealHandshake probes the real adapters (initialize + session/new only,
+// never session/prompt). It needs npx, network and signed-in CLIs, so it only
+// runs with ACP_SPIKE_REAL=1.
+func TestRealHandshake(t *testing.T) {
+	if os.Getenv("ACP_SPIKE_REAL") != "1" {
+		t.Skip("set ACP_SPIKE_REAL=1 to probe real adapters")
+	}
+	adapters := []Adapter{
+		{Name: "claude-agent-acp", Package: "@agentclientprotocol/claude-agent-acp", Version: "0.90.0"},
+		{Name: "codex-acp", Package: "@agentclientprotocol/codex-acp", Version: "2.2.2"},
+	}
+	for _, r := range RunReal(context.Background(), Drivers(), adapters) {
+		if r.PromptSent {
+			t.Errorf("%s/%s: session/prompt was sent", r.SDK, r.Adapter.Name)
+		}
+		if r.InitErr != "" || r.SessionErr != "" {
+			t.Errorf("%s/%s: init=%q session=%q", r.SDK, r.Adapter.Name, r.InitErr, r.SessionErr)
+		}
+		if r.Init != nil && r.Init.ProtocolVersion != 1 {
+			t.Errorf("%s/%s: protocolVersion %d", r.SDK, r.Adapter.Name, r.Init.ProtocolVersion)
+		}
+		if len(r.LeftAtEnd) != 0 {
+			t.Errorf("%s/%s: processes left: %v", r.SDK, r.Adapter.Name, r.LeftAtEnd)
+		}
+		t.Logf("%s/%s: tree=%d survivorsAfterSDK=%d", r.SDK, r.Adapter.Name, len(r.TreeBeforeShutdown), len(r.SurvivorsAfterSDK))
+	}
+}
