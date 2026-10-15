@@ -80,13 +80,33 @@ func redactAny(v any) (string, bool) {
 		s := string(v)
 		return redact(s), secretToken.MatchString(s)
 	}
-	if s := fmt.Sprintf("%+v", v); secretToken.MatchString(s) {
+	s := fmt.Sprintf("%+v", v) // fmt recovers a panicking String or Format
+	if secretToken.MatchString(s) {
 		return redact(s), true
 	}
-	if b, err := json.Marshal(v); err == nil && secretToken.Match(b) {
+	b, err, panicked := marshalJSON(v)
+	if panicked {
+		// slog recovers a panic inside its own handler, but this runs before
+		// it, and the JSON handler would call MarshalJSON again: log the
+		// formatted text instead.
+		return redact(s), true
+	}
+	if err == nil && secretToken.Match(b) {
 		return redact(string(b)), true
 	}
 	return "", false
+}
+
+// marshalJSON is json.Marshal, reporting a panic from a MarshalJSON method
+// instead of passing it on.
+func marshalJSON(v any) (b []byte, err error, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			b, err, panicked = nil, nil, true
+		}
+	}()
+	b, err = json.Marshal(v)
+	return b, err, false
 }
 
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {

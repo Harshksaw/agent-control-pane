@@ -103,3 +103,23 @@ func TestRedactsTokensInAnyValue(t *testing.T) {
 		t.Errorf("a value without a token changed: %s", buf.String())
 	}
 }
+
+type panicky struct{}
+
+func (panicky) MarshalJSON() ([]byte, error) { panic("boom") }
+
+// A value whose MarshalJSON panics must not crash the program from inside
+// redaction, which runs before slog's own panic recovery.
+func TestRedactionSurvivesAPanickingMarshaler(t *testing.T) {
+	for _, format := range []string{"json", "text"} {
+		var buf bytes.Buffer
+		log, err := New(&buf, Options{Service: "control-plane", Level: "info", Format: format})
+		if err != nil {
+			t.Fatal(err)
+		}
+		log.Info("value", "v", panicky{})
+		if !strings.Contains(buf.String(), "value") {
+			t.Errorf("%s: record not written: %q", format, buf.String())
+		}
+	}
+}
