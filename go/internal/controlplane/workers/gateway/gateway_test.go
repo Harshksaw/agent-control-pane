@@ -640,6 +640,16 @@ func TestRevokedWorkerIsDisconnectedAndRefused(t *testing.T) {
 	eventually(t, "the worker to register", func() bool {
 		return reg.Send(w.id, &workerv1.ControlPlaneMessage{}) == nil
 	})
+	// Read as a real worker does, so the gateway's close handshake gets its
+	// answer; otherwise the close waits out its 5 s timeout.
+	go func() {
+		for {
+			var msg workerv1.ControlPlaneMessage
+			if workerws.Read(context.Background(), w.conn, &msg) != nil {
+				return
+			}
+		}
+	}()
 	if err := tg.svc.Revoke(context.Background(), w.id, testAccount); err != nil {
 		t.Fatal(err)
 	}
