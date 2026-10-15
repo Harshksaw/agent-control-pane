@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"errors"
+	"hash/fnv"
 	"sync"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -61,23 +62,33 @@ type Registry struct {
 	mu        sync.Mutex
 	conns     map[string]*Outbound
 	lifecycle map[string]*sync.Mutex
-	admission map[string]*sync.Mutex
+	// admission serialises Admit per worker. It is a fixed set of striped
+	// locks, not a map, so a client sending hellos for endless invented
+	// worker IDs cannot grow it; workers sharing a stripe only wait for each
+	// other's admission, which is short.
+	admission [admissionStripes]sync.Mutex
+}
+
+const admissionStripes = 64
+
+func (r *Registry) admissionLock(workerID string) *sync.Mutex {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(workerID))
+	return &r.admission[h.Sum32()%admissionStripes]
 }
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex), admission: make(map[string]*sync.Mutex)}
+	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex)}
 }
 
-func (r *Registry) lifecycleLock(workerID string) *sync.Mutex { return r.lock(r.lifecycle, workerID) }
-
-func (r *Registry) lock(locks map[string]*sync.Mutex, workerID string) *sync.Mutex {
+func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	l, ok := locks[workerID]
+	l, ok := r.lifecycle[workerID]
 	if !ok {
 		l = &sync.Mutex{}
-		locks[workerID] = l
+		r.lifecycle[workerID] = l
 	}
 	return l
 }
@@ -94,7 +105,7 @@ func (r *Registry) lock(locks map[string]*sync.Mutex, workerID string) *sync.Mut
 // earlier connection is still announcing that it has gone; only its
 // registration waits for that, as with Register.
 func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unregister func(gone func()), err error) {
-	a := r.lock(r.admission, workerID)
+	a := r.admissionLock(workerID)
 	a.Lock()
 	defer a.Unlock()
 	if err := open(); err != nil {
