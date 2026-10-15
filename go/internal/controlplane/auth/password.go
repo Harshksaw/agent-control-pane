@@ -54,6 +54,14 @@ const (
 	maxSaltKey = 64 // bytes, for each of salt and key
 )
 
+// Floors on a stored hash's salt and key. A short key makes a wrong password
+// match by chance (one byte: one in 256), so a corrupt or planted row must
+// not be able to lower them.
+const (
+	minSalt = 8
+	minKey  = 16
+)
+
 // CheckPassword reports whether pw meets the length rules.
 func CheckPassword(pw string) error {
 	switch {
@@ -98,7 +106,8 @@ func VerifyPassword(pw, phc string) (ok, needsRehash bool, err error) {
 	if subtle.ConstantTimeCompare(got, want) != 1 {
 		return false, false, nil
 	}
-	return true, p.memory < current.memory || p.time < current.time, nil
+	return true, p.memory < current.memory || p.time < current.time || p.threads != current.threads ||
+		len(salt) != saltLen || len(want) != keyLen, nil
 }
 
 // dummyHash is verified against for unknown emails, so a login for an email
@@ -126,10 +135,10 @@ func parsePHC(phc string) (p params, salt, key []byte, err error) {
 		return p, nil, nil, fmt.Errorf("%w: parameters %q", errMalformed, parts[3])
 	}
 	b64 := base64.RawStdEncoding
-	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) == 0 || len(salt) > maxSaltKey {
+	if salt, err = b64.DecodeString(parts[4]); err != nil || len(salt) < minSalt || len(salt) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: salt", errMalformed)
 	}
-	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) == 0 || len(key) > maxSaltKey {
+	if key, err = b64.DecodeString(parts[5]); err != nil || len(key) < minKey || len(key) > maxSaltKey {
 		return p, nil, nil, fmt.Errorf("%w: key", errMalformed)
 	}
 	return p, salt, key, nil

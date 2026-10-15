@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -61,5 +63,43 @@ func TestRedactsTokens(t *testing.T) {
 	}
 	if !strings.Contains(out, "rols_[REDACTED]") || !strings.Contains(out, "rowk_[REDACTED]") {
 		t.Errorf("want the prefix kept and the rest masked: %s", out)
+	}
+}
+
+// Tokens hide in more than strings and errors: headers, URLs, structs,
+// slices, raw bytes, and text that runs straight into the prefix.
+func TestRedactsTokensInAnyValue(t *testing.T) {
+	const tok = "rols_" + "Q2hhbmdlIG1lOiB0aGlzIGlzIG5vdCBhIHJlYWwgdG9r"
+	u, _ := url.Parse("https://ro.example.com/cb?next=%2F&token=" + tok)
+	type creds struct{ User, Token string }
+	values := map[string]any{
+		"header":  http.Header{"Authorization": {"Bearer " + tok}},
+		"url":     u,
+		"struct":  creds{User: "owner", Token: tok},
+		"pointer": &creds{Token: tok},
+		"slice":   []string{"a", tok},
+		"bytes":   []byte(`{"token":"` + tok + `"}`),
+		"glued":   "token_" + tok,
+		"encoded": "next%3D" + tok,
+	}
+	for _, format := range []string{"json", "text"} {
+		for name, v := range values {
+			var buf bytes.Buffer
+			log, err := New(&buf, Options{Service: "control-plane", Level: "info", Format: format})
+			if err != nil {
+				t.Fatal(err)
+			}
+			log.Info("request", "v", v)
+			if strings.Contains(buf.String(), tok[5:]) {
+				t.Errorf("%s/%s: log leaks the token: %s", format, name, buf.String())
+			}
+		}
+	}
+	// Ordinary words and values without a token are left alone.
+	var buf bytes.Buffer
+	log, _ := New(&buf, Options{Service: "control-plane", Level: "info"})
+	log.Info("controls_panel", "n", 3, "ids", []string{"wrk_1"})
+	if !strings.Contains(buf.String(), "controls_panel") || !strings.Contains(buf.String(), `"ids":["wrk_1"]`) {
+		t.Errorf("a value without a token changed: %s", buf.String())
 	}
 }

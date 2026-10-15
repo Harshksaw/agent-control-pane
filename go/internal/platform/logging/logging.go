@@ -8,6 +8,7 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -59,9 +60,34 @@ func New(w io.Writer, o Options) (*slog.Logger, error) {
 // session tokens (rols_) and worker keys (rowk_), base64url after the prefix.
 // The prefixes are owned by internal/controlplane/auth, whose tests check that
 // this stays in step. Logging cannot import it: workers use this package too.
-var secretToken = regexp.MustCompile(`\b(rols|rowk)_[A-Za-z0-9_-]+`)
+// There is no word boundary before the prefix, so a token glued to other
+// text (token_rols_…, %3Drols_… in a URL) is still caught; the 16-character
+// floor keeps ordinary words like "controls_" out.
+var secretToken = regexp.MustCompile(`(rols|rowk)_[A-Za-z0-9_-]{16,}`)
 
 func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[REDACTED]") }
+
+// redactAny renders v as the handler might (fmt, or JSON for the JSON
+// handler), and if either shows a token returns the masked text to log in
+// its place. An error always becomes its masked message. Values without a
+// token keep their own form. This covers headers, URLs, slices, structs
+// and []byte, which a check of strings alone misses.
+func redactAny(v any) (string, bool) {
+	switch v := v.(type) {
+	case error:
+		return redact(v.Error()), true
+	case []byte:
+		s := string(v)
+		return redact(s), secretToken.MatchString(s)
+	}
+	if s := fmt.Sprintf("%+v", v); secretToken.MatchString(s) {
+		return redact(s), true
+	}
+	if b, err := json.Marshal(v); err == nil && secretToken.Match(b) {
+		return redact(string(b)), true
+	}
+	return "", false
+}
 
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	// Secrets must never reach a log, whatever attribute or group carries them.
@@ -69,8 +95,8 @@ func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	case slog.KindString:
 		a.Value = slog.StringValue(redact(a.Value.String()))
 	case slog.KindAny:
-		if err, ok := a.Value.Any().(error); ok {
-			a.Value = slog.StringValue(redact(err.Error()))
+		if s, ok := redactAny(a.Value.Any()); ok {
+			a.Value = slog.StringValue(s)
 		}
 	}
 	if len(groups) > 0 {
