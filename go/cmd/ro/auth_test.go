@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -267,5 +268,42 @@ func TestCorruptConfigDoesNotBreakLogin(t *testing.T) {
 	}
 	if c, err := loadCLIConfig(); err != nil || c.Token != "rols_new" {
 		t.Errorf("after login: %+v, %v", c, err)
+	}
+}
+
+// Signing in again revokes the session the new one replaces, on the server
+// that issued it.
+func TestLoginRevokesTheTokenItReplaces(t *testing.T) {
+	var revoked string
+	old := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/auth/logout" {
+			revoked = r.Header.Get("Authorization")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer old.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "ro_session", Value: "rols_new"})
+		_, _ = w.Write([]byte(`{"email":"owner@example.com"}`))
+	}))
+	defer srv.Close()
+	saveTestConfig(t, isolate(t, "owner@example.com\n", "correct horse battery"), old.URL)
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "login"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	if revoked != "Bearer rols_abc" {
+		t.Errorf("old server saw logout %q, want the replaced token revoked", revoked)
+	}
+}
+
+// Ctrl-C while a prompt waits gives up at once instead of being ignored.
+func TestPromptGivesUpWhenInterrupted(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	block := make(chan struct{})
+	defer close(block)
+	go cancel()
+	if _, err := prompt(ctx, func() (string, error) { <-block; return "", nil }); !errors.Is(err, context.Canceled) {
+		t.Fatalf("prompt = %v, want context.Canceled", err)
 	}
 }

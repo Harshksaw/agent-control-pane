@@ -116,7 +116,8 @@ func TestPasswordHashCostsAreCapped(t *testing.T) {
 			t.Errorf("verify against %s = %v, %v; want false and an error", params, ok, err)
 		}
 	}
-	long := "$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$" + strings.Repeat("A", 1000)
+	// A valid 16-byte salt, so the key's length is what is refused.
+	long := "$argon2id$v=19$m=19456,t=2,p=1$MDEyMzQ1Njc4OWFiY2RlZg$" + strings.Repeat("A", 1000)
 	if ok, _, err := VerifyPassword("correct horse battery", long); ok || err == nil {
 		t.Errorf("verify against a 750-byte key = %v, %v; want false and an error", ok, err)
 	}

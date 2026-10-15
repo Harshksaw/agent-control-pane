@@ -152,13 +152,19 @@ func readLine(r io.Reader) (string, error) {
 func cmdLogin(ctx context.Context, c *client, _ []string) error {
 	in := bufio.NewReader(stdin)
 	fmt.Fprintf(c.out, "Email: ")
-	email, err := in.ReadString('\n')
-	if err != nil && email == "" {
+	email, err := prompt(ctx, func() (string, error) {
+		line, err := in.ReadString('\n')
+		if err != nil && line != "" {
+			err = nil
+		}
+		return line, err
+	})
+	if err != nil {
 		return fmt.Errorf("read email: %w", err)
 	}
 	stdin = in // the password prompt may read the rest of piped input
 	fmt.Fprintf(c.out, "Password: ")
-	pw, err := readPassword()
+	pw, err := prompt(ctx, readPassword)
 	fmt.Fprintln(c.out)
 	if err != nil {
 		return fmt.Errorf("read password: %w", err)
@@ -202,8 +208,52 @@ func cmdLogin(ctx context.Context, c *client, _ []string) error {
 	if err := saveCLIConfig(cliConfig{ServerURL: c.base, Token: token}); err != nil {
 		return fmt.Errorf("save %s: %w", cliConfigName, err)
 	}
+	// The token this login replaces would otherwise stay live for its 30
+	// days with nothing left here to revoke it.
+	if old := c.saved; old.Token != "" && old.Token != token {
+		if err := revoke(ctx, c.http, strings.TrimRight(old.ServerURL, "/"), old.Token); err != nil {
+			fmt.Fprintf(c.out, "Note: the previous session on %s could not be revoked (%v); it expires on its own.\n", old.ServerURL, err)
+		}
+	}
 	fmt.Fprintf(c.out, "Signed in to %s as %s.\n", c.base, a.Email)
 	return nil
+}
+
+// prompt runs read, which waits for the person, and gives up when ctx ends
+// (Ctrl-C). The read is left behind; the process exits soon after.
+func prompt(ctx context.Context, read func() (string, error)) (string, error) {
+	type result struct {
+		s   string
+		err error
+	}
+	done := make(chan result, 1)
+	go func() { s, err := read(); done <- result{s, err} }()
+	select {
+	case r := <-done:
+		return r.s, r.err
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+}
+
+// revoke ends the login session token belongs to on server. A token the
+// server no longer knows (401) counts as revoked.
+func revoke(ctx context.Context, hc *http.Client, server, token string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, server+"/api/v1/auth/logout", nil)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := hc.Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusNoContent, http.StatusOK, http.StatusUnauthorized:
+		return nil
+	}
+	return fmt.Errorf("HTTP %d", resp.StatusCode)
 }
 
 // cmdLogout revokes the session on the server and forgets it here. The
