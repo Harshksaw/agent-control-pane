@@ -38,6 +38,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Whether first-run setup is still open (no account exists yet). */
+        get: operations["getSetup"];
+        put?: never;
+        /** Create the first account with the setup token from the control-plane log, and sign in. */
+        post: operations["setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sign in with email and password. */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke the current session, if any, and clear the cookie. */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in account. */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/status": {
         parameters: {
             query?: never;
@@ -45,7 +114,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Aggregate status of the control plane and what it depends on. */
+        /**
+         * Aggregate status of the control plane and what it depends on.
+         * @description Worker counts cover only the caller's workers.
+         */
         get: operations["getSystemStatus"];
         put?: never;
         post?: never;
@@ -62,7 +134,11 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** All registered workers with derived online/offline status. */
+        /**
+         * The caller's workers with derived online/offline status.
+         * @description Only workers the signed-in account owns. A worker that has never
+         *     joined an account belongs to no one and is not listed.
+         */
         get: operations["listWorkers"];
         put?: never;
         post?: never;
@@ -97,10 +173,13 @@ export interface paths {
         };
         /**
          * The worker's terminal sessions, live and ended, newest first.
-         * @description The dashboard uses this to find the session to open. An unknown worker
-         *     has no sessions: the response is an empty list, not 404. A live
-         *     session's terminal is streamed over the WebSocket
-         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described here).
+         * @description The dashboard uses this to find the session to open. A worker the
+         *     caller does not own is 404, exactly like one that does not exist; an
+         *     owned worker with no sessions is an empty list. A live session's
+         *     terminal is streamed over the WebSocket
+         *     `GET /api/v1/sessions/{id}/stream` (binary frames; not described
+         *     here), which also answers 404, before the upgrade, for a session on a
+         *     worker the caller does not own.
          */
         get: operations["listWorkerSessions"];
         put?: never;
@@ -115,6 +194,10 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        Account: {
+            id: string;
+            email: string;
+        };
         Health: {
             /** @enum {string} */
             status: "ok";
@@ -205,7 +288,35 @@ export interface components {
             detail?: string;
         };
     };
-    responses: never;
+    responses: {
+        /** @description No live login session */
+        Unauthorized: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A state-changing request from an Origin that is not allowed */
+        ForbiddenOrigin: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The body is malformed, or an email or password does not meet the rules */
+        BadRequest: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+    };
     parameters: never;
     requestBodies: never;
     headers: never;
@@ -262,6 +373,166 @@ export interface operations {
             };
         };
     };
+    getSetup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Setup state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        needed: boolean;
+                    };
+                };
+            };
+        };
+    };
+    setup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    setup_token: string;
+                    email: string;
+                    /** @description At least 12 characters, at most 256 bytes. */
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account created and signed in; sets the `ro_session` cookie. */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Wrong setup token, or a disallowed Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Setup is already done */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in; sets the `ro_session` cookie, valid for 30 days. */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Email or password is incorrect. The same answer for both. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description Too many failed attempts from this address or for this email */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["ForbiddenOrigin"];
+        };
+    };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Account */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+        };
+    };
     getSystemStatus: {
         parameters: {
             query?: never;
@@ -280,6 +551,7 @@ export interface operations {
                     "application/json": components["schemas"]["SystemStatus"];
                 };
             };
+            401: components["responses"]["Unauthorized"];
         };
     };
     listWorkers: {
@@ -302,6 +574,7 @@ export interface operations {
                     };
                 };
             };
+            401: components["responses"]["Unauthorized"];
         };
     };
     getWorker: {
@@ -324,7 +597,8 @@ export interface operations {
                     "application/json": components["schemas"]["Worker"];
                 };
             };
-            /** @description No such worker */
+            401: components["responses"]["Unauthorized"];
+            /** @description No such worker, or another account's */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -355,6 +629,16 @@ export interface operations {
                     "application/json": {
                         sessions: components["schemas"]["TerminalSession"][];
                     };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
                 };
             };
         };

@@ -4,7 +4,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +18,10 @@ import (
 var authTests = map[string]func(*testing.T, store.Store){
 	"AccountEmailUniqueIgnoringCase":     testAccountEmail,
 	"AccountPasswordAndLogin":            testAccountPasswordAndLogin,
+	"LockAccountsSerialisesFirstAccount": testLockAccounts,
+	"GetAccountForUpdate":                testGetAccountForUpdate,
 	"LoginSessionLiveUntilRevokedOrDue":  testLoginSessions,
+	"RevokeLoginSessionsOfOneAccount":    testRevokeAccountSessions,
 	"JoinCodeWorksOnce":                  testJoinCodeOnce,
 	"JoinCodeExpires":                    testJoinCodeExpiry,
 	"JoinCodeConcurrentUseOneWins":       testJoinCodeConcurrent,
@@ -151,6 +156,39 @@ func testLoginSessions(t *testing.T, s store.Store) {
 	}
 	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.TouchLoginSession(ctx, ls.ID, seen) }); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("touching a revoked session: err = %v, want ErrNotFound", err)
+	}
+}
+
+func testRevokeAccountSessions(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	a, b := createAccount(t, s, "a@example.com"), createAccount(t, s, "b@example.com")
+	newLogin := func(accountID string) store.LoginSession {
+		return store.LoginSession{
+			ID: ids.New(ids.LoginSession), AccountID: accountID, TokenHash: secretHash(),
+			CreatedAt: t0, LastSeenAt: t0, ExpiresAt: t0.Add(time.Hour),
+		}
+	}
+	a1, a2, b1 := newLogin(a.ID), newLogin(a.ID), newLogin(b.ID)
+	tx(t, s, func(tx store.Tx) error {
+		for _, ls := range []store.LoginSession{a1, a2, b1} {
+			if err := tx.InsertLoginSession(ctx, ls); err != nil {
+				return err
+			}
+		}
+		return tx.RevokeLoginSession(ctx, a2.ID, t0)
+	})
+	tx(t, s, func(tx store.Tx) error {
+		n, err := tx.RevokeLoginSessions(ctx, a.ID, t0.Add(time.Minute))
+		if err == nil && n != 1 {
+			t.Errorf("revoked %d sessions, want 1 (the other was already revoked)", n)
+		}
+		return err
+	})
+	if _, err := s.GetLiveLoginSessionByHash(ctx, a1.TokenHash, t0); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a's session after revoking all: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetLiveLoginSessionByHash(ctx, b1.TokenHash, t0); err != nil {
+		t.Errorf("b's session after revoking a's: %v", err)
 	}
 }
 
@@ -398,4 +436,51 @@ func testNeedAccount(t *testing.T, s store.Store) {
 	if err := claim(s, createWorker(t, s), unknown); err == nil {
 		t.Error("claim by an unknown account: err = nil")
 	}
+}
+
+// testLockAccounts: concurrent "create only if none exist" transactions, as
+// first-run setup runs them, create exactly one account.
+func testLockAccounts(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	const n = 8
+	var (
+		wg      sync.WaitGroup
+		created atomic.Int32
+	)
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			err := s.InTx(ctx, func(tx store.Tx) error {
+				count, err := tx.LockAccounts(ctx)
+				if err != nil || count > 0 {
+					return err
+				}
+				created.Add(1)
+				return tx.CreateAccount(ctx, newAccount(fmt.Sprintf("first%d@example.com", i)))
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if c, err := s.CountAccounts(ctx); err != nil || c != 1 || created.Load() != 1 {
+		t.Fatalf("%d racing first accounts: %d created, count %d, %v; want 1", n, created.Load(), c, err)
+	}
+}
+
+func testGetAccountForUpdate(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	a := createAccount(t, s, "a@example.com")
+	tx(t, s, func(tx store.Tx) error {
+		got, err := tx.GetAccountForUpdate(ctx, a.ID)
+		if err != nil || got.Email != a.Email || got.PasswordHash != a.PasswordHash {
+			t.Errorf("for update = %+v, %v; want %+v", got, err, a)
+		}
+		if _, err := tx.GetAccountForUpdate(ctx, ids.New(ids.Account)); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("unknown id: err = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
 }

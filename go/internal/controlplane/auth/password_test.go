@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -60,10 +61,29 @@ func TestPasswordLength(t *testing.T) {
 			t.Errorf("HashPassword(%d bytes) err = %v, want %v", len(tc.pw), err, tc.want)
 		}
 	}
-	// Verify never hashes an oversized input, and simply fails it.
-	phc, _ := HashPassword("twelve chars")
+	// Verify fails an oversized input, even one whose first 256 bytes match.
+	phc, _ := HashPassword(strings.Repeat("a", 256))
 	if ok, _, err := VerifyPassword(strings.Repeat("a", 10_000), phc); ok || err != nil {
 		t.Errorf("verify oversized = %v, %v; want false, nil", ok, err)
+	}
+}
+
+// An oversized password must cost a full hash like any other, or a long one
+// tells a real account (fast) from an unknown email (DummyVerify, slow).
+// argon2's memory is the cost that can be measured without timing.
+func TestVerifyOversizedCostsAHash(t *testing.T) {
+	phc, _ := HashPassword("twelve chars")
+	allocated := func(f func()) uint64 {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		f()
+		runtime.ReadMemStats(&after)
+		return after.TotalAlloc - before.TotalAlloc
+	}
+	normal := allocated(func() { _, _, _ = VerifyPassword("wrong password!!", phc) })
+	long := allocated(func() { _, _, _ = VerifyPassword(strings.Repeat("a", 10_000), phc) })
+	if long < normal/2 {
+		t.Errorf("oversized verify allocated %d bytes, a normal one %d; want a full hash", long, normal)
 	}
 }
 

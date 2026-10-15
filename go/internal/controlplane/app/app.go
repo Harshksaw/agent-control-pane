@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
@@ -41,6 +42,14 @@ type Config struct {
 	// /api/v1/* here, so a stream's Origin is the dashboard's, which never
 	// matches the host the control plane sees.
 	WebOrigins []string
+	// SetupToken fixes the first-run setup token, for scripted installs.
+	// Empty means a random one, printed at start-up while no account exists.
+	SetupToken string
+	// SessionTTL is how long a login lasts.
+	SessionTTL time.Duration
+	// SecureCookie sets Secure on the session cookie. On by default outside
+	// development, where the dashboard is served over plain localhost HTTP.
+	SecureCookie bool
 }
 
 // LoadConfig reads configuration from env.
@@ -54,6 +63,8 @@ func LoadConfig(e *config.Env) (Config, error) {
 		ContextEngineURL:  e.String("RO_CONTEXT_ENGINE_URL", "http://127.0.0.1:8090"),
 		HeartbeatInterval: e.Duration("RO_WORKER_HEARTBEAT_INTERVAL", 10*time.Second),
 		SessionTimeout:    e.Duration("RO_WORKER_SESSION_TIMEOUT", 30*time.Second),
+		SetupToken:        e.String("RO_SETUP_TOKEN", ""),
+		SessionTTL:        e.Duration("RO_SESSION_TTL", accounts.DefaultSessionTTL),
 	}
 	// Auto-migration is convenient locally and surprising in production.
 	c.AutoMigrate = e.Bool("RO_DATABASE_AUTO_MIGRATE", c.Env == "development")
@@ -66,6 +77,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		defaultOrigins = "localhost:" + port + ",127.0.0.1:" + port
 	}
 	c.WebOrigins = splitList(e.String("RO_WEB_ORIGINS", defaultOrigins))
+	c.SecureCookie = e.Bool("RO_COOKIE_SECURE", c.Env != "development")
 	if c.HeartbeatInterval%time.Second != 0 {
 		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
 	}
@@ -111,6 +123,21 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 		log.Info("ended worker sessions left open by previous run", slog.Int("count", n))
 	}
 
+	// Accounts (D-009): every /api/ route but sign-in needs a session.
+	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken}, log)
+	if err != nil {
+		return err
+	}
+	// A generated token is printed, since the log is the only way to learn
+	// it. A configured one is not: the operator has it, and logs travel.
+	switch token := accts.SetupToken(); {
+	case token == "":
+	case cfg.SetupToken != "":
+		log.Warn("setup required; use RO_SETUP_TOKEN (open /setup on the dashboard)")
+	default:
+		log.Warn("setup required; setup token: " + token + " (open /setup on the dashboard)")
+	}
+
 	// Terminal sessions: the bridge is the gateway's session handler, which
 	// turns on the terminal_sessions feature in every welcome.
 	terms := terminals.New(db, clock.Real{}, log)
@@ -123,7 +150,7 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Log: log,
+		Terminals: streams, Accounts: accts, WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
 	})
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)
