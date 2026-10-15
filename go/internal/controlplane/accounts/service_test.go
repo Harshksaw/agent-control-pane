@@ -509,3 +509,32 @@ func TestFailedLoginEventWriteErrorIsNotTheAnswer(t *testing.T) {
 	}
 	svc.background.Wait()
 }
+
+// Two correct logins at once on an account with an old hash: the first
+// upgrades it, and the second, which checked the old hash, still succeeds.
+func TestParallelLoginsOnAWeakHashBothSucceed(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Config{})
+	a, _ := f.setUp(t)
+	if err := f.store.InTx(ctx, func(tx store.Tx) error { return tx.SetPasswordHash(ctx, a.ID, weakHash(pw)) }); err != nil {
+		t.Fatal(err)
+	}
+	verify := f.svc.verify
+	f.svc.verify = func(p, phc string) (bool, bool, error) {
+		ok, rehash, err := verify(p, phc)
+		f.svc.verify = verify
+		// The other login commits its upgrade between this check and our
+		// transaction.
+		upgraded, _ := auth.HashPassword(pw)
+		if err := f.store.InTx(ctx, func(tx store.Tx) error { return tx.SetPasswordHash(ctx, a.ID, upgraded) }); err != nil {
+			t.Fatal(err)
+		}
+		return ok, rehash, err
+	}
+	if _, _, err := f.svc.Login(ctx, email, pw, "198.51.100.1"); err != nil {
+		t.Fatalf("login after a parallel upgrade: %v", err)
+	}
+	if err := f.svc.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+}

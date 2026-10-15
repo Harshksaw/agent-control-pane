@@ -192,6 +192,9 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := streams.Drain(shutdownCtx); err != nil {
 		log.Warn("terminal streams did not drain", slog.Any("error", err))
 	}
+	if err := accts.Drain(shutdownCtx); err != nil {
+		log.Warn("failed-login events did not finish writing", slog.Any("error", err))
+	}
 	return nil
 }
 
