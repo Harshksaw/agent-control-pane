@@ -157,7 +157,13 @@ Rules:
   rate-limited per IP.
 - Joining a `worker_id` that **another** account owns is refused. Joining one
   that the same account owns rotates its secret, which is how a worker is
-  repaired after its credential file is lost.
+  repaired after its credential file is lost. The old secret is revoked and
+  a connection still using it is closed.
+- The join command's `--server` is the browser's host: `X-Forwarded-Host`
+  behind the dashboard, accepted only if it is a plain host[:port] that
+  `RO_WEB_ORIGINS` allows (the command is pasted into a shell), else the
+  request's `Host`.
+- Join and login limits key an IPv6 client by its /64.
 - A worker that existed before this change has no owner. Its first join claims
   it.
 - `ro-worker` with no `credential.json` refuses to start and prints the join

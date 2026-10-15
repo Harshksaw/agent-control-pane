@@ -3,6 +3,7 @@
 package ratelimit
 
 import (
+	"net"
 	"slices"
 	"sync"
 	"time"
@@ -81,4 +82,14 @@ func (l *Limiter) recent(k string, now time.Time) []time.Time {
 	}
 	l.fails[k] = ts
 	return ts
+}
+
+// IPKey is the limiter key for a client address. An IPv6 client is keyed by
+// its /64, since one host commonly holds a whole /64 and could otherwise
+// rotate through addresses to reset its count.
+func IPKey(ip string) string {
+	if a := net.ParseIP(ip); a != nil && a.To4() == nil {
+		return "ip:" + a.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return "ip:" + ip
 }

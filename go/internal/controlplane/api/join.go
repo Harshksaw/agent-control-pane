@@ -46,7 +46,7 @@ func (h *handlers) createJoinCode(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, joinCodeJSON{
 		Code: c.Code, ExpiresAt: c.ExpiresAt,
-		Command: "ro-worker join --server https://" + publicHost(r) + " --code " + c.Code,
+		Command: "ro-worker join --server https://" + h.publicHost(r) + " --code " + c.Code,
 	})
 }
 
@@ -71,6 +71,11 @@ func (h *handlers) joinWorker(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		h.internalError(w, "join worker", err)
 	default:
+		// A re-join revoked the worker's old secret; a connection still
+		// using it must not outlive that.
+		if h.Connections != nil {
+			h.Connections.Disconnect(j.WorkerID)
+		}
 		writeJSON(w, http.StatusOK, joinedJSON{WorkerID: j.WorkerID, Secret: j.Secret})
 	}
 }
@@ -94,16 +99,28 @@ func (h *handlers) revokeWorker(w http.ResponseWriter, r *http.Request) {
 
 // publicHost is the host the browser used, for the join command. Behind the
 // dashboard's proxy (a loopback peer, as in clientIP) that is the
-// X-Forwarded-Host the proxy set; otherwise the request's own Host.
-func publicHost(r *http.Request) string {
+// X-Forwarded-Host the proxy set, if it is a plain host[:port] that
+// RO_WEB_ORIGINS allows; otherwise the request's own Host. Next.js passes a
+// client's X-Forwarded-Host through, and the result is pasted into a shell,
+// so an unchecked value could smuggle a command into it.
+func (h *handlers) publicHost(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
-		if fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0]); fwd != "" {
+		fwd := strings.TrimSpace(strings.Split(r.Header.Get("X-Forwarded-Host"), ",")[0])
+		if plainHost(fwd) && originAllowed("https://"+fwd, r.Host, h.WebOrigins) {
 			return fwd
 		}
 	}
 	return r.Host
+}
+
+// plainHost reports whether s is non-empty and only has the characters of a
+// host name, an IP address and a port.
+func plainHost(s string) bool {
+	return s != "" && !strings.ContainsFunc(s, func(c rune) bool {
+		return !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.ContainsRune(".-:[]", c))
+	})
 }

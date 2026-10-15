@@ -13,6 +13,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ratelimit"
 )
 
 // Joining a worker to an account (design §4.3): a signed-in person creates a
@@ -95,7 +96,7 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 		return Joined{}, worker.ErrMissingPlatform
 	}
 	now := s.clock.Now()
-	key := "ip:" + ip
+	key := ratelimit.IPKey(ip)
 	if !s.joinFails.Reserve(now, key) {
 		return Joined{}, ErrJoinRateLimited
 	}

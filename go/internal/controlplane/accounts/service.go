@@ -258,7 +258,7 @@ func (s *Service) startSession(ctx context.Context, tx store.Tx, accountID strin
 // limit before it is checked, and is handed back if it succeeds.
 func (s *Service) Login(ctx context.Context, email, pw, ip string) (Account, Session, error) {
 	now := s.clock.Now()
-	keys := []string{"ip:" + ip, "email:" + strings.ToLower(strings.TrimSpace(email))}
+	keys := []string{ratelimit.IPKey(ip), "email:" + strings.ToLower(strings.TrimSpace(email))}
 	if !s.fails.Reserve(now, keys...) {
 		s.log.Warn("login rate limited", slog.String("ip", ip))
 		return Account{}, Session{}, ErrRateLimited
