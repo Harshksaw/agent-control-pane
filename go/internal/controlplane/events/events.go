@@ -26,6 +26,13 @@ const (
 	TerminalSessionStarted   Type = "terminal_session.started"
 	TerminalSessionExited    Type = "terminal_session.exited"
 	TerminalSessionInputSent Type = "terminal_session.input_sent" // payload: byte count only, never the bytes
+
+	// Accounts (D-009). Payloads never carry a password, token or hash.
+	AccountCreated        Type = "account.created"         // payload: via ("setup" or "admin")
+	AccountLoginSucceeded Type = "account.login_succeeded" // payload: login_session_id
+	AccountLoginFailed    Type = "account.login_failed"    // payload: reason only
+	AccountPasswordReset  Type = "account.password_reset"  // payload: login_sessions_revoked
+	LoginSessionRevoked   Type = "login_session.revoked"   // subject: the account; payload: login_session_id
 )
 
 // SubjectKind is the kind of entity an event is about.
@@ -35,6 +42,7 @@ type SubjectKind string
 const (
 	SubjectWorker          SubjectKind = "worker"
 	SubjectTerminalSession SubjectKind = "terminal_session"
+	SubjectAccount         SubjectKind = "account"
 )
 
 // Event is one ledger entry.

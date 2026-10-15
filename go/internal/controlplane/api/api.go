@@ -5,14 +5,20 @@
 //
 //	GET /health                 liveness: the process is serving
 //	GET /ready                  readiness: dependencies needed to serve are up
+//	/api/v1/auth/...            setup, login, logout, me (auth.go)
 //	GET /api/v1/system/status   aggregate status for the UI and `ro status`
-//	GET /api/v1/workers         workers with derived online/offline status
+//	GET /api/v1/workers         the caller's workers with derived online/offline status
 //	GET /api/v1/workers/{id}
 //	GET /api/v1/workers/{id}/sessions   a worker's terminal sessions
 //	GET /api/v1/sessions/{id}/stream    WebSocket: one terminal session
 //
 // Reserved (501 until implemented): projects, objectives, executions,
 // approvals. Versioning is by path prefix; a breaking change is /api/v2.
+//
+// Every /api/ route needs a login session except setup, login and logout
+// (middleware.go), and every state-changing /api/ request passes the origin
+// check. /health and /ready are open. Reads see only the caller's workers
+// and their sessions; any other worker is a 404, never a 403.
 package api
 
 import (
@@ -23,6 +29,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -47,7 +54,16 @@ type Deps struct {
 	ContextEngine HealthChecker
 	// Terminals serves the terminal-session routes. Nil leaves them out.
 	Terminals *terminals.Endpoints
-	Log       *slog.Logger
+	Accounts  *accounts.Service
+	// WebOrigins are the dashboard origins allowed to send state-changing
+	// requests besides the control plane's own host (RO_WEB_ORIGINS).
+	WebOrigins []string
+	// SecureCookie sets Secure on the session cookie (RO_COOKIE_SECURE).
+	SecureCookie bool
+	// SessionRecheck is how often an open terminal stream re-checks its
+	// login session; DefaultSessionRecheck if zero.
+	SessionRecheck time.Duration
+	Log            *slog.Logger
 }
 
 // Routes registers the public API on mux.
@@ -55,20 +71,32 @@ func Routes(mux *http.ServeMux, d Deps) {
 	h := &handlers{d}
 	mux.HandleFunc("GET /health", h.health)
 	mux.HandleFunc("GET /ready", h.ready)
-	mux.HandleFunc("GET /api/v1/system/status", h.systemStatus)
-	mux.HandleFunc("GET /api/v1/workers", h.listWorkers)
-	mux.HandleFunc("GET /api/v1/workers/{id}", h.getWorker)
+
+	a := http.NewServeMux()
+	a.HandleFunc("GET /api/v1/auth/setup", h.getSetup)
+	a.HandleFunc("POST /api/v1/auth/setup", h.setup)
+	a.HandleFunc("POST /api/v1/auth/login", h.login)
+	a.HandleFunc("POST /api/v1/auth/logout", h.logout)
+
+	need := h.requireSession
+	a.Handle("GET /api/v1/auth/me", need(h.me))
+	a.Handle("GET /api/v1/system/status", need(h.systemStatus))
+	a.Handle("GET /api/v1/workers", need(h.listWorkers))
+	a.Handle("GET /api/v1/workers/{id}", need(h.getWorker))
 	if d.Terminals != nil {
-		mux.HandleFunc("GET /api/v1/sessions/{id}/stream", d.Terminals.ServeStream)
-		mux.HandleFunc("GET /api/v1/workers/{id}/sessions", d.Terminals.ListForWorker)
+		// The session check runs before the WebSocket upgrade, and again
+		// while the stream is open.
+		a.Handle("GET /api/v1/sessions/{id}/stream", h.requireLiveSession(d.Terminals.ServeStream))
+		a.Handle("GET /api/v1/workers/{id}/sessions", need(d.Terminals.ListForWorker))
 	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
-		mux.HandleFunc("/api/v1/"+p, notImplemented)
-		mux.HandleFunc("/api/v1/"+p+"/", notImplemented)
+		a.Handle("/api/v1/"+p, need(notImplemented))
+		a.Handle("/api/v1/"+p+"/", need(notImplemented))
 	}
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	a.Handle("/api/", need(func(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusNotFound, "Not Found", "no such API route")
-	})
+	}))
+	mux.Handle("/api/", h.checkOrigin(a))
 }
 
 type handlers struct{ Deps }
@@ -130,7 +158,7 @@ func (h *handlers) systemStatus(w http.ResponseWriter, r *http.Request) {
 		resp.ContextEngine.Status = "unavailable"
 	}
 	if resp.Database.Status == "ok" {
-		views, err := h.Workers.List(ctx)
+		views, err := h.Workers.List(ctx, accountID(r))
 		if err != nil {
 			h.Log.Error("system status: list workers", slog.Any("error", err))
 		}
@@ -197,7 +225,7 @@ type listWorkersResponse struct {
 }
 
 func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
-	views, err := h.Workers.List(r.Context())
+	views, err := h.Workers.List(r.Context(), accountID(r))
 	if err != nil {
 		h.internalError(w, "list workers", err)
 		return
@@ -210,7 +238,7 @@ func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
-	v, err := h.Workers.Get(r.Context(), r.PathValue("id"))
+	v, err := h.Workers.Get(r.Context(), r.PathValue("id"), accountID(r))
 	if errors.Is(err, store.ErrNotFound) {
 		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
 		return

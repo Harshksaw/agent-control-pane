@@ -161,6 +161,39 @@ func (s *Service) Get(ctx context.Context, sessionID string) (store.TerminalSess
 	return s.store.GetTerminalSession(ctx, sessionID)
 }
 
+// ListOwned is List for a browser: the worker must belong to accountID. An
+// unknown worker, another account's, an unclaimed one, or an empty accountID
+// returns an error wrapping store.ErrNotFound, so they all look alike.
+func (s *Service) ListOwned(ctx context.Context, workerID, accountID string) ([]store.TerminalSessionRecord, error) {
+	if err := s.checkOwner(ctx, workerID, accountID); err != nil {
+		return nil, err
+	}
+	return s.List(ctx, workerID)
+}
+
+// GetOwned is Get for a browser: the session's worker must belong to
+// accountID, with the same errors as ListOwned.
+func (s *Service) GetOwned(ctx context.Context, sessionID, accountID string) (store.TerminalSessionRecord, error) {
+	rec, err := s.Get(ctx, sessionID)
+	if err != nil {
+		return store.TerminalSessionRecord{}, err
+	}
+	if err := s.checkOwner(ctx, rec.WorkerID, accountID); err != nil {
+		return store.TerminalSessionRecord{}, err
+	}
+	return rec, nil
+}
+
+// checkOwner returns nil only if accountID owns the worker. The store reads
+// an empty accountID as "any account", so it is refused here first.
+func (s *Service) checkOwner(ctx context.Context, workerID, accountID string) error {
+	if accountID == "" {
+		return fmt.Errorf("worker %s: no account: %w", workerID, store.ErrNotFound)
+	}
+	_, err := s.store.GetWorker(ctx, workerID, accountID)
+	return err
+}
+
 // WorkerOf returns the id of the worker that owns the session, so a browser
 // can be routed to it. An unknown session returns an error wrapping
 // store.ErrNotFound.

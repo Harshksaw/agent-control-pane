@@ -8,6 +8,7 @@ package logging
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -59,9 +60,54 @@ func New(w io.Writer, o Options) (*slog.Logger, error) {
 // session tokens (rols_) and worker keys (rowk_), base64url after the prefix.
 // The prefixes are owned by internal/controlplane/auth, whose tests check that
 // this stays in step. Logging cannot import it: workers use this package too.
-var secretToken = regexp.MustCompile(`\b(rols|rowk)_[A-Za-z0-9_-]+`)
+// There is no word boundary before the prefix, so a token glued to other
+// text (token_rols_…, %3Drols_… in a URL) is still caught; the 16-character
+// floor keeps ordinary words like "controls_" out.
+var secretToken = regexp.MustCompile(`(rols|rowk)_[A-Za-z0-9_-]{16,}`)
 
 func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[REDACTED]") }
+
+// redactAny renders v as the handler might (fmt, or JSON for the JSON
+// handler), and if either shows a token returns the masked text to log in
+// its place. An error always becomes its masked message. Values without a
+// token keep their own form. This covers headers, URLs, slices, structs
+// and []byte, which a check of strings alone misses.
+func redactAny(v any) (string, bool) {
+	switch v := v.(type) {
+	case error:
+		return redact(v.Error()), true
+	case []byte:
+		s := string(v)
+		return redact(s), secretToken.MatchString(s)
+	}
+	s := fmt.Sprintf("%+v", v) // fmt recovers a panicking String or Format
+	if secretToken.MatchString(s) {
+		return redact(s), true
+	}
+	b, err, panicked := marshalJSON(v)
+	if panicked {
+		// slog recovers a panic inside its own handler, but this runs before
+		// it, and the JSON handler would call MarshalJSON again: log the
+		// formatted text instead.
+		return redact(s), true
+	}
+	if err == nil && secretToken.Match(b) {
+		return redact(string(b)), true
+	}
+	return "", false
+}
+
+// marshalJSON is json.Marshal, reporting a panic from a MarshalJSON method
+// instead of passing it on.
+func marshalJSON(v any) (b []byte, err error, panicked bool) {
+	defer func() {
+		if recover() != nil {
+			b, err, panicked = nil, nil, true
+		}
+	}()
+	b, err = json.Marshal(v)
+	return b, err, false
+}
 
 func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	// Secrets must never reach a log, whatever attribute or group carries them.
@@ -69,8 +115,8 @@ func replaceAttr(groups []string, a slog.Attr) slog.Attr {
 	case slog.KindString:
 		a.Value = slog.StringValue(redact(a.Value.String()))
 	case slog.KindAny:
-		if err, ok := a.Value.Any().(error); ok {
-			a.Value = slog.StringValue(redact(err.Error()))
+		if s, ok := redactAny(a.Value.Any()); ok {
+			a.Value = slog.StringValue(s)
 		}
 	}
 	if len(groups) > 0 {
