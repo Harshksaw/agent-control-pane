@@ -1,0 +1,250 @@
+package execution
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+)
+
+// State is where an Execution is.
+type State string
+
+// Execution states.
+const (
+	StateDispatched State = "dispatched" // sent (or to be re-sent) to the worker
+	StateAccepted   State = "accepted"   // the worker wrote its record and holds it
+	StateRunning    State = "running"
+	StateStopping   State = "stopping" // the worker is stopping it
+	StateEnded      State = "ended"
+)
+
+var moves = map[State][]State{
+	StateDispatched: {StateAccepted, StateEnded},
+	StateAccepted:   {StateRunning, StateStopping, StateEnded},
+	StateRunning:    {StateStopping, StateEnded},
+	StateStopping:   {StateEnded},
+}
+
+// CanMoveTo reports whether an execution in state s may move to next.
+func (s State) CanMoveTo(next State) bool { return slices.Contains(moves[s], next) }
+
+// Execution is one physical attempt at an AgentRun on one worker. See
+// docs/architecture/state-model.md.
+type Execution struct {
+	ID       string
+	RunID    string
+	Attempt  int // from 1; v1 makes exactly one
+	WorkerID string
+	// InstanceID is the worker process that accepted it. Empty until then.
+	InstanceID string
+	// RecoveringInstanceID is the restarted process that sent the one
+	// recovery end report, if any (failure model F12).
+	RecoveringInstanceID string
+
+	State             State
+	LastContiguousSeq uint64
+	WorktreePath      string
+	Branch            string
+	DispatchedAt      time.Time
+	AcceptedAt        *time.Time
+	EndedAt           *time.Time
+
+	// Set once ended.
+	Outcome      Outcome
+	StopReason   StopReason
+	Termination  Termination
+	LeftoverPIDs []int
+	Usage        Usage
+	Diff         *DiffSummary
+	// ReceivedLate: a report arrived after the execution was recorded lost.
+	ReceivedLate bool
+
+	// IntegrityErrors counts seqs reported again with different content.
+	IntegrityErrors int
+}
+
+// NewExecution builds attempt number attempt of run, dispatched to the
+// run's worker, with a fresh id.
+func NewExecution(run AgentRun, attempt int, at time.Time) (Execution, error) {
+	switch {
+	case !ids.Valid(ids.AgentRun, run.ID):
+		return Execution{}, fmt.Errorf("%w: run %q is not an arun_ id", ErrInvalidExecution, run.ID)
+	case attempt < 1:
+		return Execution{}, fmt.Errorf("%w: attempt %d, want 1 or more", ErrInvalidExecution, attempt)
+	case run.State == RunEnded:
+		return Execution{}, fmt.Errorf("%w: run %s has ended", ErrInvalidExecution, run.ID)
+	}
+	return Execution{
+		ID: ids.NewAt(ids.Execution, at), RunID: run.ID, Attempt: attempt, WorkerID: run.WorkerID,
+		State: StateDispatched, DispatchedAt: at,
+	}, nil
+}
+
+// Report is something a worker reports about an execution's state:
+// Accepted, Refused, Running, Stopping or an EndReport. Events go through
+// CheckEventSender and Admit instead.
+type Report interface{ report() }
+
+// Accepted: the worker wrote its execution record and holds the execution.
+type Accepted struct {
+	WorktreePath string
+	Branch       string
+}
+
+// Refused: the worker will not run it (unknown agent, no such repository,
+// isolation unavailable). Nothing was started.
+type Refused struct{}
+
+// Running: the agent has started.
+type Running struct{}
+
+// Stopping: the worker has begun the stop escalation.
+type Stopping struct{}
+
+func (Accepted) report()  {}
+func (Refused) report()   {}
+func (Running) report()   {}
+func (Stopping) report()  {}
+func (EndReport) report() {}
+
+// Apply applies a report from the worker process instanceID of worker
+// workerID. A report from anyone but the execution's writer is
+// ErrReportRefused (see CheckSender); a report its state does not allow is
+// ErrIllegalTransition.
+func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (Execution, error) {
+	recovery, err := e.CheckSender(workerID, instanceID, r)
+	if err != nil {
+		return e, err
+	}
+	switch r := r.(type) {
+	case Accepted:
+		if e.lost() && e.InstanceID == "" {
+			// Lost before its acceptance arrived: record who holds it, and
+			// leave the end to the end report that follows.
+			e.ReceivedLate = true
+		} else if e, err = e.moveTo(StateAccepted); err != nil {
+			return e, err
+		}
+		e.InstanceID, e.AcceptedAt = instanceID, &at
+		e.WorktreePath, e.Branch = r.WorktreePath, r.Branch
+	case Refused:
+		switch {
+		case e.lost() && e.InstanceID == "":
+			e.ReceivedLate = true // refused before it was recorded lost
+		case e.State != StateDispatched:
+			return e, fmt.Errorf("%w: execution %s refused while %s", ErrIllegalTransition, e.ID, e.State)
+		}
+		e.State, e.EndedAt = StateEnded, &at
+		e.Outcome, e.StopReason, e.Termination = OutcomeFailed, StopRefused, TerminationVerified
+	case Running:
+		return e.moveTo(StateRunning)
+	case Stopping:
+		return e.moveTo(StateStopping)
+	case EndReport:
+		if err := r.check(); err != nil {
+			return e, err
+		}
+		if e.lost() {
+			e.ReceivedLate = true // the true outcome replaces lost (design §3)
+		} else if e, err = e.moveTo(StateEnded); err != nil {
+			return e, err
+		}
+		if recovery {
+			e.RecoveringInstanceID = instanceID
+		}
+		e.EndedAt = &at
+		e.Outcome, e.StopReason, e.Termination = r.Outcome, r.StopReason, r.Termination
+		e.LeftoverPIDs, e.Usage, e.Diff = slices.Clone(r.LeftoverPIDs), r.Usage, r.Diff
+	default:
+		return e, fmt.Errorf("%w: unknown report %T", ErrIllegalTransition, r)
+	}
+	return e, nil
+}
+
+// CheckSender decides whether the worker process instanceID of worker
+// workerID may send r about this execution. Only the worker it was
+// dispatched to may report on it. Before acceptance, any of that worker's
+// instances may accept or refuse it; afterwards only the accepting instance
+// may report, with one exception: one EndReport from a different instance
+// is accepted as the recovery end report of a restarted worker (failure
+// model F4, F12), and recovery is true. After that, nothing more from the
+// recovering instance, or from any third instance, is accepted.
+//
+// Which connection a report came on is not known here; the caller checks
+// that it is the worker's current one.
+func (e Execution) CheckSender(workerID, instanceID string, r Report) (recovery bool, err error) {
+	refuse := func(why string) (bool, error) {
+		return false, fmt.Errorf("%w: execution %s: %s", ErrReportRefused, e.ID, why)
+	}
+	switch {
+	case workerID != e.WorkerID:
+		return refuse("from worker " + workerID + ", not its own")
+	case instanceID == "":
+		return refuse("from no instance")
+	case e.InstanceID == "":
+		switch r.(type) {
+		case Accepted, Refused:
+			return false, nil
+		}
+		return refuse("not accepted yet")
+	case instanceID == e.InstanceID:
+		return false, nil
+	case instanceID == e.RecoveringInstanceID:
+		return refuse("its recovering instance has already sent its end report")
+	case e.RecoveringInstanceID != "":
+		return refuse("from a third instance of its worker")
+	}
+	if _, ok := r.(EndReport); ok {
+		return true, nil
+	}
+	return refuse("from an instance other than the one that accepted it; only an end report may recover it")
+}
+
+// CheckEventSender decides whether the worker process instanceID of worker
+// workerID may send events about this execution: only the instance that
+// accepted it. A recovering instance sends its end report and nothing else.
+func (e Execution) CheckEventSender(workerID, instanceID string) error {
+	switch {
+	case workerID != e.WorkerID:
+		return fmt.Errorf("%w: execution %s: events from worker %s, not its own", ErrReportRefused, e.ID, workerID)
+	case e.InstanceID == "":
+		return fmt.Errorf("%w: execution %s: events before it was accepted", ErrReportRefused, e.ID)
+	case instanceID != e.InstanceID:
+		return fmt.Errorf("%w: execution %s: events from an instance other than the one that accepted it", ErrReportRefused, e.ID)
+	}
+	return nil
+}
+
+// NoteLateReport marks the execution received_late if it was recorded lost.
+// Events that arrive after lost are still accepted (design §3).
+func (e Execution) NoteLateReport() Execution {
+	if e.lost() {
+		e.ReceivedLate = true
+	}
+	return e
+}
+
+// MarkLost records that nothing was heard by the execution's deadline plus
+// grace. Only the control plane decides this, and a late end report from
+// the worker replaces it.
+func (e Execution) MarkLost(at time.Time) (Execution, error) {
+	e, err := e.moveTo(StateEnded)
+	if err != nil {
+		return e, err
+	}
+	e.EndedAt = &at
+	e.Outcome, e.StopReason, e.Termination = OutcomeLost, StopUnreachable, TerminationUnverified
+	return e, nil
+}
+
+func (e Execution) lost() bool { return e.State == StateEnded && e.Outcome == OutcomeLost }
+
+func (e Execution) moveTo(next State) (Execution, error) {
+	if !e.State.CanMoveTo(next) {
+		return e, fmt.Errorf("%w: execution %s from %s to %s", ErrIllegalTransition, e.ID, e.State, next)
+	}
+	e.State = next
+	return e, nil
+}
