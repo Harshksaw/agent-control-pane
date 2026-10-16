@@ -42,9 +42,20 @@ heads already on `main`). They were left untouched; the owner decides.
    account, Add worker, `ro-worker join`, open the terminal. Port 8080 is
    taken here (`acp-hub-1`). Checklist: Phase 1 plan "Manual verification"
    and the auth plan's list.
-2. **Deploy (D-014):** owner chooses P1–P6 in
-   `docs/superpowers/plans/2026-10-14-deploy-on-domain.md`, then install
-   from `infra/deploy/` (#39).
+2. **Deploy (D-014, D-019), in progress at `cockpit.harshsaw.ca`:**
+   - **Done 15 Oct:** the app stage is installed from `main`, with #39's
+     files, under `/opt/remote-orchestrator`.
+     - The control plane (127.0.0.1:8180) and the dashboard
+       (127.0.0.1:3000) run as systemd units.
+     - The database is `ro_prod` in the existing Postgres container, which
+       now has `--restart unless-stopped`. Migrations 1–3 are applied.
+     - The nightly backup timer is on; the first dump is written.
+   - **Waiting:** the IONOS DNS record. `cockpit` points to IONOS
+     (74.208.236.217 and an AAAA record) instead of 40.233.127.4.
+   - **Then:** the `tls` stage (certificate, nginx site, close port 3000),
+     `/setup`, and the `worker` stage.
+   - The install script is not in the repo yet; it should become
+     `infra/deploy/install.sh` on #39.
 3. **Supervised runs:** review #41 (state model, failure model, spec, plan)
    and #40 (spike). Approve or change spec §13, allow A0, then Milestone A.
 4. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
