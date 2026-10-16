@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,14 @@ import (
 // ErrRejected means the control plane refused the hello. Retrying with the
 // same hello will fail again, so Run stops.
 var ErrRejected = errors.New("control plane rejected worker hello")
+
+// ErrAnotherInstance means the control plane refused the hello because
+// another ro-worker process with this worker's identity holds its
+// connection: a second copy, such as a copied state directory on another
+// machine, or this machine's previous process whose connection has not
+// timed out yet. Retryable: Run keeps retrying with its normal backoff and
+// gets in once that connection ends. It never exits for this.
+var ErrAnotherInstance = errors.New("another instance of this worker is connected to the control plane")
 
 // ErrCredentialRefused means the control plane answered 401: the worker's
 // secret was revoked or never valid. Retrying cannot help; the worker must
@@ -55,6 +64,12 @@ type Config struct {
 	// Session, if set, follows each connection and receives the control
 	// plane's session messages. Nil means the worker has no terminal support.
 	Session Hooks
+	// Executions, if set, runs supervised executions. It follows only the
+	// connections whose welcome lists managed_runs, and receives the control
+	// plane's execution messages on them; on any other connection it is
+	// never handed a send function, so it cannot send one. The hello should
+	// list managed_runs exactly when this is set.
+	Executions Hooks
 }
 
 // Hooks lets a long-lived session runtime follow each connection. All
@@ -86,7 +101,9 @@ const handshakeTimeout = 10 * time.Second
 
 // Run keeps a session open until ctx ends. It returns nil on shutdown, a
 // wrapped ErrRejected if the control plane refuses the hello, and
-// ErrCredentialRefused if it refuses the worker's secret.
+// ErrCredentialRefused if it refuses the worker's secret. A refusal because
+// another instance holds the worker's connection (ErrAnotherInstance) is
+// retried like a lost connection.
 func Run(ctx context.Context, cfg Config) error {
 	endpoint, err := endpointURL(cfg.ControlPlaneURL)
 	if err != nil {
@@ -114,8 +131,13 @@ func Run(ctx context.Context, cfg Config) error {
 		// Full jitter keeps a fleet from reconnecting in lockstep after a
 		// control-plane restart.
 		delay := time.Duration(rand.Int64N(int64(backoff)) + 1)
-		cfg.Log.Warn("control plane connection lost; reconnecting",
-			slog.Any("error", err), slog.Duration("retry_in", delay))
+		if errors.Is(err, ErrAnotherInstance) {
+			cfg.Log.Warn("another copy of this worker is connected to the control plane; retrying until its connection ends",
+				slog.String("instance_id", cfg.Hello.GetInstanceId()), slog.Any("error", err), slog.Duration("retry_in", delay))
+		} else {
+			cfg.Log.Warn("control plane connection lost; reconnecting",
+				slog.Any("error", err), slog.Duration("retry_in", delay))
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -240,6 +262,16 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		cfg.Session.Connected(welcome.GetFeatures(), send)
 		defer cfg.Session.Disconnected()
 	}
+	// Execution messages flow only when the control plane listed
+	// managed_runs; otherwise the executor is not told of this connection.
+	executions := cfg.Executions
+	if executions != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureManagedRuns) {
+		executions = nil
+	}
+	if executions != nil {
+		executions.Connected(welcome.GetFeatures(), send)
+		defer executions.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -251,6 +283,13 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 					return errors.New("control plane ended the session")
 				}
 				return err
+			}
+			if workerws.IsExecutionMessage(&msg) {
+				// Like session traffic, not an ack.
+				if executions != nil {
+					executions.Handle(&msg)
+				}
+				continue
 			}
 			switch msg.GetBody().(type) {
 			case *workerv1.ControlPlaneMessage_HeartbeatAck:
@@ -296,12 +335,16 @@ func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.Worker
 	case *workerv1.ControlPlaneMessage_Welcome:
 		return b.Welcome, nil
 	case *workerv1.ControlPlaneMessage_Rejected:
-		err := fmt.Errorf("%w: %s: %s", ErrRejected, b.Rejected.GetReason(), b.Rejected.GetDetail())
-		if b.Rejected.GetReason() == workerv1.WorkerRejected_REASON_UNAUTHORIZED {
+		switch b.Rejected.GetReason() {
+		case workerv1.WorkerRejected_REASON_ANOTHER_INSTANCE_CONNECTED:
+			// Not ErrRejected: the other instance's connection will end.
+			return nil, fmt.Errorf("%w: %s", ErrAnotherInstance, b.Rejected.GetDetail())
+		case workerv1.WorkerRejected_REASON_UNAUTHORIZED:
 			// The secret belongs to another worker: as hopeless as a 401.
-			err = fmt.Errorf("%w (%w)", ErrCredentialRefused, err)
+			err := fmt.Errorf("%w: %s: %s", ErrRejected, b.Rejected.GetReason(), b.Rejected.GetDetail())
+			return nil, fmt.Errorf("%w (%w)", ErrCredentialRefused, err)
 		}
-		return nil, err
+		return nil, fmt.Errorf("%w: %s: %s", ErrRejected, b.Rejected.GetReason(), b.Rejected.GetDetail())
 	default:
 		return nil, fmt.Errorf("unexpected handshake reply %T", b)
 	}
