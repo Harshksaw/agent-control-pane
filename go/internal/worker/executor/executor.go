@@ -1,0 +1,526 @@
+package executor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
+)
+
+// Sender hands events and end reports to the control plane connection
+// (plan task A4 wires it). It is called from one goroutine per execution,
+// in seq order, and only with events already fsynced. It must not block:
+// while the control plane is away it drops, and the reconnect sequence asks
+// for a replay with Resume.
+type Sender interface {
+	SendEvent(executionID string, ev Event)
+	SendEnded(executionID string, end EndReport)
+}
+
+// AgentSpec is how to run one agent adapter over ACP.
+type AgentSpec struct {
+	Path string
+	Args []string
+	// Env is added to the agent's environment.
+	Env []string
+	// ConfigDirEnv names the variable that points the adapter at its
+	// config directory (CLAUDE_CONFIG_DIR, CODEX_HOME). The executor sets
+	// it to the execution's own, isolated directory (design §8).
+	ConfigDirEnv string
+	// Mode is the value the session's mode option is pinned to. A session
+	// that cannot be pinned to it fails before any prompt (design §6).
+	Mode string
+}
+
+// AgentResolver returns how to run the dispatch's agent, or an error that
+// refuses the dispatch.
+type AgentResolver func(Dispatch) (AgentSpec, error)
+
+// AdapterAgents resolves a dispatch's agent_type through the worker's
+// adapter registry.
+func AdapterAgents(d Dispatch) (AgentSpec, error) {
+	a, err := agents.Get(d.AgentType)
+	if err != nil {
+		return AgentSpec{}, err
+	}
+	acpAdapter, ok := a.(agents.ACPAdapter)
+	if !ok {
+		return AgentSpec{}, fmt.Errorf("agent %q cannot run supervised", d.AgentType)
+	}
+	s := acpAdapter.ACP(d.Policy)
+	return AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode}, nil
+}
+
+// Credentials fills an execution's isolated agent config directory.
+type Credentials interface {
+	Populate(agentType, configDir string) error
+}
+
+// Config configures an Executor.
+type Config struct {
+	// StateDir holds the execution records and event buffers, under
+	// executions/<id>/. It is the worker's state directory.
+	StateDir string
+	// WorkspaceRoot holds each execution's worktree and agent config
+	// directory, under <id>/. Keep it outside StateDir: the agent can read
+	// what is next to its worktree, and the state directory holds the
+	// worker's own credential.
+	WorkspaceRoot string
+	// InstanceID names this worker process (failure model F12).
+	InstanceID string
+
+	Agents      AgentResolver
+	Containment supervisor.Containment
+	Sender      Sender
+	Approver    Approver
+	// Credentials fills the agent config directory. Nil copies nothing.
+	//
+	// TODO(A0): copy the owner's provider credentials per agent (design
+	// §8) once the real-prompt run shows what the adapters need and what an
+	// OAuth refresh does to a copy. Until then nothing is copied, and tests
+	// never touch the real config directories.
+	Credentials Credentials
+
+	Buffer BufferLimits
+	// Host is this machine's ids. The zero value reads them.
+	Host HostIDs
+
+	// HandshakeTimeout bounds initialize, session/new and mode pinning.
+	HandshakeTimeout time.Duration
+	// ExitGrace is how long the agent gets to exit after its stdin closes
+	// at the end of a turn, before its containment is stopped.
+	ExitGrace time.Duration
+
+	Logger *slog.Logger
+	Now    func() time.Time
+}
+
+// Defaults.
+const (
+	DefaultHandshakeTimeout = 60 * time.Second
+	DefaultExitGrace        = 2 * time.Second
+)
+
+// Executor runs supervised executions on the worker: one worktree, one
+// isolated agent config directory, one contained agent process and one ACP
+// session per execution, with a durable record and event buffer.
+type Executor struct {
+	cfg   Config
+	store recordStore
+	log   *slog.Logger
+
+	mu      sync.Mutex
+	execs   map[string]*execution
+	foreign map[string]bool
+	closed  bool
+	wg      sync.WaitGroup
+}
+
+// New loads every execution record in the state directory. Ended
+// executions are held until their end report is acknowledged. Unfinished
+// ones were left by an earlier worker process and are recovered (failure
+// model F4).
+func New(cfg Config) (*Executor, error) {
+	if cfg.StateDir == "" || cfg.WorkspaceRoot == "" {
+		return nil, errors.New("executor: StateDir and WorkspaceRoot are required")
+	}
+	if cfg.Agents == nil || cfg.Containment == nil {
+		return nil, errors.New("executor: Agents and Containment are required")
+	}
+	if cfg.Sender == nil {
+		cfg.Sender = discard{}
+	}
+	if cfg.Approver == nil {
+		cfg.Approver = DenyAll{}
+	}
+	if cfg.Host == (HostIDs{}) {
+		cfg.Host = ReadHostIDs()
+	}
+	if cfg.HandshakeTimeout <= 0 {
+		cfg.HandshakeTimeout = DefaultHandshakeTimeout
+	}
+	if cfg.ExitGrace <= 0 {
+		cfg.ExitGrace = DefaultExitGrace
+	}
+	if cfg.Logger == nil {
+		cfg.Logger = slog.New(slog.DiscardHandler)
+	}
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	e := &Executor{
+		cfg:     cfg,
+		store:   recordStore{root: cfg.StateDir},
+		log:     cfg.Logger.With("component", "executor"),
+		execs:   map[string]*execution{},
+		foreign: map[string]bool{},
+	}
+	ids, err := e.store.list()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if err := e.load(id); err != nil {
+			_ = e.closeAll()
+			return nil, err
+		}
+	}
+	return e, nil
+}
+
+func (e *Executor) load(id string) error {
+	rec, err := e.store.read(id)
+	if err != nil {
+		return err
+	}
+	if rec.State != StateEnded && !e.sameMachine(rec) {
+		// A copied state directory: the execution ran on another machine,
+		// which may still be running it. Leave it alone and report nothing
+		// (failure model F4, F12).
+		e.log.Warn("leaving an execution recorded on another machine alone",
+			"execution_id", id, "record_machine_id", rec.MachineID, "machine_id", e.cfg.Host.MachineID)
+		e.foreign[id] = true
+		return nil
+	}
+	buf, err := openBuffer(e.store.dir(id), e.cfg.Buffer, e.log, e.cfg.Now)
+	if err != nil {
+		return err
+	}
+	x := newExecution(e, rec, buf)
+	e.execs[id] = x
+	x.startPump()
+	if rec.State == StateEnded {
+		close(x.done)
+		return nil
+	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.recover(x)
+	}()
+	return nil
+}
+
+func (e *Executor) sameMachine(rec *Record) bool {
+	return rec.MachineID != "" && rec.MachineID == e.cfg.Host.MachineID
+}
+
+// recover ends an execution an earlier worker process accepted. The end is
+// reported, as the one recovery end report, only if it is verified on this
+// machine; otherwise it is recorded silently and the control plane decides
+// `lost` on its own (failure model F4, F12).
+func (e *Executor) recover(x *execution) {
+	rec := x.record()
+	end := EndReport{
+		Outcome:     OutcomeFailed,
+		StopReason:  StopWorkerRestarted,
+		Termination: TerminationUnverified,
+		Containment: e.cfg.Containment.Kind(),
+		Worktree:    rec.Worktree,
+		Branch:      rec.Branch,
+		BaseCommit:  rec.BaseCommit,
+		Recovery:    true,
+	}
+	if rec.Process != nil {
+		end.Containment = rec.Process.Kind
+	}
+	if rec.BootID != "" && e.cfg.Host.BootID != "" && rec.BootID != e.cfg.Host.BootID {
+		// The machine rebooted since: every process of the execution is
+		// gone, whatever contained it.
+		end.Termination = TerminationVerified
+		e.log.Info("execution ended with a reboot", "execution_id", x.id)
+		e.finish(x, end, false)
+		return
+	}
+	if rec.BootID == "" || e.cfg.Host.BootID == "" {
+		e.log.Warn("no boot id to compare: recovering by containment only", "execution_id", x.id)
+	}
+	ctx := context.Background()
+	got := e.cfg.Containment.Recover(ctx, x.id, rec.Process)
+	end.LeftoverPIDs = got.Termination.Leftover
+	if got.Termination.Verified {
+		end.Termination = TerminationVerified
+	}
+	switch {
+	case !got.Termination.Verified:
+		e.log.Warn("recovered execution's end is not verified: not reporting it",
+			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover)
+		e.finish(x, end, true)
+	case got.TimedOut:
+		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
+		e.finish(x, end, false)
+	case got.Found:
+		e.finish(x, end, false)
+	default:
+		// Not found on an unchanged boot: nothing says how it ended.
+		e.log.Warn("recovered execution's containment is gone: not reporting it", "execution_id", x.id)
+		e.finish(x, end, true)
+	}
+}
+
+// Dispatch accepts an execution, or answers a repeat from its record.
+// Nothing is started twice.
+func (e *Executor) Dispatch(d Dispatch) Reply {
+	reply := Reply{ExecutionID: d.ExecutionID}
+	if !ids.Valid(ids.Execution, d.ExecutionID) {
+		reply.Refused = "invalid execution id"
+		return reply
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.foreign[d.ExecutionID] {
+		reply.Refused = "the execution's record belongs to another machine"
+		return reply
+	}
+	if x, ok := e.execs[d.ExecutionID]; ok {
+		return x.reply()
+	}
+	if e.closed {
+		reply.Refused = "worker is shutting down"
+		return reply
+	}
+	spec, err := e.validate(d)
+	if err != nil {
+		reply.Refused = err.Error()
+		return reply
+	}
+	now := e.cfg.Now()
+	rec := &Record{
+		Dispatch:   d,
+		State:      StateAccepted,
+		InstanceID: e.cfg.InstanceID,
+		MachineID:  e.cfg.Host.MachineID,
+		BootID:     e.cfg.Host.BootID,
+		AcceptedAt: now.UTC(),
+	}
+	buf, err := openBuffer(e.store.dir(d.ExecutionID), e.cfg.Buffer, e.log, e.cfg.Now)
+	if err != nil {
+		reply.Refused = "cannot create the execution's state: " + err.Error()
+		return reply
+	}
+	// The record is durable before any process starts (design §3, Q3).
+	if err := e.store.write(rec); err != nil {
+		_ = buf.close()
+		reply.Refused = "cannot record the execution: " + err.Error()
+		return reply
+	}
+	x := newExecution(e, rec, buf)
+	e.execs[d.ExecutionID] = x
+	x.startPump()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.run(x, spec)
+	}()
+	reply.State = StateAccepted
+	return reply
+}
+
+func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
+	if strings.TrimSpace(d.Task) == "" {
+		return AgentSpec{}, errors.New("empty task")
+	}
+	if d.Limits.Duration <= 0 {
+		return AgentSpec{}, errors.New("a wall-clock duration is required")
+	}
+	if d.Workspace.BaseRef == "" {
+		return AgentSpec{}, errors.New("a base ref is required")
+	}
+	if err := git.CheckRepository(d.Workspace.RepoPath); err != nil {
+		return AgentSpec{}, fmt.Errorf("no such repository: %w", err)
+	}
+	spec, err := e.cfg.Agents(d)
+	if err != nil {
+		return AgentSpec{}, err
+	}
+	if spec.Path == "" || spec.Mode == "" {
+		return AgentSpec{}, fmt.Errorf("agent %q has no ACP command or pinned mode", d.AgentType)
+	}
+	return spec, nil
+}
+
+// Ack records the control plane's last_contiguous seq for an execution and
+// trims the buffer up to it.
+func (e *Executor) Ack(executionID string, lastContiguous uint64) error {
+	x, err := e.get(executionID)
+	if err != nil {
+		return err
+	}
+	return x.buf.ack(lastContiguous)
+}
+
+// Resume is the reconnect step `continue`: the control plane holds every
+// seq up to lastContiguous, so everything after it is handed to the sender
+// again, then the end report if the execution has ended.
+func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
+	x, err := e.get(executionID)
+	if err != nil {
+		return err
+	}
+	if err := x.buf.ack(lastContiguous); err != nil {
+		return err
+	}
+	x.rewind(lastContiguous)
+	return nil
+}
+
+// Events returns the buffered events after seq, synced, for inspection and
+// replay.
+func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
+	x, err := e.get(executionID)
+	if err != nil {
+		return nil, err
+	}
+	return x.buf.after(after)
+}
+
+// EndAcked records that the control plane holds the execution's end
+// report. The execution is then no longer held. The record stays, so a
+// repeat dispatch is still answered.
+func (e *Executor) EndAcked(executionID string) error {
+	x, err := e.get(executionID)
+	if err != nil {
+		return err
+	}
+	select {
+	case <-x.done:
+	default:
+		return fmt.Errorf("execution %s has not ended", executionID)
+	}
+	return x.update(func(r *Record) { r.EndAcked = true })
+}
+
+// Held lists the executions this worker holds: running ones, and ended
+// ones whose end report the control plane has not acknowledged. Silent
+// ends are not held: this instance may not report them.
+func (e *Executor) Held() []Held {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var out []Held
+	for id, x := range e.execs {
+		r := x.record()
+		if r.EndAcked || r.Silent {
+			continue
+		}
+		out = append(out, Held{ExecutionID: id, State: r.State, LastSeq: x.buf.lastSeq()})
+	}
+	return out
+}
+
+// Done is closed when the execution has ended and its record says so.
+func (e *Executor) Done(executionID string) (<-chan struct{}, error) {
+	x, err := e.get(executionID)
+	if err != nil {
+		return nil, err
+	}
+	return x.done, nil
+}
+
+// Record returns a copy of the execution's record.
+func (e *Executor) Record(executionID string) (Record, error) {
+	x, err := e.get(executionID)
+	if err != nil {
+		return Record{}, err
+	}
+	return x.record(), nil
+}
+
+func (e *Executor) get(id string) (*execution, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	x, ok := e.execs[id]
+	if !ok {
+		return nil, fmt.Errorf("unknown execution %s", id)
+	}
+	return x, nil
+}
+
+// Close waits for running executions to end, then releases the buffers.
+// Stopping running executions on shutdown is plan task A6.
+func (e *Executor) Close() error {
+	e.mu.Lock()
+	e.closed = true
+	e.mu.Unlock()
+	e.wg.Wait()
+	return e.closeAll()
+}
+
+func (e *Executor) closeAll() error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	var errs []error
+	for _, x := range e.execs {
+		x.stopPump()
+		errs = append(errs, x.buf.close())
+	}
+	return errors.Join(errs...)
+}
+
+// workspaceDir is where an execution's worktree and agent config live.
+func (e *Executor) workspaceDir(id string) string { return filepath.Join(e.cfg.WorkspaceRoot, id) }
+
+// agentEnv builds the agent's environment: the worker's own, without any
+// RO_ variable (the worker's configuration, and anything secret in it) or
+// inherited agent config pointer, plus the spec's additions and the
+// execution's own config directory.
+func agentEnv(base []string, spec AgentSpec, configDir string) []string {
+	out := make([]string, 0, len(base)+len(spec.Env)+1)
+	for _, kv := range base {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "RO_") || (spec.ConfigDirEnv != "" && k == spec.ConfigDirEnv) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	out = append(out, spec.Env...)
+	if spec.ConfigDirEnv != "" {
+		out = append(out, spec.ConfigDirEnv+"="+configDir)
+	}
+	return out
+}
+
+type discard struct{}
+
+func (discard) SendEvent(string, Event)     {}
+func (discard) SendEnded(string, EndReport) {}
+
+// writeCapped keeps the first max bytes written to it in a file and drops
+// the rest, so a noisy agent cannot fill the disk through stderr.
+type writeCapped struct {
+	mu   sync.Mutex
+	f    *os.File
+	left int
+}
+
+func (w *writeCapped) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f != nil && w.left > 0 {
+		n := min(len(p), w.left)
+		if _, err := w.f.Write(p[:n]); err == nil {
+			w.left -= n
+		}
+	}
+	return len(p), nil
+}
+
+func (w *writeCapped) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.f == nil {
+		return nil
+	}
+	err := w.f.Close()
+	w.f = nil
+	return err
+}

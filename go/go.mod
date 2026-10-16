@@ -3,6 +3,7 @@ module github.com/Harshksaw/agent-control-pane/go
 go 1.26.0
 
 require (
+	github.com/caelis-labs/acp-go-sdk v1.5.0
 	github.com/coder/websocket v1.8.15
 	github.com/creack/pty v1.1.24
 	github.com/jackc/pgx/v5 v5.11.0
