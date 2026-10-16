@@ -50,7 +50,25 @@ This tests the nginx site in a throwaway configuration (self-signed
 certificate, loopback ports; the live nginx is untouched), verifies the
 systemd units, and syntax-checks the backup script.
 
-## Install (after the auth stack has merged, D-014)
+## Install with the script
+
+`install.sh` runs the steps below in three stages. It was used for the
+first install at `cockpit.harshsaw.ca` (D-019) on 15 Oct.
+
+```sh
+export RO_HOST=cockpit.harshsaw.ca
+sudo -E bash infra/deploy/install.sh app          # build, database, services, backups; no DNS needed
+sudo -E bash infra/deploy/install.sh tls          # once DNS points here: certificate, nginx site, port 3000 closed
+sudo -E bash infra/deploy/install.sh worker CODE  # after /setup and Add worker
+sudo -E bash infra/deploy/install.sh update       # later: pull main, rebuild, migrate, restart
+```
+
+`app` creates its own database role and database (`ro_prod`) with a
+generated password, written only to `/etc/remote-orchestrator/control-plane.env`
+(0600, root). `tls` checks DNS at the zone's own name server and refuses an
+AAAA record (this host serves IPv4 only). Each stage prints its checks.
+
+## Install by hand (after the auth stack has merged, D-014)
 
 1. DNS A record for the host name to the VPS.
 2. Database: make the PostgreSQL container come back after a reboot

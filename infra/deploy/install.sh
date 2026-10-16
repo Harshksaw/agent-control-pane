@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Install Remote Orchestrator on one Linux host behind nginx (deploy plan
+# D-014; README.md here). Code and these deploy files both come from
+# RO_DEPLOY_REF of the repository (default origin/main). Run as:
+#   sudo RO_HOST=cockpit.harshsaw.ca bash infra/deploy/install.sh <stage>
+#
+#   app        build and start the control plane, dashboard and backups
+#              (no DNS needed; everything binds 127.0.0.1)
+#   tls        after DNS resolves: certificate, nginx site, close port 3000
+#   worker CODE  after /setup and "Add worker": join this VPS and start it
+#   update     pull main, rebuild, restart (later deploys)
+set -euo pipefail
+
+HOST=${RO_HOST:?set RO_HOST to the dashboard host name, e.g. cockpit.harshsaw.ca}
+IP=${RO_PUBLIC_IP:-$(curl -s -4 --max-time 5 https://ifconfig.me)}
+U=ubuntu
+ROOT=/opt/remote-orchestrator
+SRC=$ROOT/src
+DEP=$ROOT/deploy          # infra/deploy from #39
+ETC=/etc/remote-orchestrator
+PG=remote-orchestrator-postgres-1
+NODEBIN=/home/ubuntu/.nvm/versions/node/v22.23.3/bin
+REPO=https://github.com/Harshksaw/agent-control-pane.git
+DEPLOY_REF=${RO_DEPLOY_REF:-origin/main}
+
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+as_u() { runuser -u "$U" -- env HOME=/home/$U PATH="$NODEBIN:/usr/local/bin:/usr/bin:/bin" "$@"; }
+say() { printf '\n== %s\n' "$*"; }
+
+fetch_and_build() {
+	say "source: main at $SRC"
+	install -d -o $U -g $U $ROOT $ROOT/bin
+	if [ ! -d $SRC/.git ]; then
+		as_u git -c credential.helper='!gh auth git-credential' clone -q $REPO $SRC
+		as_u git -C $SRC config credential.helper '!gh auth git-credential'
+	fi
+	as_u git -C $SRC fetch -q origin
+	as_u git -C $SRC checkout -q --detach origin/main
+	as_u git -C $SRC log --oneline -1
+
+	say "deploy files from $DEPLOY_REF"
+	rm -rf $DEP && install -d -o $U -g $U $DEP
+	as_u sh -c "git -C $SRC archive $DEPLOY_REF infra/deploy | tar -x -C $DEP --strip-components=2"
+
+	say "build (Go binaries, then the dashboard)"
+	as_u bash -c "cd $SRC/go && go build -o $ROOT/bin/ ./cmd/..."
+	as_u bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
+	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
+	ls -l $ROOT/bin
+}
+
+migrate() {
+	say "database migrations"
+	( set -a; . $ETC/control-plane.env; set +a; $ROOT/bin/control-plane migrate up )
+}
+
+stage_app() {
+	fetch_and_build
+
+	say "database: restart policy, role and database ro_prod"
+	docker update --restart unless-stopped $PG >/dev/null
+	install -d -m 0750 -o root -g $U $ETC
+	if [ ! -f $ETC/control-plane.env ]; then
+		pw=$(openssl rand -hex 24)
+		# On stdin, so the password never appears in a process list.
+		docker exec -i $PG psql -v ON_ERROR_STOP=1 -U ro -d postgres -q <<SQL
+CREATE ROLE ro_prod LOGIN PASSWORD '$pw';
+CREATE DATABASE ro_prod OWNER ro_prod;
+REVOKE ALL ON DATABASE ro_prod FROM PUBLIC;
+SQL
+		( umask 077; cat >$ETC/control-plane.env <<EOF
+RO_ENV=production
+RO_CONTROL_PLANE_ADDR=127.0.0.1:8180
+RO_DATABASE_URL=postgres://ro_prod:$pw@127.0.0.1:5432/ro_prod?sslmode=disable
+RO_DATABASE_AUTO_MIGRATE=false
+RO_WEB_ORIGINS=$HOST
+RO_COOKIE_SECURE=true
+RO_LOG_FORMAT=json
+EOF
+		)
+		unset pw
+		echo "wrote $ETC/control-plane.env (0600 root; holds the database password)"
+	else
+		echo "$ETC/control-plane.env exists; keeping it"
+	fi
+	# No secrets in these three; the services and `ro-worker join` read them as $U.
+	for f in web worker backup; do
+		[ -f $ETC/$f.env ] || install -m 0640 -o root -g $U $DEP/env/$f.env.example $ETC/$f.env
+	done
+	sed -i -e 's/^RO_BACKUP_DB_USER=.*/RO_BACKUP_DB_USER=ro_prod/' -e 's/^RO_BACKUP_DB_NAME=.*/RO_BACKUP_DB_NAME=ro_prod/' $ETC/backup.env
+	install -d -o $U -g $U /home/$U/ro-workspace
+
+	migrate
+
+	say "systemd units"
+	install -m 0644 $DEP/systemd/*.service $DEP/systemd/*.timer /etc/systemd/system/
+	systemctl daemon-reload
+	systemctl enable --now ro-control-plane ro-web ro-backup.timer
+	sleep 3
+	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
+	printf 'control plane /api/v1/workers without a login: HTTP %s (want 401)\n' \
+		"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8180/api/v1/workers)"
+	printf 'dashboard /login: HTTP %s (want 200)\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)"
+
+	say "first backup"
+	systemctl start ro-backup.service && ls -l /home/$U/backups/remote-orchestrator/ | tail -2 || true
+
+	say "done. Next: DNS A record $HOST -> $IP, then: sudo bash $0 tls"
+}
+
+stage_tls() {
+	say "DNS"
+	# Ask the zone's own name server: resolvers may hold an old answer for
+	# a TTL, and Let's Encrypt asks the authoritative servers.
+	ns=$(dig +short NS "${HOST#*.}" | head -1)
+	got=$(dig +short A $HOST @$ns | head -1 || true)
+	[ -z "$(dig +short AAAA $HOST @$ns)" ] || { echo "$HOST has an AAAA record; this host serves IPv4 only, delete it" >&2; exit 1; }
+	[ "$got" = "$IP" ] || { echo "$HOST resolves to '${got:-nothing}', want $IP; wait for DNS" >&2; exit 1; }
+	echo "$HOST -> $got"
+
+	say "certificate (before the site exists, so nginx -t stays green)"
+	[ -d /etc/letsencrypt/live/$HOST ] || certbot certonly --nginx -n -d $HOST
+
+	say "nginx site"
+	sed "s/ro\.example\.com/$HOST/g" $DEP/nginx/ro.conf >/etc/nginx/sites-available/$HOST
+	ln -sf /etc/nginx/sites-available/$HOST /etc/nginx/sites-enabled/$HOST
+	nginx -t && systemctl reload nginx
+	sleep 1
+	# Pinned to this host: the local resolver may still cache an old address.
+	pin="--resolve $HOST:443:$IP"
+	printf 'https://%s/login: HTTP %s (want 200)\n' $HOST "$(curl -s $pin -o /dev/null -w '%{http_code}' https://$HOST/login)"
+	printf 'https://%s/api/v1/workers: HTTP %s (want 401), %s\n' $HOST \
+		"$(curl -s $pin -o /dev/null -w '%{http_code}' https://$HOST/api/v1/workers)" \
+		"$(curl -sI $pin https://$HOST/api/v1/workers | grep -i '^cache-control' | tr -d '\r')"
+
+	say "firewall: close port 3000 (P6), live and in rules.v4"
+	iptables -D INPUT -p tcp -m tcp --dport 3000 -j ACCEPT 2>/dev/null || true
+	sed -i '/^-A INPUT -p tcp -m tcp --dport 3000 -j ACCEPT$/d' /etc/iptables/rules.v4
+	iptables -S INPUT | grep -c 'dport 3000' | sed 's/^/rules left for 3000: /' || true
+
+	say "setup token (one time; paste it at https://$HOST/setup)"
+	journalctl -u ro-control-plane --no-pager -o cat | grep -iE 'setup|token' | tail -3 || true
+	say "done. Open https://$HOST, set up your account, Add worker, then: sudo bash $0 worker <CODE>"
+}
+
+stage_worker() {
+	code=${1:?usage: worker XXXX-XXXX}
+	say "join (as $U, with the service's environment)"
+	runuser -u $U -- bash -c "set -a; . $ETC/worker.env; set +a; $ROOT/bin/ro-worker join --server https://$HOST --code '$code'"
+	systemctl enable --now ro-worker
+	sleep 3
+	systemctl --no-pager --lines=5 status ro-worker | grep -vE "^\s*$" || true
+	runuser -u $U -- tmux ls || true
+	say "done. The worker and its terminal should now show on the dashboard."
+}
+
+stage_update() {
+	fetch_and_build
+	migrate
+	install -m 0644 $DEP/systemd/*.service $DEP/systemd/*.timer /etc/systemd/system/
+	systemctl daemon-reload
+	systemctl restart ro-control-plane ro-web
+	systemctl is-active --quiet ro-worker && systemctl restart ro-worker || true
+	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
+}
+
+case "${1:-}" in
+app) stage_app ;;
+tls) stage_tls ;;
+worker) shift; stage_worker "$@" ;;
+update) stage_update ;;
+*) sed -n '2,12p' "$0"; exit 1 ;;
+esac

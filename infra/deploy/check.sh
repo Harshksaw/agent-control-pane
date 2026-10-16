@@ -44,4 +44,5 @@ if [ -n "$problems" ]; then
 	exit 1
 fi
 sh -n "$here/ro-backup.sh"
+bash -n "$here/install.sh"
 echo "deploy files: ok"
