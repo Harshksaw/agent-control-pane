@@ -26,16 +26,31 @@ DEPLOY_REF=${RO_DEPLOY_REF:-origin/main}
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 as_u() { runuser -u "$U" -- env HOME=/home/$U PATH="$NODEBIN:/usr/local/bin:/usr/bin:/bin" "$@"; }
 say() { printf '\n== %s\n' "$*"; }
+# expect URL CODE [curl options…]: fail the stage unless URL answers CODE,
+# retrying for up to 20 s while a service starts.
+expect() {
+	local url=$1 want=$2 got=000
+	shift 2
+	for _ in $(seq 20); do
+		got=$(curl -s -o /dev/null -w '%{http_code}' "$@" "$url" || true)
+		[ "$got" = "$want" ] && { echo "ok: $url -> $got"; return 0; }
+		sleep 1
+	done
+	echo "FAIL: $url -> $got, want $want" >&2
+	return 1
+}
 
 fetch_and_build() {
-	say "source: main at $SRC"
+	say "source: $DEPLOY_REF at $SRC"
 	install -d -o $U -g $U $ROOT $ROOT/bin
 	if [ ! -d $SRC/.git ]; then
 		as_u git -c credential.helper='!gh auth git-credential' clone -q $REPO $SRC
 		as_u git -C $SRC config credential.helper '!gh auth git-credential'
 	fi
 	as_u git -C $SRC fetch -q origin
-	as_u git -C $SRC checkout -q --detach origin/main
+	# Code and deploy files from one commit, so binaries, migrations and
+	# configuration always match.
+	as_u git -C $SRC checkout -q --detach "$DEPLOY_REF"
 	as_u git -C $SRC log --oneline -1
 
 	say "deploy files from $DEPLOY_REF"
@@ -98,12 +113,12 @@ EOF
 	systemctl enable --now ro-control-plane ro-web ro-backup.timer
 	sleep 3
 	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
-	printf 'control plane /api/v1/workers without a login: HTTP %s (want 401)\n' \
-		"$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8180/api/v1/workers)"
-	printf 'dashboard /login: HTTP %s (want 200)\n' "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/login)"
+	expect http://127.0.0.1:8180/api/v1/workers 401
+	expect http://127.0.0.1:3000/login 200
 
 	say "first backup"
-	systemctl start ro-backup.service && ls -l /home/$U/backups/remote-orchestrator/ | tail -2 || true
+	systemctl start ro-backup.service # a failed or tiny dump fails the unit, and so this stage
+	ls -lt /home/$U/backups/remote-orchestrator/ | sed -n 2p
 
 	say "done. Next: DNS A record $HOST -> $IP, then: sudo bash $0 tls"
 }
@@ -128,10 +143,9 @@ stage_tls() {
 	sleep 1
 	# Pinned to this host: the local resolver may still cache an old address.
 	pin="--resolve $HOST:443:$IP"
-	printf 'https://%s/login: HTTP %s (want 200)\n' $HOST "$(curl -s $pin -o /dev/null -w '%{http_code}' https://$HOST/login)"
-	printf 'https://%s/api/v1/workers: HTTP %s (want 401), %s\n' $HOST \
-		"$(curl -s $pin -o /dev/null -w '%{http_code}' https://$HOST/api/v1/workers)" \
-		"$(curl -sI $pin https://$HOST/api/v1/workers | grep -i '^cache-control' | tr -d '\r')"
+	expect https://$HOST/login 200 $pin
+	expect https://$HOST/api/v1/workers 401 $pin
+	curl -sI $pin https://$HOST/api/v1/workers | grep -qi '^cache-control: no-store' || { echo "FAIL: /api/ lacks Cache-Control: no-store" >&2; exit 1; }
 
 	say "firewall: close port 3000 (P6), live and in rules.v4"
 	iptables -D INPUT -p tcp -m tcp --dport 3000 -j ACCEPT 2>/dev/null || true
@@ -162,6 +176,8 @@ stage_update() {
 	systemctl restart ro-control-plane ro-web
 	systemctl is-active --quiet ro-worker && systemctl restart ro-worker || true
 	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
+	expect http://127.0.0.1:8180/api/v1/workers 401
+	expect http://127.0.0.1:3000/login 200
 }
 
 case "${1:-}" in
