@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-15 (afternoon)
+Last updated: 2026-10-15 (evening)
 
 ## Where we are
 
@@ -25,8 +25,9 @@ Last updated: 2026-10-15 (afternoon)
 | PR / branch | What | State |
 |---|---|---|
 | PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review. Install waits on the owner's choices P1–P6. High-effort review done; its 5 findings fixed (two would have broken the install: the worker's state dir, and certbot ordering) |
-| PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
-| PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence). Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS |
+| PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. CodeRabbit's last thread fixed (unverified cleanup shown as such). Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
+| PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence), then for CodeRabbit: a per-process `instance_id` fences a copied state directory (F12), and a restarted worker records backstop timeouts as `limit_reached`. Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS. Its red Go check is the race #42 fixes |
+| PR #42 `fix/announce-gap-offline` | A tab opened while its worker announces was told "worker offline" (the e2e failure on #41). The bridge now counts announces in flight; such a tab waits | For review. Bridge tests fail without it; the e2e test passes with a forced 50 ms gap |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |
 
