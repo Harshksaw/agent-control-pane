@@ -68,6 +68,27 @@ generated password, written only to `/etc/remote-orchestrator/control-plane.env`
 (0600, root). `tls` checks DNS at the zone's own name server and refuses an
 AAAA record (this host serves IPv4 only). Each stage prints its checks.
 
+## Release downloads (D-020)
+
+CI publishes release packages to `/downloads/` on this host
+(`.github/workflows/release.yml`). nginx serves `/var/www/ro-downloads/`.
+CI uploads as the `ro-release` account, whose only SSH key is forced to
+`rrsync -wo -no-del /var/www/ro-downloads`: the key can write new files
+there and do nothing else (no shell, no reads, no deletes, no `..`).
+Checked on this host, 15 Oct.
+
+```sh
+sudo apt-get install -y rsync
+sudo useradd --system --create-home --home-dir /var/lib/ro-release --shell /bin/sh ro-release
+sudo install -d -o ro-release -g ro-release -m 0755 /var/www/ro-downloads
+ssh-keygen -t ed25519 -N '' -f release-key       # private half → GitHub secret RELEASE_SSH_KEY
+# /var/lib/ro-release/.ssh/authorized_keys (0600, owner ro-release):
+command="/usr/bin/rrsync -wo -no-del /var/www/ro-downloads",restrict ssh-ed25519 AAAA… github-actions release upload
+```
+
+`RELEASE_SSH_KNOWN_HOSTS` is `<host> ` followed by the first two fields of
+`/etc/ssh/ssh_host_ed25519_key.pub` (`ssh-keyscan` returned nothing here).
+
 ## Install by hand (after the auth stack has merged, D-014)
 
 1. DNS A record for the host name to the VPS.
