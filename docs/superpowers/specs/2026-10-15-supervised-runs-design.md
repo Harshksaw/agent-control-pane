@@ -170,7 +170,13 @@ through the same gateway routing as terminal messages today (#33):
   lock stops a second process on one host. This stops one on another host,
   for example from a copied state directory (failure model F12);
 - each execution records the instance that accepted it, and reports about
-  it from any other instance are refused.
+  it from any other instance are refused, except one **recovery end
+  report**. After a restart on the same machine, the new instance may
+  send one `ExecutionEnded` for an execution it verified as ended: it
+  stopped the scope, found `Result=timeout`, or saw a new boot. The
+  worker's record keeps the accepting host's `machine_id` and `boot_id`
+  for that check, so a copied state directory elsewhere reports nothing
+  (failure model F4, F12).
 
 That fences an old session without a generation number. A worker whose
 credential is revoked can't connect at all.
@@ -460,4 +466,5 @@ findings and their fixes:
 | `--shared` clones expose objects and break on GC; egress can exfiltrate tokens; OAuth refresh unclear | `--no-local --single-branch`; egress risk stated; OAuth tested, with API keys only as the fallback (§7, §8) |
 | `task dev` isn't an install; macOS has no cgroups | Developer path named as such; platforms stated (§1, §11) |
 | (CodeRabbit) The state-directory lock is host-local: a copied state directory runs the same identity on two machines, each replacing the other's connection while executions on the replaced side run on | A per-process `instance_id` in the hello; a different instance is refused while the current connection is live; executions record their instance (§4, failure model F12) |
+| (CodeRabbit) Instance fencing refused the restart-recovery report that F4 and F6 promise, since a restarted worker is a new instance | One recovery end report per execution from a restarted instance on the same machine (`machine_id`), for an end it verified (scope stopped, `Result=timeout`, or a new `boot_id`); recorded as the recovering instance (§4, failure model F4, F12) |
 | (CodeRabbit) Nothing recorded `limit_reached` when the backstop, not the worker, ended an execution | A restarted worker reads the scope's `Result=timeout` (or `timeout`'s exit status) and reports `limit_reached`; with no worker, the run is `lost` (failure model F4, F6) |

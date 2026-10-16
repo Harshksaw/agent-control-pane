@@ -60,7 +60,10 @@ Milestones, in order of payoff:
   - an identical repeat is ignored;
   - a different repeat is an integrity error;
   - a report from another worker, from a superseded connection of the
-    same worker, or from another instance of it, is refused.
+    same worker, or from another instance of it, is refused;
+  - one recovery end report from a restarted instance is accepted and
+    recorded as the recovering instance; a second one, or any event from
+    it, is refused (failure model F12).
 - [ ] **A4. Protocol.** `orchestrator.execution.v1` messages (design §4),
   oneof fields in worker.v1, the `managed_runs` feature, and `instance_id`
   in `WorkerHello`. The gateway refuses a hello from a different instance
@@ -94,7 +97,10 @@ Milestones, in order of payoff:
     `session/cancel` → stop the scope → kill → verify the cgroup is empty.
   - Unfinished executions are stopped on start (failure model F4); one
     the backstop already stopped (`Result=timeout`) is reported as
-    `limit_reached`, and its scope reset after the ack.
+    `limit_reached`, and its scope reset after the ack. The execution
+    record keeps the host's `machine_id` and `boot_id`: a record from
+    another machine is left alone, and a new boot means the processes are
+    gone. These are the recovery end reports (F12).
 
   Fear: ■. Verify:
   - the spike's non-cooperative mock agent with a `setsid` child: the
