@@ -151,6 +151,19 @@ Milestones, in order of payoff:
   - heartbeats keep flowing during a maximum-size diff;
   - a worker offline gives a clear error;
   - a changed diff is detected.
+- [ ] **A11 (proposed 15 Oct, owner to confirm). Hand the work back as a
+  pull request.** On the review page, "Open PR" asks the worker to push
+  the run's branch and open a pull request against the base ref. It happens
+  only on that explicit click, never by itself, and the branch is never
+  merged. Credentials: the worker uses its own Git remote and the host's
+  `gh`/Git credentials, never the agent's isolated config (design §8). The
+  PR body links the run and carries its outcome, stop reason, termination
+  and diff summary. Fear: ⚠ $. Verify:
+  - push and PR creation against a throwaway repository;
+  - a repeat click returns the existing PR instead of a second one;
+  - a branch the agent force-moved after the diff was shown is refused
+    (the head must equal the reviewed diff's head commit);
+  - no remote configured gives a clear error.
 
 ## Milestone B: the first ten minutes, on localhost
 
