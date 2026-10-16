@@ -131,9 +131,14 @@ func (x *execution) onUpdate(ctx context.Context, n acp.SessionNotification) {
 // modeReported records a mode the agent reports mid-session. Leaving the
 // pinned mode fails the execution at the end of the turn.
 //
+// Reports that arrive before the pin is set are not judged: pinMode checks
+// the agent's answer itself. claude-agent-acp announces the new mode before
+// it answers session/set_config_option, and the SDK delivers every update
+// sent before that answer before pinMode returns.
+//
 // TODO(A6): stop the execution at once with the escalation.
 func (x *execution) modeReported(pinned, mode string) {
-	if mode == "" || mode == pinned {
+	if pinned == "" || mode == "" || mode == pinned {
 		return
 	}
 	x.flushMessage(false)

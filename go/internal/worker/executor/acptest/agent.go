@@ -151,12 +151,26 @@ func (a *agent) NewSession(context.Context, acp.NewSessionRequest) (acp.NewSessi
 	return resp, nil
 }
 
-func (a *agent) SetSessionConfigOption(_ context.Context, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
+func (a *agent) SetSessionConfigOption(ctx context.Context, req acp.SetSessionConfigOptionRequest) (acp.SetSessionConfigOptionResponse, error) {
 	if req.ValueId == nil || req.ValueId.ConfigId != "mode" || a.modeBehaviour == "none" {
 		return acp.SetSessionConfigOptionResponse{}, acp.NewInvalidParams(map[string]any{"error": "unknown config option"})
 	}
 	if a.modeBehaviour != "stuck" {
 		a.setMode(req.ValueId.SessionId, string(req.ValueId.Value))
+		// Like claude-agent-acp 0.90.0, announce the new mode before the
+		// response, so the client sees it while the pin is still in flight.
+		conn, ok := acp.AgentSideConnectionFromContext(ctx)
+		if !ok {
+			return acp.SetSessionConfigOptionResponse{}, errors.New("no connection in context")
+		}
+		if err := conn.SessionUpdate(ctx, acp.SessionNotification{SessionId: req.ValueId.SessionId, Update: acp.SessionUpdate{
+			CurrentModeUpdate: &acp.SessionCurrentModeUpdate{
+				SessionUpdate: "current_mode_update",
+				CurrentModeId: acp.SessionModeId(req.ValueId.Value),
+			},
+		}}); err != nil {
+			return acp.SetSessionConfigOptionResponse{}, err
+		}
 	}
 	return acp.SetSessionConfigOptionResponse{
 		ConfigOptions: []acp.SessionConfigOption{modeOption(a.getMode(req.ValueId.SessionId))},
