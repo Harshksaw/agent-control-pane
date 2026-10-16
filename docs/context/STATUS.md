@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-15 (evening)
+Last updated: 2026-10-16 (main readiness and worktree audit)
 
 ## Where we are
 
@@ -14,9 +14,17 @@ Last updated: 2026-10-15 (evening)
 - **Merged 15 Oct:** #24–#38. Tasks 7–9 had been merged into already-merged
   stack branches and so missed `main`. #37 landed them; checked with
   `git merge-base --is-ancestor`.
-- **Branches:** GitHub has only `main`. Locally there are `main`,
-  `ci/harden-workflow` (unpushed CI change, needs the owner's token with
-  `workflow` scope) and Gemini's `ui/radix-primitives`.
+- **Branches (checked 16 Oct):** PRs #39–#47 are open, including five
+  draft supervised-run PRs. `main` is checked out in `.worktrees/main-docs`;
+  the repository root is `ui/radix-primitives`, 90 commits behind
+  `origin/main` with two unique documentation commits and uncommitted UI
+  work. `runs/a8-service` also has unfinished work and two unpushed commits.
+- **Fresh checks on `origin/main` at `a489d3d` (16 Oct):** the full Go
+  suite with `-race -count=1`, PostgreSQL store contracts against the test
+  database, all 58 TypeScript tests, frontend type checks, and all 12 Python
+  tests passed. Several Go and Python packages remain explicit placeholders;
+  passing import/health tests do not make supervised runs or the context
+  engine's planned features ready. The live terminal hand test remains.
 - **Current goal:** the Phase 1 hand test, then deploy on the domain
   (D-014), then supervised runs (roadmap §8, D-016).
 
@@ -24,10 +32,12 @@ Last updated: 2026-10-15 (evening)
 
 | PR / branch | What | State |
 |---|---|---|
-| PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review. Install waits on the owner's choices P1–P6. High-effort review done; its 5 findings fixed (two would have broken the install: the worker's state dir, and certbot ordering) |
+| PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review; app and TLS stages installed on 15 Oct after P1–P6 were settled (D-019). Owner setup and worker enrollment remain. High-effort review's 5 findings fixed |
 | PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. CodeRabbit's last thread fixed (unverified cleanup shown as such). Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
 | PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence), then for CodeRabbit: a per-process `instance_id` fences a copied state directory (F12), and a restarted worker records backstop timeouts as `limit_reached`. Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS. Its red Go check is the race #42 fixes |
 | PR #42 `fix/announce-gap-offline` | A tab opened while its worker announces was told "worker offline" (the e2e failure on #41). The bridge now counts announces in flight; such a tab waits | For review. Bridge tests fail without it; the e2e test passes with a forced 50 ms gap |
+| Draft PRs #43–#47 | Supervised runs: A2 domain, A3 store/migration, A4 protocol/fencing, A5 executor, A6 stopping | Open and unmerged. Stacked on `design/supervised-runs`, A2 or A5; none of this functionality is on `main` |
+| `runs/a8-service` (local worktree) | Supervised-run control-plane service and routes | No open PR at audit time. Two unpushed commits, one modified tracked file and six untracked files; preserve the unfinished work |
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |
