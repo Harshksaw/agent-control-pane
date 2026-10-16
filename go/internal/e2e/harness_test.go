@@ -284,30 +284,44 @@ type workerProc struct {
 	ID      string
 	backend *sessiontest.Backend
 	done    chan error
+	cancel  context.CancelFunc
 }
 
 // joinAndStartWorker runs `ro-worker join` with code, then `ro-worker`.
 // With via set, the worker reaches the control plane through it.
 func joinAndStartWorker(t *testing.T, cp *controlPlane, code string, via ...*tcpProxy) *workerProc {
 	t.Helper()
+	cfg := joinWorker(t, cp, code)
+	if len(via) > 0 {
+		cfg.ControlPlaneURL = via[0].URL // joined directly; runs through the proxy
+	}
+	return startWorker(t, cfg)
+}
+
+// joinWorker runs `ro-worker join` with code in a new state directory and
+// returns the configuration to run the worker with.
+func joinWorker(t *testing.T, cp *controlPlane, code string) daemon.Config {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := daemon.Config{
 		StateDir: dir, DisplayName: "e2e box", MinBackoff: 20 * time.Millisecond, MaxBackoff: 100 * time.Millisecond,
 		Session: session.Config{Agent: "claude-code", TmuxSession: "ro-main", WorkspaceDir: dir},
 	}
-
 	if err := daemon.Join(context.Background(), cfg, cp.URL, code, false, quiet); err != nil {
 		t.Fatalf("ro-worker join: %v", err)
 	}
+	return cfg
+}
+
+// startWorker runs `ro-worker` with cfg until the test ends or stop.
+func startWorker(t *testing.T, cfg daemon.Config) *workerProc {
+	t.Helper()
 	id, err := daemon.ResolveWorkerID(cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(via) > 0 {
-		cfg.ControlPlaneURL = via[0].URL // joined directly; runs through the proxy
-	}
-	w := &workerProc{ID: id, backend: sessiontest.NewBackend([]byte(scrollback)), done: make(chan error, 1)}
 	ctx, cancel := context.WithCancel(context.Background())
+	w := &workerProc{ID: id, backend: sessiontest.NewBackend([]byte(scrollback)), done: make(chan error, 1), cancel: cancel}
 	go func() { w.done <- daemon.RunWithBackend(ctx, cfg, quiet, w.backend) }()
 	t.Cleanup(func() {
 		cancel()
@@ -318,6 +332,13 @@ func joinAndStartWorker(t *testing.T, cp *controlPlane, code string, via ...*tcp
 		}
 	})
 	return w
+}
+
+// stop shuts the worker down as SIGTERM would: it says goodbye.
+func (w *workerProc) stop(t *testing.T) {
+	t.Helper()
+	w.cancel()
+	_ = w.exit(t)
 }
 
 // exit waits for the worker to stop on its own and returns why.
@@ -342,6 +363,7 @@ type tcpProxy struct {
 	mu     sync.Mutex
 	conns  []net.Conn
 	paused bool
+	frozen bool
 }
 
 func startProxy(t *testing.T, cp *controlPlane) *tcpProxy {
@@ -373,8 +395,8 @@ func startProxy(t *testing.T, cp *controlPlane) *tcpProxy {
 			p.mu.Lock()
 			p.conns = append(p.conns, c, up)
 			p.mu.Unlock()
-			go func() { _, _ = io.Copy(up, c); _ = up.Close() }()
-			go func() { _, _ = io.Copy(c, up); _ = c.Close() }()
+			go func() { p.pipe(up, c); p.closeUnlessFrozen(up) }()
+			go func() { p.pipe(c, up); p.closeUnlessFrozen(c) }()
 		}
 	}()
 	t.Cleanup(func() { _ = ln.Close(); p.Cut() })
@@ -392,8 +414,46 @@ func (p *tcpProxy) Cut() {
 	p.conns = nil
 }
 
+// pipe copies src to dst, dropping what it reads while the proxy is frozen.
+func (p *tcpProxy) pipe(dst io.Writer, src io.Reader) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 {
+			p.mu.Lock()
+			frozen := p.frozen
+			p.mu.Unlock()
+			if !frozen {
+				if _, werr := dst.Write(buf[:n]); werr != nil {
+					return
+				}
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// closeUnlessFrozen passes a close on, unless frozen: a partition carries no
+// FIN either. Cut still closes it.
+func (p *tcpProxy) closeUnlessFrozen(c net.Conn) {
+	p.mu.Lock()
+	frozen := p.frozen
+	p.mu.Unlock()
+	if !frozen {
+		_ = c.Close()
+	}
+}
+
+// Freeze keeps the current connections open but drops everything sent on
+// them from now on, as a partition or a machine that froze would: neither
+// end sees a close. With Pause, the worker cannot reconnect either.
+func (p *tcpProxy) Freeze() { p.mu.Lock(); p.frozen = true; p.mu.Unlock() }
+
 // Pause refuses new connections until Resume; Cut ends the current ones.
 func (p *tcpProxy) Pause() { p.mu.Lock(); p.paused = true; p.mu.Unlock() }
 
-// Resume accepts connections again.
-func (p *tcpProxy) Resume() { p.mu.Lock(); p.paused = false; p.mu.Unlock() }
+// Resume accepts connections again and ends a Freeze. Cut first to end the
+// frozen connections rather than let them flow again.
+func (p *tcpProxy) Resume() { p.mu.Lock(); p.paused, p.frozen = false, false; p.mu.Unlock() }
