@@ -50,16 +50,19 @@ heads already on `main`). They were left untouched; the owner decides.
      - The database is `ro_prod` in the existing Postgres container, which
        now has `--restart unless-stopped`. Migrations 1–3 are applied.
      - The nightly backup timer is on; the first dump is written.
-   - **Waiting:** the IONOS DNS record. `cockpit` points to IONOS
-     (74.208.236.217 and an AAAA record) instead of 40.233.127.4.
-   - **Then:** the `tls` stage (certificate, nginx site, close port 3000),
-     `/setup`, and the `worker` stage.
-   - The install script is not in the repo yet; it should become
-     `infra/deploy/install.sh` on #39.
+   - **Done 15 Oct, later:** DNS fixed in IONOS. The `tls` stage got a
+     Let's Encrypt certificate (renewal dry run passes), installed the
+     nginx site and closed port 3000. **https://cockpit.harshsaw.ca is
+     live**; headless Chrome renders `/setup`.
+   - **Waiting on the owner:** `/setup` (token in `journalctl -u
+     ro-control-plane`), then Add worker, then the `worker` stage.
+   - The script is now `infra/deploy/install.sh` on #39
+     (`RO_HOST=… install.sh app|tls|worker CODE|update`).
 3. **Supervised runs:** review #41 (state model, failure model, spec, plan)
    and #40 (spike). Approve or change spec §13, allow A0, then Milestone A.
 4. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
-   with 1008 "signed out" should go to `/login`; `/login` → `/setup` while
+   with 1008 "signed out" should go to `/login`; the setup form's token
+   placeholder says `7Q4M-2XRA`, but the real token is 32 hex characters; `/login` → `/setup` while
    setup is open; the auth UI test's mock to match the API; Phase 1 Task 12
    (the activity dot).
 
