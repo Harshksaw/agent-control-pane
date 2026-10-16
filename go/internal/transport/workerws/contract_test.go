@@ -8,8 +8,11 @@ import (
 	"testing"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
 var update = flag.Bool("update", false, "rewrite golden contract fixtures")
@@ -58,6 +61,149 @@ func goldenRejectedUnauthorized() *workerv1.ControlPlaneMessage {
 	}}}
 }
 
+// goldenHelloWithInstance is a current worker's hello: an instance id and
+// the managed_runs feature. The older goldenHello above, without them, must
+// still decode.
+func goldenHelloWithInstance() *workerv1.WorkerMessage {
+	m := goldenHello()
+	h := m.GetHello()
+	h.InstanceId = "5f0c2a9e8b7d4c3e9a1f6b2d8c4e7a90"
+	h.Capabilities.Features = []string{"pty", "tmux", "managed_runs"}
+	return m
+}
+
+func goldenRejectedAnotherInstance() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Rejected{Rejected: &workerv1.WorkerRejected{
+		Reason: workerv1.WorkerRejected_REASON_ANOTHER_INSTANCE_CONNECTED,
+		Detail: "another instance of this worker is connected",
+	}}}
+}
+
+const (
+	goldenExecutionID = "exec_01j00000000000000000000000"
+	goldenRunID       = "arun_01j00000000000000000000000"
+	goldenAccountID   = "acct_01j00000000000000000000000"
+)
+
+func goldenExecutionDispatch() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ExecutionDispatch{ExecutionDispatch: &executionv1.ExecutionDispatch{
+		ExecutionId: goldenExecutionID,
+		RunId:       goldenRunID,
+		Attempt:     1,
+		AgentType:   "claude-code",
+		Workspace:   &executionv1.Workspace{RepoPath: "/srv/project", BaseRef: "main"},
+		Task:        "Fix the failing test in pkg/clock",
+		Limits:      &executionv1.Limits{WallClockMs: 1_800_000, TokenLimit: 2_000_000},
+		Policy:      executionv1.Policy_POLICY_ASK,
+		Isolation:   executionv1.Isolation_ISOLATION_HOST,
+	}}}
+}
+
+func goldenEnded() *executionv1.ExecutionEnded {
+	return &executionv1.ExecutionEnded{
+		ExecutionId:  goldenExecutionID,
+		Outcome:      executionv1.Outcome_OUTCOME_LIMIT_REACHED,
+		StopReason:   executionv1.StopReason_STOP_REASON_WALL_CLOCK,
+		Termination:  executionv1.Termination_TERMINATION_UNVERIFIED,
+		LeftoverPids: []int32{4242, 4243},
+		Usage:        &executionv1.Usage{InputTokens: 1200, OutputTokens: 340, TotalTokens: 1540, CostMicros: 21000, Currency: "USD"},
+		Diff: &executionv1.DiffSummary{
+			BaseCommit: "1111111111111111111111111111111111111111", HeadCommit: "2222222222222222222222222222222222222222",
+			Branch: "ro/" + goldenRunID, FilesChanged: 3, LinesAdded: 40, LinesDeleted: 7, Bytes: 2048,
+			Sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		},
+		EndedUnixMs: 1_760_500_000_000,
+		LastSeq:     17,
+		Detail:      "wall clock reached",
+		Recovery:    true,
+	}
+}
+
+func goldenExecutionAcceptedEnded() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionAccepted{ExecutionAccepted: &executionv1.ExecutionAccepted{
+		ExecutionId: goldenExecutionID,
+		State:       executionv1.ExecutionAccepted_STATE_ENDED,
+		Ended:       goldenEnded(),
+	}}}
+}
+
+func goldenExecutionRefused() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionRefused{ExecutionRefused: &executionv1.ExecutionRefused{
+		ExecutionId: goldenExecutionID,
+		Reason:      executionv1.ExecutionRefused_REASON_LINGERING_UNAVAILABLE,
+		Detail:      "isolation unavailable: enable lingering",
+	}}}
+}
+
+func goldenToolCall() *executionv1.ToolCall {
+	return &executionv1.ToolCall{
+		ToolCallId: "call_1", Title: "Edit pkg/clock/clock.go", Kind: "edit",
+		Status: executionv1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS, Paths: []string{"pkg/clock/clock.go"},
+	}
+}
+
+func goldenExecutionEventToolCall() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEvent{ExecutionEvent: &executionv1.ExecutionEvent{
+		ExecutionId: goldenExecutionID, Seq: 3, TimeUnixMs: 1_760_499_000_000,
+		Kind: &executionv1.ExecutionEvent_ToolCall{ToolCall: goldenToolCall()},
+	}}}
+}
+
+func goldenExecutionEventGap() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEvent{ExecutionEvent: &executionv1.ExecutionEvent{
+		ExecutionId: goldenExecutionID, Seq: 4, TimeUnixMs: 1_760_499_100_000,
+		Kind: &executionv1.ExecutionEvent_Gap{Gap: &executionv1.Gap{CoversFrom: 4, CoversTo: 9}},
+	}}}
+}
+
+func goldenExecutionEventsAck() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ExecutionEventsAck{ExecutionEventsAck: &executionv1.ExecutionEventsAck{
+		ExecutionId: goldenExecutionID, LastContiguousSeq: 17, EndRecorded: true,
+	}}}
+}
+
+func goldenApprovalAsked() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ApprovalAsked{ApprovalAsked: &executionv1.ApprovalAsked{
+		ApprovalId: "approval_1", ExecutionId: goldenExecutionID, ToolCall: goldenToolCall(),
+		Options:     []executionv1.Decision{executionv1.Decision_DECISION_ALLOW_ONCE, executionv1.Decision_DECISION_DENY},
+		AskedUnixMs: 1_760_499_200_000, ExpiresAfterMs: 1_800_000,
+	}}}
+}
+
+func goldenApprovalDecision() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ApprovalDecision{ApprovalDecision: &executionv1.ApprovalDecision{
+		ApprovalId: "approval_1", ExecutionId: goldenExecutionID,
+		Decision: executionv1.Decision_DECISION_ALLOW_ONCE, DecidedBy: goldenAccountID,
+	}}}
+}
+
+func goldenExecutionCancel() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ExecutionCancel{ExecutionCancel: &executionv1.ExecutionCancel{
+		ExecutionId: goldenExecutionID,
+	}}}
+}
+
+func goldenExecutionEnded() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEnded{ExecutionEnded: goldenEnded()}}
+}
+
+func goldenHeldExecutions() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_HeldExecutions{HeldExecutions: &executionv1.HeldExecutions{
+		Executions: []*executionv1.HeldExecutions_Held{
+			{ExecutionId: goldenExecutionID, LastSeq: 17, State: executionv1.ExecutionAccepted_STATE_RUNNING},
+		},
+	}}}
+}
+
+func goldenHeldExecutionsReply() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeldExecutionsReply{HeldExecutionsReply: &executionv1.HeldExecutionsReply{
+		Answers: []*executionv1.HeldExecutionsReply_Answer{
+			{ExecutionId: goldenExecutionID, Action: executionv1.HeldExecutionsReply_ACTION_CONTINUE, LastContiguousSeq: 12},
+			{ExecutionId: "exec_01j00000000000000000000001", Action: executionv1.HeldExecutionsReply_ACTION_UNKNOWN},
+		},
+	}}}
+}
+
 func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
@@ -100,4 +246,67 @@ func TestGoldenSessionAnnounce(t *testing.T) {
 
 func TestGoldenRejectedUnauthorized(t *testing.T) {
 	checkGolden(t, "control_plane_message_rejected_unauthorized.binpb", goldenRejectedUnauthorized)
+}
+
+func TestGoldenWorkerHelloWithInstance(t *testing.T) {
+	checkGolden(t, "worker_message_hello_instance.binpb", goldenHelloWithInstance)
+}
+
+func TestGoldenRejectedAnotherInstance(t *testing.T) {
+	checkGolden(t, "control_plane_message_rejected_another_instance.binpb", goldenRejectedAnotherInstance)
+}
+
+func TestGoldenExecutionMessages(t *testing.T) {
+	for name, golden := range map[string]func() *workerv1.ControlPlaneMessage{
+		"control_plane_message_execution_dispatch.binpb":    goldenExecutionDispatch,
+		"control_plane_message_execution_events_ack.binpb":  goldenExecutionEventsAck,
+		"control_plane_message_approval_decision.binpb":     goldenApprovalDecision,
+		"control_plane_message_execution_cancel.binpb":      goldenExecutionCancel,
+		"control_plane_message_held_executions_reply.binpb": goldenHeldExecutionsReply,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+	for name, golden := range map[string]func() *workerv1.WorkerMessage{
+		"worker_message_execution_accepted_ended.binpb":  goldenExecutionAcceptedEnded,
+		"worker_message_execution_refused.binpb":         goldenExecutionRefused,
+		"worker_message_execution_event_tool_call.binpb": goldenExecutionEventToolCall,
+		"worker_message_execution_event_gap.binpb":       goldenExecutionEventGap,
+		"worker_message_approval_asked.binpb":            goldenApprovalAsked,
+		"worker_message_execution_ended.binpb":           goldenExecutionEnded,
+		"worker_message_held_executions.binpb":           goldenHeldExecutions,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+// Every body field of both frame types is classified, and exactly the
+// supervised-runs ones count as execution messages.
+func TestIsExecutionMessage(t *testing.T) {
+	want := map[protoreflect.Name]bool{
+		"execution_accepted": true, "execution_refused": true, "execution_event": true,
+		"approval_asked": true, "execution_ended": true, "held_executions": true,
+		"execution_dispatch": true, "execution_events_ack": true, "approval_decision": true,
+		"execution_cancel": true, "held_executions_reply": true,
+	}
+	execution := 0
+	for _, frame := range []proto.Message{&workerv1.WorkerMessage{}, &workerv1.ControlPlaneMessage{}} {
+		if workerws.IsExecutionMessage(frame) {
+			t.Errorf("an empty %T counts as an execution message", frame)
+		}
+		fields := frame.ProtoReflect().Descriptor().Oneofs().ByName("body").Fields()
+		for i := range fields.Len() {
+			f := fields.Get(i)
+			m := frame.ProtoReflect().New()
+			m.Set(f, protoreflect.ValueOfMessage(m.NewField(f).Message()))
+			if got := workerws.IsExecutionMessage(m.Interface()); got != want[f.Name()] {
+				t.Errorf("%s.%s: IsExecutionMessage = %v, want %v", frame.ProtoReflect().Descriptor().Name(), f.Name(), got, want[f.Name()])
+			}
+			if want[f.Name()] {
+				execution++
+			}
+		}
+	}
+	if execution != len(want) {
+		t.Errorf("found %d execution fields, want %d", execution, len(want))
+	}
 }

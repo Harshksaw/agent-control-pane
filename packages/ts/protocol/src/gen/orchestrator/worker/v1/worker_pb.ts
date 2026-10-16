@@ -16,13 +16,15 @@
 
 import type { GenEnum, GenFile, GenMessage } from "@bufbuild/protobuf/codegenv2";
 import { enumDesc, fileDesc, messageDesc } from "@bufbuild/protobuf/codegenv2";
+import type { ApprovalAsked, ApprovalDecision, ExecutionAccepted, ExecutionCancel, ExecutionDispatch, ExecutionEnded, ExecutionEvent, ExecutionEventsAck, ExecutionRefused, HeldExecutions, HeldExecutionsReply } from "../../execution/v1/execution_pb";
+import { file_orchestrator_execution_v1_execution } from "../../execution/v1/execution_pb";
 import type { Message } from "@bufbuild/protobuf";
 
 /**
  * Describes the file orchestrator/worker/v1/worker.proto.
  */
 export const file_orchestrator_worker_v1_worker: GenFile = /*@__PURE__*/
-  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSKXAwoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIAEIGCgRib2R5It4DChNDb250cm9sUGxhbmVNZXNzYWdlEjgKB3dlbGNvbWUYASABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlcldlbGNvbWVIABI6CghyZWplY3RlZBgCIAEoCzImLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVqZWN0ZWRIABJDCg1oZWFydGJlYXRfYWNrGAMgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJIZWFydGJlYXRBY2tIABI/Cg5zZXNzaW9uX2F0dGFjaBgEIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkF0dGFjaEgAEj0KDXNlc3Npb25faW5wdXQYBSABKAsyJC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25JbnB1dEgAEj8KDnNlc3Npb25fcmVzaXplGAYgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uUmVzaXplSAASQwoQc2Vzc2lvbl9hc3NpZ25lZBgHIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkFzc2lnbmVkSABCBgoEYm9keSLXAQoLV29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEhYKDndvcmtlcl92ZXJzaW9uGAIgASgJEiMKG3N1cHBvcnRlZF9wcm90b2NvbF92ZXJzaW9ucxgDIAMoCRIKCgJvcxgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSQAoMY2FwYWJpbGl0aWVzGAYgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJDYXBhYmlsaXRpZXMSFAoMZGlzcGxheV9uYW1lGAcgASgJInIKEldvcmtlckNhcGFiaWxpdGllcxIOCgZhZ2VudHMYASADKAkSEAoIZmVhdHVyZXMYAiADKAkSOgoJcmVzb3VyY2VzGAMgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZXNvdXJjZXMiOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQimwEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCSLdAQoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJInwKBlJlYXNvbhIWChJSRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUFTT05fVU5TVVBQT1JURURfUFJPVE9DT0xfVkVSU0lPThABEhgKFFJFQVNPTl9JTlZBTElEX0hFTExPEAISFwoTUkVBU09OX1VOQVVUSE9SSVpFRBADIj4KD1dvcmtlckhlYXJ0YmVhdBIZChF3b3JrZXJfc2Vzc2lvbl9pZBgBIAEoCRIQCghzZXF1ZW5jZRgCIAEoBCImChJXb3JrZXJIZWFydGJlYXRBY2sSEAoIc2VxdWVuY2UYASABKAQiTwoPU2Vzc2lvbkFubm91bmNlEhEKCXRtdXhfbmFtZRgBIAEoCRIVCg13b3Jrc3BhY2VfZGlyGAIgASgJEhIKCmFnZW50X3R5cGUYAyABKAkizAEKD1Nlc3Npb25Bc3NpZ25lZBISCgpzZXNzaW9uX2lkGAEgASgJEkAKB3JlZnVzYWwYAiABKA4yLy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Bc3NpZ25lZC5SZWZ1c2FsEg4KBmRldGFpbBgDIAEoCSJTCgdSZWZ1c2FsEhcKE1JFRlVTQUxfVU5TUEVDSUZJRUQQABIaChZSRUZVU0FMX0FHRU5UX01JU01BVENIEAESEwoPUkVGVVNBTF9JTlZBTElEEAIiPgoNU2Vzc2lvbk91dHB1dBISCgpzZXNzaW9uX2lkGAEgASgJEgsKA3NlcRgCIAEoBBIMCgRkYXRhGAMgASgMImIKD1Nlc3Npb25TbmFwc2hvdBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRILCgNzZXEYAyABKAQSDAoEZGF0YRgEIAEoDBINCgVmaW5hbBgFIAEoCCLVAQoNU2Vzc2lvblN0YXR1cxISCgpzZXNzaW9uX2lkGAEgASgJEjoKBXN0YXRlGAIgASgOMisub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uU3RhdHVzLlN0YXRlEhsKE2xhc3Rfb3V0cHV0X3VuaXhfbXMYAyABKAMiVwoFU3RhdGUSFQoRU1RBVEVfVU5TUEVDSUZJRUQQABISCg5TVEFURV9TVEFSVElORxABEhEKDVNUQVRFX1JVTk5JTkcQAhIQCgxTVEFURV9FWElURUQQAyJSCg1TZXNzaW9uQXR0YWNoEhIKCnNlc3Npb25faWQYASABKAkSEQoJdmlld2VyX2lkGAIgASgJEgwKBGNvbHMYAyABKA0SDAoEcm93cxgEIAEoDSIwCgxTZXNzaW9uSW5wdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRIMCgRkYXRhGAIgASgMIj8KDVNlc3Npb25SZXNpemUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIMCgRjb2xzGAIgASgNEgwKBHJvd3MYAyABKA1C8wEKGmNvbS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxQgtXb3JrZXJQcm90b1ABWk5naXRodWIuY29tL0hhcnNoa3Nhdy9hZ2VudC1jb250cm9sLXBhbmUvZ28vZ2VuL29yY2hlc3RyYXRvci93b3JrZXIvdjE7d29ya2VydjGiAgNPV1iqAhZPcmNoZXN0cmF0b3IuV29ya2VyLlYxygIWT3JjaGVzdHJhdG9yXFdvcmtlclxWMeICIk9yY2hlc3RyYXRvclxXb3JrZXJcVjFcR1BCTWV0YWRhdGHqAhhPcmNoZXN0cmF0b3I6Oldvcmtlcjo6VjFiBnByb3RvMw");
+  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSLDBgoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIABJKChJleGVjdXRpb25fYWNjZXB0ZWQYByABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkFjY2VwdGVkSAASSAoRZXhlY3V0aW9uX3JlZnVzZWQYCCABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvblJlZnVzZWRIABJECg9leGVjdXRpb25fZXZlbnQYCSABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50SAASQgoOYXBwcm92YWxfYXNrZWQYCiABKAsyKC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsQXNrZWRIABJECg9leGVjdXRpb25fZW5kZWQYCyABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkVuZGVkSAASRAoPaGVsZF9leGVjdXRpb25zGAwgASgLMikub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc0gAQgYKBGJvZHki3AYKE0NvbnRyb2xQbGFuZU1lc3NhZ2USOAoHd2VsY29tZRgBIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyV2VsY29tZUgAEjoKCHJlamVjdGVkGAIgASgLMiYub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZEgAEkMKDWhlYXJ0YmVhdF9hY2sYAyABKAsyKi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEFja0gAEj8KDnNlc3Npb25fYXR0YWNoGAQgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXR0YWNoSAASPQoNc2Vzc2lvbl9pbnB1dBgFIAEoCzIkLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbklucHV0SAASPwoOc2Vzc2lvbl9yZXNpemUYBiABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25SZXNpemVIABJDChBzZXNzaW9uX2Fzc2lnbmVkGAcgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXNzaWduZWRIABJKChJleGVjdXRpb25fZGlzcGF0Y2gYCCABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkRpc3BhdGNoSAASTQoUZXhlY3V0aW9uX2V2ZW50c19hY2sYCSABKAsyLS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50c0Fja0gAEkgKEWFwcHJvdmFsX2RlY2lzaW9uGAogASgLMisub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5BcHByb3ZhbERlY2lzaW9uSAASRgoQZXhlY3V0aW9uX2NhbmNlbBgLIAEoCzIqLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uQ2FuY2VsSAASTwoVaGVsZF9leGVjdXRpb25zX3JlcGx5GAwgASgLMi4ub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc1JlcGx5SABCBgoEYm9keSLsAQoLV29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEhYKDndvcmtlcl92ZXJzaW9uGAIgASgJEiMKG3N1cHBvcnRlZF9wcm90b2NvbF92ZXJzaW9ucxgDIAMoCRIKCgJvcxgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSQAoMY2FwYWJpbGl0aWVzGAYgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJDYXBhYmlsaXRpZXMSFAoMZGlzcGxheV9uYW1lGAcgASgJEhMKC2luc3RhbmNlX2lkGAggASgJInIKEldvcmtlckNhcGFiaWxpdGllcxIOCgZhZ2VudHMYASADKAkSEAoIZmVhdHVyZXMYAiADKAkSOgoJcmVzb3VyY2VzGAMgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZXNvdXJjZXMiOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQimwEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCSKFAgoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJIqMBCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASJwojUkVBU09OX1VOU1VQUE9SVEVEX1BST1RPQ09MX1ZFUlNJT04QARIYChRSRUFTT05fSU5WQUxJRF9IRUxMTxACEhcKE1JFQVNPTl9VTkFVVEhPUklaRUQQAxIlCiFSRUFTT05fQU5PVEhFUl9JTlNUQU5DRV9DT05ORUNURUQQBCI+Cg9Xb3JrZXJIZWFydGJlYXQSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSEAoIc2VxdWVuY2UYAiABKAQiJgoSV29ya2VySGVhcnRiZWF0QWNrEhAKCHNlcXVlbmNlGAEgASgEIk8KD1Nlc3Npb25Bbm5vdW5jZRIRCgl0bXV4X25hbWUYASABKAkSFQoNd29ya3NwYWNlX2RpchgCIAEoCRISCgphZ2VudF90eXBlGAMgASgJIswBCg9TZXNzaW9uQXNzaWduZWQSEgoKc2Vzc2lvbl9pZBgBIAEoCRJACgdyZWZ1c2FsGAIgASgOMi8ub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXNzaWduZWQuUmVmdXNhbBIOCgZkZXRhaWwYAyABKAkiUwoHUmVmdXNhbBIXChNSRUZVU0FMX1VOU1BFQ0lGSUVEEAASGgoWUkVGVVNBTF9BR0VOVF9NSVNNQVRDSBABEhMKD1JFRlVTQUxfSU5WQUxJRBACIj4KDVNlc3Npb25PdXRwdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRILCgNzZXEYAiABKAQSDAoEZGF0YRgDIAEoDCJiCg9TZXNzaW9uU25hcHNob3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIRCgl2aWV3ZXJfaWQYAiABKAkSCwoDc2VxGAMgASgEEgwKBGRhdGEYBCABKAwSDQoFZmluYWwYBSABKAgi1QEKDVNlc3Npb25TdGF0dXMSEgoKc2Vzc2lvbl9pZBgBIAEoCRI6CgVzdGF0ZRgCIAEoDjIrLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblN0YXR1cy5TdGF0ZRIbChNsYXN0X291dHB1dF91bml4X21zGAMgASgDIlcKBVN0YXRlEhUKEVNUQVRFX1VOU1BFQ0lGSUVEEAASEgoOU1RBVEVfU1RBUlRJTkcQARIRCg1TVEFURV9SVU5OSU5HEAISEAoMU1RBVEVfRVhJVEVEEAMiUgoNU2Vzc2lvbkF0dGFjaBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRIMCgRjb2xzGAMgASgNEgwKBHJvd3MYBCABKA0iMAoMU2Vzc2lvbklucHV0EhIKCnNlc3Npb25faWQYASABKAkSDAoEZGF0YRgCIAEoDCI/Cg1TZXNzaW9uUmVzaXplEhIKCnNlc3Npb25faWQYASABKAkSDAoEY29scxgCIAEoDRIMCgRyb3dzGAMgASgNQvMBChpjb20ub3JjaGVzdHJhdG9yLndvcmtlci52MUILV29ya2VyUHJvdG9QAVpOZ2l0aHViLmNvbS9IYXJzaGtzYXcvYWdlbnQtY29udHJvbC1wYW5lL2dvL2dlbi9vcmNoZXN0cmF0b3Ivd29ya2VyL3YxO3dvcmtlcnYxogIDT1dYqgIWT3JjaGVzdHJhdG9yLldvcmtlci5WMcoCFk9yY2hlc3RyYXRvclxXb3JrZXJcVjHiAiJPcmNoZXN0cmF0b3JcV29ya2VyXFYxXEdQQk1ldGFkYXRh6gIYT3JjaGVzdHJhdG9yOjpXb3JrZXI6OlYxYgZwcm90bzM", [file_orchestrator_execution_v1_execution]);
 
 /**
  * Every frame a worker sends.
@@ -69,6 +71,44 @@ export type WorkerMessage = Message<"orchestrator.worker.v1.WorkerMessage"> & {
      */
     value: SessionAnnounce;
     case: "sessionAnnounce";
+  } | {
+    /**
+     * Supervised runs. Sent only after a welcome listing "managed_runs".
+     *
+     * @generated from field: orchestrator.execution.v1.ExecutionAccepted execution_accepted = 7;
+     */
+    value: ExecutionAccepted;
+    case: "executionAccepted";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ExecutionRefused execution_refused = 8;
+     */
+    value: ExecutionRefused;
+    case: "executionRefused";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ExecutionEvent execution_event = 9;
+     */
+    value: ExecutionEvent;
+    case: "executionEvent";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ApprovalAsked approval_asked = 10;
+     */
+    value: ApprovalAsked;
+    case: "approvalAsked";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ExecutionEnded execution_ended = 11;
+     */
+    value: ExecutionEnded;
+    case: "executionEnded";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.HeldExecutions held_executions = 12;
+     */
+    value: HeldExecutions;
+    case: "heldExecutions";
   } | { case: undefined; value?: undefined };
 };
 
@@ -130,6 +170,39 @@ export type ControlPlaneMessage = Message<"orchestrator.worker.v1.ControlPlaneMe
      */
     value: SessionAssigned;
     case: "sessionAssigned";
+  } | {
+    /**
+     * Supervised runs. Sent only to a worker whose hello listed
+     * "managed_runs", on a connection whose welcome listed it too.
+     *
+     * @generated from field: orchestrator.execution.v1.ExecutionDispatch execution_dispatch = 8;
+     */
+    value: ExecutionDispatch;
+    case: "executionDispatch";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ExecutionEventsAck execution_events_ack = 9;
+     */
+    value: ExecutionEventsAck;
+    case: "executionEventsAck";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ApprovalDecision approval_decision = 10;
+     */
+    value: ApprovalDecision;
+    case: "approvalDecision";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.ExecutionCancel execution_cancel = 11;
+     */
+    value: ExecutionCancel;
+    case: "executionCancel";
+  } | {
+    /**
+     * @generated from field: orchestrator.execution.v1.HeldExecutionsReply held_executions_reply = 12;
+     */
+    value: HeldExecutionsReply;
+    case: "heldExecutionsReply";
   } | { case: undefined; value?: undefined };
 };
 
@@ -193,6 +266,20 @@ export type WorkerHello = Message<"orchestrator.worker.v1.WorkerHello"> & {
    * @generated from field: string display_name = 7;
    */
   displayName: string;
+
+  /**
+   * Random, opaque, chosen by each ro-worker process when it starts and
+   * never persisted: it names the process, where worker_id names the
+   * machine's identity. A hello with the current connection's instance_id is
+   * a reconnect and replaces that connection. A hello with a different one
+   * while the current connection is live is a second copy of the worker
+   * (for example a copied state directory on another machine) and is
+   * refused with REASON_ANOTHER_INSTANCE_CONNECTED (failure model F12).
+   * Empty from workers older than this field; empty matches only empty.
+   *
+   * @generated from field: string instance_id = 8;
+   */
+  instanceId: string;
 };
 
 /**
@@ -217,7 +304,9 @@ export type WorkerCapabilities = Message<"orchestrator.worker.v1.WorkerCapabilit
   agents: string[];
 
   /**
-   * Feature flags the worker supports, e.g. "pty", "git".
+   * Feature flags the worker supports, e.g. "pty", "git". "managed_runs"
+   * means it runs supervised executions (orchestrator.execution.v1); the
+   * control plane sends execution messages only to a worker listing it.
    *
    * @generated from field: repeated string features = 2;
    */
@@ -294,7 +383,8 @@ export type WorkerWelcome = Message<"orchestrator.worker.v1.WorkerWelcome"> & {
   heartbeatIntervalSeconds: number;
 
   /**
-   * Optional features this control plane supports, e.g. "terminal_sessions".
+   * Optional features this control plane supports, e.g. "terminal_sessions",
+   * "managed_runs".
    * A worker uses a feature only if it is listed here, so a new worker never
    * sends a message an older control plane would reject.
    *
@@ -360,6 +450,18 @@ export enum WorkerRejected_Reason {
    * @generated from enum value: REASON_UNAUTHORIZED = 3;
    */
   UNAUTHORIZED = 3,
+
+  /**
+   * Another instance of this worker (a different instance_id) holds the
+   * worker's live connection. Retryable: the worker retries with its
+   * normal backoff and gets in once that connection ends, at once after a
+   * clean goodbye, or after the heartbeat timeout if the other instance
+   * crashed or is cut off. The hello opened no session and replaced
+   * nothing.
+   *
+   * @generated from enum value: REASON_ANOTHER_INSTANCE_CONNECTED = 4;
+   */
+  ANOTHER_INSTANCE_CONNECTED = 4,
 }
 
 /**
