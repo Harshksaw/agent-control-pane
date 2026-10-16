@@ -64,7 +64,7 @@ dies.
 | | |
 |---|---|
 | Today | tmux keeps terminal agents alive. The new worker re-announces and re-attaches. |
-| Runs (proposed) | The executions' scopes keep running without the worker, under their `RuntimeMaxSec`, so the deadline still holds. v1 does not re-adopt a running ACP agent: the stdio pipe died with the old process. On start, the worker reads its execution records and finds their scopes. It stops each with the F5 escalation, after confirming the `RO_EXECUTION_ID` tag in the process-group fallback, and reports each as ended with `end_reason = worker_restarted`, `termination = verified` and the worktree kept. Whether ACP `loadSession` could resume them is a later question (both adapters advertise it; the spike didn't exercise it). |
+| Runs (proposed) | The executions' scopes keep running without the worker, under their `RuntimeMaxSec`, so the deadline still holds. v1 does not re-adopt a running ACP agent: the stdio pipe died with the old process. On start, the worker reads its execution records and finds their scopes. It stops each with the F5 escalation, after confirming the `RO_EXECUTION_ID` tag in the process-group fallback, and reports each as ended with `end_reason = worker_restarted`, `termination = verified` and the worktree kept. A scope the backstop already stopped is reported as `limit_reached` / `wall_clock` instead (F6): systemd keeps a timed-out scope as failed with `Result=timeout` until it is reset (checked on this VPS, 15 Oct), and on the container path `timeout` exits 124, or 137 after `-k`. The worker resets the scope once its end report is acknowledged. Whether ACP `loadSession` could resume them is a later question (both adapters advertise it; the spike didn't exercise it). |
 | If the worker never restarts | Nothing supervises the executions any more, but `RuntimeMaxSec` still ends them at their deadline. The run becomes `lost` after the grace period (F3). The worker's systemd unit restarts it on failure (`infra/deploy`, #39), but not after exit 3 (revoked): see F11. |
 | Guaranteed | No execution runs past its deadline, whatever happens to the worker. |
 
@@ -81,7 +81,7 @@ dies.
 
 | | |
 |---|---|
-| Wall clock | Enforced twice: by the worker's monotonic timer (the clean path, F5), and by a backstop that needs no worker: systemd's `RuntimeMaxSec` with `TimeoutStopSec=5s` on the scope, or `timeout -k 5s` as the container's entrypoint. A process ignoring SIGTERM is SIGKILLed at most 5 s later (checked on this VPS). Then `outcome = limit_reached`, `stop_reason = wall_clock`. |
+| Wall clock | Enforced twice: by the worker's monotonic timer (the clean path, F5), and by a backstop that needs no worker: systemd's `RuntimeMaxSec` with `TimeoutStopSec=5s` on the scope, or `timeout -k 5s` as the container's entrypoint. A process ignoring SIGTERM is SIGKILLed at most 5 s later (checked on this VPS). Then `outcome = limit_reached`, `stop_reason = wall_clock`, **recorded by the worker**: at once on the clean path, and after a restart if the backstop fired first (F4). If the worker never returns, nobody records it: the run is `lost` (F3), although its deadline held. |
 | Tokens | Only if the adapter reports usage (not yet seen live; plan task A0). Checked as reports arrive, so it can overshoot by up to one model turn. Labelled "best effort". |
 | Money | No ceiling in v1. Cost is shown only if reported. A real ceiling needs a provider-side hard cap or enforcement on the model request path. |
 
@@ -99,7 +99,7 @@ dies.
 |---|---|
 | Dispatch | The execution id is the dispatch id. The worker writes and fsyncs its execution record before starting any process, and answers a repeat with that record's state (`accepted`, `running`, or `ended` + the end report). Nothing starts twice. |
 | Events | The control plane accepts only `last_contiguous_seq + 1`. A repeat with identical content is ignored. **A repeat with different content is an integrity error:** recorded and shown on the run, never silently dropped. This can happen if a power loss lost a sent-but-unsynced event, which fsync-before-send prevents. |
-| Wrong sender | A report about an execution from any worker but its own is refused. So is a report from a superseded connection of the right worker: only the current connection is routed (#33), and the state-directory lock means one process per worker identity. |
+| Wrong sender | A report about an execution from any worker but its own is refused. So is a report from a superseded connection of the right worker: only the current connection is routed (#33). A report from a worker process other than the one that accepted the execution is refused too (F12). |
 | Gap over accepted events | After a lost ack, a gap may cover seqs already stored. Stored events are kept; the gap applies only past `last_contiguous_seq`. |
 
 ### F9. The worker's event buffer fills (control plane away for long)
@@ -121,6 +121,16 @@ dies.
 |---|---|
 | Today | The gateway closes the connection, and the worker exits 3 on its next connect. Its systemd unit does not restart it. |
 | Runs (proposed) | Revoking a worker first records a cancel intent for its executions. On the exit-3 path the worker runs the F5 escalation for every execution it holds before exiting. If it can't, `RuntimeMaxSec` still ends them. They become `cancelled` if the worker reported, else `lost` after the grace period. |
+
+### F12. One worker identity runs on two machines
+
+| | |
+|---|---|
+| Today | The state-directory lock is a host-local `flock`. A copied state directory (a restored backup, a cloned VM) carries the same worker id and credential to a second machine. Both pass the gateway's checks, and each new connection replaces the other's, as two processes on one host did before the lock (seen 12 Oct). An execution on the replaced side keeps running while its reports are dropped. |
+| Runs (proposed) | Each `ro-worker` process picks a random `instance_id` at start and sends it in its hello (a new field). A hello from the **same** instance replaces the current connection, as today: a reconnect keeps its executions. A hello from a **different** instance is refused while the current connection is live, and retries with backoff. It gets in once the old connection has gone: at once after a clean shutdown (the worker says goodbye), and after a crash once the heartbeat timeout ends the old connection. The worker page shows "a second copy of this worker is trying to connect". Each execution records the instance that accepted it. Reports about it from any other instance are refused, and the new instance after a restart stops it (F4). |
+| Guaranteed | One process speaks for a worker identity at a time, on any number of machines. An execution's reports come only from the process that runs it. |
+| Not guaranteed | Which copy wins: the first one connected keeps the identity. If the other copy gets in during a long partition, the first copy's executions still end at their deadline (F6), but go unreported and become `lost` (F3). |
+| Cost | After a crash, a restarted worker waits up to the heartbeat timeout before it reconnects. This applies to terminal sessions too. |
 
 ## What this does not protect you from
 

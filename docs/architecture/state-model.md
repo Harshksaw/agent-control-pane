@@ -131,9 +131,12 @@ never retries on its own. A retry, when it comes, is a **new** Execution
 with the next `attempt` number, a new worktree and a new branch.
 
 **Ownership without a Lease table.** An Execution has exactly one possible
-writer: the worker it was dispatched to, presenting that worker's live
-credential. There is nothing to fence between writers, so v1 has no lease
-generation. A retry's new id is what keeps an old attempt's reports apart.
+writer: the worker process that accepted it, on the worker it was
+dispatched to, presenting that worker's live credential. The process is
+named by the `instance_id` it sends in its hello; a second process with the
+same identity, such as a copied state directory on another machine, is
+refused while the first is connected (failure model F12). There is nothing
+to fence between writers, so v1 has no lease generation. A retry's new id is what keeps an old attempt's reports apart.
 
 Liveness is not stored. The control plane keeps "last heard" per execution
 in memory: every heartbeat of its worker renews it. It decides only what
@@ -142,7 +145,7 @@ after its own deadline plus a grace period. Late reports from its worker
 are still accepted and marked `received_late` (design §3).
 
 Holds:
-- the run, `attempt`, the worker;
+- the run, `attempt`, the worker, and the worker instance that accepted it;
 - `state`: dispatched, accepted, running, stopping, ended;
 - `last_contiguous_seq` of its events;
 - the worktree path and branch;

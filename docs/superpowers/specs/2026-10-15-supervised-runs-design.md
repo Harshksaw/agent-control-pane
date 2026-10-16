@@ -162,9 +162,15 @@ negotiated. Nothing is renumbered, and no terminal frame changes.
 **Only the current connection speaks for a worker.** Execution messages go
 through the same gateway routing as terminal messages today (#33):
 - a message from a superseded connection is dropped, never applied;
-- the worker's state-directory lock means one worker identity runs one
-  process, so two live sessions of the same worker can't both hold an
-  execution.
+- each `ro-worker` process sends a random `instance_id` in its hello (a new
+  field). A hello from the same instance replaces the connection (a
+  reconnect). A hello from a different instance is refused while the
+  current connection is live, and retries; it gets in once that connection
+  ends (goodbye, or the heartbeat timeout after a crash). The state-directory
+  lock stops a second process on one host. This stops one on another host,
+  for example from a copied state directory (failure model F12);
+- each execution records the instance that accepted it, and reports about
+  it from any other instance are refused.
 
 That fences an old session without a generation number. A worker whose
 credential is revoked can't connect at all.
@@ -428,7 +434,7 @@ restart (failure model F4).
 | Proposed | Decision |
 |---|---|
 | D-0xx-a | Three tables (AgentRun, Execution, ApprovalRequest) and a per-subject sequence on Event, with the cut list and reasons in `state-model.md` |
-| D-0xx-b | One possible writer per Execution (its worker); no Lease table or generation in v1; leases decide display only; `lost` only after deadline + grace; late reports accepted |
+| D-0xx-b | One possible writer per Execution (the worker instance that accepted it; a second instance of a worker is refused while the first is connected, not swapped in); no Lease table or generation in v1; leases decide display only; `lost` only after deadline + grace; late reports accepted |
 | D-0xx-c | Approvals: advisory on the host (stated), session mode pinned and checked, project agent settings neutralised or refused, one expiry rule, fail closed at expiry, the worker's answer is the record, "this once" only |
 | D-0xx-d | Diffs: pull-through over the worker's connection, never stored, sha256 recorded |
 | D-0xx-e | Wall clock is the only hard limit (systemd `RuntimeMaxSec`); tokens best effort; money display only |
@@ -453,3 +459,5 @@ findings and their fixes:
 | Reconnect under-specified | Explicit reconnect sequence; dispatch and cancel re-sent; record written before any process starts (§3, §4) |
 | `--shared` clones expose objects and break on GC; egress can exfiltrate tokens; OAuth refresh unclear | `--no-local --single-branch`; egress risk stated; OAuth tested, with API keys only as the fallback (§7, §8) |
 | `task dev` isn't an install; macOS has no cgroups | Developer path named as such; platforms stated (§1, §11) |
+| (CodeRabbit) The state-directory lock is host-local: a copied state directory runs the same identity on two machines, each replacing the other's connection while executions on the replaced side run on | A per-process `instance_id` in the hello; a different instance is refused while the current connection is live; executions record their instance (§4, failure model F12) |
+| (CodeRabbit) Nothing recorded `limit_reached` when the backstop, not the worker, ended an execution | A restarted worker reads the scope's `Result=timeout` (or `timeout`'s exit status) and reports `limit_reached`; with no worker, the run is `lost` (failure model F4, F6) |

@@ -59,12 +59,17 @@ Milestones, in order of payoff:
     reconnect: stored events are kept and replay doesn't stall;
   - an identical repeat is ignored;
   - a different repeat is an integrity error;
-  - a report from another worker, or from a superseded connection of the
-    same worker, is refused.
+  - a report from another worker, from a superseded connection of the
+    same worker, or from another instance of it, is refused.
 - [ ] **A4. Protocol.** `orchestrator.execution.v1` messages (design §4),
-  oneof fields in worker.v1, and the `managed_runs` feature. Fear: all.
+  oneof fields in worker.v1, the `managed_runs` feature, and `instance_id`
+  in `WorkerHello`. The gateway refuses a hello from a different instance
+  while the current connection is live (failure model F12). Fear: all.
   Verify: `buf breaking` clean; contract fixtures decoded in Go, TS and
-  Python; old workers without the feature are never sent runs.
+  Python; old workers without the feature are never sent runs; two workers
+  sharing one state directory in separate temp dirs (no shared lock):
+  the second is refused and retries, never replaces the first, and gets in
+  once the first says goodbye or times out.
 - [ ] **A5. Worker executor: workspace and ACP.**
   - A worktree and branch per execution.
   - An isolated agent config directory per execution (design §8).
@@ -87,12 +92,15 @@ Milestones, in order of payoff:
   - Cancel, deadline, revoke (the exit-3 path), the worker's own shutdown
     and an `unknown` execution all share one escalation: explicit
     `session/cancel` → stop the scope → kill → verify the cgroup is empty.
-  - Unfinished executions are stopped on start (failure model F4).
+  - Unfinished executions are stopped on start (failure model F4); one
+    the backstop already stopped (`Result=timeout`) is reported as
+    `limit_reached`, and its scope reset after the ack.
 
   Fear: ■. Verify:
   - the spike's non-cooperative mock agent with a `setsid` child: the
     scope stop leaves nothing, and `termination = verified`;
-  - SIGKILL the worker mid-run: the scope still ends at `RuntimeMaxSec`;
+  - SIGKILL the worker mid-run: the scope still ends at `RuntimeMaxSec`,
+    and the restarted worker reports `limit_reached` / `wall_clock`;
   - a child that ignores SIGTERM: the cgroup is empty within
     `RuntimeMaxSec + TimeoutStopSec`;
   - in the fallback, the child is reported as `unverified` with its PID.
