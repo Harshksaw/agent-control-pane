@@ -17,7 +17,13 @@
 //     on-disk buffer before the sender sees them; at the bound, the oldest
 //     tool progress folds into gap events that cover their seq range;
 //     acknowledgements trim the buffer, which survives a restart (design
-//     §3, failure model F9).
+//     §3, failure model F9);
+//   - stops it with one escalation whatever the reason (cancel, deadline,
+//     revoke, the worker's shutdown, an execution the control plane does
+//     not know): session/cancel, then the containment's SIGTERM, SIGKILL and
+//     verification (stop.go, design §5). The containment's own deadline
+//     holds even if the worker dies, and a restarted worker reports what it
+//     can verify of what an earlier process left (failure model F4, F12).
 //
 // ACP is a structured protocol, not terminal output: the executor reads its
 // typed messages and never parses bytes a terminal would show. Tool output

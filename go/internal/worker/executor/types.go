@@ -89,6 +89,14 @@ const (
 	StopWorkerRestarted StopReason = "worker_restarted"
 	// The wall-clock limit was reached.
 	StopWallClock StopReason = "wall_clock"
+	// The owner cancelled the run.
+	StopCancelled StopReason = "cancelled"
+	// The worker's credential was revoked (failure model F11).
+	StopRevoked StopReason = "revoked"
+	// The worker itself shut down.
+	StopWorkerShutdown StopReason = "worker_shutdown"
+	// The control plane answered `unknown` for it on reconnect (design §4).
+	StopUnknownExecution StopReason = "unknown_execution"
 )
 
 // Termination says whether the end of an execution's processes was
