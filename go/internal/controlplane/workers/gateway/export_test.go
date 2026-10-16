@@ -12,3 +12,11 @@ func (o *Outbound) Len() int { return len(o.ch) }
 func (r *Registry) RouteForTest(workerID string, o *Outbound, fn func()) bool {
 	return r.route(workerID, o, fn)
 }
+
+// NewOutboundForInstance is NewOutboundForTest for a connection from
+// instanceID that negotiated managed_runs or not.
+func NewOutboundForInstance(n int, instanceID string, managedRuns bool) *Outbound {
+	o := newOutbound(n)
+	o.instanceID, o.managedRuns = instanceID, managedRuns
+	return o
+}

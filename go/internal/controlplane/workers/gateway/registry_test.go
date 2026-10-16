@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 )
@@ -151,5 +152,111 @@ func TestAdmitOpensAndRegistersAsOneStep(t *testing.T) {
 	case <-first.Retired():
 	default:
 		t.Fatal("the first connection was not retired by the second")
+	}
+}
+
+// A connection from another instance of the worker is refused while the live
+// one stands: open never runs (so no session is superseded), nothing is
+// replaced, and the refusal is recorded until the live connection ends.
+func TestAdmitRefusesAnotherInstance(t *testing.T) {
+	reg := gateway.NewRegistry()
+	first := gateway.NewOutboundForInstance(4, "inst_a", false)
+	unregisterFirst, err := reg.Admit("worker_x", first, func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		second := gateway.NewOutboundForInstance(4, "inst_b", false)
+		if _, err := reg.Admit("worker_x", second, func() error { t.Fatal("open ran for another instance"); return nil }); !errors.Is(err, gateway.ErrAnotherInstance) {
+			t.Fatalf("admit another instance: %v, want ErrAnotherInstance", err)
+		}
+	}
+	select {
+	case <-first.Retired():
+		t.Fatal("the live connection was retired by another instance")
+	default:
+	}
+	if id, ok := reg.Instance("worker_x"); !ok || id != "inst_a" {
+		t.Fatalf("instance = %q %v, want inst_a", id, ok)
+	}
+	c, ok := reg.InstanceConflict("worker_x")
+	if !ok || c.ConnectedInstanceID != "inst_a" || c.RefusedInstanceID != "inst_b" || c.Refusals != 2 || c.LastRefusedAt.IsZero() {
+		t.Fatalf("conflict = %+v %v, want two refusals of inst_b against inst_a", c, ok)
+	}
+
+	// The same instance reconnecting is admitted and replaces the
+	// connection, and keeps the conflict: the other copy is still out there.
+	again := gateway.NewOutboundForInstance(4, "inst_a", false)
+	unregisterAgain, err := reg.Admit("worker_x", again, func() error { return nil })
+	if err != nil {
+		t.Fatalf("same instance: %v", err)
+	}
+	<-first.Retired()
+	unregisterFirst(nil)
+	if _, ok := reg.InstanceConflict("worker_x"); !ok {
+		t.Fatal("a replaced connection's cleanup cleared the conflict")
+	}
+
+	// Once the live connection ends, the other instance gets in.
+	unregisterAgain(nil)
+	if _, ok := reg.InstanceConflict("worker_x"); ok {
+		t.Fatal("the conflict outlived the live connection")
+	}
+	if _, err := reg.Admit("worker_x", gateway.NewOutboundForInstance(4, "inst_b", false), func() error { return nil }); err != nil {
+		t.Fatalf("another instance after the live connection ended: %v", err)
+	}
+}
+
+// A hello without an instance id (an older ro-worker) matches only another
+// without one, so it cannot push out an instance that has one, nor the
+// reverse.
+func TestEmptyInstanceMatchesOnlyEmpty(t *testing.T) {
+	reg := gateway.NewRegistry()
+	if _, err := reg.Admit("worker_x", gateway.NewOutboundForInstance(4, "", false), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Admit("worker_x", gateway.NewOutboundForInstance(4, "", false), func() error { return nil }); err != nil {
+		t.Fatalf("an older worker reconnecting: %v", err)
+	}
+	if _, err := reg.Admit("worker_x", gateway.NewOutboundForInstance(4, "inst_a", false), func() error { return nil }); !errors.Is(err, gateway.ErrAnotherInstance) {
+		t.Fatalf("an instance over an older worker's connection: %v, want ErrAnotherInstance", err)
+	}
+
+	reg = gateway.NewRegistry()
+	if _, err := reg.Admit("worker_y", gateway.NewOutboundForInstance(4, "inst_a", false), func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Admit("worker_y", gateway.NewOutboundForInstance(4, "", false), func() error { return nil }); !errors.Is(err, gateway.ErrAnotherInstance) {
+		t.Fatalf("an older worker over an instance's connection: %v, want ErrAnotherInstance", err)
+	}
+}
+
+// Execution messages are queued only for a connection that negotiated
+// managed_runs; anything else is unaffected.
+func TestSendHoldsBackExecutionMessagesWithoutManagedRuns(t *testing.T) {
+	dispatch := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ExecutionDispatch{
+		ExecutionDispatch: &executionv1.ExecutionDispatch{ExecutionId: "exec_x"},
+	}}
+	input := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionInput{
+		SessionInput: &workerv1.SessionInput{SessionId: "tsess_x", Data: []byte("x")},
+	}}
+
+	reg := gateway.NewRegistry()
+	old := gateway.NewOutboundForInstance(4, "inst_a", false)
+	reg.Register("worker_old", old)
+	if err := reg.Send("worker_old", dispatch); !errors.Is(err, gateway.ErrFeatureNotNegotiated) {
+		t.Fatalf("dispatch to a worker without managed_runs: %v, want ErrFeatureNotNegotiated", err)
+	}
+	if err := reg.Send("worker_old", input); err != nil {
+		t.Fatalf("terminal input: %v", err)
+	}
+	if old.Len() != 1 {
+		t.Fatalf("queued %d, want only the terminal input", old.Len())
+	}
+
+	runs := gateway.NewOutboundForInstance(4, "inst_b", true)
+	reg.Register("worker_runs", runs)
+	if err := reg.Send("worker_runs", dispatch); err != nil || runs.Len() != 1 {
+		t.Fatalf("dispatch to a worker with managed_runs: %v, queued %d", err, runs.Len())
 	}
 }
