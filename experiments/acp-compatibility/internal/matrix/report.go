@@ -266,7 +266,7 @@ func WriteRealReport(results []*RealResult, dir string) error {
 
 	var b strings.Builder
 	b.WriteString(header("Real ACP adapters: handshake only"))
-	b.WriteString("Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers supplied in `mcpServers`; the Claude adapter still started servers from the user's local configuration), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. **No `session/prompt` was sent** (asserted from the wire transcript). Emails, organisation and plan are redacted.\n\n")
+	b.WriteString("Each run: `npx -y <package>@<exact version>` in a fresh temp directory, `initialize` (protocolVersion 1, no fs/terminal capabilities), `session/new` (cwd = that temp directory, no MCP servers supplied in `mcpServers`; the Claude adapter still started servers from the user's local configuration), 3 s to collect follow-up notifications, then the SDK's shutdown and a /proc check of the whole process tree. Where the agent's PID was unknown the tree could not be checked; those rows say `unverified` instead of a survivor count. **No `session/prompt` was sent** (asserted from the wire transcript). Emails, organisation and plan are redacted.\n\n")
 	b.WriteString("| Adapter | SDK | init | session/new | protocol | prompt sent | tree size | survivors after SDK shutdown | left at end |\n|---|---|---|---|---|---|---|---|---|\n")
 	for _, r := range red {
 		initS, sessS, proto := "ok", "ok", "-"
@@ -281,9 +281,13 @@ func WriteRealReport(results []*RealResult, dir string) error {
 		if r.Init != nil {
 			proto = fmt.Sprint(r.Init.ProtocolVersion)
 		}
-		fmt.Fprintf(&b, "| %s@%s | %s | %s (%dms) | %s (%dms) | %s | %v | %d | %d | %d |\n",
+		surv, left := fmt.Sprint(len(r.SurvivorsAfterSDK)), fmt.Sprint(len(r.LeftAtEnd))
+		if r.CleanupInconclusive != "" {
+			surv, left = "unverified", "unverified"
+		}
+		fmt.Fprintf(&b, "| %s@%s | %s | %s (%dms) | %s (%dms) | %s | %v | %d | %s | %s |\n",
 			r.Adapter.Name, r.Adapter.Version, r.SDK, initS, r.InitMS, sessS, r.SessionMS, proto,
-			r.PromptSent, len(r.TreeBeforeShutdown), len(r.SurvivorsAfterSDK), len(r.LeftAtEnd))
+			r.PromptSent, len(r.TreeBeforeShutdown), surv, left)
 	}
 
 	done := map[string]bool{}
@@ -330,6 +334,9 @@ func WriteRealReport(results []*RealResult, dir string) error {
 			}
 			fmt.Fprintf(&b, "- process tree before shutdown (%d): `%s`\n", len(tree), strings.Join(tree, "; "))
 			fmt.Fprintf(&b, "- shutdown: %dms, err=`%s`\n", x.ShutdownMS, x.ShutdownErr)
+			if x.CleanupInconclusive != "" {
+				fmt.Fprintf(&b, "- **cleanup not verified:** %s. The counts below are not evidence that the tree is gone.\n", x.CleanupInconclusive)
+			}
 			var surv []string
 			for _, p := range x.SurvivorsAfterSDK {
 				surv = append(surv, fmt.Sprintf("%d %s (pgid %d)", p.PID, p.Comm, p.PGID))

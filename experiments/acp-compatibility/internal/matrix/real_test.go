@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -32,6 +34,25 @@ func TestRedact(t *testing.T) {
 	want = `{"organization":"<redacted>", "plan":"<redacted>", "label":"<redacted>", "kind":"account"}`
 	if got := redact(in); got != want {
 		t.Fatalf("spaced: got %s\nwant %s", got, want)
+	}
+}
+
+// A run whose tree could not be inspected must not read as a clean one.
+func TestReportMarksUnverifiedCleanup(t *testing.T) {
+	dir := t.TempDir()
+	r := &RealResult{SDK: "sdk", Adapter: Adapter{Name: "agent", Version: "1.0.0"},
+		CleanupInconclusive: "agent PID unknown; process-tree cleanup not verified"}
+	if err := WriteRealReport([]*RealResult{r}, dir); err != nil {
+		t.Fatal(err)
+	}
+	md, err := os.ReadFile(filepath.Join(dir, "real-adapters.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"| unverified | unverified |", "**cleanup not verified:** agent PID unknown"} {
+		if !strings.Contains(string(md), want) {
+			t.Errorf("report lacks %q:\n%s", want, md)
+		}
 	}
 }
 
