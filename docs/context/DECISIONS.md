@@ -300,3 +300,15 @@ for contract and security issues, not for look and feel.
 **Rules out:** Claude Code building or restyling pages and components. If
 a backend change needs UI follow-up, Claude Code writes it up as a task
 for Gemini or Codex (in the plan or STATUS) instead of doing it.
+
+## D-019 · 2026-10-15 · The dashboard's host name is cockpit.harshsaw.ca
+
+Deploy plan choice P1, made by the owner. The other choices (P2–P6) are
+taken as proposed: nginx in front, `/api/` straight to the control plane,
+the existing Postgres container (own role and database, `ro_prod`), the
+first worker on this VPS, and port 3000 closed in the firewall.
+
+**Why:** `ro` (Remote Orchestrator) says nothing to anyone else; the
+dashboard is where the owner steers agents from.
+**Rules out:** `ro.harshsaw.ca`, used as a placeholder in the plan. D-018 is
+taken on the unmerged `ui/radix-primitives` branch, hence D-019.

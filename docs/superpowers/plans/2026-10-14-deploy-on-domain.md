@@ -1,6 +1,6 @@
 # Deploy on the owner's domain (D-014): plan
 
-Status: **proposed, awaiting the owner's choices (§1).** Written 14 Oct by
+Status: **choices made 15 Oct (D-019): P1 `cockpit.harshsaw.ca`, P2–P6 as proposed.** Waiting on the DNS record and the install. Written 14 Oct by
 Claude Code after the auth review fixes. Starts once the auth stack
 (#24–#30, #31) has merged; D-014 rules out a public address before that.
 
@@ -13,7 +13,7 @@ from the sites that hold them.
 
 | # | Choice | Proposed | Alternative |
 |---|---|---|---|
-| P1 | Host name | `ro.harshsaw.ca` | any name; it needs a DNS A record to the VPS |
+| P1 | Host name | **`cockpit.harshsaw.ca`** (chosen 15 Oct, D-019; the rest of this plan still says `ro.harshsaw.ca`) | any name; it needs a DNS A record to the VPS |
 | P2 | Front proxy | **nginx**, one more site beside the existing ones; certbot for the certificate | Caddy: would have to replace nginx for every site |
 | P3 | Where `/api/*` goes | **nginx → control plane directly**; Next serves pages only | nginx → Next → control plane (the design's sketch): one more hop, and Next passes a client's `X-Forwarded-For` through |
 | P4 | Database | the existing compose container `remote-orchestrator-postgres-1` (127.0.0.1:5432), with a production database and password | PostgreSQL on the host |
