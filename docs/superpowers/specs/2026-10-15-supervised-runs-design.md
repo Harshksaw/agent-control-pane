@@ -437,6 +437,9 @@ restart (failure model F4).
 
 ## 13. Decisions to record if approved
 
+Approved by the owner on 17 Oct, as written: D-0xx-a…h are D-021…D-028 in
+`docs/context/DECISIONS.md`.
+
 | Proposed | Decision |
 |---|---|
 | D-0xx-a | Three tables (AgentRun, Execution, ApprovalRequest) and a per-subject sequence on Event, with the cut list and reasons in `state-model.md` |
