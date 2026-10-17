@@ -100,6 +100,13 @@ type Config struct {
 	// ExitGrace is how long the agent gets to exit after its stdin closes
 	// at the end of a turn, before its containment is stopped.
 	ExitGrace time.Duration
+	// CancelGrace is how long the turn gets to end after session/cancel
+	// before the containment is stopped (design §5: 10 s).
+	CancelGrace time.Duration
+	// BackstopGrace is added to an execution's duration for the
+	// containment's own deadline (RuntimeMaxSec), which holds even if the
+	// worker dies (design §5).
+	BackstopGrace time.Duration
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -109,6 +116,8 @@ type Config struct {
 const (
 	DefaultHandshakeTimeout = 60 * time.Second
 	DefaultExitGrace        = 2 * time.Second
+	DefaultCancelGrace      = 10 * time.Second
+	DefaultBackstopGrace    = 5 * time.Minute
 )
 
 // Executor runs supervised executions on the worker: one worktree, one
@@ -151,6 +160,12 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.ExitGrace <= 0 {
 		cfg.ExitGrace = DefaultExitGrace
+	}
+	if cfg.CancelGrace <= 0 {
+		cfg.CancelGrace = DefaultCancelGrace
+	}
+	if cfg.BackstopGrace <= 0 {
+		cfg.BackstopGrace = DefaultBackstopGrace
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -197,6 +212,7 @@ func (e *Executor) load(id string) error {
 		return err
 	}
 	x := newExecution(e, rec, buf)
+	x.recovering = rec.State != StateEnded
 	e.execs[id] = x
 	x.startPump()
 	if rec.State == StateEnded {
@@ -397,7 +413,13 @@ func (e *Executor) EndAcked(executionID string) error {
 	default:
 		return fmt.Errorf("execution %s has not ended", executionID)
 	}
-	return x.update(func(r *Record) { r.EndAcked = true })
+	if err := x.update(func(r *Record) { r.EndAcked = true }); err != nil {
+		return err
+	}
+	// A scope the backstop stopped stays loaded, failed, until now
+	// (failure model F4).
+	e.cfg.Containment.Release(context.Background(), executionID, x.record().Process)
+	return nil
 }
 
 // Held lists the executions this worker holds: running ones, and ended
@@ -443,16 +465,6 @@ func (e *Executor) get(id string) (*execution, error) {
 		return nil, fmt.Errorf("unknown execution %s", id)
 	}
 	return x, nil
-}
-
-// Close waits for running executions to end, then releases the buffers.
-// Stopping running executions on shutdown is plan task A6.
-func (e *Executor) Close() error {
-	e.mu.Lock()
-	e.closed = true
-	e.mu.Unlock()
-	e.wg.Wait()
-	return e.closeAll()
 }
 
 func (e *Executor) closeAll() error {

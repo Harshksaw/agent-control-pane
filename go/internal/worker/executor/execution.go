@@ -45,20 +45,35 @@ type execution struct {
 	msg       messageAcc
 
 	done     chan struct{} // closed once the end is recorded
+	ended    bool          // guarded by mu; no event is appended once set
 	wake     chan struct{}
 	quit     chan struct{}
 	quitOnce sync.Once
 	pumpDone chan struct{}
+
+	// Stopping (stop.go). recovering marks an execution an earlier worker
+	// process ran: this instance never adds events to it.
+	recovering bool
+	stopReason StopReason // guarded by mu
+	stopCh     chan struct{}
+	conn       *acp.ClientSideConnection // guarded by mu
+	proc       *supervisor.Process       // guarded by mu
+	promptOnce sync.Once
+	promptDone chan struct{}
+	termOnce   sync.Once
+	term       supervisor.Termination
 }
 
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 	return &execution{
 		e: e, id: rec.Dispatch.ExecutionID, buf: buf, rec: *rec,
-		cursor:   buf.ackedSeq(),
-		done:     make(chan struct{}),
-		wake:     make(chan struct{}, 1),
-		quit:     make(chan struct{}),
-		pumpDone: make(chan struct{}),
+		cursor:     buf.ackedSeq(),
+		done:       make(chan struct{}),
+		wake:       make(chan struct{}, 1),
+		quit:       make(chan struct{}),
+		pumpDone:   make(chan struct{}),
+		stopCh:     make(chan struct{}),
+		promptDone: make(chan struct{}),
 	}
 }
 
@@ -85,10 +100,16 @@ func (x *execution) reply() Reply {
 	return Reply{ExecutionID: x.id, State: r.State, End: r.End}
 }
 
-// emit appends an event to the buffer. A failure to write is logged: the
+// emit appends an event to the buffer, unless the end is already recorded:
+// nothing follows the end report. A failure to write is logged: the
 // execution goes on, and the control plane sees the hole as a stalled
 // stream.
 func (x *execution) emit(ev Event) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.ended || x.recovering {
+		return
+	}
 	if _, err := x.buf.append(ev); err != nil {
 		x.e.log.Error("cannot buffer an execution event", "execution_id", x.id, "kind", ev.Kind, "err", err)
 	}
@@ -171,6 +192,9 @@ func (x *execution) stopPump() {
 
 // finish records the end, then lets the pump send it.
 func (e *Executor) finish(x *execution, end EndReport, silent bool) {
+	x.mu.Lock()
+	x.ended = true
+	x.mu.Unlock()
 	end.LastSeq = x.buf.lastSeq()
 	end.EndedAt = e.cfg.Now().UTC()
 	if err := x.update(func(r *Record) {
@@ -203,6 +227,8 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 		end.Termination = TerminationVerified
 		return end
 	}
+
+	defer x.promptOnce.Do(func() { close(x.promptDone) })
 
 	wsDir := e.workspaceDir(x.id)
 	wt, err := git.AddWorktree(ctx, d.Workspace.RepoPath, filepath.Join(wsDir, "worktree"), git.BranchName(x.id), d.Workspace.BaseRef)
@@ -240,6 +266,10 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	}
 	defer func() { _ = stderr.Close() }()
 
+	if r := x.stopped(); r != "" {
+		end.Outcome, end.StopReason, end.Termination = outcomeFor(r), r, TerminationVerified
+		return end
+	}
 	proc, err := e.cfg.Containment.Start(supervisor.Spec{
 		ExecutionID: x.id,
 		Path:        spec.Path,
@@ -247,11 +277,19 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 		Dir:         wt.Dir,
 		Env:         agentEnv(os.Environ(), spec, configDir),
 		Stderr:      stderr,
-		RuntimeMax:  d.Limits.Duration,
+		// The backstop that holds without the worker (design §5).
+		RuntimeMax: d.Limits.Duration + e.cfg.BackstopGrace,
 	})
 	if err != nil {
 		return notStarted(StopAgentFailed, err)
 	}
+	x.mu.Lock()
+	x.proc = proc
+	x.mu.Unlock()
+	// The wall clock runs on this process's monotonic clock from the start
+	// (design §4).
+	deadline := time.AfterFunc(d.Limits.Duration, func() { e.stop(x, StopWallClock) })
+	defer deadline.Stop()
 	started := e.cfg.Now().UTC()
 	h := proc.Handle
 	if err := x.update(func(r *Record) {
@@ -262,10 +300,21 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 		e.log.Error("cannot record a started execution", "execution_id", x.id, "err", err)
 	}
 
-	result := e.converse(ctx, x, spec, proc, wt.Dir)
+	result := turnResult{}
+	if x.stopped() == "" {
+		result = e.converse(ctx, x, spec, proc, wt.Dir)
+	}
+	x.promptOnce.Do(func() { close(x.promptDone) })
 	end.Outcome, end.StopReason, end.AgentStopReason, end.Error = result.Outcome, result.StopReason, result.AgentStopReason, result.Error
+	if r := x.stopped(); r != "" {
+		// A stop decides the outcome, whatever the turn ended with.
+		end.Outcome, end.StopReason = outcomeFor(r), r
+		if r != StopModeMismatch {
+			end.Error = ""
+		}
+	}
 
-	term := e.terminate(x, proc)
+	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified
 	if term.Verified {
 		end.Termination = TerminationVerified
@@ -275,23 +324,6 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	end.Usage = x.usage
 	x.mu.Unlock()
 	return end
-}
-
-// terminate ends the agent's process tree: stdin is closed so a cooperative
-// agent can exit, then the containment is stopped and verified.
-//
-// TODO(A6): the full escalation (explicit session/cancel, 10 s, scope
-// SIGTERM, 5 s, SIGKILL, verify) for cancel, the deadline, revoke, the
-// worker's own shutdown and an `unknown` execution.
-func (e *Executor) terminate(x *execution, proc *supervisor.Process) supervisor.Termination {
-	_ = proc.Stdin.Close()
-	select {
-	case <-proc.Exited():
-	case <-time.After(e.cfg.ExitGrace):
-	}
-	term := e.cfg.Containment.Stop(context.Background(), x.id, proc.Handle)
-	_ = proc.Stdout.Close()
-	return term
 }
 
 type turnResult struct {
@@ -316,9 +348,20 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 		return failed(StopAgentFailed, err)
 	}
 	defer func() { _ = conn.Close() }()
+	x.mu.Lock()
+	x.conn = conn
+	x.mu.Unlock()
 
+	// A stop during the handshake ends it at once.
 	hctx, cancel := context.WithTimeout(ctx, e.cfg.HandshakeTimeout)
 	defer cancel()
+	go func() {
+		select {
+		case <-x.stopCh:
+			cancel()
+		case <-hctx.Done():
+		}
+	}()
 	init, err := conn.Initialize(hctx, acp.InitializeRequest{
 		ProtocolVersion:    acp.ProtocolVersion(acp.WireProtocolVersion),
 		ClientInfo:         &acp.Implementation{Name: "ro-worker", Version: version.Version},
@@ -354,6 +397,9 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 		st.AgentName, st.AgentVersion = init.AgentInfo.Name, init.AgentInfo.Version
 	}
 	x.emit(Event{Kind: KindStarted, Started: st})
+	if x.stopped() != "" {
+		return turnResult{}
+	}
 
 	// The prompt's context is never cancelled to stop a turn: that would
 	// lose the turn's stopReason (spike). Stopping sends session/cancel.

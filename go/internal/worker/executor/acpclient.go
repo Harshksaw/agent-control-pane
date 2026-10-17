@@ -148,6 +148,7 @@ func (x *execution) modeReported(pinned, mode string) {
 	}
 	x.mu.Unlock()
 	x.emit(Event{Kind: KindModeChanged, Mode: mode})
+	go x.e.stop(x, StopModeMismatch)
 }
 
 // rawUpdate returns the update object as the agent sent it. Usage fields
@@ -241,10 +242,20 @@ func (x *execution) onPermission(ctx context.Context, p acp.RequestPermissionReq
 		ToolCallID: req.ToolCallID, Title: req.Title, Kind: req.Kind, Paths: req.Paths, Options: names,
 	}})
 
-	d := x.e.cfg.Approver.Decide(ctx, req)
+	// A stop answers a pending request as cancelled (design §5, step 1).
+	dctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	go func() {
+		select {
+		case <-x.stopCh:
+			cancel()
+		case <-dctx.Done():
+		}
+	}()
+	d := x.e.cfg.Approver.Decide(dctx, req)
 	decision := "cancelled"
 	resp := acp.RequestPermissionResponse{Outcome: acp.NewRequestPermissionOutcomeCancelled()}
-	if ctx.Err() == nil && d.OptionID != "" {
+	if dctx.Err() == nil && d.OptionID != "" {
 		for _, o := range p.Options {
 			if string(o.OptionId) != d.OptionID {
 				continue

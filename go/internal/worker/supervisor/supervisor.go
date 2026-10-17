@@ -39,6 +39,9 @@ type Handle struct {
 	Kind Kind `json:"kind"`
 	PID  int  `json:"pid"`
 	PGID int  `json:"pgid,omitempty"`
+	// Unit and CGroup name a systemd scope and its cgroup.
+	Unit   string `json:"unit,omitempty"`
+	CGroup string `json:"cgroup,omitempty"`
 }
 
 // Process is a started agent process with its protocol pipes.
@@ -94,6 +97,10 @@ type Containment interface {
 	// Recover finds and stops what an earlier worker process left of an
 	// execution. h is nil if the earlier process died before recording it.
 	Recover(ctx context.Context, executionID string, h *Handle) Recovered
+	// Release drops what the containment keeps after an end, such as a
+	// failed scope systemd holds for inspection. It is called once the end
+	// report is acknowledged.
+	Release(ctx context.Context, executionID string, h *Handle)
 }
 
 // StopTimings bound the steps of a stop. The zero value means the
