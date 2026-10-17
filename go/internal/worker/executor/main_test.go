@@ -9,9 +9,11 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor/acptest"
 )
 
-// TestMain lets the test binary double as the mock ACP agent: the executor
-// launches os.Args[0] with acptest.AgentEnv set.
+// TestMain lets the test binary double as the mock ACP agent (the executor
+// launches os.Args[0] with acptest.AgentEnv set) and as a worker process a
+// test can SIGKILL (childWorkerEnv).
 func TestMain(m *testing.M) {
 	acptest.MaybeRunAgent()
+	maybeRunChildWorker()
 	os.Exit(m.Run())
 }

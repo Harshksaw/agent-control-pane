@@ -96,6 +96,14 @@ func withBuffer(l executor.BufferLimits) option {
 	return func(h *harness) { h.cfg.Buffer = l }
 }
 
+func withContainment(c supervisor.Containment) option {
+	return func(h *harness) { h.cfg.Containment = c }
+}
+
+func withTimings(cancel, backstop time.Duration) option {
+	return func(h *harness) { h.cfg.CancelGrace, h.cfg.BackstopGrace = cancel, backstop }
+}
+
 func newHarness(t *testing.T, opts ...option) *harness {
 	t.Helper()
 	self, err := os.Executable()
@@ -111,20 +119,12 @@ func newHarness(t *testing.T, opts ...option) *harness {
 		Sender:        h.sender,
 		Host:          executor.HostIDs{MachineID: "machine-a", BootID: "boot-1"},
 		ExitGrace:     2 * time.Second,
+		CancelGrace:   time.Second,
 	}
 	for _, o := range opts {
 		o(h)
 	}
-	h.cfg.Agents = func(executor.Dispatch) (executor.AgentSpec, error) {
-		return executor.AgentSpec{
-			Path: self,
-			// The agent is this race-built binary: without this its race
-			// runtime sleeps a second at exit.
-			Env:          append([]string{acptest.AgentEnv + "=1", "GORACE=atexit_sleep_ms=0"}, h.env...),
-			ConfigDirEnv: "ACPTEST_CONFIG_DIR",
-			Mode:         "default",
-		}, nil
-	}
+	h.cfg.Agents = mockAgents(self, h.env)
 	h.start()
 	return h
 }
@@ -228,4 +228,18 @@ func readEnviron(t *testing.T, pid int) []string {
 		t.Skipf("cannot read the agent's environment: %v", err)
 	}
 	return strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+}
+
+// mockAgents runs the mock agent from this test binary.
+func mockAgents(self string, env []string) executor.AgentResolver {
+	return func(executor.Dispatch) (executor.AgentSpec, error) {
+		return executor.AgentSpec{
+			Path: self,
+			// The agent is this race-built binary: without this its race
+			// runtime sleeps a second at exit.
+			Env:          append([]string{acptest.AgentEnv + "=1", "GORACE=atexit_sleep_ms=0"}, env...),
+			ConfigDirEnv: "ACPTEST_CONFIG_DIR",
+			Mode:         "default",
+		}, nil
+	}
 }
