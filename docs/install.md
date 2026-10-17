@@ -1,0 +1,158 @@
+# Add a machine (install a worker)
+
+A **worker** is a machine your coding agent runs on: a VPS, a server, a
+laptop. `ro-worker` runs the agent (Claude Code or Codex) inside tmux and
+connects out to the dashboard over a secure WebSocket. You type into the agent
+from your browser. The machine needs no open port and no domain of its own.
+
+## The short version
+
+1. Sign in at **https://cockpit.harshsaw.ca** and click **Add worker**.
+2. Copy the command it shows and run it on the new machine, as your normal
+   user (not root):
+
+   ```sh
+   curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code XXXX-XXXX
+   ```
+
+3. Back in the browser, the machine shows as **online**. Open its terminal.
+
+The code works once and expires after 15 minutes.
+
+## What you need
+
+| | |
+|---|---|
+| OS | Linux (any distribution with systemd) or macOS, amd64 or arm64 |
+| User | A normal user with a home directory. The installer refuses root, because the agent runs as this user |
+| Network | Outbound HTTPS to `cockpit.harshsaw.ca`. No inbound ports |
+| tmux | Installed for you if it is missing (asks for `sudo`) |
+| An agent | Claude Code or Codex, signed in. The installer offers to install Claude Code and to walk you through signing in |
+
+## What the command does
+
+You see each step as it runs:
+
+```text
+==> Installing ro and ro-worker
+    ok: v0.1.0 (linux/amd64) in /home/you/.local/bin
+==> Checking what the worker needs
+    ok: tmux 3.4
+    ok: agent: claude-code (/home/you/.local/bin/claude)
+    ok: claude is signed in
+==> Joining https://cockpit.harshsaw.ca
+    ok: joined as a claude-code worker (key in ~/.config/remote-orchestrator/worker, mode 0600)
+==> Starting the worker
+    ok: connected to https://cockpit.harshsaw.ca
+
+Remote Orchestrator worker is ready.
+  Worker:     my-vps (claude-code, linux/amd64, v0.1.0)
+  Dashboard:  https://cockpit.harshsaw.ca  -> sign in -> Workers -> open its terminal
+```
+
+1. **Download.** It fetches `ro` and `ro-worker` for your OS and CPU, checks
+   them against the release's SHA256 checksums, and installs them into
+   `~/.local/bin`.
+2. **Set up the machine.**
+   - It installs `tmux` if it is missing.
+   - It finds `claude` or `codex`. If neither is there, it offers to install
+     Claude Code with Anthropic's installer.
+   - It checks the agent is signed in. If not, it offers to sign in now.
+3. **Join.** It exchanges the one-time code for this worker's own key.
+   - The key is stored in `~/.config/remote-orchestrator/worker/credential.json`
+     (readable only by you).
+   - The settings are in `~/.config/remote-orchestrator/worker.env`.
+4. **Start.**
+   - **Linux with systemd:** it installs and starts a systemd user service,
+     `ro-worker`. The service restarts on failure, and the agent's tmux
+     session survives worker restarts. The installer waits until the worker
+     has registered with the dashboard (the handshake) before saying
+     "connected".
+   - **macOS, or Linux without a systemd user session:** it joins, prints
+     the command that starts the worker, and stops. Start it in the
+     background so it keeps running after you close the terminal (not inside
+     tmux: the worker runs its own tmux session for the agent):
+
+     ```sh
+     nohup sh -c 'set -a; . ~/.config/remote-orchestrator/worker.env; set +a; exec ~/.local/bin/ro-worker' >~/ro-worker.log 2>&1 &
+     ```
+
+## Signing in: two separate logins
+
+| What | Where | When |
+|---|---|---|
+| **You** sign in to the dashboard | Your browser, at https://cockpit.harshsaw.ca | Each time your session ends |
+| **The agent** signs in to Anthropic or OpenAI | Once, on the worker machine | When the installer asks, or later |
+
+The worker itself never needs a browser. It proves who it is with the key
+it got from the code.
+
+**Signing the agent in.** When the installer offers, answer yes:
+- **Claude Code** starts in your terminal. Choose a login method (a Claude
+  subscription or an API key), open the link it prints in any browser, paste
+  the code back if it asks, then type `/exit`.
+- **Codex** runs `codex login` the same way.
+
+If you skip it, run `claude` (or `codex login`) on the machine later. Or open
+the worker's terminal in the dashboard: it shows the agent's login prompt
+there, and you can finish signing in from the browser.
+
+## Options
+
+Pass options after `sh -s --`:
+
+| Option | Meaning |
+|---|---|
+| `--code XXXX-XXXX` | The code from Add worker. Without it, only the binaries are installed |
+| `--agent claude-code` or `--agent codex` | Which agent to run (default: whichever is installed, Claude Code first) |
+| `--name NAME` | The name shown on the dashboard (default: the host name) |
+| `--no-start` | Join, but do not install or start the service |
+| `--yes` | Answer yes to the install questions (tmux, Claude Code), for unattended installs. It does not run the agent's sign-in: sign in later on the machine or from the dashboard terminal |
+
+## Everyday commands
+
+On Linux with systemd:
+
+```sh
+journalctl --user -u ro-worker -f        # follow the worker's log
+systemctl --user restart ro-worker       # restart (the agent's tmux session stays)
+systemctl --user stop ro-worker          # stop
+tmux attach -t ro-main                   # look at the agent's session locally
+```
+
+**Keep it running after you log out.** systemd stops user services at logout
+unless lingering is on. The installer reminds you when it is off:
+
+```sh
+sudo loginctl enable-linger $USER
+```
+
+## When something fails
+
+| Message | Cause | Fix |
+|---|---|---|
+| `download failed` | The download server is unreachable, or no release is published | Check `curl -I https://cockpit.harshsaw.ca/downloads/LATEST` |
+| `checksum mismatch` | The download was corrupted or altered | Run the command again; nothing was installed |
+| `do not join as root` | You ran it as root | Run it as the user the agent should run as |
+| `tmux is needed` | tmux could not be installed (no sudo) | `sudo apt install tmux` (or your distribution's equivalent), then rerun |
+| `install an agent CLI first` | No `claude` or `codex` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`) or Codex, then rerun |
+| `join failed` | The code was used, expired, or mistyped, or too many attempts | Get a new code from Add worker. After many failed attempts, wait 15 minutes |
+| `the worker stopped` | It could not start or was refused | `journalctl --user -u ro-worker -n 50` |
+| The worker shows offline after a while | You logged out without lingering on, or the network dropped | `sudo loginctl enable-linger $USER`; it reconnects by itself |
+| The terminal shows the agent's login prompt | The agent is not signed in yet | Sign in there, or run `claude` on the machine |
+| The worker stopped with exit status 3 | It was revoked in the dashboard | Run the install command again with a new code |
+
+## Remove a worker
+
+Revoke it on the dashboard, then on the machine:
+
+```sh
+systemctl --user disable --now ro-worker
+rm ~/.config/systemd/user/ro-worker.service ~/.local/bin/ro ~/.local/bin/ro-worker
+rm -r ~/.config/remote-orchestrator          # its key and settings
+```
+
+## For operators
+
+Publishing a release, and the server side of the download URL
+(`RO_DOWNLOAD_URL`), are in `infra/deploy/README.md`.

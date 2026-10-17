@@ -96,14 +96,27 @@ flowchart LR
 Green is merged, amber is partly merged with the rest in review, blue is next,
 grey is later.
 
-## Not authenticated
+## Add a machine
 
-There is no authentication anywhere yet — neither on the worker WebSocket nor
-on the REST API. Any client that can reach the port can register a worker or
-read the API. Everything therefore binds to `127.0.0.1` by default.
+On the dashboard, click **Add worker** and run the command it shows on the new
+machine:
 
-**Do not expose this to a network you do not control.** Worker enrollment and
-user auth are prerequisites for any hosted deployment.
+```sh
+curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code XXXX-XXXX
+```
+
+The command does the following:
+- Installs `ro-worker`, and `tmux` if it is missing.
+- Checks the agent (Claude Code or Codex) and helps you sign it in.
+- Joins the machine and, on Linux with systemd, starts it as a service. On
+  macOS it prints the command that starts the worker.
+
+Step by step, with sign-in help and troubleshooting:
+**[docs/install.md](docs/install.md)**.
+
+Accounts (D-009) protect the dashboard and API. Workers authenticate with
+their own key, which they get from a one-time join code. A deployment still
+binds everything but nginx to `127.0.0.1` (`infra/deploy/`).
 
 ## Requirements
 

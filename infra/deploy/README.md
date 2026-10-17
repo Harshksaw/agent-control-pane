@@ -111,18 +111,18 @@ A published version is never overwritten: bump the version instead.
 
 ### Installing a worker
 
-On the new machine, as the user the agent should run as (not root):
+The user guide is `docs/install.md`. In short, run this on the new machine,
+as the user the agent should run as (not root):
 
 ```sh
 curl -fsSL https://ro.example.com/downloads/install.sh | sh -s -- --code XXXX-XXXX
 ```
 
-It installs `ro` and `ro-worker` into `~/.local/bin` and writes
-`~/.config/remote-orchestrator/worker.env`. Then it joins with the code from
-Add worker, and starts a systemd user service, `ro-worker`. Without
-`--code` it only installs the binaries. `--agent claude-code|codex`,
-`--name` and `--no-start` are the other options (see `scripts/install.sh`).
-The machine needs `tmux`, and `claude` or `codex` signed in.
+It installs `ro` and `ro-worker` into `~/.local/bin`, and `tmux` if it is
+missing. It checks the agent's CLI and sign-in, joins with the code, starts
+the `ro-worker` systemd user service, and waits until the worker has
+registered. `install.sh` (and `LATEST`) can be republished without a new
+version.
 
 ## Install by hand (after the auth stack has merged, D-014)
 
