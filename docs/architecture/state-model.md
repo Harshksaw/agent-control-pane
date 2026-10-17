@@ -63,9 +63,10 @@ either — only the number of bytes sent, in the event ledger.
 
 A person who signs in, `acct_...`. Holds an email, unique regardless of case,
 and an argon2id password hash. The hash is nullable, so GitHub or Google
-sign-in can be added later (design §9) for accounts with no password. Accounts own workers. There is no open
-sign-up: the first account comes from first-run setup, and later ones from an
-admin command.
+sign-in can be added later (design §9) for accounts with no password. Accounts own workers. With `RO_SIGNUP=open`
+(the hosted service, D-029) anyone signs up on the website; otherwise the
+first account comes from first-run setup, and later ones from an admin
+command.
 
 ### LoginSession
 
@@ -79,7 +80,10 @@ old ones later.
 
 A one-time code that lets a machine join an account as a worker, `join_...`.
 Stored as SHA-256 with the account, an expiry of 15 minutes, and, once used,
-when and by which worker. A code works once.
+when and by which worker. A code works once. A code is created by Add worker, or when a
+signed-in person approves a connect request from a new machine (D-029). The
+connect request itself is not persisted: it lives 15 minutes in the control
+plane's memory, and its outcome is the join code.
 
 ### WorkerCredential
 

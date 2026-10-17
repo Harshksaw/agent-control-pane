@@ -424,3 +424,26 @@ The run record is not tamper-evident in v1, and the design says so.
 **Why:** the worker runs as the same user as the agent, so a record it
 writes cannot be proven against that user.
 **Rules out:** hash chains or signed records in v1.
+
+## D-029 · 2026-10-17 · Hosted service first: open sign-up, connect a worker from the browser
+
+Decided by the owner.
+
+The product is the hosted service at `cockpit.harshsaw.ca`; self-hosting is
+not a goal for now. Anyone can sign up on the website with an email and
+password. A new machine connects with one command (`curl … install.sh | sh`)
+that prints a link; approving it in the browser joins the machine, as
+Claude Code and Codex sign in. The join code from Add worker stays as the
+second option. Design:
+`docs/superpowers/specs/2026-10-17-open-signup-and-browser-connect-design.md`
+(choices C1–C4 there: no email verification yet; pending connect requests in
+memory, no table; the browser flow ends in an ordinary join code; sign-up is
+the setting `RO_SIGNUP=open`, default closed).
+
+**Why:** the setup token and the code-only join make the first minutes
+harder than the tools people compare this with. A stranger cannot sign up at
+all.
+**Replaces:** D-015 A1 (no open sign-up) and A2 (setup token) on the hosted
+service. A self-hosted install with sign-up closed behaves as before.
+**Rules out, for now:** building for self-hosting, and email verification
+before mail delivery exists (needed before the service is advertised widely).

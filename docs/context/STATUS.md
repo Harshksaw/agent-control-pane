@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (evening: v0.1.0 published, guided one-command install live, production on `283fbed` with the landing page)
+Last updated: 2026-10-17 (late: D-029, hosted service first: open sign-up and browser connect)
 
 ## Where we are
 
@@ -55,8 +55,11 @@ Last updated: 2026-10-17 (evening: v0.1.0 published, guided one-command install 
   tests passed. Several Go and Python packages remain explicit placeholders;
   passing import/health tests do not make supervised runs or the context
   engine's planned features ready. The live terminal hand test remains.
-- **Current goal:** the Phase 1 hand test, then deploy on the domain
-  (D-014), then supervised runs (roadmap §8, D-016).
+- **Current goal (17 Oct, D-029):** the hosted service first. Open
+  sign-up, and connecting a worker by approving it in the browser
+  (`docs/superpowers/specs/2026-10-17-open-signup-and-browser-connect-design.md`,
+  tasks S1–S4 for Claude Code, §6 for the web). Then the hand test on
+  production, then supervised runs (roadmap §8, D-016).
 
 - **Merged 16 Oct: PR #39**, production deployment files, including nginx
   validation rollback, worker startup/restart checks and DNS-zone discovery.
@@ -67,6 +70,7 @@ Last updated: 2026-10-17 (evening: v0.1.0 published, guided one-command install 
 
 | PR / branch | What | State |
 |---|---|---|
+| D-029 web pages (Gemini or Codex) | `/signup`, `?next=` on login, `/connect?code=` approval page, the empty-dashboard install command (spec §6) | Not started; the API routes come with S1 and S2 |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
