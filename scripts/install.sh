@@ -1,18 +1,24 @@
 #!/bin/sh
-# Install ro and ro-worker from this deployment's download server and,
-# given a join code, join this machine as a worker and start it.
+# Install a Remote Orchestrator worker: one command sets the machine up,
+# joins it and starts it.
 #
-#   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh
 #   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh -s -- --code XXXX-XXXX
+#   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh        # binaries only
+#
+# Steps: download ro and ro-worker (checked against SHA256SUMS); install
+# tmux if it is missing; check the agent's CLI (offer to install Claude Code)
+# and its sign-in; join with the code from the dashboard's "Add worker";
+# start a systemd user service; wait until the worker has registered.
+# Questions are read from the terminal and skipped when there is none.
 #
 # Options (after `sh -s --`):
-#   --code XXXX-XXXX  the code from the dashboard's "Add worker": join and
-#                     start the worker. Without it, only the binaries are
-#                     installed.
+#   --code XXXX-XXXX  the code from "Add worker": join and start the worker.
+#                     Without it, only the binaries are installed.
 #   --agent NAME      claude-code or codex (default: whichever is installed,
 #                     claude-code first)
 #   --name NAME       the worker's display name (default: the host name)
 #   --no-start        join, but do not install or start the service
+#   --yes             answer yes to every question (unattended installs)
 #
 # Settings (environment):
 #   RO_VERSION      a version such as v0.1.0 (default: the server's LATEST)
@@ -28,10 +34,15 @@ set -eu
 base=${RO_DOWNLOAD_URL:-__RO_DOWNLOAD_URL__}
 server=${RO_SERVER:-${base%/downloads}}
 
-fail() { echo "install: $*" >&2; exit 1; }
+say() { printf '%s\n' "$*"; }
+step() { printf '\n==> %s\n' "$*"; }
+ok() { printf '    ok: %s\n' "$*"; }
+warn() { printf '    !  %s\n' "$*"; }
+fail() { printf 'install: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "needs $1"; }
+has() { command -v "$1" >/dev/null 2>&1; }
 
-code= agent= name= start=1
+code= agent= name= start=1 yes=
 while [ $# -gt 0 ]; do
 	case $1 in
 	--code) [ $# -ge 2 ] || fail "--code needs a value"; code=$2; shift 2 ;;
@@ -41,6 +52,7 @@ while [ $# -gt 0 ]; do
 	--name) [ $# -ge 2 ] || fail "--name needs a value"; name=$2; shift 2 ;;
 	--name=*) name=${1#*=}; shift ;;
 	--no-start) start=; shift ;;
+	--yes | -y) yes=1; shift ;;
 	*) fail "unknown option $1 (see the top of install.sh)" ;;
 	esac
 done
@@ -49,6 +61,20 @@ if [ -n "$code" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
 	# The agent runs as the worker's user: as root, a prompt could do anything.
 	fail "do not join as root; run this as the user the agent should run as (RO_ALLOW_ROOT=1 overrides)"
 fi
+
+# The script itself arrives on stdin (curl | sh), so questions go to the
+# terminal. With no terminal, the default answer is taken.
+tty=
+if (: </dev/tty) 2>/dev/null; then tty=1; fi
+# ask QUESTION DEFAULT(y|n): succeeds on yes.
+ask() {
+	if [ -n "$yes" ]; then return 0; fi
+	if [ -z "$tty" ]; then [ "$2" = y ]; return; fi
+	if [ "$2" = y ]; then hint="Y/n"; else hint="y/N"; fi
+	printf '    ?  %s [%s] ' "$1" "$hint" >/dev/tty
+	read -r answer </dev/tty || answer=
+	case ${answer:-$2} in [yY]*) return 0 ;; *) return 1 ;; esac
+}
 
 need curl
 need tar
@@ -64,6 +90,9 @@ aarch64 | arm64) arch=arm64 ;;
 *) fail "unsupported CPU $(uname -m); amd64 and arm64 are supported" ;;
 esac
 
+# ---- 1. binaries -------------------------------------------------------------
+
+step "Installing ro and ro-worker"
 version=${RO_VERSION:-$(curl -fsSL "$base/LATEST")} || fail "cannot read $base/LATEST"
 case $version in v[0-9]*) ;; *) fail "unexpected version '$version'" ;; esac
 
@@ -79,13 +108,12 @@ pkg=remote-orchestrator_${version}_${os}_${arch}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-echo "Downloading $pkg"
 curl -fsSL -o "$tmp/$pkg.tar.gz" "$base/$version/$pkg.tar.gz" || fail "download failed: $base/$version/$pkg.tar.gz"
 curl -fsSL -o "$tmp/SHA256SUMS" "$base/$version/SHA256SUMS" || fail "cannot read SHA256SUMS"
 
 want=$(awk -v f="$pkg.tar.gz" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
 [ -n "$want" ] || fail "$pkg.tar.gz is not in SHA256SUMS"
-if command -v sha256sum >/dev/null 2>&1; then
+if has sha256sum; then
 	got=$(sha256sum "$tmp/$pkg.tar.gz" | awk '{print $1}')
 else
 	got=$(shasum -a 256 "$tmp/$pkg.tar.gz" | awk '{print $1}')
@@ -101,31 +129,107 @@ for b in ro ro-worker; do
 	chmod 0755 "$dir/.$b.new"
 	mv -f "$dir/.$b.new" "$dir/$b"
 done
-
-echo "Installed ro and ro-worker $version in $dir"
-case ":$PATH:" in *":$dir:"*) ;; *) echo "Add $dir to your PATH." ;; esac
-command -v tmux >/dev/null 2>&1 || echo "ro-worker runs the agent in tmux: install tmux too (e.g. sudo apt install tmux)."
+ok "$version ($os/$arch) in $dir"
+case ":$PATH:" in *":$dir:"*) ;; *) warn "$dir is not on your PATH; add it to use ro and ro-worker directly" ;; esac
 
 if [ -z "$code" ]; then
-	echo
-	echo "Next: on the dashboard, Add worker, then run:"
-	echo "  curl -fsSL $base/install.sh | sh -s -- --code XXXX-XXXX"
+	say
+	say "Next: sign in on the dashboard, open Add worker, and run the command it shows:"
+	say "  curl -fsSL $base/install.sh | sh -s -- --code XXXX-XXXX"
 	exit 0
 fi
 
-# ---- join ------------------------------------------------------------------
+# ---- 2. what the machine needs -------------------------------------------------
+
+# pkg_install NAME: install a system package with whatever this machine has.
+pkg_install() {
+	sudo=
+	if [ "$(id -u)" != 0 ]; then
+		if ! has sudo; then return 1; fi
+		# sudo asks for a password on the terminal; without one it must not.
+		if [ -z "$tty" ] && ! sudo -n true 2>/dev/null; then return 1; fi
+		sudo=sudo
+	fi
+	if has apt-get; then
+		$sudo apt-get update -qq && $sudo apt-get install -y -qq "$1"
+	elif has dnf; then
+		$sudo dnf install -y -q "$1"
+	elif has yum; then
+		$sudo yum install -y -q "$1"
+	elif has apk; then
+		$sudo apk add -q "$1"
+	elif has pacman; then
+		$sudo pacman -S --noconfirm --needed "$1"
+	elif has zypper; then
+		$sudo zypper -n -q install "$1"
+	elif has brew; then
+		brew install "$1"
+	else
+		return 1
+	fi
+}
+
+step "Checking what the worker needs"
+if has tmux; then
+	ok "tmux $(tmux -V 2>/dev/null | awk '{print $2}')"
+elif ask "tmux is missing (the agent runs inside it). Install it now?" y && pkg_install tmux >/dev/null 2>&1 && has tmux; then
+	ok "tmux installed"
+else
+	fail "tmux is needed: install it (e.g. sudo apt install tmux) and run this command again"
+fi
 
 if [ -z "$agent" ]; then
-	if command -v claude >/dev/null 2>&1; then
+	if has claude; then
 		agent=claude-code
-	elif command -v codex >/dev/null 2>&1; then
+	elif has codex; then
 		agent=codex
+	fi
+fi
+if [ -z "$agent" ]; then
+	warn "no agent CLI found (claude or codex)"
+	# Installing software nobody asked for needs a yes: on a terminal, or --yes.
+	if { [ -n "$tty" ] || [ -n "$yes" ]; } &&
+		ask "Install Claude Code now, with Anthropic's installer (claude.ai/install.sh)?" y &&
+		curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1; then
+		PATH=$HOME/.local/bin:$PATH
+		has claude && agent=claude-code
+	fi
+	[ -n "$agent" ] || fail "install an agent CLI first: Claude Code (https://claude.ai/install.sh) or Codex (npm i -g @openai/codex), then run this command again"
+fi
+case $agent in
+claude-code) cli=claude ;;
+codex) cli=codex ;;
+esac
+has "$cli" || fail "--agent $agent needs the $cli command on PATH"
+ok "agent: $agent ($(command -v "$cli"))"
+
+# The agent's own sign-in happens once on this machine; the dashboard then
+# opens straight into a working agent. Credentials stay with the agent.
+signed_in() {
+	case $agent in
+	claude-code) [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -s "$HOME/.claude/.credentials.json" ] ||
+		grep -q '"oauthAccount"' "$HOME/.claude.json" 2>/dev/null ;;
+	codex) [ -n "${OPENAI_API_KEY:-}" ] || [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] ;;
+	esac
+}
+if signed_in; then
+	ok "$cli is signed in"
+else
+	warn "$cli has not been signed in on this machine yet"
+	if [ -n "$tty" ] && [ -z "$yes" ] && ask "Sign in to $cli now? (it opens here; follow its login link, then exit it)" y; then
+		case $agent in
+		claude-code) say "    Starting claude: choose a login method, open the link it shows, then type /exit." ; claude </dev/tty >/dev/tty 2>&1 || true ;;
+		codex) codex login </dev/tty >/dev/tty 2>&1 || true ;;
+		esac
+		if signed_in; then ok "$cli is signed in"; else warn "still not signed in; the dashboard terminal will show $cli's login prompt instead"; fi
 	else
-		agent=claude-code
-		echo "Neither claude nor codex is on PATH: install one and sign in before using the terminal."
+		warn "sign in later by running '$cli' once on this machine, or from the dashboard terminal"
 	fi
 fi
 
+# ---- 3. join -------------------------------------------------------------------
+
+step "Joining $server"
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}/remote-orchestrator
 env_file=$cfg/worker.env
 mkdir -p "$cfg" "$HOME/ro-workspace"
@@ -143,23 +247,26 @@ umask 077
 } >"$env_file"
 umask 022
 
-echo "Joining $server as a $agent worker"
 (set -a && . "$env_file" && set +a && RO_LOG_LEVEL=warn "$dir/ro-worker" join --server "$server" --code "$code" >/dev/null) ||
-	fail "join failed (a code works once and expires; get a new one from Add worker)"
+	fail "join failed (a code works once and expires after 15 minutes; get a new one from Add worker)"
+ok "joined as a $agent worker (key in $cfg/worker, mode 0600)"
 
-# ---- start -----------------------------------------------------------------
+# ---- 4. start ------------------------------------------------------------------
 
 run_cmd="set -a; . $env_file; set +a; $dir/ro-worker"
 if [ -z "$start" ]; then
-	echo "Joined. Start the worker with: $run_cmd"
+	say
+	say "Joined. Start the worker with: $run_cmd"
 	exit 0
 fi
 if [ "$os" != linux ] || ! systemctl --user show-environment >/dev/null 2>&1; then
-	echo "Joined. No systemd user session here, so start the worker yourself, e.g. in tmux:"
-	echo "  $run_cmd"
+	say
+	say "Joined. There is no systemd user session here, so start the worker yourself (in tmux, so it survives logout):"
+	say "  $run_cmd"
 	exit 0
 fi
 
+step "Starting the worker"
 unit_dir=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 mkdir -p "$unit_dir"
 cat >"$unit_dir/ro-worker.service" <<EOF
@@ -181,15 +288,41 @@ KillMode=process
 [Install]
 WantedBy=default.target
 EOF
+since=$(date '+%Y-%m-%d %H:%M:%S')
 systemctl --user daemon-reload
-systemctl --user enable --now ro-worker.service
-sleep 2
-if systemctl --user is-active --quiet ro-worker.service; then
-	echo "The worker is running. Open the dashboard to see it: $server"
+systemctl --user enable ro-worker.service >/dev/null 2>&1
+systemctl --user restart ro-worker.service || fail "could not start the ro-worker user service; see: systemctl --user status ro-worker"
+
+# Registered means the handshake finished: key accepted, hello answered.
+registered=
+i=0
+while [ $i -lt 20 ]; do
+	if journalctl --user -u ro-worker --since "$since" -o cat 2>/dev/null | grep -q 'registered with control plane'; then
+		registered=1
+		break
+	fi
+	systemctl --user is-active --quiet ro-worker.service || break
+	sleep 1
+	i=$((i + 1))
+done
+if [ -n "$registered" ]; then
+	ok "connected to $server"
+elif systemctl --user is-active --quiet ro-worker.service; then
+	warn "the service is running but has not confirmed the connection yet; check: journalctl --user -u ro-worker -n 30"
 else
-	echo "The worker did not stay up. See: journalctl --user -u ro-worker -n 50"
+	fail "the worker stopped; see: journalctl --user -u ro-worker -n 50"
 fi
-echo "Logs: journalctl --user -u ro-worker -f    Stop: systemctl --user stop ro-worker"
-if [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" != yes ]; then
-	echo "To keep it running after you log out: sudo loginctl enable-linger $(id -un)"
+linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)
+
+# ---- done ----------------------------------------------------------------------
+
+say
+say "Remote Orchestrator worker is ready."
+say "  Worker:     ${name:-$(hostname)} ($agent, $os/$arch, $version)"
+say "  Dashboard:  $server  -> sign in -> Workers -> open its terminal"
+say "  Logs:       journalctl --user -u ro-worker -f"
+say "  Stop:       systemctl --user stop ro-worker"
+if [ "$linger" != yes ]; then
+	say
+	say "  It stops when you log out. To keep it running:  sudo loginctl enable-linger $(id -un)"
 fi
