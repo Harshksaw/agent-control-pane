@@ -123,6 +123,10 @@ func (e *Executor) terminate(x *execution, forced bool) supervisor.Termination {
 			}
 		}
 		x.term = e.cfg.Containment.Stop(context.Background(), x.id, proc.Handle)
+		if x.term.Detail != "" {
+			e.log.Warn("stopping the execution", "execution_id", x.id,
+				"verified", x.term.Verified, "leftover_pids", x.term.Leftover, "detail", x.term.Detail)
+		}
 		// A leftover holding the agent's stdout must not hold the ACP
 		// connection open.
 		_ = proc.Stdout.Close()
