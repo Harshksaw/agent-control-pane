@@ -327,3 +327,17 @@ func TestAgentEnvironmentIsIsolated(t *testing.T) {
 	}
 	h.wait(d.ExecutionID)
 }
+
+// An unknown approval policy refuses the dispatch: it must never reach an
+// adapter that maps it to a mode.
+func TestAdapterAgentsRefusesAnUnknownPolicy(t *testing.T) {
+	for _, policy := range []string{"", "readonly", "Trusted"} {
+		if _, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: policy}); err == nil {
+			t.Fatalf("policy %q was accepted", policy)
+		}
+	}
+	spec, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: "read-only"})
+	if err != nil || spec.Mode != "read-only" {
+		t.Fatalf("read-only: %+v, %v", spec, err)
+	}
+}

@@ -275,7 +275,9 @@ message Usage {
 // ExecutionEvent as the timeline's record. Queued while the control plane is
 // away; it still expires on time.
 message ApprovalAsked {
-  // Chosen by the worker, unique within the execution.
+  // An approval request id, "appr_..." (see docs/architecture/naming.md),
+  // chosen by the worker so a resend is recognised. Globally unique, like
+  // every id: the control plane stores requests by this id alone.
   string approval_id = 1;
   string execution_id = 2;
   ToolCall tool_call = 3;

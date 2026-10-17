@@ -753,7 +753,9 @@ export const UsageSchema: GenMessage<Usage> = /*@__PURE__*/
  */
 export type ApprovalAsked = Message<"orchestrator.execution.v1.ApprovalAsked"> & {
   /**
-   * Chosen by the worker, unique within the execution.
+   * An approval request id, "appr_..." (see docs/architecture/naming.md),
+   * chosen by the worker so a resend is recognised. Globally unique, like
+   * every id: the control plane stores requests by this id alone.
    *
    * @generated from field: string approval_id = 1;
    */

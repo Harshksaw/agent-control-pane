@@ -26,6 +26,15 @@ const (
 	PolicyTrusted  = "trusted"
 )
 
+// KnownPolicy reports whether name is one of the approval policies.
+func KnownPolicy(name string) bool {
+	switch name {
+	case PolicyReadOnly, PolicyAsk, PolicyTrusted:
+		return true
+	}
+	return false
+}
+
 // Claude's mode is always "default": it asks before changes. Never
 // acceptEdits or bypassPermissions.
 func (claudeCode) ACP(string) ACP {
@@ -37,13 +46,14 @@ func (claudeCode) ACP(string) ACP {
 	}
 }
 
-// Codex runs read-only under the read-only policy and workspace-write
-// otherwise. Never agent-full-access. codex-acp 2.2.2 declares caret ranges
+// Codex runs workspace-write under the ask and trusted policies and
+// read-only under anything else, so a misspelt policy never grants writes.
+// Never agent-full-access. codex-acp 2.2.2 declares caret ranges
 // for its own dependencies, so this pins the package, not its whole tree.
 func (codex) ACP(policy string) ACP {
-	mode := "workspace-write"
-	if policy == PolicyReadOnly {
-		mode = "read-only"
+	mode := "read-only"
+	if policy == PolicyAsk || policy == PolicyTrusted {
+		mode = "workspace-write"
 	}
 	return ACP{
 		Prog:         "npx",

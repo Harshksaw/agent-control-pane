@@ -57,6 +57,9 @@ func AdapterAgents(d Dispatch) (AgentSpec, error) {
 	if !ok {
 		return AgentSpec{}, fmt.Errorf("agent %q cannot run supervised", d.AgentType)
 	}
+	if !agents.KnownPolicy(d.Policy) {
+		return AgentSpec{}, fmt.Errorf("unknown approval policy %q", d.Policy)
+	}
 	s := acpAdapter.ACP(d.Policy)
 	return AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode}, nil
 }

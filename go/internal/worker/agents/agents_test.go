@@ -99,6 +99,14 @@ func TestACPPinsSafeModes(t *testing.T) {
 		}
 	}
 	codex, _ := agents.Get("codex")
+	for _, policy := range []string{"", "readonly", "Trusted"} {
+		if m := codex.(agents.ACPAdapter).ACP(policy).Mode; m != "read-only" {
+			t.Fatalf("codex under unknown policy %q pins %q, want read-only", policy, m)
+		}
+		if agents.KnownPolicy(policy) {
+			t.Fatalf("policy %q counted as known", policy)
+		}
+	}
 	if m := codex.(agents.ACPAdapter).ACP(agents.PolicyReadOnly).Mode; m != "read-only" {
 		t.Fatalf("codex read-only policy pins %q", m)
 	}
