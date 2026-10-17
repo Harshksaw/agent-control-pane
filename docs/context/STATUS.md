@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, one-command install live, #52 guided install in review)
+Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, guided one-command install live, #52 merged)
 
 ## Where we are
 
@@ -67,7 +67,6 @@ Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, on
 
 | PR / branch | What | State |
 |---|---|---|
-| **#52** `release/guided-install` | Guided install: tmux installed if missing, the agent CLI checked (offer to install Claude Code), help with the agent's sign-in, wait for the handshake, a summary. `docs/install.md` (the user guide) and README "Add a machine" | **CI green; CodeRabbit's 7 threads fixed and resolved.** Merge, then republish only `install.sh` (`build.sh`, copy `dist/install.sh` to `/var/www/ro-downloads/`) |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
@@ -85,8 +84,8 @@ Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, on
 
 **Branches (17 Oct, after cleanup):**
 - GitHub has `main`, `runs/a8-service` (A8 WIP, 3 commits not on
-  `main`), `release/guided-install` (#52), and `release/one-command-install`
-  (#51, merged; delete it).
+  `main`), and `ui/public-landing` (merged straight into `main` on 17 Oct,
+  not through a PR).
 - Local, not merged: `runs/a8-service` (adds WIP commit `b5585ce`),
   `ci/harden-workflow`, `ci/release-packages` (needs a token with
   `workflow` scope), `fix/real-test-inconclusive`, `ui/radix-primitives`
@@ -131,6 +130,9 @@ A7/A8.
        Add worker shows the installer line.
      - The binaries report `0.0.0-dev`: the deploy build stamps no version
        (review F-31).
+     - Not yet deployed: the public landing page (`ui/public-landing`,
+       merged into `main` after the update). Run `install.sh update` to
+       deploy it.
    - **Release v0.1.0 published** (17 Oct, from `9af826a`, tag `v0.1.0`).
      It is at `/var/www/ro-downloads/v0.1.0/` with `LATEST` and
      `install.sh`, published by hand, owned by `ro-release`.
@@ -138,7 +140,8 @@ A7/A8.
        URL.
      - Add a machine: `curl -fsSL
        https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code
-       XXXX-XXXX`; the guide is `docs/install.md` (after #52).
+       XXXX-XXXX`; the guide is `docs/install.md`. The guided `install.sh`
+       (#52) was republished from `6cea995`.
    - The VPS is ready for managed runs (checked 17 Oct):
      - cgroup v2, with `cpu memory pids` delegated to the user.
      - Lingering is on.
