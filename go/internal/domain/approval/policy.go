@@ -1,0 +1,146 @@
+package approval
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+)
+
+// PolicyName names one of the built-in policies. It is chosen per run and
+// carried in the dispatch.
+type PolicyName string
+
+// Policies (design §6).
+const (
+	// PolicyReadOnly allows reads and searches and denies edits, commands and
+	// deletes. Enforced by a read-only mount in a container; advisory on the
+	// host.
+	PolicyReadOnly PolicyName = "read-only"
+	// PolicyAsk, the default, allows reads, searches and edits inside the
+	// worktree, and asks a human for every command, delete, or path outside
+	// the worktree.
+	PolicyAsk PolicyName = "ask"
+	// PolicyTrusted allows everything the agent asks about. On the host this
+	// is arbitrary shell as the worker's user.
+	PolicyTrusted PolicyName = "trusted"
+)
+
+// ParsePolicyName accepts the names above.
+func ParsePolicyName(s string) (PolicyName, error) {
+	switch PolicyName(s) {
+	case PolicyReadOnly, PolicyAsk, PolicyTrusted:
+		return PolicyName(s), nil
+	}
+	return "", fmt.Errorf("unknown approval policy %q", s)
+}
+
+// ToolKind is the kind an adapter gives a tool call. The values are ACP's
+// tool kinds. What each real adapter puts here is not yet known (plan task
+// A0), so anything else is treated as unknown.
+type ToolKind string
+
+// Tool kinds.
+const (
+	KindRead       ToolKind = "read"
+	KindSearch     ToolKind = "search"
+	KindThink      ToolKind = "think"
+	KindEdit       ToolKind = "edit"
+	KindMove       ToolKind = "move"
+	KindDelete     ToolKind = "delete"
+	KindExecute    ToolKind = "execute"
+	KindFetch      ToolKind = "fetch"
+	KindSwitchMode ToolKind = "switch_mode"
+	KindOther      ToolKind = "other"
+)
+
+// Verdict is what the policy does with a tool call.
+type Verdict string
+
+// Verdicts.
+const (
+	VerdictAllow Verdict = "allow"
+	VerdictDeny  Verdict = "deny"
+	VerdictAsk   Verdict = "ask" // send it to a human
+)
+
+// Policy is a policy applied to one execution's worktree.
+type Policy struct {
+	Name     PolicyName
+	Worktree string // absolute path of the execution's worktree
+}
+
+// Classify decides one tool call. Classification uses only the call's kind
+// and paths: it is advisory on the host (see the package comment). Whatever
+// it cannot place goes to a human: an unknown kind (in every policy), an
+// unknown policy, and a path it cannot show is inside the worktree.
+func (p Policy) Classify(c ToolCall) Verdict {
+	switch p.Name {
+	case PolicyReadOnly, PolicyAsk, PolicyTrusted:
+	default:
+		return VerdictAsk
+	}
+	switch c.Kind {
+	case KindRead, KindSearch:
+		// Reads with no paths (a search of the workspace) stay inside it.
+		if p.Name == PolicyTrusted || p.inWorktree(c.Paths) {
+			return VerdictAllow
+		}
+		return VerdictAsk
+	case KindThink:
+		return VerdictAllow // no side effects
+	case KindEdit, KindMove:
+		switch p.Name {
+		case PolicyReadOnly:
+			return VerdictDeny
+		case PolicyTrusted:
+			return VerdictAllow
+		}
+		// An edit must name its paths for the policy to place it.
+		if len(c.Paths) > 0 && p.inWorktree(c.Paths) {
+			return VerdictAllow
+		}
+		return VerdictAsk
+	case KindDelete, KindExecute, KindSwitchMode:
+		// switch_mode is denied in read-only: the session mode is pinned, and
+		// a new mode could unlock what read-only denies.
+		switch p.Name {
+		case PolicyReadOnly:
+			return VerdictDeny
+		case PolicyTrusted:
+			return VerdictAllow
+		}
+		return VerdictAsk
+	case KindFetch:
+		// Network access can carry data out, so a person decides unless the
+		// run is trusted.
+		if p.Name == PolicyTrusted {
+			return VerdictAllow
+		}
+		return VerdictAsk
+	}
+	// KindOther, an empty kind, or one this code does not know.
+	return VerdictAsk
+}
+
+// inWorktree reports whether every path is inside the worktree. Relative
+// paths are taken from the worktree. Symlinks are not resolved: this is a
+// pure check, and on the host the policy is advisory.
+func (p Policy) inWorktree(paths []string) bool {
+	if !filepath.IsAbs(p.Worktree) {
+		return false
+	}
+	root := filepath.Clean(p.Worktree)
+	for _, path := range paths {
+		if path == "" {
+			return false
+		}
+		if !filepath.IsAbs(path) {
+			path = filepath.Join(root, path)
+		}
+		rel, err := filepath.Rel(root, filepath.Clean(path))
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return false
+		}
+	}
+	return true
+}
