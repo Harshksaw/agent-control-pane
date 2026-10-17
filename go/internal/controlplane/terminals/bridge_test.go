@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"sync"
 	"testing"
 	"time"
 
@@ -285,6 +286,120 @@ func TestTabOpenedBetweenAnnounceAndAssignedIsAttachedWithoutAnOfflineNotice(t *
 		t.Fatal("Assigned did not attach the waiting tab")
 	}
 	expectOnly(t, hub, &tab{t: t, conn: conn, id: viewerID})
+}
+
+// gatedStore holds the next transaction open after its writes, once armed,
+// as a slow store would: the rows are visible while the call still runs.
+type gatedStore struct {
+	store.Store
+	mu      sync.Mutex
+	armed   bool
+	written chan struct{}
+	release chan struct{}
+}
+
+func newGatedStore() *gatedStore {
+	return &gatedStore{Store: memory.New(), written: make(chan struct{}), release: make(chan struct{})}
+}
+
+func (g *gatedStore) InTx(ctx context.Context, fn func(store.Tx) error) error {
+	err := g.Store.InTx(ctx, fn)
+	g.mu.Lock()
+	armed := g.armed
+	g.armed = false
+	g.mu.Unlock()
+	if armed {
+		g.written <- struct{}{}
+		<-g.release
+	}
+	return err
+}
+
+func (g *gatedStore) arm() { g.mu.Lock(); g.armed = true; g.mu.Unlock() }
+
+// reannounceInGap sets up a worker that held a session, went, and is now
+// announcing again with agentType; the announce is stopped after its store
+// write. It returns the bridge, the session id, and a function that lets
+// the announce finish and returns its reply.
+func reannounceInGap(t *testing.T, agentType string) (*fixture, func() *workerv1.SessionAssigned) {
+	t.Helper()
+	ctx := context.Background()
+	g := newGatedStore()
+	f := &fixture{st: g, reg: gateway.NewRegistry(), hub: terminals.NewHub(), workerID: "worker_x"}
+	seedWorker(t, g, f.workerID)
+	f.svc = newService(g)
+	var out *gateway.Outbound
+	out, f.toWorker = gateway.NewTestOutbound(8)
+	f.reg.Register(f.workerID, out)
+	f.hubSrv = startHub(t, f.hub)
+	f.bridge = terminals.NewBridge(f.svc, f.hub, f.reg, quiet)
+
+	f.sessionID = f.bridge.Announce(ctx, f.workerID, &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: "claude-code"}).GetSessionId()
+	f.bridge.Assigned(ctx, f.workerID, f.sessionID)
+	f.bridge.WorkerGone(ctx, f.workerID)
+
+	g.arm()
+	replies := make(chan *workerv1.SessionAssigned, 1)
+	go func() {
+		replies <- f.bridge.Announce(ctx, f.workerID, &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: agentType})
+	}()
+	<-g.written
+	return f, func() *workerv1.SessionAssigned { close(g.release); return <-replies }
+}
+
+// joinInGap opens a tab through Join, as the stream does.
+func (f *fixture) joinInGap(t *testing.T) (*tab, error) {
+	t.Helper()
+	joined := make(chan error, 1)
+	var viewerID string
+	conn := f.hubSrv.rawConn(t, func(c *websocket.Conn) {
+		var err error
+		viewerID, _, err = f.bridge.Join(f.workerID, f.sessionID, c, 80, 24)
+		joined <- err
+	})
+	err := <-joined
+	return &tab{t: t, conn: conn, id: viewerID}, err
+}
+
+// A tab can open while its worker's announce is still in the store call:
+// the session is listed, but not yet pending. It waits, as in the gap after
+// Announce, and is attached without an offline notice.
+func TestTabOpenedWhileTheWorkerAnnouncesIsNotToldItIsOffline(t *testing.T) {
+	f, finish := reannounceInGap(t, "claude-code")
+	tb, err := f.joinInGap(t)
+	if err != nil {
+		t.Fatalf("join while the worker announces = %v, want nil", err)
+	}
+	if err := f.bridge.Input(context.Background(), f.workerID, f.sessionID, []byte("x")); errors.Is(err, gateway.ErrWorkerOffline) {
+		t.Fatalf("input while the worker announces = %v, want it dropped quietly", err)
+	}
+
+	if reply := finish(); reply.GetSessionId() != f.sessionID {
+		t.Fatalf("re-announce = %v, want session %s", reply, f.sessionID)
+	}
+	f.noMoreToWorker(t)
+	f.bridge.Assigned(context.Background(), f.workerID, f.sessionID)
+	if a := f.nextToWorker(t).GetSessionAttach(); a.GetViewerId() != tb.id {
+		t.Fatalf("want the attach for %s, got %v", tb.id, a)
+	}
+	expectOnly(t, f.hub, tb)
+}
+
+// If that announce is refused, the waiting tab is told the worker is
+// offline, as it would have been had it opened a moment later.
+func TestTabOpenedWhileARefusedAnnounceRunsIsToldItIsOffline(t *testing.T) {
+	f, finish := reannounceInGap(t, "codex") // the session runs claude-code
+	tb, err := f.joinInGap(t)
+	if err != nil {
+		t.Fatalf("join while the worker announces = %v, want nil", err)
+	}
+	if reply := finish(); reply.GetRefusal() != workerv1.SessionAssigned_REFUSAL_AGENT_MISMATCH {
+		t.Fatalf("re-announce = %v, want an agent mismatch", reply)
+	}
+	if got := tb.read(); len(got) != 1 || got[0] != 0x05 {
+		t.Fatalf("tab got %v, want the worker-offline frame", got)
+	}
+	f.noMoreToWorker(t)
 }
 
 // Input from a viewer whose request has ended (signed out, shutting down)
