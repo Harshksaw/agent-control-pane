@@ -188,6 +188,20 @@ def main():
             assert page.is_visible("text=Where this is going")
             print("  ✓ Landing page shown to a signed-out visitor")
 
+            # 1b. The landing offers the install guide, which must show this
+            #     deployment's own address in the join command.
+            print("  Following the landing's install link to /install...")
+            page.click("[data-testid=landing-install-link]")
+            page.wait_for_url("**/install", timeout=10000)
+            assert "/install" in page.url, f"Expected /install, got {page.url}"
+            page.wait_for_selector("text=Add a machine as a worker")
+            assert page.is_visible("text=What you need")
+            assert page.is_visible(f"text=http://127.0.0.1:{WEB_PORT}/downloads/install.sh")
+            assert page.is_visible("text=tmux")
+            print("  ✓ Install guide shown, with this deployment's join command")
+            page.go_back()
+            page.wait_for_selector("[data-testid=landing-primary-cta]")
+
             print("  Following the landing call to action to /setup...")
             page.click("[data-testid=landing-primary-cta]")
             page.wait_for_url("**/setup", timeout=10000)
