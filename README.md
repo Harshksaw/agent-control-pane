@@ -108,7 +108,8 @@ curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code XX
 The command does the following:
 - Installs `ro-worker`, and `tmux` if it is missing.
 - Checks the agent (Claude Code or Codex) and helps you sign it in.
-- Joins the machine and starts it as a service.
+- Joins the machine and, on Linux with systemd, starts it as a service. On
+  macOS it prints the command that starts the worker.
 
 Step by step, with sign-in help and troubleshooting:
 **[docs/install.md](docs/install.md)**.

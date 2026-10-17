@@ -62,11 +62,20 @@ Remote Orchestrator worker is ready.
    - The key is stored in `~/.config/remote-orchestrator/worker/credential.json`
      (readable only by you).
    - The settings are in `~/.config/remote-orchestrator/worker.env`.
-4. **Start.** It installs and starts a systemd user service, `ro-worker`.
-   - It restarts on failure, and the agent's tmux session survives worker
-     restarts.
-   - It waits until the worker has registered with the dashboard (the
-     handshake) before saying "connected".
+4. **Start.**
+   - **Linux with systemd:** it installs and starts a systemd user service,
+     `ro-worker`. The service restarts on failure, and the agent's tmux
+     session survives worker restarts. The installer waits until the worker
+     has registered with the dashboard (the handshake) before saying
+     "connected".
+   - **macOS, or Linux without a systemd user session:** it joins, prints
+     the command that starts the worker, and stops. Start it in the
+     background so it keeps running after you close the terminal (not inside
+     tmux: the worker runs its own tmux session for the agent):
+
+     ```sh
+     nohup sh -c 'set -a; . ~/.config/remote-orchestrator/worker.env; set +a; exec ~/.local/bin/ro-worker' >~/ro-worker.log 2>&1 &
+     ```
 
 ## Signing in: two separate logins
 
@@ -98,9 +107,11 @@ Pass options after `sh -s --`:
 | `--agent claude-code` or `--agent codex` | Which agent to run (default: whichever is installed, Claude Code first) |
 | `--name NAME` | The name shown on the dashboard (default: the host name) |
 | `--no-start` | Join, but do not install or start the service |
-| `--yes` | Answer yes to every question, for unattended installs |
+| `--yes` | Answer yes to the install questions (tmux, Claude Code), for unattended installs. It does not run the agent's sign-in: sign in later on the machine or from the dashboard terminal |
 
 ## Everyday commands
+
+On Linux with systemd:
 
 ```sh
 journalctl --user -u ro-worker -f        # follow the worker's log

@@ -18,7 +18,9 @@
 #                     claude-code first)
 #   --name NAME       the worker's display name (default: the host name)
 #   --no-start        join, but do not install or start the service
-#   --yes             answer yes to every question (unattended installs)
+#   --yes             answer yes to the install questions (tmux, Claude Code)
+#                     for unattended installs; the agent's sign-in is not
+#                     run and may still be needed later
 #
 # Settings (environment):
 #   RO_VERSION      a version such as v0.1.0 (default: the server's LATEST)
@@ -72,7 +74,8 @@ ask() {
 	if [ -z "$tty" ]; then [ "$2" = y ]; return; fi
 	if [ "$2" = y ]; then hint="Y/n"; else hint="y/N"; fi
 	printf '    ?  %s [%s] ' "$1" "$hint" >/dev/tty
-	read -r answer </dev/tty || answer=
+	# End of input (Ctrl-D) is not consent: only an empty line takes the default.
+	read -r answer </dev/tty || return 1
 	case ${answer:-$2} in [yY]*) return 0 ;; *) return 1 ;; esac
 }
 
@@ -143,6 +146,11 @@ fi
 
 # pkg_install NAME: install a system package with whatever this machine has.
 pkg_install() {
+	# Homebrew installs as the current user and refuses to run as root.
+	if has brew && ! has apt-get && ! has dnf && ! has yum; then
+		brew install "$1"
+		return
+	fi
 	sudo=
 	if [ "$(id -u)" != 0 ]; then
 		if ! has sudo; then return 1; fi
@@ -162,8 +170,6 @@ pkg_install() {
 		$sudo pacman -S --noconfirm --needed "$1"
 	elif has zypper; then
 		$sudo zypper -n -q install "$1"
-	elif has brew; then
-		brew install "$1"
 	else
 		return 1
 	fi
@@ -188,9 +194,12 @@ fi
 if [ -z "$agent" ]; then
 	warn "no agent CLI found (claude or codex)"
 	# Installing software nobody asked for needs a yes: on a terminal, or --yes.
+	# The installer is downloaded in full before it runs, never piped: a
+	# truncated download must not run half a script.
 	if { [ -n "$tty" ] || [ -n "$yes" ]; } &&
 		ask "Install Claude Code now, with Anthropic's installer (claude.ai/install.sh)?" y &&
-		curl -fsSL https://claude.ai/install.sh | bash >/dev/null 2>&1; then
+		curl -fsSL -o "$tmp/claude-install.sh" https://claude.ai/install.sh &&
+		bash "$tmp/claude-install.sh" >/dev/null 2>&1; then
 		PATH=$HOME/.local/bin:$PATH
 		has claude && agent=claude-code
 	fi
@@ -204,12 +213,14 @@ has "$cli" || fail "--agent $agent needs the $cli command on PATH"
 ok "agent: $agent ($(command -v "$cli"))"
 
 # The agent's own sign-in happens once on this machine; the dashboard then
-# opens straight into a working agent. Credentials stay with the agent.
+# opens straight into a working agent. Credentials stay with the agent. Only
+# stored credentials count: a key exported in this shell does not reach the
+# service, which starts the agent with worker.env's environment.
 signed_in() {
 	case $agent in
-	claude-code) [ -n "${ANTHROPIC_API_KEY:-}" ] || [ -s "$HOME/.claude/.credentials.json" ] ||
+	claude-code) [ -s "$HOME/.claude/.credentials.json" ] ||
 		grep -q '"oauthAccount"' "$HOME/.claude.json" 2>/dev/null ;;
-	codex) [ -n "${OPENAI_API_KEY:-}" ] || [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] ;;
+	codex) [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] ;;
 	esac
 }
 if signed_in; then
@@ -254,6 +265,7 @@ ok "joined as a $agent worker (key in $cfg/worker, mode 0600)"
 # ---- 4. start ------------------------------------------------------------------
 
 run_cmd="set -a; . $env_file; set +a; $dir/ro-worker"
+bg_cmd="nohup sh -c 'set -a; . $env_file; set +a; exec $dir/ro-worker' >\$HOME/ro-worker.log 2>&1 &"
 if [ -z "$start" ]; then
 	say
 	say "Joined. Start the worker with: $run_cmd"
@@ -261,8 +273,9 @@ if [ -z "$start" ]; then
 fi
 if [ "$os" != linux ] || ! systemctl --user show-environment >/dev/null 2>&1; then
 	say
-	say "Joined. There is no systemd user session here, so start the worker yourself (in tmux, so it survives logout):"
-	say "  $run_cmd"
+	say "Joined. There is no systemd user session here, so start the worker in the background yourself:"
+	say "  $bg_cmd"
+	say "(Not inside tmux: the worker runs its own tmux session for the agent.)"
 	exit 0
 fi
 
@@ -290,7 +303,8 @@ WantedBy=default.target
 EOF
 since=$(date '+%Y-%m-%d %H:%M:%S')
 systemctl --user daemon-reload
-systemctl --user enable ro-worker.service >/dev/null 2>&1
+systemctl --user enable ro-worker.service >/dev/null 2>&1 ||
+	fail "could not enable the ro-worker user service (it would not start at the next login); see: systemctl --user status ro-worker"
 systemctl --user restart ro-worker.service || fail "could not start the ro-worker user service; see: systemctl --user status ro-worker"
 
 # Registered means the handshake finished: key accepted, hello answered.
