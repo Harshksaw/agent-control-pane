@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -142,8 +143,15 @@ func cgroupOf(pid int) string {
 	return ""
 }
 
-// Stop implements Containment: SIGTERM to every process in the scope, the
-// grace period, SIGKILL, then the cgroup must be empty.
+// Stop implements Containment: SIGTERM to every process of the execution,
+// the grace period, SIGKILL, then nothing of it may be left.
+//
+// Nothing left means the scope's cgroup is empty and no process carries the
+// execution's tag. The agent runs as the worker's user, who may move a
+// process out of the scope into another cgroup it owns; the tag survives the
+// move, so such a process is stopped and counted too. A process that both
+// leaves the cgroup and drops its environment is not seen: the scope is
+// containment, not a sandbox.
 func (s *SystemdScope) Stop(ctx context.Context, executionID string, h Handle) Termination {
 	if h.Kind == KindProcessGroup {
 		return s.Fallback.Stop(ctx, executionID, h)
@@ -153,16 +161,70 @@ func (s *SystemdScope) Stop(ctx context.Context, executionID string, h Handle) T
 	if cg == "" {
 		cg = s.show(ctx, unit)["ControlGroup"]
 	}
-	empty := func() bool { return len(cgroupProcs(cg)) == 0 }
-	if !empty() {
-		_ = systemctl(ctx, "kill", "--kill-whom=all", "--signal=SIGTERM", unit)
-		waitFor(ctx, t.TermGrace, t.Poll, empty)
+	var notes []string
+	if out := outside(cg, executionID); len(out) > 0 {
+		notes = append(notes, fmt.Sprintf("processes %v had left the execution's cgroup", out))
 	}
-	if !empty() {
-		_ = systemctl(ctx, "kill", "--kill-whom=all", "--signal=SIGKILL", unit)
-		waitFor(ctx, t.KillWait, t.Poll, empty)
+	gone := func() bool { return len(cgroupProcs(cg)) == 0 && len(tagged(executionID)) == 0 }
+	if !gone() {
+		notes = append(notes, kill(ctx, unit, cg, executionID, syscall.SIGTERM, "SIGTERM")...)
+		waitFor(ctx, t.TermGrace, t.Poll, gone)
 	}
-	return verify(cg)
+	if !gone() {
+		notes = append(notes, kill(ctx, unit, cg, executionID, syscall.SIGKILL, "SIGKILL")...)
+		waitFor(ctx, t.KillWait, t.Poll, gone)
+	}
+	return verify(cg, executionID, notes)
+}
+
+// kill sends sig to the execution: through systemd to the whole scope, and
+// directly to every tagged process, wherever it is. If systemd fails, the
+// cgroup is signalled directly. It returns what failed, for the
+// termination's detail.
+func kill(ctx context.Context, unit, cg, executionID string, sig syscall.Signal, name string) []string {
+	var notes []string
+	if err := systemctl(ctx, "kill", "--kill-whom=all", "--signal="+name, unit); err != nil {
+		notes = append(notes, err.Error())
+		if err := signalCgroup(cg, sig); err != nil {
+			notes = append(notes, err.Error())
+		}
+	}
+	signalTagged(executionID, sig)
+	return notes
+}
+
+// signalCgroup signals every process in cg without systemd. SIGKILL goes
+// through cgroup.kill (Linux 5.14+), which reaches the whole subtree and
+// cannot race a fork. Otherwise each listed process is signalled.
+func signalCgroup(cg string, sig syscall.Signal) error {
+	if cg == "" {
+		return nil
+	}
+	if sig == syscall.SIGKILL {
+		path := filepath.Join(cgroupRoot, filepath.Clean("/"+cg), "cgroup.kill")
+		if err := os.WriteFile(path, []byte("1"), 0); err == nil {
+			return nil
+		}
+	}
+	var errs []error
+	for _, pid := range cgroupProcs(cg) {
+		if err := syscall.Kill(pid, sig); err != nil && !errors.Is(err, syscall.ESRCH) {
+			errs = append(errs, fmt.Errorf("signal %d: %w", pid, err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// outside lists the tagged processes that are not in cg.
+func outside(cg, executionID string) []int {
+	in := cgroupProcs(cg)
+	var out []int
+	for _, pid := range tagged(executionID) {
+		if !slices.Contains(in, pid) {
+			out = append(out, pid)
+		}
+	}
+	return out
 }
 
 func (s *SystemdScope) unitOf(executionID string, h Handle) string {
@@ -172,18 +234,18 @@ func (s *SystemdScope) unitOf(executionID string, h Handle) string {
 	return s.Unit(executionID)
 }
 
-// verify reports the stop as verified only if the cgroup holds no process.
-func verify(cg string) Termination {
-	if cg == "" {
-		// The unit is gone and so is its cgroup: systemd removes a scope
-		// only once it is empty.
-		return Termination{Verified: true}
-	}
-	left := cgroupProcs(cg)
+// verify reports the stop as verified only if the cgroup holds no process
+// and no process carries the execution's tag. An empty cg means the unit and
+// its cgroup are gone: systemd removes a scope only once it is empty.
+func verify(cg, executionID string, notes []string) Termination {
+	left := slices.Concat(cgroupProcs(cg), tagged(executionID))
+	slices.Sort(left)
+	left = slices.Compact(left)
 	if len(left) == 0 {
-		return Termination{Verified: true}
+		return Termination{Verified: true, Detail: strings.Join(notes, "; ")}
 	}
-	return Termination{Verified: false, Leftover: left, Detail: "processes are still in the execution's cgroup " + cg}
+	notes = append(notes, fmt.Sprintf("processes of the execution are still alive (cgroup %s)", cg))
+	return Termination{Verified: false, Leftover: left, Detail: strings.Join(notes, "; ")}
 }
 
 // cgroupProcs lists every process in cg and its descendants. A cgroup that

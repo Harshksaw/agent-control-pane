@@ -270,7 +270,7 @@ func (e *Executor) recover(x *execution) {
 	switch {
 	case !got.Termination.Verified:
 		e.log.Warn("recovered execution's end is not verified: not reporting it",
-			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover)
+			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover, "detail", got.Termination.Detail)
 		e.finish(x, end, true)
 	case got.TimedOut:
 		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
