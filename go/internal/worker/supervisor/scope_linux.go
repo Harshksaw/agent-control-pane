@@ -183,7 +183,7 @@ func (s *SystemdScope) Stop(ctx context.Context, executionID string, h Handle) T
 // termination's detail.
 func kill(ctx context.Context, unit, cg, executionID string, sig syscall.Signal, name string) []string {
 	var notes []string
-	if err := systemctl(ctx, "kill", "--kill-whom=all", "--signal="+name, unit); err != nil {
+	if err := systemctlKill(ctx, unit, name); err != nil {
 		notes = append(notes, err.Error())
 		if err := signalCgroup(cg, sig); err != nil {
 			notes = append(notes, err.Error())
@@ -191,6 +191,18 @@ func kill(ctx context.Context, unit, cg, executionID string, sig syscall.Signal,
 	}
 	signalTagged(executionID, sig)
 	return notes
+}
+
+// systemctlKill signals every process in unit's cgroup. systemd 252 renamed
+// --kill-who to --kill-whom; older versions (Ubuntu 22.04 has 249) know only
+// the first, and newer ones still accept it. A failure is retried once with
+// the old spelling, rather than matching getopt's message, which is
+// translated; a real failure fails the same way again.
+func systemctlKill(ctx context.Context, unit, signal string) error {
+	if err := systemctl(ctx, "kill", "--kill-whom=all", "--signal="+signal, unit); err == nil {
+		return nil
+	}
+	return systemctl(ctx, "kill", "--kill-who=all", "--signal="+signal, unit)
 }
 
 // signalCgroup signals every process in cg without systemd. SIGKILL goes
