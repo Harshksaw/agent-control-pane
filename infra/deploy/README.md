@@ -48,7 +48,8 @@ infra/deploy/check.sh
 
 This tests the nginx site in a throwaway configuration (self-signed
 certificate, loopback ports; the live nginx is untouched), verifies the
-systemd units, and syntax-checks the backup script.
+systemd units, syntax-checks the scripts, and runs installer regression
+tests with Python 3. The tests use temporary files and fake host services.
 
 ## Install with the script
 
@@ -67,6 +68,10 @@ sudo -E bash infra/deploy/install.sh update       # later: pull main, rebuild, m
 generated password, written only to `/etc/remote-orchestrator/control-plane.env`
 (0600, root). `tls` checks DNS at the zone's own name server and refuses an
 AAAA record (this host serves IPv4 only). Each stage prints its checks.
+If nginx rejects the new site, `tls` restores the previous configuration
+and stops before changing firewall rules. Worker startup and restart
+failures also fail their stage; an inactive worker stays stopped during
+an update.
 
 ## Release downloads (D-020)
 

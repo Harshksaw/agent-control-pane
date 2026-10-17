@@ -40,6 +40,16 @@ expect() {
 	return 1
 }
 
+expect_worker() {
+	for _ in $(seq 20); do
+		systemctl is-active --quiet ro-worker && return 0
+		sleep 1
+	done
+	systemctl --no-pager --lines=10 status ro-worker >&2 || true
+	echo "FAIL: ro-worker did not become active" >&2
+	return 1
+}
+
 fetch_and_build() {
 	say "source: $DEPLOY_REF at $SRC"
 	install -d -o $U -g $U $ROOT $ROOT/bin
@@ -127,7 +137,15 @@ stage_tls() {
 	say "DNS"
 	# Ask the zone's own name server: resolvers may hold an old answer for
 	# a TTL, and Let's Encrypt asks the authoritative servers.
-	ns=$(dig +short NS "${HOST#*.}" | head -1)
+	zone=$HOST
+	ns=
+	while [ -n "$zone" ]; do
+		ns=$(dig +short NS "$zone" | head -1)
+		[ -z "$ns" ] || break
+		[ "$zone" != "${zone#*.}" ] || break
+		zone=${zone#*.}
+	done
+	[ -n "$ns" ] || { echo "cannot find authoritative name servers for $HOST" >&2; return 1; }
 	got=$(dig +short A $HOST @$ns | head -1 || true)
 	[ -z "$(dig +short AAAA $HOST @$ns)" ] || { echo "$HOST has an AAAA record; this host serves IPv4 only, delete it" >&2; exit 1; }
 	[ "$got" = "$IP" ] || { echo "$HOST resolves to '${got:-nothing}', want $IP; wait for DNS" >&2; exit 1; }
@@ -137,9 +155,33 @@ stage_tls() {
 	[ -d /etc/letsencrypt/live/$HOST ] || certbot certonly --nginx -n -d $HOST
 
 	say "nginx site"
-	sed "s/ro\.example\.com/$HOST/g" $DEP/nginx/ro.conf >/etc/nginx/sites-available/$HOST
-	ln -sf /etc/nginx/sites-available/$HOST /etc/nginx/sites-enabled/$HOST
-	nginx -t && systemctl reload nginx
+	local site=/etc/nginx/sites-available/$HOST enabled=/etc/nginx/sites-enabled/$HOST
+	local backup had_site=0 had_enabled=0
+	backup=$(mktemp -d)
+	if [ -e "$site" ] || [ -L "$site" ]; then
+		cp -a "$site" "$backup/site"
+		had_site=1
+	fi
+	if [ -e "$enabled" ] || [ -L "$enabled" ]; then
+		cp -a "$enabled" "$backup/enabled"
+		had_enabled=1
+	fi
+	sed "s/ro\.example\.com/$HOST/g" "$DEP/nginx/ro.conf" >"$backup/new-site"
+	chmod 0644 "$backup/new-site"
+	mv -f "$backup/new-site" "$site"
+	ln -sfn "$site" "$enabled"
+	if ! nginx -t; then
+		# An old nginx process can still pass HTTP probes. Restore the files
+		# too, so the next restart cannot pick up the rejected configuration.
+		rm -f "$site" "$enabled"
+		if [ "$had_site" = 1 ]; then cp -a "$backup/site" "$site"; fi
+		if [ "$had_enabled" = 1 ]; then cp -a "$backup/enabled" "$enabled"; fi
+		rm -rf "$backup"
+		echo "FAIL: nginx validation failed; previous site restored" >&2
+		return 1
+	fi
+	rm -rf "$backup"
+	systemctl reload nginx
 	sleep 1
 	# Pinned to this host: the local resolver may still cache an old address.
 	pin="--resolve $HOST:443:$IP"
@@ -163,6 +205,7 @@ stage_worker() {
 	runuser -u $U -- bash -c "set -a; . $ETC/worker.env; set +a; $ROOT/bin/ro-worker join --server https://$HOST --code '$code'"
 	systemctl enable --now ro-worker
 	sleep 3
+	expect_worker
 	systemctl --no-pager --lines=5 status ro-worker | grep -vE "^\s*$" || true
 	runuser -u $U -- tmux ls || true
 	say "done. The worker and its terminal should now show on the dashboard."
@@ -174,7 +217,11 @@ stage_update() {
 	install -m 0644 $DEP/systemd/*.service $DEP/systemd/*.timer /etc/systemd/system/
 	systemctl daemon-reload
 	systemctl restart ro-control-plane ro-web
-	systemctl is-active --quiet ro-worker && systemctl restart ro-worker || true
+	if systemctl is-active --quiet ro-worker; then
+		systemctl restart ro-worker
+		sleep 3
+		expect_worker
+	fi
 	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
 	expect http://127.0.0.1:8180/api/v1/workers 401
 	expect http://127.0.0.1:3000/login 200

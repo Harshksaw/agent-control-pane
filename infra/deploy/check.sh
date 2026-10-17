@@ -45,4 +45,5 @@ if [ -n "$problems" ]; then
 fi
 sh -n "$here/ro-backup.sh"
 bash -n "$here/install.sh"
+python3 "$here/tests/test_install.py"
 echo "deploy files: ok"
