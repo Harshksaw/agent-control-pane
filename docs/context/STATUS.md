@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, guided one-command install live, #52 merged)
+Last updated: 2026-10-17 (evening: v0.1.0 published, guided one-command install live, production on `283fbed` with the landing page)
 
 ## Where we are
 
@@ -130,9 +130,9 @@ A7/A8.
        Add worker shows the installer line.
      - The binaries report `0.0.0-dev`: the deploy build stamps no version
        (review F-31).
-     - Not yet deployed: the public landing page (`ui/public-landing`,
-       merged into `main` after the update). Run `install.sh update` to
-       deploy it.
+     - **Updated again 17 Oct** to `283fbed`: the public landing page
+       (`ui/public-landing`) is live for signed-out visitors. There were no
+       migrations; a backup was taken first.
    - **Release v0.1.0 published** (17 Oct, from `9af826a`, tag `v0.1.0`).
      It is at `/var/www/ro-downloads/v0.1.0/` with `LATEST` and
      `install.sh`, published by hand, owned by `ro-release`.
