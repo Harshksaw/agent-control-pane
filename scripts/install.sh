@@ -331,7 +331,12 @@ linger=$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null || true)
 # ---- done ----------------------------------------------------------------------
 
 say
-say "Remote Orchestrator worker is ready."
+if [ -n "$registered" ]; then
+	say "Remote Orchestrator worker is ready."
+else
+	say "Remote Orchestrator worker is installed and running; its connection is not confirmed yet."
+	say "  Check the dashboard in a minute, or: journalctl --user -u ro-worker -n 30"
+fi
 say "  Worker:     ${name:-$(hostname)} ($agent, $os/$arch, $version)"
 say "  Dashboard:  $server  -> sign in -> Workers -> open its terminal"
 say "  Logs:       journalctl --user -u ro-worker -f"
