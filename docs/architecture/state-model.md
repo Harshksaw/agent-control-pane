@@ -89,11 +89,133 @@ revoked. At most one live credential per worker, enforced by a partial unique
 index, mirroring WorkerSession. Re-joining revokes the old one and issues a
 new one, so the history of a worker's keys is kept.
 
+## Proposed: supervised runs (awaiting the owner's approval)
+
+> **Status: proposal, 15 Oct.** Not approved. No migration may add these
+> tables until the owner approves this section (it would be recorded as a
+> D-0xx entry). Design: `docs/superpowers/specs/2026-10-15-supervised-runs-design.md`;
+> failure handling: `docs/architecture/failure-model.md`.
+
+The minimum that lets one agent do one task on one worker, under limits that
+hold while the control plane is away, and leaves a record a person can read
+in five seconds (`docs/product.md`). Three tables; everything else is cut
+until something needs it.
+
+```text
+Account ─owns─▶ Worker ─runs─▶ Execution ◀─attempt of─ AgentRun ◀─created by─ Account
+                                  │
+                                  ├─ ApprovalRequest (0..n)
+                                  └─ Event (ledger, subject_kind = execution)
+```
+
+### AgentRun (`arun_`)
+
+What the owner asked for: run this agent, on this worker, in this
+repository, with this task, under these limits. It is the logical run and
+the row the review page is about. Holds the account, the worker it is placed
+on, `agent_type`, the workspace (a path on the worker plus a base ref), the
+task text, the limits (wall clock, an optional token limit, the approval
+policy name), the cancel intent (`cancel_requested_at`, set at once and
+idempotently), and the result: `state` (queued, running, stopping, ended)
+and, once ended, `outcome` (succeeded, failed, cancelled, limit_reached,
+lost) with a `stop_reason`.
+
+The task text is stored: it is the owner's own instruction and the first
+line of the review page. It is not agent output.
+
+### Execution (`exec_`)
+
+One physical attempt at an AgentRun on one worker: the thing that holds a
+worktree and processes. v1 makes exactly one Execution per AgentRun and
+never retries on its own. A retry, when it comes, is a **new** Execution
+with the next `attempt` number, a new worktree and a new branch.
+
+**Ownership without a Lease table.** An Execution has exactly one possible
+writer: the worker process that accepted it, on the worker it was
+dispatched to, presenting that worker's live credential. The process is
+named by the `instance_id` it sends in its hello; a second process with the
+same identity, such as a copied state directory on another machine, is
+refused while the first is connected (failure model F12). After a restart
+on the same machine, the new process may send one recovery end report for
+an execution it verified as ended (failure model F4, F12); it is recorded
+as the recovering instance, and nothing else from it is accepted. There is
+nothing to fence between writers, so v1 has no lease generation. A retry's new id is what keeps an old attempt's reports apart.
+
+Liveness is not stored. The control plane keeps "last heard" per execution
+in memory: every heartbeat of its worker renews it. It decides only what
+the page shows ("unreachable"). The execution is recorded as `lost` only
+after its own deadline plus a grace period. Late reports from its worker
+are still accepted and marked `received_late` (design §3).
+
+Holds:
+- the run, `attempt`, the worker, the worker instance that accepted it,
+  and the recovering instance if a recovery end report arrived;
+- `state`: dispatched, accepted, running, stopping, ended;
+- `last_contiguous_seq` of its events;
+- the worktree path and branch;
+- once ended: `end_reason`, `termination` (`verified` when the worker
+  confirmed its cgroup or container is empty, `unverified` otherwise),
+  `received_late`, usage as reported, and a diff summary (base and head
+  commits, files changed, lines, bytes, the diff's SHA-256);
+- integrity errors, if any (a seq reused with different content).
+
+### ApprovalRequest (`appr_`, new prefix)
+
+One time the agent asked before acting. Holds the execution, what was
+asked (the tool call's title and kind, and the paths it names), when, its
+expiry, and the outcome: allowed, denied, expired or cancelled, with who
+decided (`policy` or an account). v1 answers "this once" only; there is no
+"always" grant. These rows are the "what it asked permission for" part of
+the review page, and they outlive the run.
+
+### What the Event ledger holds for a run
+
+The structured timeline, with `subject_kind = execution`:
+- execution started;
+- tool call started and finished (title, kind, status, paths; not tool
+  output bodies);
+- approval asked and answered;
+- usage reported;
+- limit reached;
+- cancel requested;
+- gap (with the seq range it covers);
+- ended.
+
+The agent's final summary message is kept. Intermediate message text and
+tool output are not stored in v1. Text passes the log redactor before it
+is stored. Retention: kept with the run until the owner deletes the run.
+
+**Change to the Event table.** `events.seq` today is the ledger's global
+identity. Runs need a **per-subject sequence** as well, the worker's seq:
+- a new nullable `subject_seq` column;
+- a partial unique index on `(subject_kind, subject_id, subject_seq)`
+  where it is set.
+
+Existing events leave it null.
+
+**Not tamper-evident in v1** (design §10): the ledger is append-only in
+code. Someone with database access can still edit it, and the
+documentation says so.
+
+### Cut for v1, and why
+
+- **Project**: an AgentRun names its worker and workspace directly. A
+  Project earns a table when several runs need to share configuration
+  (how to test, how to deploy) or desired state.
+- **Objective, WorkUnit**: nothing yet pursues a goal across several runs.
+- **Lease** as a table, and a lease generation: v1 has one possible writer
+  per Execution (see Execution). A generation comes with moving an
+  Execution between workers, if that is ever needed.
+- **Checkpoint**: nothing resumes a half-finished execution in v1.
+- **Artifact** as a table: the only artifact is the diff, summarised on the
+  Execution. Its bytes stay on the worker and are streamed through the
+  control plane only when someone opens the review page; they are never
+  stored here (this keeps "no source at rest in the control plane").
+- **Knowledge**: unrelated to supervision.
+
 ## Not designed yet
 
-Objective, WorkUnit, AgentRun, Execution, Lease, Checkpoint, Artifact and
-Knowledge are named in `go/internal/domain` as empty packages. They remain
-undesigned, and no table may be added for them on the strength of this
-document. They need their own state model, covering at minimum: how an
-Objective relates to the machine that runs it, and how lease generations fence
-a stale worker.
+Objective, WorkUnit, Lease, Checkpoint, Artifact and Knowledge are named in
+`go/internal/domain` as empty packages. AgentRun and Execution have the
+proposal above. Nothing may get a table on the strength of this document
+until its section is approved.
