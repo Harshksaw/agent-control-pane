@@ -3,15 +3,17 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { type Account, getMe, logout, resolveEntryRoute } from "@/lib/auth";
+import { type Account, checkSetup, getMe, logout } from "@/lib/auth";
 
 import { AddWorkerModal } from "./add-worker";
+import { Landing } from "./landing";
 import { SessionTerminal } from "./session-terminal";
 import { SystemStatusPanel } from "./system-status";
 
 export default function HomePage() {
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
+  const [setupNeeded, setSetupNeeded] = useState(false);
   const [checking, setChecking] = useState(true);
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -21,24 +23,26 @@ export default function HomePage() {
     getMe()
       .then(async (me) => {
         if (!active) return;
-        if (me === null) {
-          const target = await resolveEntryRoute();
-          router.replace(target);
-          return;
-        }
         setAccount(me);
+        if (me === null) {
+          // Signed out: show the public landing page instead of bouncing to
+          // the auth pages. Only /setup and /login redirect.
+          const status = await checkSetup().catch(() => ({ needed: false }));
+          if (!active) return;
+          setSetupNeeded(status.needed);
+        }
         setChecking(false);
       })
-      .catch(async () => {
-        if (!active) return;
-        const target = await resolveEntryRoute();
-        router.replace(target);
+      .catch(() => {
+        // The control plane is unreachable; show the landing page, whose call
+        // to action is the visitor's way back in.
+        if (active) setChecking(false);
       });
 
     return () => {
       active = false;
     };
-  }, [router]);
+  }, []);
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -56,6 +60,10 @@ export default function HomePage() {
         <p className="text-sm text-zinc-500">Loading control plane…</p>
       </main>
     );
+  }
+
+  if (account === null) {
+    return <Landing setupNeeded={setupNeeded} />;
   }
 
   return (
