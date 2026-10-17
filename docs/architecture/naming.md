@@ -34,6 +34,9 @@ define it as a Go constant in the owning package.
 | One signed-in browser or CLI | `LoginSession` | `login_` | `login_sessions` | `login_session.revoked` |
 | One-time code that joins a worker | `JoinCode` | `join_` | `join_codes` | `worker.joined` (when used) |
 | A worker's long-term secret | `WorkerCredential` | `wcred_` | `worker_credentials` | `worker.credential_revoked` |
+| What the owner asked an agent to do (proposed) | `execution.AgentRun` | `arun_` | `agent_runs` | — |
+| One attempt at a run on its worker (proposed) | `execution.Execution` | `exec_` | `executions` | `execution.started`, `.tool_call_started`, `.tool_call_finished`, `.approval_asked`, `.approval_answered`, `.usage_reported`, `.limit_reached`, `.cancel_requested`, `.events_dropped` (the gap event), `.ended` |
+| One time the agent asked before acting (proposed) | `approval.Request` | `appr_` | `approval_requests` | (on the execution) |
 
 The last four are approved (D-015) and reserved in `ids.go`; their tables
 arrive in Task 2 of `docs/superpowers/plans/2026-10-12-accounts-and-worker-joining.md`.

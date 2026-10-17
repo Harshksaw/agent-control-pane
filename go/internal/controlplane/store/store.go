@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 )
 
@@ -69,6 +71,23 @@ type Store interface {
 
 	// ListEvents returns the ledger entries about one subject, oldest first.
 	ListEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error)
+
+	// GetAgentRun returns one run. A run that accountID did not create is
+	// ErrNotFound, so its existence is not revealed. An empty accountID
+	// matches any run.
+	GetAgentRun(ctx context.Context, id, accountID string) (execution.AgentRun, error)
+	// ListAgentRuns returns accountID's runs, newest first. An empty
+	// accountID lists every run.
+	ListAgentRuns(ctx context.Context, accountID string) ([]execution.AgentRun, error)
+	// GetExecution returns one execution by id.
+	GetExecution(ctx context.Context, id string) (execution.Execution, error)
+	// ListExecutions returns a run's executions in attempt order.
+	ListExecutions(ctx context.Context, runID string) ([]execution.Execution, error)
+	// GetApprovalRequest returns one approval request by id.
+	GetApprovalRequest(ctx context.Context, id string) (approval.Request, error)
+	// ListApprovalRequests returns an execution's approval requests, oldest
+	// first.
+	ListApprovalRequests(ctx context.Context, executionID string) ([]approval.Request, error)
 
 	// Ping checks that the store is reachable.
 	Ping(ctx context.Context) error
@@ -225,6 +244,49 @@ type Tx interface {
 	// TouchWorkerCredential sets LastUsedAt on a live credential.
 	TouchWorkerCredential(ctx context.Context, id string, at time.Time) error
 
-	// AppendEvents adds entries to the event ledger.
+	// AppendEvents adds entries to the event ledger. Events numbered within
+	// their subject (SubjectSeq set) are refused: they go through
+	// AppendExecutionEvents, which applies the seq rules.
 	AppendEvents(ctx context.Context, evts ...events.Event) error
+
+	// Supervised runs. Writes a worker causes take a Reporter (see its doc);
+	// the others are the control plane's own.
+
+	// InsertAgentRun stores a new run. Its worker must exist (else
+	// ErrNotFound) and belong to the run's account (else ErrForbidden).
+	InsertAgentRun(ctx context.Context, r execution.AgentRun) error
+	// GetAgentRunForUpdate returns one run and locks it until the
+	// transaction ends.
+	GetAgentRunForUpdate(ctx context.Context, id string) (execution.AgentRun, error)
+	// UpdateAgentRun writes a run's state, cancel intent and end, as a
+	// transition in domain/execution produced them.
+	UpdateAgentRun(ctx context.Context, r execution.AgentRun) error
+
+	// InsertExecution stores a new, dispatched execution. Its run must
+	// exist; a second execution with the same (run, attempt) is ErrConflict.
+	InsertExecution(ctx context.Context, e execution.Execution) error
+	// ReportExecution applies a worker's report to an execution under its
+	// row lock (execution.Execution.Apply) and stores the result. A report
+	// from anyone but the execution's writer is refused (see Reporter); one
+	// recovery end report from a restarted instance is accepted and records
+	// it as the recovering instance. Unknown executions are ErrNotFound.
+	ReportExecution(ctx context.Context, id string, rep Reporter, r execution.Report, at time.Time) (execution.Execution, error)
+	// MarkExecutionLost records that nothing was heard from the execution by
+	// its deadline plus grace (execution.Execution.MarkLost).
+	MarkExecutionLost(ctx context.Context, id string, at time.Time) (execution.Execution, error)
+	// AppendExecutionEvents stores the events a worker reported about an
+	// execution, by the rules of design §3: only last_contiguous_seq + 1 is
+	// accepted, a gap advances past its range, an identical repeat is
+	// ignored and a different one is an integrity error, counted on the
+	// execution. Only the accepting instance may send events. Events that
+	// arrive after the execution was recorded lost are stored and mark it
+	// received_late. Implementations serialise calls for one execution.
+	AppendExecutionEvents(ctx context.Context, id string, rep Reporter, evts ...ExecutionEvent) (EventIngest, error)
+
+	// InsertApprovalRequest stores a request the worker sent. It is fenced
+	// like events. A request with an id already stored is ErrConflict.
+	InsertApprovalRequest(ctx context.Context, rep Reporter, r approval.Request) error
+	// DecideApprovalRequest records the worker's answer to a request
+	// (approval.Request.Decide). It is fenced like events.
+	DecideApprovalRequest(ctx context.Context, rep Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error)
 }

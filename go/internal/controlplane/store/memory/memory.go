@@ -14,6 +14,8 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 )
 
@@ -35,6 +37,10 @@ type state struct {
 	logins   map[string]store.LoginSession
 	codes    map[string]store.JoinCode
 	creds    map[string]store.WorkerCredential
+
+	runs      map[string]execution.AgentRun
+	execs     map[string]execution.Execution
+	approvals map[string]approval.Request
 }
 
 // New returns an empty store.
@@ -48,6 +54,10 @@ func New() *Store {
 		logins:   map[string]store.LoginSession{},
 		codes:    map[string]store.JoinCode{},
 		creds:    map[string]store.WorkerCredential{},
+
+		runs:      map[string]execution.AgentRun{},
+		execs:     map[string]execution.Execution{},
+		approvals: map[string]approval.Request{},
 	}}
 }
 
@@ -63,6 +73,10 @@ func (s state) clone() state {
 		logins:   maps.Clone(s.logins),
 		codes:    maps.Clone(s.codes),
 		creds:    maps.Clone(s.creds),
+
+		runs:      maps.Clone(s.runs),
+		execs:     maps.Clone(s.execs),
+		approvals: maps.Clone(s.approvals),
 	}
 }
 
@@ -282,6 +296,11 @@ func (t *tx) EndTerminalSession(_ context.Context, id string, at time.Time) erro
 func pgTime(t time.Time) time.Time { return t.UTC().Truncate(time.Microsecond) }
 
 func (t *tx) AppendEvents(_ context.Context, evts ...events.Event) error {
+	for _, e := range evts {
+		if e.SubjectSeq != 0 {
+			return fmt.Errorf("append event %s: numbered events go through AppendExecutionEvents", e.ID)
+		}
+	}
 	t.state.events = append(t.state.events, evts...)
 	return nil
 }

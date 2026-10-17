@@ -35,6 +35,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
 	}
 	maps.Copy(tests, authTests)
+	maps.Copy(tests, runTests)
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) { fn(t, newStore(t)) })
 	}
