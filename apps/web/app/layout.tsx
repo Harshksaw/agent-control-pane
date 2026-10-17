@@ -5,7 +5,8 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Remote Orchestrator",
-  description: "Durable control plane for AI-executed work",
+  description:
+    "Self-hosted control plane that runs Claude Code and Codex on your own machines and streams their live terminal to your browser.",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
