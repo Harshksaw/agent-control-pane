@@ -334,3 +334,93 @@ package repositories (apt, Homebrew) and signed packages. The checksums
 come from the same server, so they catch a broken download, not a
 compromised server. Signing (e.g. minisign or cosign) is the next step if
 others install from it. The binaries are public; the source is not.
+
+## D-021 · 2026-10-17 · Supervised runs: three tables and a per-subject event sequence
+
+Approved by the owner, together with D-022 to D-028: spec §13 of
+`docs/superpowers/specs/2026-10-15-supervised-runs-design.md`, as written.
+The state model gets AgentRun (`arun_`), Execution (`exec_`) and
+ApprovalRequest (`appr_`), and Event gets a per-subject sequence
+(`subject_seq`). The cut list and the reasons are in `state-model.md`.
+
+**Why:** this is the minimum that lets one agent do one task on one worker
+under limits, and leave a record a person can read.
+**Rules out, for v1:** tables for Objective, WorkUnit, Lease, Checkpoint,
+Artifact and Knowledge, and storing tool output, intermediate messages or
+diff bytes.
+
+## D-022 · 2026-10-17 · One possible writer per execution
+
+Only the worker instance that accepted an execution may report on it. A
+second instance of the same worker is refused while the first is connected;
+it is never swapped in. There is no Lease table or generation in v1, and
+leases decide display only. An execution becomes `lost` only after its
+deadline plus a grace period, and late reports are accepted and marked.
+
+**Why:** fencing by generation protected nothing in v1. Declaring a run
+lost too early refused the worker's true record forever (spec §14).
+**Rules out:** lease-based fencing and takeover by a second instance in v1.
+
+## D-023 · 2026-10-17 · Approvals are advisory on the host
+
+Approvals are stated as advisory on the host. The session mode is pinned
+and checked. Project agent settings are neutralised or refused. There is one
+expiry rule, and a request fails closed when it expires. The worker's answer
+is the record. Only "this once" is offered.
+
+**Why:** ACP permission is cooperative. Repository settings and session
+modes can bypass a policy, so claiming more would mislead.
+**Rules out:** "always allow", and presenting host approvals as a security
+boundary.
+
+## D-024 · 2026-10-17 · Diffs are pulled through, never stored
+
+A diff is pulled over the worker's connection when someone views it. It is
+never stored; its sha256 is recorded.
+
+**Why:** diffs can be large and can contain secrets. The worktree on the
+worker is the source of truth.
+**Rules out:** diff storage in Postgres or object storage, in v1.
+
+## D-025 · 2026-10-17 · Wall clock is the only hard limit
+
+The wall clock is enforced by the worker and by systemd's `RuntimeMaxSec`,
+which holds even if the worker dies. Token limits are best effort. Money is
+display only.
+
+**Why:** only the wall clock can be enforced without the agent's
+cooperation.
+**Rules out:** promising hard token or spending limits.
+
+## D-026 · 2026-10-17 · One cgroup per execution; not a sandbox
+
+Every execution runs in its own cgroup (a systemd user scope). Managed runs
+require lingering or a delegated system service. Host isolation is labelled
+"not a sandbox"; container isolation comes later.
+
+**Why:** the ACP spike (#40) showed that neither SDK reliably ends the
+agent's process tree, and a scope does. Checked on the VPS on 17 Oct: a
+scope stop killed a `setsid` child.
+**Rules out:** relying on process groups alone, and calling host isolation
+a sandbox. Open, before real-agent runs (A0): the agent currently runs as
+`ubuntu`, which has passwordless sudo (review 2026-10-17, F-01).
+
+## D-027 · 2026-10-17 · The ACP client is Go, in ro-worker, on the Caelis SDK
+
+The ACP client lives in `ro-worker`, in Go, on
+`github.com/caelis-labs/acp-go-sdk`, under the spike's conditions. Every
+stop sends `session/cancel` explicitly (never a context cancel), and
+containment is verified separately.
+
+**Why:** in the spike (#40), Caelis passed all mock scenarios and was the
+only SDK that killed the agent's process group, including the Claude
+adapter's MCP grandchildren.
+**Rules out:** `coder/acp-go-sdk`, and an ACP client outside the worker.
+
+## D-028 · 2026-10-17 · Tamper-evidence is a non-goal for v1
+
+The run record is not tamper-evident in v1, and the design says so.
+
+**Why:** the worker runs as the same user as the agent, so a record it
+writes cannot be proven against that user.
+**Rules out:** hash chains or signed records in v1.
