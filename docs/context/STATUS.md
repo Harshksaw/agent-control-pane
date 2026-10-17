@@ -46,8 +46,8 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
   pushed on 17 Oct:
   - **#48** `runs/land-a2-a5`: A2–A6, **merged 17 Oct** (`dc66229`), with
     fixes for CodeRabbit's five threads (`4a5138b`).
-  - **#49** `runs/a6-stop-hardening` → `main` (retargeted): two #47 fixes.
-    Behind `main`; update the branch, then CI and review.
+  - **#49** `runs/a6-stop-hardening`: two #47 fixes plus a `--kill-who`
+    retry for systemd before 252. **Merged 17 Oct** (`84e912b`).
   - **#50** `fix/gateway-drain-race`: F-04, **merged 17 Oct** (`ee6b342`).
 - **Fresh checks on `origin/main` at `a489d3d` (16 Oct):** the full Go
   suite with `-race -count=1`, PostgreSQL store contracts against the test
@@ -67,7 +67,6 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
 
 | PR / branch | What | State |
 |---|---|---|
-| **#49** `runs/a6-stop-hardening` | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **For review.** Retargeted to `main`; update the branch first. Both new tests fail on the old `Stop` and pass now |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
@@ -83,17 +82,23 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
 - `.worktrees/land` holds the two branches above. `.worktrees/docs` is used
   for docs on `main`.
 
-**Branches to delete:**
-- **Now:** `deploy/infra-files`, `spike/acp-compatibility` and
-  `fix/announce-gap-offline`. Their contents are on `main`.
-- **After the landing PR merges:** `design/supervised-runs`,
-  `runs/a2-domain`, `runs/a3-store`, `runs/a4-protocol`, `runs/a5-executor`
-  and `runs/a6-stopping`.
-- **Ask the owner first:** `dev`, an old `main` commit created on 16 Oct.
+**Branches (17 Oct, after cleanup):**
+- GitHub has `main` and `runs/a8-service` (A8 WIP, 3 commits not on
+  `main`).
+- Local, not merged: `runs/a8-service` (adds WIP commit `b5585ce`),
+  `ci/harden-workflow`, `ci/release-packages` (needs a token with
+  `workflow` scope), `fix/real-test-inconclusive`, `ui/radix-primitives`
+  (Gemini's), and `runs/a6-with-a5-fix`. The last is superseded: #47 landed
+  the same merge, differing only in a comment.
+- Deleted (all fully in `main`): `deploy/infra-files`,
+  `spike/acp-compatibility`, `fix/announce-gap-offline`, `dev`,
+  `design/supervised-runs`, `runs/a2-domain`, `runs/a3-store`,
+  `runs/a4-protocol`, `runs/a5-executor`, `runs/a6-stopping`,
+  `runs/land-a2-a5`, `runs/a6-stop-hardening` and `fix/gateway-drain-race`.
 
-**Order:** push and merge the landing PR into `main`. Retarget the
-stop-hardening PR to `main` and merge it. Fix the remaining A2–A6 findings
-one PR at a time. Then A7/A8.
+**Next for supervised runs:** fix the remaining A2–A6 findings (Open work),
+one PR at a time. Then wire the worker's reconnect side (review F-22) and
+A7/A8.
 
 ## Next steps, in order
 
