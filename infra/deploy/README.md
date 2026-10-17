@@ -21,7 +21,7 @@ ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0
 | `systemd/ro-worker.service` | `/etc/systemd/system/` |
 | `systemd/ro-backup.service`, `ro-backup.timer` | `/etc/systemd/system/` |
 | `ro-backup.sh` | `/opt/remote-orchestrator/bin/` |
-| `env/*.env.example` | `/etc/remote-orchestrator/*.env`, mode 0600, edited |
+| `env/*.env.example` | `/etc/remote-orchestrator/*.env`, permissions below, edited |
 
 ## Rules these files keep
 
@@ -104,7 +104,11 @@ command="/usr/bin/rrsync -wo -no-del /var/www/ro-downloads",restrict ssh-ed25519
 3. Build: `go build -o /opt/remote-orchestrator/bin/ ./cmd/...` from `go/`; check out
    the repository at `/opt/remote-orchestrator/src` and run
    `RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build` there.
-4. Copy the env examples to `/etc/remote-orchestrator/`, fill them in, `chmod 600`.
+4. Copy the env examples to `/etc/remote-orchestrator/` and fill them in.
+   Keep `control-plane.env` owned by `root:root`, mode `0600` (it holds the
+   database password). Set `web.env`, `worker.env`, and `backup.env` to
+   `root:ubuntu`, mode `0640`, so enrollment as `ubuntu` can source the
+   worker's environment, matching the scripted installation.
 5. Install the units, `systemctl daemon-reload`, `systemctl enable --now ro-control-plane ro-web`.
 6. nginx, certificate first: `sudo certbot certonly --nginx -d <host>` while
    the site is **not** yet installed. certbot's nginx plugin runs `nginx -t`,
