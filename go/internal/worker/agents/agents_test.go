@@ -77,3 +77,29 @@ func TestRegisteredNamesRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+// Supervised runs pin a mode that asks or confines, never one that skips
+// approvals.
+func TestACPPinsSafeModes(t *testing.T) {
+	for _, name := range agents.Names() {
+		a, _ := agents.Get(name)
+		acp, ok := a.(agents.ACPAdapter)
+		if !ok {
+			t.Fatalf("%s cannot run supervised", name)
+		}
+		for _, policy := range []string{agents.PolicyReadOnly, agents.PolicyAsk, agents.PolicyTrusted, ""} {
+			spec := acp.ACP(policy)
+			if spec.Prog == "" || spec.ConfigDirEnv == "" {
+				t.Fatalf("%s/%s: incomplete spec %+v", name, policy, spec)
+			}
+			switch spec.Mode {
+			case "acceptEdits", "bypassPermissions", "agent-full-access", "":
+				t.Fatalf("%s/%s pins mode %q", name, policy, spec.Mode)
+			}
+		}
+	}
+	codex, _ := agents.Get("codex")
+	if m := codex.(agents.ACPAdapter).ACP(agents.PolicyReadOnly).Mode; m != "read-only" {
+		t.Fatalf("codex read-only policy pins %q", m)
+	}
+}

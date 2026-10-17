@@ -1,0 +1,28 @@
+// Package executor runs supervised executions on the worker
+// (docs/superpowers/specs/2026-10-15-supervised-runs-design.md). For each
+// execution it:
+//
+//   - writes and fsyncs a record before any process starts, and answers a
+//     repeat dispatch from it, so nothing starts twice (design §3, Q3);
+//   - gives it its own git worktree on its own branch, ro/<execution id>,
+//     which survives every end (design §7, host isolation);
+//   - gives the agent its own config directory, deleted at the end
+//     (design §8);
+//   - starts the ACP adapter through the supervisor's launcher, so the
+//     worker owns its PID and its containment, and talks ACP to it over
+//     stdio with github.com/caelis-labs/acp-go-sdk (design §12);
+//   - pins the session mode and checks the agent reports it back
+//     (design §6);
+//   - turns session updates into seq-numbered events, fsynced to a bounded
+//     on-disk buffer before the sender sees them; at the bound, the oldest
+//     tool progress folds into gap events that cover their seq range;
+//     acknowledgements trim the buffer, which survives a restart (design
+//     §3, failure model F9).
+//
+// ACP is a structured protocol, not terminal output: the executor reads its
+// typed messages and never parses bytes a terminal would show. Tool output
+// bodies and intermediate message text are never recorded.
+//
+// The wire messages are plan task A4's; this package has its own types and
+// a Sender interface, so wiring it to the connection is a translation.
+package executor
