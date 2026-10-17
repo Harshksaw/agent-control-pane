@@ -1,0 +1,12 @@
+{"seq":1,"atMs":0,"dir":"c2a","raw":{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"clientCapabilities":{"auth":{},"fs":{}},"clientInfo":{"name":"acp-spike-coder","version":"0.1.0"},"protocolVersion":1}}}
+{"seq":2,"atMs":1,"dir":"a2c","raw":{"jsonrpc":"2.0","id":1,"result":{"agentCapabilities":{"auth":{},"mcpCapabilities":{},"promptCapabilities":{},"sessionCapabilities":{}},"agentInfo":{"name":"acp-spike-mockagent","version":"0.1.0"},"authMethods":[],"protocolVersion":1}}}
+{"seq":3,"atMs":1,"dir":"c2a","raw":{"jsonrpc":"2.0","id":2,"method":"session/new","params":{"cwd":"/tmp/acp-spike-mock-1821194040/coder-cancel-pending-permission","mcpServers":[]}}}
+{"seq":4,"atMs":1,"dir":"a2c","raw":{"jsonrpc":"2.0","id":2,"result":{"sessionId":"mock-session-1"}}}
+{"seq":5,"atMs":2,"dir":"c2a","raw":{"jsonrpc":"2.0","id":3,"method":"session/prompt","params":{"prompt":[{"text":"scenario:permission count=1","type":"text"}],"sessionId":"mock-session-1"}}}
+{"seq":6,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"kind":"execute","sessionUpdate":"tool_call","status":"pending","title":"Guarded action 0","toolCallId":"call-perm-0"}}}}
+{"seq":7,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"options":[{"kind":"allow_once","name":"Allow once","optionId":"allow"},{"kind":"reject_once","name":"Reject","optionId":"reject"}],"sessionId":"mock-session-1","toolCall":{"title":"Guarded action 0","toolCallId":"call-perm-0"}}}}
+{"seq":8,"atMs":2,"dir":"c2a","raw":{"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"mock-session-1"}}}
+{"seq":9,"atMs":2,"dir":"c2a","raw":{"jsonrpc":"2.0","id":1,"result":{"outcome":{"outcome":"cancelled"}}}}
+{"seq":10,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"sessionUpdate":"tool_call_update","status":"failed","toolCallId":"call-perm-0"}}}}
+{"seq":11,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"mock-session-1","update":{"content":{"text":"outcomes=cancelled","type":"text"},"sessionUpdate":"agent_message_chunk"}}}}
+{"seq":12,"atMs":2,"dir":"a2c","raw":{"jsonrpc":"2.0","id":3,"result":{"stopReason":"cancelled"}}}

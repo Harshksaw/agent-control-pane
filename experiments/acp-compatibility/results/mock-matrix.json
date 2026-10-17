@@ -1,0 +1,3256 @@
+[
+  {
+    "sdk": "coder",
+    "scenario": "handshake",
+    "description": "initialize + session/new; no fs/terminal capabilities advertised",
+    "pass": true,
+    "durationMs": 20,
+    "checks": [
+      {
+        "name": "protocolVersion negotiated = 1",
+        "ok": true,
+        "detail": "got 1"
+      },
+      {
+        "name": "agentInfo decoded",
+        "ok": true,
+        "detail": "acp-spike-mockagent 0.1.0"
+      },
+      {
+        "name": "authMethods decoded (empty)",
+        "ok": true,
+        "detail": "[]"
+      },
+      {
+        "name": "session id returned",
+        "ok": true,
+        "detail": "mock-session-1"
+      },
+      {
+        "name": "client advertised no fs/terminal on the wire",
+        "ok": true,
+        "detail": "initialize params: {\"clientCapabilities\":{\"auth\":{},\"fs\":{}},\"clientInfo\":{\"name\":\"acp-spike-coder\",\"version\":\"0.1.0\"},\"protocolVersion\":1}"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "events": null,
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "stream-reply",
+    "description": "50 agent_message_chunk updates, slow client handler (2ms each); all handled before the prompt response",
+    "pass": true,
+    "durationMs": 123,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "50 chunks received in order",
+        "ok": true,
+        "detail": "received=50"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:reply chunks=50"
+      },
+      {
+        "seq": 2,
+        "atMs": 5,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-000;"
+      },
+      {
+        "seq": 3,
+        "atMs": 8,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-001;"
+      },
+      {
+        "seq": 4,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-002;"
+      },
+      {
+        "seq": 5,
+        "atMs": 12,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-003;"
+      },
+      {
+        "seq": 6,
+        "atMs": 15,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-004;"
+      },
+      {
+        "seq": 7,
+        "atMs": 17,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-005;"
+      },
+      {
+        "seq": 8,
+        "atMs": 19,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-006;"
+      },
+      {
+        "seq": 9,
+        "atMs": 21,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-007;"
+      },
+      {
+        "seq": 10,
+        "atMs": 23,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-008;"
+      },
+      {
+        "seq": 11,
+        "atMs": 26,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-009;"
+      },
+      {
+        "seq": 12,
+        "atMs": 28,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-010;"
+      },
+      {
+        "seq": 13,
+        "atMs": 30,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-011;"
+      },
+      {
+        "seq": 14,
+        "atMs": 32,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-012;"
+      },
+      {
+        "seq": 15,
+        "atMs": 35,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-013;"
+      },
+      {
+        "seq": 16,
+        "atMs": 37,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-014;"
+      },
+      {
+        "seq": 17,
+        "atMs": 39,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-015;"
+      },
+      {
+        "seq": 18,
+        "atMs": 41,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-016;"
+      },
+      {
+        "seq": 19,
+        "atMs": 43,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-017;"
+      },
+      {
+        "seq": 20,
+        "atMs": 45,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-018;"
+      },
+      {
+        "seq": 21,
+        "atMs": 48,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-019;"
+      },
+      {
+        "seq": 22,
+        "atMs": 50,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-020;"
+      },
+      {
+        "seq": 23,
+        "atMs": 52,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-021;"
+      },
+      {
+        "seq": 24,
+        "atMs": 54,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-022;"
+      },
+      {
+        "seq": 25,
+        "atMs": 56,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-023;"
+      },
+      {
+        "seq": 26,
+        "atMs": 58,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-024;"
+      },
+      {
+        "seq": 27,
+        "atMs": 61,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-025;"
+      },
+      {
+        "seq": 28,
+        "atMs": 63,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-026;"
+      },
+      {
+        "seq": 29,
+        "atMs": 65,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-027;"
+      },
+      {
+        "seq": 30,
+        "atMs": 67,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-028;"
+      },
+      {
+        "seq": 31,
+        "atMs": 70,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-029;"
+      },
+      {
+        "seq": 32,
+        "atMs": 72,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-030;"
+      },
+      {
+        "seq": 33,
+        "atMs": 74,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-031;"
+      },
+      {
+        "seq": 34,
+        "atMs": 76,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-032;"
+      },
+      {
+        "seq": 35,
+        "atMs": 78,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-033;"
+      },
+      {
+        "seq": 36,
+        "atMs": 81,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-034;"
+      },
+      {
+        "seq": 37,
+        "atMs": 83,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-035;"
+      },
+      {
+        "seq": 38,
+        "atMs": 85,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-036;"
+      },
+      {
+        "seq": 39,
+        "atMs": 87,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-037;"
+      },
+      {
+        "seq": 40,
+        "atMs": 89,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-038;"
+      },
+      {
+        "seq": 41,
+        "atMs": 92,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-039;"
+      },
+      {
+        "seq": 42,
+        "atMs": 94,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-040;"
+      },
+      {
+        "seq": 43,
+        "atMs": 96,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-041;"
+      },
+      {
+        "seq": 44,
+        "atMs": 98,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-042;"
+      },
+      {
+        "seq": 45,
+        "atMs": 100,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-043;"
+      },
+      {
+        "seq": 46,
+        "atMs": 102,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-044;"
+      },
+      {
+        "seq": 47,
+        "atMs": 105,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-045;"
+      },
+      {
+        "seq": 48,
+        "atMs": 107,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-046;"
+      },
+      {
+        "seq": 49,
+        "atMs": 109,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-047;"
+      },
+      {
+        "seq": 50,
+        "atMs": 111,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-048;"
+      },
+      {
+        "seq": 51,
+        "atMs": 113,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-049;"
+      },
+      {
+        "seq": 52,
+        "atMs": 113,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=50"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "tool-call",
+    "description": "tool_call(pending) -\u003e tool_call_update(in_progress) -\u003e tool_call_update(completed), in order",
+    "pass": true,
+    "durationMs": 12,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "tool updates in order",
+        "ok": true,
+        "detail": "[tool_call call-tool-1 pending tool_call_update call-tool-1 in_progress tool_call_update call-tool-1 completed agent_message_chunk]"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:tool"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "update:tool_call",
+        "detail": "call-tool-1 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "update:tool_call_update",
+        "detail": "call-tool-1 in_progress"
+      },
+      {
+        "seq": 4,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-tool-1 completed"
+      },
+      {
+        "seq": 5,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "tool done"
+      },
+      {
+        "seq": 6,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=4"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "permission-allow",
+    "description": "one session/request_permission answered allow_once; agent reports the outcome",
+    "pass": true,
+    "durationMs": 11,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "agent saw the client's choice",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:allow\""
+      },
+      {
+        "name": "tool call final status matches decision",
+        "ok": true,
+        "detail": "status=completed"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=allow"
+      },
+      {
+        "seq": 4,
+        "atMs": 2,
+        "kind": "permission:response",
+        "detail": "#0 selected:allow"
+      },
+      {
+        "seq": 5,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 completed"
+      },
+      {
+        "seq": 6,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:allow"
+      },
+      {
+        "seq": 7,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "permission-deny",
+    "description": "one session/request_permission answered reject_once; agent reports the outcome",
+    "pass": true,
+    "durationMs": 11,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "agent saw the client's choice",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:reject\""
+      },
+      {
+        "name": "tool call final status matches decision",
+        "ok": true,
+        "detail": "status=failed"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=deny"
+      },
+      {
+        "seq": 4,
+        "atMs": 2,
+        "kind": "permission:response",
+        "detail": "#0 selected:reject"
+      },
+      {
+        "seq": 5,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:reject"
+      },
+      {
+        "seq": 7,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "permission-repeated",
+    "description": "three permission requests in one turn: allow, deny, allow",
+    "pass": true,
+    "durationMs": 11,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "three outcomes reported in order",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:allow,selected:reject,selected:allow\""
+      },
+      {
+        "name": "requests strictly sequential (request, response) x3",
+        "ok": true,
+        "detail": "[request response request response request response]"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=3"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=allow"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "permission:response",
+        "detail": "#0 selected:allow"
+      },
+      {
+        "seq": 4,
+        "atMs": 2,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 5,
+        "atMs": 3,
+        "kind": "permission:request",
+        "detail": "#1 tool=call-perm-1 options=2 policy=deny"
+      },
+      {
+        "seq": 6,
+        "atMs": 3,
+        "kind": "permission:response",
+        "detail": "#1 selected:reject"
+      },
+      {
+        "seq": 7,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 completed"
+      },
+      {
+        "seq": 8,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-perm-1 pending"
+      },
+      {
+        "seq": 9,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-1 failed"
+      },
+      {
+        "seq": 10,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-perm-2 pending"
+      },
+      {
+        "seq": 11,
+        "atMs": 3,
+        "kind": "permission:request",
+        "detail": "#2 tool=call-perm-2 options=2 policy=allow"
+      },
+      {
+        "seq": 12,
+        "atMs": 3,
+        "kind": "permission:response",
+        "detail": "#2 selected:allow"
+      },
+      {
+        "seq": 13,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-2 completed"
+      },
+      {
+        "seq": 14,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:allow,selected:reject,selected:allow"
+      },
+      {
+        "seq": 15,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=7"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "cancel-pending-permission",
+    "description": "session/cancel while a permission request is pending; client resolves it as cancelled; turn ends cancelled",
+    "pass": true,
+    "durationMs": 10,
+    "checks": [
+      {
+        "name": "permission request became pending",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "client resolved the pending request as cancelled",
+        "ok": true,
+        "detail": "resolved=1"
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "agent reports the cancelled outcome",
+        "ok": true,
+        "detail": "reply=\"outcomes=cancelled\""
+      },
+      {
+        "name": "permission response frame on the wire",
+        "ok": true,
+        "info": true,
+        "detail": "result {\"outcome\":{\"outcome\":\"cancelled\"}}"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=hold"
+      },
+      {
+        "seq": 4,
+        "atMs": 2,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 5,
+        "atMs": 2,
+        "kind": "permission:resolve_cancelled",
+        "detail": "resolved=1"
+      },
+      {
+        "seq": 6,
+        "atMs": 2,
+        "kind": "permission:response",
+        "detail": "#0 cancelled"
+      },
+      {
+        "seq": 7,
+        "atMs": 2,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 8,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=cancelled"
+      },
+      {
+        "seq": 9,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "cancel-pending-permission-turnctx",
+    "description": "same, but the agent issues the request on its turn context, so its SDK withdraws it with $/cancel_request",
+    "pass": true,
+    "durationMs": 21,
+    "checks": [
+      {
+        "name": "permission request became pending",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "agent SDK withdrew the request ($/cancel_request cancelled the client handler ctx)",
+        "ok": true,
+        "info": true,
+        "detail": "handlers cancelled=1"
+      },
+      {
+        "name": "$/cancel_request seen on the wire",
+        "ok": true,
+        "info": true
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "agent reports the cancelled outcome",
+        "ok": true,
+        "detail": "reply=\"outcomes=cancelled-by-turn\""
+      },
+      {
+        "name": "permission response frame on the wire",
+        "ok": true,
+        "info": true,
+        "detail": "result {\"outcome\":{\"outcome\":\"cancelled\"}}"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1 ctx=turn"
+      },
+      {
+        "seq": 2,
+        "atMs": 2,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=hold"
+      },
+      {
+        "seq": 3,
+        "atMs": 2,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 4,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 5,
+        "atMs": 3,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 3,
+        "kind": "permission:ctx_cancelled",
+        "detail": "#0 cause=context canceled"
+      },
+      {
+        "seq": 7,
+        "atMs": 3,
+        "kind": "permission:response",
+        "detail": "#0 cancelled"
+      },
+      {
+        "seq": 8,
+        "atMs": 3,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=cancelled-by-turn"
+      },
+      {
+        "seq": 9,
+        "atMs": 3,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      },
+      {
+        "seq": 10,
+        "atMs": 13,
+        "kind": "permission:resolve_cancelled",
+        "detail": "resolved=0"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "cancel-long-child",
+    "description": "session/cancel during a running `sleep 300` (two children: same and own process group); agent kills them; verify both PIDs gone",
+    "pass": true,
+    "durationMs": 33,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3251927 ppid=3251921 pgid=3251796 comm=sleep detached=pid=3251928 ppid=3251921 pgid=3251928 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3251796 (harness pgid=3251796), inherit child pgid=3251796, detached child pgid=3251928"
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e after 1ms"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "both child PIDs gone (pid+starttime via /proc)",
+        "ok": true,
+        "detail": "survivors=[]"
+      },
+      {
+        "name": "kill -0 fails for both child PIDs",
+        "ok": true
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/coder-cancel-long-child/coder-cancel-long-child.pids"
+      },
+      {
+        "seq": 2,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 23,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 4,
+        "atMs": 24,
+        "kind": "update:tool_call_update",
+        "detail": "call-long-child failed"
+      },
+      {
+        "seq": 5,
+        "atMs": 24,
+        "kind": "update:agent_message_chunk",
+        "detail": "long-child: cancelled and children killed"
+      },
+      {
+        "seq": 6,
+        "atMs": 24,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "prompt-ctx-cancel",
+    "description": "caller cancels the Go context of a running Prompt (long child) instead of sending session/cancel: what goes on the wire, and do the children die",
+    "pass": true,
+    "durationMs": 253,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3251937 ppid=3251931 pgid=3251796 comm=sleep detached=pid=3251938 ppid=3251931 pgid=3251938 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3251796 (harness pgid=3251796), inherit child pgid=3251796, detached child pgid=3251938"
+      },
+      {
+        "name": "Prompt returns immediately with an error (stopReason lost)",
+        "ok": true,
+        "info": true,
+        "detail": "err={\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}}"
+      },
+      {
+        "name": "children gone after context cancel",
+        "ok": true,
+        "detail": "survivors=[]"
+      },
+      {
+        "name": "SDK sent session/cancel on ctx cancel",
+        "ok": true,
+        "info": true
+      },
+      {
+        "name": "SDK sent $/cancel_request on ctx cancel",
+        "ok": true,
+        "info": true
+      },
+      {
+        "name": "agent's prompt response after cancel (on the wire, dropped by the SDK)",
+        "ok": true,
+        "info": true,
+        "detail": "result={\"stopReason\":\"cancelled\"} error="
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "promptErr": "{\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}}",
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/coder-prompt-ctx-cancel/coder-prompt-ctx-cancel.pids"
+      },
+      {
+        "seq": 2,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 23,
+        "kind": "cancel:ctx",
+        "detail": "Prompt context cancelled"
+      },
+      {
+        "seq": 4,
+        "atMs": 23,
+        "kind": "prompt:response",
+        "detail": "stopReason= err={\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}} updatesSoFar=1"
+      },
+      {
+        "seq": 5,
+        "atMs": 23,
+        "kind": "update:tool_call_update",
+        "detail": "call-long-child failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 23,
+        "kind": "update:agent_message_chunk",
+        "detail": "long-child: cancelled and children killed"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "coder",
+    "scenario": "escalate-stubborn",
+    "description": "agent ignores session/cancel, SIGTERM and stdin EOF; client escalates after a bounded grace; verify agent and both children gone",
+    "pass": true,
+    "durationMs": 2575,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3251947 ppid=3251941 pgid=3251796 comm=sleep detached=pid=3251948 ppid=3251941 pgid=3251948 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3251796 (harness pgid=3251796), inherit child pgid=3251796, detached child pgid=3251948"
+      },
+      {
+        "name": "tree snapshot before escalation",
+        "ok": true,
+        "info": true,
+        "detail": "[pid=3251941 ppid=3251827 pgid=3251796 comm=mockagent pid=3251947 ppid=3251941 pgid=3251796 comm=sleep pid=3251948 ppid=3251941 pgid=3251948 comm=sleep]"
+      },
+      {
+        "name": "agent ignored cancel within grace",
+        "ok": true,
+        "detail": "no prompt response after 1s"
+      },
+      {
+        "name": "SDK-native stop removed the whole tree",
+        "ok": false,
+        "info": true,
+        "detail": "Shutdown took 1.512s err=coder: graceful exit timed out, killed pid 3251941: context deadline exceeded; survivors: [child(same pgid) child(own pgid)]"
+      },
+      {
+        "name": "after harness tree kill: agent and both children gone",
+        "ok": true,
+        "detail": "actions=[kill(3251947, SIGKILL) err=\u003cnil\u003e kill(-3251948, SIGKILL) err=\u003cnil\u003e kill(3251948, SIGKILL) err=\u003cnil\u003e] left=[]"
+      },
+      {
+        "name": "kill -0 fails for agent and both children",
+        "ok": true
+      },
+      {
+        "name": "cancel-to-verified-clean is bounded (\u003c 6s)",
+        "ok": true,
+        "detail": "2.533s"
+      },
+      {
+        "name": "blocked Prompt call returned once the agent died",
+        "ok": true,
+        "detail": "err={\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"error\":\"peer disconnected before response\"}}"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "promptErr": "{\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"error\":\"peer disconnected before response\"}}",
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 2,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/coder-escalate-stubborn/coder-escalate-stubborn.pids ignore-cancel=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 3,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 31,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 4,
+        "atMs": 2034,
+        "kind": "prompt:response",
+        "detail": "stopReason= err={\"code\":-32603,\"message\":\"Internal error\",\"data\":{\"error\":\"peer disconnected before response\"}} updatesSoFar=1"
+      }
+    ],
+    "lifecycle": "harness exec.Cmd (no process group, as in the SDK example) + Shutdown emulated as close stdin, wait, Process.Kill (direct child only)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "handshake",
+    "description": "initialize + session/new; no fs/terminal capabilities advertised",
+    "pass": true,
+    "durationMs": 21,
+    "checks": [
+      {
+        "name": "protocolVersion negotiated = 1",
+        "ok": true,
+        "detail": "got 1"
+      },
+      {
+        "name": "agentInfo decoded",
+        "ok": true,
+        "detail": "acp-spike-mockagent 0.1.0"
+      },
+      {
+        "name": "authMethods decoded (empty)",
+        "ok": true,
+        "detail": "[]"
+      },
+      {
+        "name": "session id returned",
+        "ok": true,
+        "detail": "mock-session-1"
+      },
+      {
+        "name": "client advertised no fs/terminal on the wire",
+        "ok": true,
+        "detail": "initialize params: {\"clientCapabilities\":{\"auth\":{},\"fs\":{}},\"clientInfo\":{\"name\":\"acp-spike-caelis\",\"version\":\"0.1.0\"},\"protocolVersion\":1}"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "events": null,
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "stream-reply",
+    "description": "50 agent_message_chunk updates, slow client handler (2ms each); all handled before the prompt response",
+    "pass": true,
+    "durationMs": 131,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "50 chunks received in order",
+        "ok": true,
+        "detail": "received=50"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:reply chunks=50"
+      },
+      {
+        "seq": 2,
+        "atMs": 12,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-000;"
+      },
+      {
+        "seq": 3,
+        "atMs": 14,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-001;"
+      },
+      {
+        "seq": 4,
+        "atMs": 17,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-002;"
+      },
+      {
+        "seq": 5,
+        "atMs": 19,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-003;"
+      },
+      {
+        "seq": 6,
+        "atMs": 21,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-004;"
+      },
+      {
+        "seq": 7,
+        "atMs": 23,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-005;"
+      },
+      {
+        "seq": 8,
+        "atMs": 26,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-006;"
+      },
+      {
+        "seq": 9,
+        "atMs": 28,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-007;"
+      },
+      {
+        "seq": 10,
+        "atMs": 30,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-008;"
+      },
+      {
+        "seq": 11,
+        "atMs": 32,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-009;"
+      },
+      {
+        "seq": 12,
+        "atMs": 34,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-010;"
+      },
+      {
+        "seq": 13,
+        "atMs": 37,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-011;"
+      },
+      {
+        "seq": 14,
+        "atMs": 39,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-012;"
+      },
+      {
+        "seq": 15,
+        "atMs": 41,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-013;"
+      },
+      {
+        "seq": 16,
+        "atMs": 43,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-014;"
+      },
+      {
+        "seq": 17,
+        "atMs": 46,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-015;"
+      },
+      {
+        "seq": 18,
+        "atMs": 48,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-016;"
+      },
+      {
+        "seq": 19,
+        "atMs": 50,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-017;"
+      },
+      {
+        "seq": 20,
+        "atMs": 52,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-018;"
+      },
+      {
+        "seq": 21,
+        "atMs": 54,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-019;"
+      },
+      {
+        "seq": 22,
+        "atMs": 57,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-020;"
+      },
+      {
+        "seq": 23,
+        "atMs": 59,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-021;"
+      },
+      {
+        "seq": 24,
+        "atMs": 61,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-022;"
+      },
+      {
+        "seq": 25,
+        "atMs": 63,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-023;"
+      },
+      {
+        "seq": 26,
+        "atMs": 66,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-024;"
+      },
+      {
+        "seq": 27,
+        "atMs": 68,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-025;"
+      },
+      {
+        "seq": 28,
+        "atMs": 70,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-026;"
+      },
+      {
+        "seq": 29,
+        "atMs": 73,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-027;"
+      },
+      {
+        "seq": 30,
+        "atMs": 75,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-028;"
+      },
+      {
+        "seq": 31,
+        "atMs": 77,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-029;"
+      },
+      {
+        "seq": 32,
+        "atMs": 79,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-030;"
+      },
+      {
+        "seq": 33,
+        "atMs": 81,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-031;"
+      },
+      {
+        "seq": 34,
+        "atMs": 84,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-032;"
+      },
+      {
+        "seq": 35,
+        "atMs": 86,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-033;"
+      },
+      {
+        "seq": 36,
+        "atMs": 88,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-034;"
+      },
+      {
+        "seq": 37,
+        "atMs": 90,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-035;"
+      },
+      {
+        "seq": 38,
+        "atMs": 93,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-036;"
+      },
+      {
+        "seq": 39,
+        "atMs": 95,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-037;"
+      },
+      {
+        "seq": 40,
+        "atMs": 97,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-038;"
+      },
+      {
+        "seq": 41,
+        "atMs": 99,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-039;"
+      },
+      {
+        "seq": 42,
+        "atMs": 101,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-040;"
+      },
+      {
+        "seq": 43,
+        "atMs": 104,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-041;"
+      },
+      {
+        "seq": 44,
+        "atMs": 106,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-042;"
+      },
+      {
+        "seq": 45,
+        "atMs": 108,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-043;"
+      },
+      {
+        "seq": 46,
+        "atMs": 110,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-044;"
+      },
+      {
+        "seq": 47,
+        "atMs": 113,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-045;"
+      },
+      {
+        "seq": 48,
+        "atMs": 115,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-046;"
+      },
+      {
+        "seq": 49,
+        "atMs": 117,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-047;"
+      },
+      {
+        "seq": 50,
+        "atMs": 119,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-048;"
+      },
+      {
+        "seq": 51,
+        "atMs": 122,
+        "kind": "update:agent_message_chunk",
+        "detail": "chunk-049;"
+      },
+      {
+        "seq": 52,
+        "atMs": 122,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=50"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "tool-call",
+    "description": "tool_call(pending) -\u003e tool_call_update(in_progress) -\u003e tool_call_update(completed), in order",
+    "pass": true,
+    "durationMs": 18,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "tool updates in order",
+        "ok": true,
+        "detail": "[tool_call call-tool-1 pending tool_call_update call-tool-1 in_progress tool_call_update call-tool-1 completed agent_message_chunk]"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:tool"
+      },
+      {
+        "seq": 2,
+        "atMs": 9,
+        "kind": "update:tool_call",
+        "detail": "call-tool-1 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 9,
+        "kind": "update:tool_call_update",
+        "detail": "call-tool-1 in_progress"
+      },
+      {
+        "seq": 4,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-tool-1 completed"
+      },
+      {
+        "seq": 5,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "tool done"
+      },
+      {
+        "seq": 6,
+        "atMs": 10,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=4"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "permission-allow",
+    "description": "one session/request_permission answered allow_once; agent reports the outcome",
+    "pass": true,
+    "durationMs": 18,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "agent saw the client's choice",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:allow\""
+      },
+      {
+        "name": "tool call final status matches decision",
+        "ok": true,
+        "detail": "status=completed"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 9,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 10,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=allow"
+      },
+      {
+        "seq": 4,
+        "atMs": 10,
+        "kind": "permission:response",
+        "detail": "#0 selected:allow"
+      },
+      {
+        "seq": 5,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 completed"
+      },
+      {
+        "seq": 6,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:allow"
+      },
+      {
+        "seq": 7,
+        "atMs": 10,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "permission-deny",
+    "description": "one session/request_permission answered reject_once; agent reports the outcome",
+    "pass": true,
+    "durationMs": 17,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "agent saw the client's choice",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:reject\""
+      },
+      {
+        "name": "tool call final status matches decision",
+        "ok": true,
+        "detail": "status=failed"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 9,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 9,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=deny"
+      },
+      {
+        "seq": 4,
+        "atMs": 9,
+        "kind": "permission:response",
+        "detail": "#0 selected:reject"
+      },
+      {
+        "seq": 5,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:reject"
+      },
+      {
+        "seq": 7,
+        "atMs": 10,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "permission-repeated",
+    "description": "three permission requests in one turn: allow, deny, allow",
+    "pass": true,
+    "durationMs": 19,
+    "checks": [
+      {
+        "name": "prompt returned",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason end_turn",
+        "ok": true,
+        "detail": "end_turn"
+      },
+      {
+        "name": "three outcomes reported in order",
+        "ok": true,
+        "detail": "reply=\"outcomes=selected:allow,selected:reject,selected:allow\""
+      },
+      {
+        "name": "requests strictly sequential (request, response) x3",
+        "ok": true,
+        "detail": "[request response request response request response]"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "end_turn",
+      "decoded": {
+        "stopReason": "end_turn"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=3"
+      },
+      {
+        "seq": 2,
+        "atMs": 10,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 10,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=allow"
+      },
+      {
+        "seq": 4,
+        "atMs": 10,
+        "kind": "permission:response",
+        "detail": "#0 selected:allow"
+      },
+      {
+        "seq": 5,
+        "atMs": 10,
+        "kind": "permission:request",
+        "detail": "#1 tool=call-perm-1 options=2 policy=deny"
+      },
+      {
+        "seq": 6,
+        "atMs": 10,
+        "kind": "permission:response",
+        "detail": "#1 selected:reject"
+      },
+      {
+        "seq": 7,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 completed"
+      },
+      {
+        "seq": 8,
+        "atMs": 10,
+        "kind": "update:tool_call",
+        "detail": "call-perm-1 pending"
+      },
+      {
+        "seq": 9,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-1 failed"
+      },
+      {
+        "seq": 10,
+        "atMs": 11,
+        "kind": "permission:request",
+        "detail": "#2 tool=call-perm-2 options=2 policy=allow"
+      },
+      {
+        "seq": 11,
+        "atMs": 11,
+        "kind": "permission:response",
+        "detail": "#2 selected:allow"
+      },
+      {
+        "seq": 12,
+        "atMs": 11,
+        "kind": "update:tool_call",
+        "detail": "call-perm-2 pending"
+      },
+      {
+        "seq": 13,
+        "atMs": 11,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-2 completed"
+      },
+      {
+        "seq": 14,
+        "atMs": 11,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=selected:allow,selected:reject,selected:allow"
+      },
+      {
+        "seq": 15,
+        "atMs": 11,
+        "kind": "prompt:response",
+        "detail": "stopReason=end_turn err=\u003cnil\u003e updatesSoFar=7"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "cancel-pending-permission",
+    "description": "session/cancel while a permission request is pending; client resolves it as cancelled; turn ends cancelled",
+    "pass": true,
+    "durationMs": 18,
+    "checks": [
+      {
+        "name": "permission request became pending",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "client resolved the pending request as cancelled",
+        "ok": true,
+        "detail": "resolved=1"
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "agent reports the cancelled outcome",
+        "ok": true,
+        "detail": "reply=\"outcomes=cancelled\""
+      },
+      {
+        "name": "permission response frame on the wire",
+        "ok": true,
+        "info": true,
+        "detail": "result {\"outcome\":{\"outcome\":\"cancelled\"}}"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 9,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 9,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=hold"
+      },
+      {
+        "seq": 4,
+        "atMs": 9,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 5,
+        "atMs": 9,
+        "kind": "permission:resolve_cancelled",
+        "detail": "resolved=1"
+      },
+      {
+        "seq": 6,
+        "atMs": 9,
+        "kind": "permission:response",
+        "detail": "#0 cancelled"
+      },
+      {
+        "seq": 7,
+        "atMs": 9,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 8,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=cancelled"
+      },
+      {
+        "seq": 9,
+        "atMs": 10,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "cancel-pending-permission-turnctx",
+    "description": "same, but the agent issues the request on its turn context, so its SDK withdraws it with $/cancel_request",
+    "pass": true,
+    "durationMs": 29,
+    "checks": [
+      {
+        "name": "permission request became pending",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "agent SDK withdrew the request ($/cancel_request cancelled the client handler ctx)",
+        "ok": true,
+        "info": true,
+        "detail": "handlers cancelled=1"
+      },
+      {
+        "name": "$/cancel_request seen on the wire",
+        "ok": true,
+        "info": true
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "agent reports the cancelled outcome",
+        "ok": true,
+        "detail": "reply=\"outcomes=cancelled-by-turn\""
+      },
+      {
+        "name": "permission response frame on the wire",
+        "ok": true,
+        "info": true,
+        "detail": "result {\"outcome\":{\"outcome\":\"cancelled\"}}"
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 9,
+        "kind": "prompt:sent",
+        "detail": "scenario:permission count=1 ctx=turn"
+      },
+      {
+        "seq": 2,
+        "atMs": 9,
+        "kind": "update:tool_call",
+        "detail": "call-perm-0 pending"
+      },
+      {
+        "seq": 3,
+        "atMs": 9,
+        "kind": "permission:request",
+        "detail": "#0 tool=call-perm-0 options=2 policy=hold"
+      },
+      {
+        "seq": 4,
+        "atMs": 9,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 5,
+        "atMs": 10,
+        "kind": "update:tool_call_update",
+        "detail": "call-perm-0 failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 10,
+        "kind": "update:agent_message_chunk",
+        "detail": "outcomes=cancelled-by-turn"
+      },
+      {
+        "seq": 7,
+        "atMs": 10,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      },
+      {
+        "seq": 8,
+        "atMs": 10,
+        "kind": "permission:ctx_cancelled",
+        "detail": "#0 cause=context canceled"
+      },
+      {
+        "seq": 9,
+        "atMs": 10,
+        "kind": "permission:response",
+        "detail": "#0 cancelled"
+      },
+      {
+        "seq": 10,
+        "atMs": 20,
+        "kind": "permission:resolve_cancelled",
+        "detail": "resolved=0"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "cancel-long-child",
+    "description": "session/cancel during a running `sleep 300` (two children: same and own process group); agent kills them; verify both PIDs gone",
+    "pass": true,
+    "durationMs": 42,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3252069 ppid=3252062 pgid=3252062 comm=sleep detached=pid=3252070 ppid=3252062 pgid=3252070 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3252062 (harness pgid=3251796), inherit child pgid=3252062, detached child pgid=3252070"
+      },
+      {
+        "name": "prompt returned after cancel",
+        "ok": true,
+        "detail": "err=\u003cnil\u003e after 1ms"
+      },
+      {
+        "name": "stopReason cancelled",
+        "ok": true,
+        "detail": "cancelled"
+      },
+      {
+        "name": "both child PIDs gone (pid+starttime via /proc)",
+        "ok": true,
+        "detail": "survivors=[]"
+      },
+      {
+        "name": "kill -0 fails for both child PIDs",
+        "ok": true
+      },
+      {
+        "name": "no update handled after prompt returned",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "no session/update after prompt response on the wire",
+        "ok": true,
+        "detail": "late=0"
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "prompt": {
+      "stopReason": "cancelled",
+      "decoded": {
+        "stopReason": "cancelled"
+      }
+    },
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 10,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/caelis-cancel-long-child/caelis-cancel-long-child.pids"
+      },
+      {
+        "seq": 2,
+        "atMs": 12,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 31,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 4,
+        "atMs": 32,
+        "kind": "update:tool_call_update",
+        "detail": "call-long-child failed"
+      },
+      {
+        "seq": 5,
+        "atMs": 32,
+        "kind": "update:agent_message_chunk",
+        "detail": "long-child: cancelled and children killed"
+      },
+      {
+        "seq": 6,
+        "atMs": 32,
+        "kind": "prompt:response",
+        "detail": "stopReason=cancelled err=\u003cnil\u003e updatesSoFar=3"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "prompt-ctx-cancel",
+    "description": "caller cancels the Go context of a running Prompt (long child) instead of sending session/cancel: what goes on the wire, and do the children die",
+    "pass": true,
+    "durationMs": 265,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3252098 ppid=3252091 pgid=3252091 comm=sleep detached=pid=3252099 ppid=3252091 pgid=3252099 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3252091 (harness pgid=3251796), inherit child pgid=3252091, detached child pgid=3252099"
+      },
+      {
+        "name": "Prompt returns immediately with an error (stopReason lost)",
+        "ok": true,
+        "info": true,
+        "detail": "err={\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}}"
+      },
+      {
+        "name": "children gone after context cancel",
+        "ok": true,
+        "detail": "survivors=[]"
+      },
+      {
+        "name": "SDK sent session/cancel on ctx cancel",
+        "ok": false,
+        "info": true
+      },
+      {
+        "name": "SDK sent $/cancel_request on ctx cancel",
+        "ok": true,
+        "info": true
+      },
+      {
+        "name": "agent's prompt response after cancel (on the wire, dropped by the SDK)",
+        "ok": true,
+        "info": true,
+        "detail": "result={\"stopReason\":\"cancelled\"} error="
+      },
+      {
+        "name": "shutdown leaves no processes",
+        "ok": true,
+        "detail": "tree before=1 survivors=[] shutdownErr=\u003cnil\u003e"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "promptErr": "{\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}}",
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 11,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/caelis-prompt-ctx-cancel/caelis-prompt-ctx-cancel.pids"
+      },
+      {
+        "seq": 2,
+        "atMs": 13,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 32,
+        "kind": "cancel:ctx",
+        "detail": "Prompt context cancelled"
+      },
+      {
+        "seq": 4,
+        "atMs": 32,
+        "kind": "prompt:response",
+        "detail": "stopReason= err={\"code\":-32800,\"message\":\"Request cancelled\",\"data\":{\"error\":\"context canceled\"}} updatesSoFar=1"
+      },
+      {
+        "seq": 5,
+        "atMs": 33,
+        "kind": "update:tool_call_update",
+        "detail": "call-long-child failed"
+      },
+      {
+        "seq": 6,
+        "atMs": 33,
+        "kind": "update:agent_message_chunk",
+        "detail": "long-child: cancelled and children killed"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  },
+  {
+    "sdk": "caelis",
+    "scenario": "escalate-stubborn",
+    "description": "agent ignores session/cancel, SIGTERM and stdin EOF; client escalates after a bounded grace; verify agent and both children gone",
+    "pass": true,
+    "durationMs": 2582,
+    "checks": [
+      {
+        "name": "both children running",
+        "ok": true,
+        "detail": "inherit=pid=3252127 ppid=3252121 pgid=3252121 comm=sleep detached=pid=3252128 ppid=3252121 pgid=3252128 comm=sleep"
+      },
+      {
+        "name": "process groups",
+        "ok": true,
+        "info": true,
+        "detail": "agent pgid=3252121 (harness pgid=3251796), inherit child pgid=3252121, detached child pgid=3252128"
+      },
+      {
+        "name": "tree snapshot before escalation",
+        "ok": true,
+        "info": true,
+        "detail": "[pid=3252121 ppid=3251827 pgid=3252121 comm=mockagent pid=3252127 ppid=3252121 pgid=3252121 comm=sleep pid=3252128 ppid=3252121 pgid=3252128 comm=sleep]"
+      },
+      {
+        "name": "agent ignored cancel within grace",
+        "ok": true,
+        "detail": "no prompt response after 1s"
+      },
+      {
+        "name": "SDK-native stop removed the whole tree",
+        "ok": false,
+        "info": true,
+        "detail": "Shutdown took 1.514s err=context deadline exceeded; survivors: [child(own pgid)]"
+      },
+      {
+        "name": "after harness tree kill: agent and both children gone",
+        "ok": true,
+        "detail": "actions=[kill(-3252128, SIGKILL) err=\u003cnil\u003e kill(3252128, SIGKILL) err=\u003cnil\u003e] left=[]"
+      },
+      {
+        "name": "kill -0 fails for agent and both children",
+        "ok": true
+      },
+      {
+        "name": "cancel-to-verified-clean is bounded (\u003c 6s)",
+        "ok": true,
+        "detail": "2.535s"
+      },
+      {
+        "name": "blocked Prompt call returned once the agent died",
+        "ok": true,
+        "detail": "err=acp: connection closed"
+      }
+    ],
+    "init": {
+      "protocolVersion": 1,
+      "agentName": "acp-spike-mockagent",
+      "agentVersion": "0.1.0",
+      "authMethods": [],
+      "decoded": {
+        "agentCapabilities": {
+          "auth": {},
+          "mcpCapabilities": {},
+          "promptCapabilities": {},
+          "sessionCapabilities": {}
+        },
+        "agentInfo": {
+          "name": "acp-spike-mockagent",
+          "version": "0.1.0"
+        },
+        "authMethods": [],
+        "protocolVersion": 1
+      }
+    },
+    "session": {
+      "sessionId": "mock-session-1",
+      "decoded": {
+        "sessionId": "mock-session-1"
+      }
+    },
+    "promptErr": "acp: connection closed",
+    "events": [
+      {
+        "seq": 1,
+        "atMs": 10,
+        "kind": "prompt:sent",
+        "detail": "scenario:long-child pidfile=/tmp/acp-spike-mock-1821194040/caelis-escalate-stubborn/caelis-escalate-stubborn.pids ignore-cancel=1"
+      },
+      {
+        "seq": 2,
+        "atMs": 14,
+        "kind": "update:tool_call",
+        "detail": "call-long-child in_progress"
+      },
+      {
+        "seq": 3,
+        "atMs": 39,
+        "kind": "cancel:sent",
+        "detail": "session/cancel"
+      },
+      {
+        "seq": 4,
+        "atMs": 1039,
+        "kind": "prompt:response",
+        "detail": "stopReason= err=acp: connection closed updatesSoFar=1"
+      }
+    ],
+    "lifecycle": "SDK stdio.Start (Setpgid) + ClientProcess.Shutdown (close stdin, wait, SIGKILL process group, wait for group empty) / ClientProcess.Close (immediate group SIGKILL)"
+  }
+]

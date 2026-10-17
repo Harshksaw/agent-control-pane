@@ -139,6 +139,11 @@ when its prerequisite is satisfied; keep Phase 1 and auth checkboxes intact.
   the former must leave local work running within its limits; the latter
   needs evidence of session reload, reconciliation and child cleanup. No
   terminal/ACP session synchronization is an acceptance criterion.
+  *Partly done 15 Oct (`experiments/acp-compatibility/`, see its
+  RESULTS.md): both SDKs pass the 22-cell mock matrix, and both real
+  adapters pass the handshake. Real prompts, usage, file changes, recovery
+  and loadSession are not yet tested: they spend model quota and need the
+  owner's go-ahead.*
 
 - [ ] **Managed-run state and recovery design, informed by the spike.**
   Settle the minimum useful AgentRun/Execution/Lease model in
