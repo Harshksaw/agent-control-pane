@@ -94,6 +94,36 @@ command="/usr/bin/rrsync -wo -no-del /var/www/ro-downloads",restrict ssh-ed25519
 `RELEASE_SSH_KNOWN_HOSTS` is `<host> ` followed by the first two fields of
 `/etc/ssh/ssh_host_ed25519_key.pub` (`ssh-keyscan` returned nothing here).
 
+### Publishing a release by hand
+
+Until the CI workflow can be pushed (it needs a token with `workflow`
+scope), a release is built and published from this host:
+
+```sh
+scripts/release/build.sh v0.1.0 https://ro.example.com/downloads dist
+scripts/release/smoke.sh v0.1.0 dist          # installs from a local server; checks a tampered tarball is refused
+sudo -u ro-release cp -r dist/v0.1.0 /var/www/ro-downloads/
+sudo -u ro-release cp dist/install.sh /var/www/ro-downloads/install.sh
+echo v0.1.0 | sudo -u ro-release tee /var/www/ro-downloads/LATEST
+```
+
+A published version is never overwritten: bump the version instead.
+
+### Installing a worker
+
+On the new machine, as the user the agent should run as (not root):
+
+```sh
+curl -fsSL https://ro.example.com/downloads/install.sh | sh -s -- --code XXXX-XXXX
+```
+
+It installs `ro` and `ro-worker` into `~/.local/bin` and writes
+`~/.config/remote-orchestrator/worker.env`. Then it joins with the code from
+Add worker, and starts a systemd user service, `ro-worker`. Without
+`--code` it only installs the binaries. `--agent claude-code|codex`,
+`--name` and `--no-start` are the other options (see `scripts/install.sh`).
+The machine needs `tmux`, and `claude` or `codex` signed in.
+
 ## Install by hand (after the auth stack has merged, D-014)
 
 1. DNS A record for the host name to the VPS.

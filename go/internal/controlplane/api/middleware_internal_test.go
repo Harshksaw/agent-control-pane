@@ -55,9 +55,14 @@ func TestJoinCommandIsSafeToPaste(t *testing.T) {
 		"127.0.0.1:8080":     "ro-worker join --server https://127.0.0.1:8080 --code AAAA-BBBB",
 		"[2001:db8::1]:8443": "ro-worker join --server 'https://[2001:db8::1]:8443' --code AAAA-BBBB",
 	} {
-		if got := joinCommand(host, "AAAA-BBBB"); got != want {
+		if got := joinCommand(host, "AAAA-BBBB", ""); got != want {
 			t.Errorf("joinCommand(%q) = %q, want %q", host, got, want)
 		}
+	}
+	// With a download URL, the command installs, joins and starts the worker.
+	if got, want := joinCommand("ro.example.com", "AAAA-BBBB", "https://ro.example.com/downloads"),
+		"curl -fsSL https://ro.example.com/downloads/install.sh | sh -s -- --code AAAA-BBBB"; got != want {
+		t.Errorf("joinCommand with a download URL = %q, want %q", got, want)
 	}
 	// A Host header with shell syntax, which Go accepts, is never echoed.
 	h := &handlers{}

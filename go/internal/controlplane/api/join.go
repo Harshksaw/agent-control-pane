@@ -46,7 +46,7 @@ func (h *handlers) createJoinCode(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusCreated, joinCodeJSON{
 		Code: c.Code, ExpiresAt: c.ExpiresAt,
-		Command: joinCommand(h.publicHost(r), c.Code),
+		Command: joinCommand(h.publicHost(r), c.Code, h.DownloadURL),
 	})
 }
 
@@ -121,10 +121,16 @@ func (h *handlers) publicHost(r *http.Request) string {
 	return "CONTROL_PLANE_HOST"
 }
 
-// joinCommand is the command the dashboard shows. host is a plain
-// host[:port]; an IPv6 address is quoted, since a shell would read its
+// joinCommand is the command the dashboard shows. With a download URL it is
+// the one-command installer, which installs ro-worker, joins and starts it;
+// the installer joins the server it was published by. Otherwise it is
+// `ro-worker join`, for a machine that already has the binary. host is a
+// plain host[:port]; an IPv6 address is quoted, since a shell would read its
 // brackets as a glob.
-func joinCommand(host, code string) string {
+func joinCommand(host, code, downloadURL string) string {
+	if downloadURL != "" {
+		return "curl -fsSL " + downloadURL + "/install.sh | sh -s -- --code " + code
+	}
 	server := "https://" + host
 	if strings.ContainsAny(host, "[]") {
 		server = "'" + server + "'"
