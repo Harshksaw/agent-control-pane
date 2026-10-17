@@ -89,11 +89,10 @@ revoked. At most one live credential per worker, enforced by a partial unique
 index, mirroring WorkerSession. Re-joining revokes the old one and issues a
 new one, so the history of a worker's keys is kept.
 
-## Proposed: supervised runs (awaiting the owner's approval)
+## Supervised runs (approved 17 Oct, D-021)
 
-> **Status: proposal, 15 Oct.** Not approved. No migration may add these
-> tables until the owner approves this section (it would be recorded as a
-> D-0xx entry). Design: `docs/superpowers/specs/2026-10-15-supervised-runs-design.md`;
+> **Status: approved by the owner on 17 Oct** (D-021 to D-028; proposed
+> 15 Oct). These tables may now be added. Design: `docs/superpowers/specs/2026-10-15-supervised-runs-design.md`;
 > failure handling: `docs/architecture/failure-model.md`.
 
 The minimum that lets one agent do one task on one worker, under limits that
@@ -217,6 +216,6 @@ documentation says so.
 ## Not designed yet
 
 Objective, WorkUnit, Lease, Checkpoint, Artifact and Knowledge are named in
-`go/internal/domain` as empty packages. AgentRun and Execution have the
-proposal above. Nothing may get a table on the strength of this document
+`go/internal/domain` as empty packages. AgentRun, Execution and
+ApprovalRequest are approved above (D-021). Nothing may get a table on the strength of this document
 until its section is approved.

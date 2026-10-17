@@ -174,14 +174,36 @@ func (b *buffer) append(ev Event) (Event, error) {
 			return Event{}, err
 		}
 	}
-	if _, err := b.f.Write(line); err != nil {
-		return Event{}, fmt.Errorf("write event: %w", err)
+	if err := b.writeLocked(line); err != nil {
+		return Event{}, err
 	}
 	b.events = append(b.events, stored{ev: ev, size: len(line)})
 	b.bytes += len(line)
 	b.next = ev.Seq + 1
 	b.signal()
 	return ev, nil
+}
+
+// writeLine writes one line to the buffer file. Tests replace it to
+// simulate a short write.
+var writeLine = func(f *os.File, line []byte) (int, error) { return f.Write(line) }
+
+// writeLocked appends line. A failed write is cut off again: a partial
+// line left in place would join the next line into one unreadable line,
+// and loading would then cut every event after it, including ones already
+// synced and sent, so their seqs would be reused.
+func (b *buffer) writeLocked(line []byte) error {
+	st, err := b.f.Stat()
+	if err != nil {
+		return fmt.Errorf("write event: %w", err)
+	}
+	if _, err := writeLine(b.f, line); err != nil {
+		if terr := b.f.Truncate(st.Size()); terr != nil {
+			return fmt.Errorf("write event: %w (and cutting the partial line failed: %w)", err, terr)
+		}
+		return fmt.Errorf("write event: %w", err)
+	}
+	return nil
 }
 
 func (b *buffer) signal() {

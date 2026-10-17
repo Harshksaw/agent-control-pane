@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -111,6 +112,37 @@ func TestBufferCutsADamagedTail(t *testing.T) {
 	third := openTest(t, dir, BufferLimits{})
 	if got := mustAfter(t, third, 0); len(got) != 5 {
 		t.Fatalf("after garbage: %d events", len(got))
+	}
+}
+
+// A failed write leaves no partial line behind, so events written after
+// it, and synced, survive a reopen with their seqs.
+func TestBufferFailedWriteLeavesNoPartialLine(t *testing.T) {
+	dir := t.TempDir()
+	b := openTest(t, dir, BufferLimits{})
+	mustAppend(t, b, KindToolCall)
+	orig := writeLine
+	writeLine = func(f *os.File, line []byte) (int, error) {
+		n, _ := f.Write(line[:len(line)/2])
+		return n, errors.New("disk full")
+	}
+	_, err := b.append(Event{Kind: KindToolCall, ToolCall: &ToolCall{ID: "c"}})
+	writeLine = orig
+	if err == nil {
+		t.Fatal("append succeeded on a failed write")
+	}
+	mustAppend(t, b, KindToolCall)
+	mustAppend(t, b, KindToolCall)
+	sent := mustAfter(t, b, 0) // sync: these were sent
+	_ = b.close()
+
+	again := openTest(t, dir, BufferLimits{})
+	got := mustAfter(t, again, 0)
+	if len(got) != len(sent) || got[len(got)-1].Seq != sent[len(sent)-1].Seq {
+		t.Fatalf("after reopen: %d events, want the %d sent", len(got), len(sent))
+	}
+	if ev := mustAppend(t, again, KindToolCall); ev.Seq != sent[len(sent)-1].Seq+1 {
+		t.Fatalf("next seq = %d: a sent seq would be reused", ev.Seq)
 	}
 }
 

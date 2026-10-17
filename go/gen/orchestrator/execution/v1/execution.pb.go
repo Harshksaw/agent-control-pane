@@ -1765,7 +1765,9 @@ func (x *Usage) GetCurrency() string {
 // away; it still expires on time.
 type ApprovalAsked struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Chosen by the worker, unique within the execution.
+	// An approval request id, "appr_..." (see docs/architecture/naming.md),
+	// chosen by the worker so a resend is recognised. Globally unique, like
+	// every id: the control plane stores requests by this id alone.
 	ApprovalId  string    `protobuf:"bytes,1,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
 	ExecutionId string    `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	ToolCall    *ToolCall `protobuf:"bytes,3,opt,name=tool_call,json=toolCall,proto3" json:"tool_call,omitempty"`

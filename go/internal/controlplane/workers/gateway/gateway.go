@@ -107,6 +107,10 @@ type ExecutionHandler interface {
 
 // Handler accepts worker connections.
 type Handler struct {
+	// mu orders conns.Add before Drain's conns.Wait: once draining is set,
+	// no connection is added, as sync.WaitGroup requires.
+	mu             sync.Mutex
+	draining       bool
 	conns          sync.WaitGroup
 	svc            *workers.Service
 	reg            *Registry
@@ -150,13 +154,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !h.track() {
+		http.Error(w, "control plane shutting down", http.StatusServiceUnavailable)
+		return
+	}
+	defer h.conns.Done()
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		h.log.Warn("worker websocket upgrade failed", slog.Any("error", err))
 		return
 	}
-	h.conns.Add(1)
-	defer h.conns.Done()
 	defer conn.CloseNow()
 	conn.SetReadLimit(workerws.MaxFrameBytes)
 
@@ -173,10 +180,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.serve(connCtx, r.Context(), conn, credWorkerID, secret)
 }
 
+// track counts a new connection for Drain, unless Drain has started.
+func (h *Handler) track() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.draining {
+		return false
+	}
+	h.conns.Add(1)
+	return true
+}
+
 // Drain waits until every connection has finished and recorded its session
 // end, or ctx expires. http.Server.Shutdown does not wait for WebSockets
 // (they are hijacked), so the control plane calls this after it.
+// A connection that arrives once Drain has started is refused with 503.
 func (h *Handler) Drain(ctx context.Context) error {
+	h.mu.Lock()
+	h.draining = true
+	h.mu.Unlock()
 	done := make(chan struct{})
 	go func() { h.conns.Wait(); close(done) }()
 	select {

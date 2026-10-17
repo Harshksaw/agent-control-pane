@@ -103,7 +103,8 @@ func New(t Type, kind SubjectKind, subjectID string, at time.Time, payload map[s
 
 // NormalizePayload returns p as it reads back from storage: a JSON round
 // trip, so numbers become float64. Stores keep payloads in this form, so a
-// comparison does not depend on where a payload came from.
+// comparison does not depend on where a payload came from. A nil payload
+// normalizes to an empty map, as an empty one does.
 func NormalizePayload(p map[string]any) (map[string]any, error) {
 	b, err := json.Marshal(p)
 	if err != nil {
@@ -112,6 +113,9 @@ func NormalizePayload(p map[string]any) (map[string]any, error) {
 	out := map[string]any{}
 	if err := json.Unmarshal(b, &out); err != nil {
 		return nil, fmt.Errorf("decode payload: %w", err)
+	}
+	if out == nil { // a nil map encodes as null
+		out = map[string]any{}
 	}
 	return out, nil
 }
