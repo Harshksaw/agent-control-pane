@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-16 (main readiness and worktree audit)
+Last updated: 2026-10-16 (evening: review of the open PRs, #46 mode fix, worktree cleanup)
 
 ## Where we are
 
@@ -35,8 +35,8 @@ Last updated: 2026-10-16 (main readiness and worktree audit)
 | PR #39 `deploy/infra-files` | nginx site, systemd units, backup timer, env templates, `check.sh` for the D-014 deploy | For review; app and TLS stages installed on 15 Oct after P1–P6 were settled (D-019). Owner setup and worker enrollment remain. High-effort review's 5 findings fixed |
 | PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. CodeRabbit's last thread fixed (unverified cleanup shown as such). Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
 | PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence), then for CodeRabbit: a per-process `instance_id` fences a copied state directory (F12), and a restarted worker records backstop timeouts as `limit_reached`. Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS. Its red Go check is the race #42 fixes |
-| PR #42 `fix/announce-gap-offline` | A tab opened while its worker announces was told "worker offline" (the e2e failure on #41). The bridge now counts announces in flight; such a tab waits | For review. Bridge tests fail without it; the e2e test passes with a forced 50 ms gap |
-| Draft PRs #43–#47 | Supervised runs: A2 domain, A3 store/migration, A4 protocol/fencing, A5 executor, A6 stopping | Open and unmerged. Stacked on `design/supervised-runs`, A2 or A5; none of this functionality is on `main` |
+| PR #42 `fix/announce-gap-offline` | A tab opened while its worker announces was told "worker offline" (the e2e failure on #41). The bridge now counts announces in flight; such a tab waits | **Reviewed 16 Oct: ready.** Merge blocked only because the branch is behind `main` (doc commits). Owner updates the branch and merges; the agent's auto mode refused to |
+| Draft PRs #43–#47 | Supervised runs: A2 domain, A3 store/migration, A4 protocol/fencing, A5 executor, A6 stopping | Open and unmerged. Stacked on `design/supervised-runs`, A2 or A5; none of this functionality is on `main`. Reviewed 16 Oct (#43–#46; findings in log 2026-10-16). **#46's mode-pin bug is fixed** (`69fb016`). **#47 must merge `runs/a5-executor` in**: without that fix, A6 stops every run whose agent starts outside the pinned mode |
 | `runs/a8-service` (local worktree) | Supervised-run control-plane service and routes | No open PR at audit time. Two unpushed commits, one modified tracked file and six untracked files; preserve the unfinished work |
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
@@ -45,6 +45,19 @@ Last updated: 2026-10-16 (main readiness and worktree audit)
 Old agent worktrees: `.claude/worktrees/agent-a297f0fe5e3b8cc04`, `task6` and
 `task8` still hold 21, 27 and 31 staged changes (Go deletions and reversions,
 heads already on `main`). They were left untouched; the owner decides.
+
+Worktrees (16 Oct evening): `announce-gap` and the `/tmp` buildcheck were
+removed, and the merged branch `terminals/announce-gap` was deleted. Eight
+more are clean, with every commit on GitHub or on a local branch (`a2-domain`,
+`a4-protocol`, `a5-executor`, `acp-spike`, `deploy`, `design`, `main-docs`,
+`release`). The owner asked to remove them; the agent's auto mode refused,
+so the owner runs `git worktree remove` for them. Keep `a8-service`
+(uncommitted work). Folder names are stale: `a2-domain` holds A3 and
+`a5-executor` holds A6.
+
+**Review order (one at a time):** #42, then #40, then #39 (fix its doc
+conflict), then decide #41. Leave #43–#47 until #41 is approved, then fix
+their findings in stack order: #43 → #45, #44 → #46 → #47.
 
 ## Next steps, in order
 
