@@ -44,9 +44,10 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
 - **Branches (17 Oct):** the repository root is on `main`, with untracked
   UI files and `backups/`. There are no open PRs. Two local branches are
   pushed on 17 Oct:
-  - **#48** `runs/land-a2-a5` → `main`: merges A2–A6.
-  - **#49** `runs/a6-stop-hardening` → `runs/land-a2-a5`: two #47 fixes.
-    Retarget it to `main` after #48 merges.
+  - **#48** `runs/land-a2-a5`: A2–A6, **merged 17 Oct** (`dc66229`), with
+    fixes for CodeRabbit's five threads (`4a5138b`).
+  - **#49** `runs/a6-stop-hardening` → `main` (retargeted): two #47 fixes.
+    Behind `main`; update the branch, then CI and review.
   - **#50** `fix/gateway-drain-race`: F-04, **merged 17 Oct** (`ee6b342`).
 - **Fresh checks on `origin/main` at `a489d3d` (16 Oct):** the full Go
   suite with `-race -count=1`, PostgreSQL store contracts against the test
@@ -66,8 +67,7 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
 
 | PR / branch | What | State |
 |---|---|---|
-| **#48** `runs/land-a2-a5` | Lands A2–A6 (#43–#47) on `main`. Merges only, all clean | **For review; check the base is `main` before merging.** No longer blocked by the table rule: the tables were approved 17 Oct (D-021). Still inert until A7/A8 wire the worker's reconnect side (review F-22). Before A6 was added: full Go suite `-race` with Postgres (41 contract cases, 0 skipped), lint and `task generate` clean. With A6: worker suite `-race -count=2`, real systemd scope tests not skipped |
-| **#49** `runs/a6-stop-hardening` | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **For review, after #48.** Then retarget to `main`. Both new tests fail on the old `Stop` and pass now |
+| **#49** `runs/a6-stop-hardening` | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **For review.** Retargeted to `main`; update the branch first. Both new tests fail on the old `Stop` and pass now |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
