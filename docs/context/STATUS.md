@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-16 (PR #39 reviewed, fixed and merged)
+Last updated: 2026-10-17 (#39–#47 merged; A2–A6 still off `main`; landing and stop-hardening branches ready to push)
 
 ## Where we are
 
@@ -14,11 +14,24 @@ Last updated: 2026-10-16 (PR #39 reviewed, fixed and merged)
 - **Merged 15 Oct:** #24–#38. Tasks 7–9 had been merged into already-merged
   stack branches and so missed `main`. #37 landed them; checked with
   `git merge-base --is-ancestor`.
-- **Branches (checked 16 Oct):** PRs #39–#47 are open, including five
-  draft supervised-run PRs. `main` is checked out in `.worktrees/main-docs`;
-  the repository root is `ui/radix-primitives`, 90 commits behind
-  `origin/main` with two unique documentation commits and uncommitted UI
-  work. `runs/a8-service` also has unfinished work and two unpushed commits.
+- **Merged 16–17 Oct:** #39 (deploy files), #40 (ACP spike), #41
+  (supervised-runs design) and #42 (announce-gap fix) into `main`.
+  **#43–#47 (A2–A6) merged too, but not into `main`:**
+  - #43, #44 and #46 went into `design/supervised-runs` after #41 had
+    already merged it.
+  - #45 went into `runs/a2-domain` after #43 had merged it.
+  - #47 went into `runs/a5-executor`.
+
+  It is the same trap as auth Tasks 7–9 (#37). **Before merging a stacked
+  PR, check its base is `main`.**
+- **Branches (17 Oct):** the repository root is on `main`, with untracked
+  UI files and `backups/`. There are no open PRs. Two local branches are
+  ready to push (the owner pushes; the agent's auto mode refuses):
+  - `runs/land-a2-a5` (`6f872e8`): merges A2–A6 and `main`.
+  - `runs/a6-stop-hardening` (`813e118`): two #47 fixes on top of it.
+
+  PR descriptions are in `.worktrees/land-runs-PR.md` and
+  `.worktrees/stop-hardening-PR.md`.
 - **Fresh checks on `origin/main` at `a489d3d` (16 Oct):** the full Go
   suite with `-race -count=1`, PostgreSQL store contracts against the test
   database, all 58 TypeScript tests, frontend type checks, and all 12 Python
@@ -37,31 +50,34 @@ Last updated: 2026-10-16 (PR #39 reviewed, fixed and merged)
 
 | PR / branch | What | State |
 |---|---|---|
-| PR #40 `spike/acp-compatibility` | ACP compatibility spike (roadmap §8 item 2): both Go SDKs × 11 mock scenarios (22/22 pass), real Claude/Codex adapters handshake-only (no quota spent) | For review. CodeRabbit's last thread fixed (unverified cleanup shown as such). Finding: neither SDK guarantees the agent's process tree is gone. Recommendation: Caelis SDK + a cgroup per execution. Real-prompt checks need the owner's go-ahead (plan task A0) |
-| PR #41 `design/supervised-runs` | Supervised runs, for approval: state-model proposal (AgentRun, Execution, ApprovalRequest), new `failure-model.md`, design spec, task plan | For review. Revised after a high-effort review (fencing, worker death, approvals, replay, tamper-evidence), then for CodeRabbit: a per-process `instance_id` fences a copied state directory (F12), and a restarted worker records backstop timeouts as `limit_reached`. Owner decides spec §13 (D-0xx-a…h), allows plan task A0 (spends quota), and enables lingering on this VPS. Its red Go check is the race #42 fixes |
-| PR #42 `fix/announce-gap-offline` | A tab opened while its worker announces was told "worker offline" (the e2e failure on #41). The bridge now counts announces in flight; such a tab waits | **Reviewed 16 Oct: ready.** Merge blocked only because the branch is behind `main` (doc commits). Owner updates the branch and merges; the agent's auto mode refused to |
-| Draft PRs #43–#47 | Supervised runs: A2 domain, A3 store/migration, A4 protocol/fencing, A5 executor, A6 stopping | Open and unmerged. Stacked on `design/supervised-runs`, A2 or A5; none of this functionality is on `main`. Reviewed 16 Oct (#43–#46; findings in log 2026-10-16). **#46's mode-pin bug is fixed** (`69fb016`). **#47 must merge `runs/a5-executor` in**: without that fix, A6 stops every run whose agent starts outside the pinned mode |
-| `runs/a8-service` (local worktree) | Supervised-run control-plane service and routes | No open PR at audit time. Two unpushed commits, one modified tracked file and six untracked files; preserve the unfinished work |
+| `runs/land-a2-a5` (local, `6f872e8`) | Lands A2–A6 (#43–#47) on `main`. Merges only, all clean | **Owner pushes and opens the PR to `main`.** Before A6 was added: full Go suite `-race` with Postgres (41 contract cases, 0 skipped), lint and `task generate` clean. With A6: worker suite `-race -count=2`, real systemd scope tests not skipped |
+| `runs/a6-stop-hardening` (local, `813e118`) | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **Owner pushes; PR against the landing branch,** then retarget to `main`. Both new tests fail on the old `Stop` and pass now |
+| Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
+| `#41` follow-ups | Spec §13 decisions D-0xx-a…h are not in `DECISIONS.md`. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | Owner records the decisions; the credential boundary is designed before real-agent runs (A0) |
+| `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |
 
-Old agent worktrees: `.claude/worktrees/agent-a297f0fe5e3b8cc04`, `task6` and
-`task8` still hold 21, 27 and 31 staged changes (Go deletions and reversions,
-heads already on `main`). They were left untouched; the owner decides.
+**Worktrees (17 Oct):**
+- All the old ones are gone. The three `.claude/worktrees`
+  (agent-a297…, task6, task8) were saved first as patches in
+  `~/worktree-archive/2026-10-16/`. Each holds a `.staged.patch` and a
+  `.HEAD`, and each patch applies cleanly to its commit.
+- `.worktrees/land` holds the two branches above. `.worktrees/docs` is used
+  for docs on `main`.
 
-Worktrees (16 Oct evening): `announce-gap` and the `/tmp` buildcheck were
-removed, and the merged branch `terminals/announce-gap` was deleted. Eight
-more are clean, with every commit on GitHub or on a local branch (`a2-domain`,
-`a4-protocol`, `a5-executor`, `acp-spike`, `deploy`, `design`, `main-docs`,
-`release`). The owner asked to remove them; the agent's auto mode refused,
-so the owner runs `git worktree remove` for them. Keep `a8-service`
-(uncommitted work). Folder names are stale: `a2-domain` holds A3 and
-`a5-executor` holds A6.
+**Branches to delete:**
+- **Now:** `deploy/infra-files`, `spike/acp-compatibility` and
+  `fix/announce-gap-offline`. Their contents are on `main`.
+- **After the landing PR merges:** `design/supervised-runs`,
+  `runs/a2-domain`, `runs/a3-store`, `runs/a4-protocol`, `runs/a5-executor`
+  and `runs/a6-stopping`.
+- **Ask the owner first:** `dev`, an old `main` commit created on 16 Oct.
 
-**Review order (one at a time):** #39 is merged; continue with #40,
-then #42, then decide #41. Leave #43–#47 until #41 is approved, then fix
-their findings in stack order: #43 → #45, #44 → #46 → #47.
+**Order:** push and merge the landing PR into `main`. Retarget the
+stop-hardening PR to `main` and merge it. Fix the remaining A2–A6 findings
+one PR at a time. Then A7/A8.
 
 ## Next steps, in order
 
@@ -84,10 +100,20 @@ their findings in stack order: #43 → #45, #44 → #46 → #47.
      live**; headless Chrome renders `/setup`.
    - **Waiting on the owner:** `/setup` (token in `journalctl -u
      ro-control-plane`), then Add worker, then the `worker` stage.
-   - The script is now `infra/deploy/install.sh` on #39
-     (`RO_HOST=… install.sh app|tls|worker CODE|update`).
-3. **Supervised runs:** review #41 (state model, failure model, spec, plan)
-   and #40 (spike). Approve or change spec §13, allow A0, then Milestone A.
+   - **Production is behind:** it runs `b7561d8` (started 15 Oct), without
+     #39's final installer fixes or #42. Update it with
+     `RO_HOST=cockpit.harshsaw.ca infra/deploy/install.sh update`; that
+     restarts the live services.
+   - The VPS is ready for managed runs (checked 17 Oct):
+     - cgroup v2, with `cpu memory pids` delegated to the user.
+     - Lingering is on.
+     - `systemd-run --user --scope` works, and stopping a scope kills a
+       `setsid` child.
+     - Three failed test scopes make `systemctl --user` show "degraded";
+       `systemctl --user reset-failed` clears them.
+3. **Supervised runs:** land A2–A6 (Open work), fix their findings, and
+   record spec §13's decisions. Allow A0 (spends quota) only after the
+   credential boundary is designed.
 4. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
    with 1008 "signed out" should go to `/login`; the setup form's token
    placeholder says `7Q4M-2XRA`, but the real token is 32 hex characters; `/login` → `/setup` while
@@ -106,8 +132,8 @@ supervised run with worktrees, Moby and a diff review surface are worth
 planning. River is conditional on durable dispatch; gVisor/VM isolation,
 OPA and additional providers have explicit later triggers. No libraries
 were installed, prototypes run, schemas approved or implementation tasks
-marked complete by this review. Since then: the Codex terminal adapter merged (#36, 15 Oct); the spike and
-the design are in progress (Open work above).
+marked complete by this review. Since then: the Codex terminal adapter merged (#36, 15 Oct); the spike (#40)
+and the design (#41) merged 16 Oct; A2–A6 are being landed (Open work above).
 
 For the agent that plans this phase:
 `docs/research/2026-10-13-managed-run-planning-brief.md` (reading order,
