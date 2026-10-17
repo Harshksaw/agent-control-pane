@@ -90,6 +90,28 @@ func TestAuthPrefixes(t *testing.T) {
 	}
 }
 
+// The supervised-runs entities. Their proposed tables carry SQL CHECK
+// constraints on these prefixes, so each must be listed in Known.
+func TestRunPrefixes(t *testing.T) {
+	want := map[Prefix]string{
+		AgentRun:        "arun_",
+		Execution:       "exec_",
+		ApprovalRequest: "appr_",
+	}
+	known := map[Prefix]bool{}
+	for _, p := range Known() {
+		known[p] = true
+	}
+	for p, prefix := range want {
+		if !known[p] {
+			t.Errorf("%q is missing from Known()", p)
+		}
+		if id := New(p); !strings.HasPrefix(id, prefix) || !Valid(p, id) {
+			t.Errorf("New(%q) = %q, want a valid id with prefix %q", p, id, prefix)
+		}
+	}
+}
+
 func TestKnownIsUnique(t *testing.T) {
 	seen := map[Prefix]bool{}
 	for _, p := range Known() {

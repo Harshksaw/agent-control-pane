@@ -13,6 +13,8 @@ syntax = "proto3";
 //   - A change that cannot satisfy the above goes into orchestrator.worker.v2.
 package orchestrator.worker.v1;
 
+import "orchestrator/execution/v1/execution.proto";
+
 // Every frame a worker sends.
 message WorkerMessage {
   oneof body {
@@ -22,6 +24,13 @@ message WorkerMessage {
     SessionSnapshot session_snapshot = 4;
     SessionStatus session_status = 5;
     SessionAnnounce session_announce = 6;
+    // Supervised runs. Sent only after a welcome listing "managed_runs".
+    orchestrator.execution.v1.ExecutionAccepted execution_accepted = 7;
+    orchestrator.execution.v1.ExecutionRefused execution_refused = 8;
+    orchestrator.execution.v1.ExecutionEvent execution_event = 9;
+    orchestrator.execution.v1.ApprovalAsked approval_asked = 10;
+    orchestrator.execution.v1.ExecutionEnded execution_ended = 11;
+    orchestrator.execution.v1.HeldExecutions held_executions = 12;
   }
 }
 
@@ -35,6 +44,13 @@ message ControlPlaneMessage {
     SessionInput session_input = 5;
     SessionResize session_resize = 6;
     SessionAssigned session_assigned = 7;
+    // Supervised runs. Sent only to a worker whose hello listed
+    // "managed_runs", on a connection whose welcome listed it too.
+    orchestrator.execution.v1.ExecutionDispatch execution_dispatch = 8;
+    orchestrator.execution.v1.ExecutionEventsAck execution_events_ack = 9;
+    orchestrator.execution.v1.ApprovalDecision approval_decision = 10;
+    orchestrator.execution.v1.ExecutionCancel execution_cancel = 11;
+    orchestrator.execution.v1.HeldExecutionsReply held_executions_reply = 12;
   }
 }
 
@@ -54,6 +70,15 @@ message WorkerHello {
   WorkerCapabilities capabilities = 6;
   // Human-friendly label (hostname by default). Not an identifier.
   string display_name = 7;
+  // Random, opaque, chosen by each ro-worker process when it starts and
+  // never persisted: it names the process, where worker_id names the
+  // machine's identity. A hello with the current connection's instance_id is
+  // a reconnect and replaces that connection. A hello with a different one
+  // while the current connection is live is a second copy of the worker
+  // (for example a copied state directory on another machine) and is
+  // refused with REASON_ANOTHER_INSTANCE_CONNECTED (failure model F12).
+  // Empty from workers older than this field; empty matches only empty.
+  string instance_id = 8;
 }
 
 // What a worker can do and what it has. Reported, not trusted: the control
@@ -61,7 +86,9 @@ message WorkerHello {
 message WorkerCapabilities {
   // Agent adapters installed on this worker, e.g. "claude-code".
   repeated string agents = 1;
-  // Feature flags the worker supports, e.g. "pty", "git".
+  // Feature flags the worker supports, e.g. "pty", "git". "managed_runs"
+  // means it runs supervised executions (orchestrator.execution.v1); the
+  // control plane sends execution messages only to a worker listing it.
   repeated string features = 2;
   WorkerResources resources = 3;
 }
@@ -83,7 +110,8 @@ message WorkerWelcome {
   // How often the worker must send WorkerHeartbeat. Missing roughly three
   // intervals marks the session as lost.
   uint32 heartbeat_interval_seconds = 4;
-  // Optional features this control plane supports, e.g. "terminal_sessions".
+  // Optional features this control plane supports, e.g. "terminal_sessions",
+  // "managed_runs".
   // A worker uses a feature only if it is listed here, so a new worker never
   // sends a message an older control plane would reject.
   repeated string features = 5;
@@ -101,6 +129,13 @@ message WorkerRejected {
     // The hello's worker_id is not the worker the connection's credential
     // belongs to. The worker must not retry with the same identity.
     REASON_UNAUTHORIZED = 3;
+    // Another instance of this worker (a different instance_id) holds the
+    // worker's live connection. Retryable: the worker retries with its
+    // normal backoff and gets in once that connection ends, at once after a
+    // clean goodbye, or after the heartbeat timeout if the other instance
+    // crashed or is cut off. The hello opened no session and replaced
+    // nothing.
+    REASON_ANOTHER_INSTANCE_CONNECTED = 4;
   }
 }
 

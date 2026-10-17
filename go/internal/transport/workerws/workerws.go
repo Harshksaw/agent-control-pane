@@ -20,6 +20,7 @@ import (
 
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
 // Path is where the control plane accepts worker connections.
@@ -28,6 +29,32 @@ const Path = "/worker/v1/connect"
 // FeatureTerminalSessions is listed in WorkerWelcome.features by a control
 // plane that handles SessionAnnounce and the other session messages.
 const FeatureTerminalSessions = "terminal_sessions"
+
+// FeatureManagedRuns names supervised runs (orchestrator.execution.v1). A
+// worker lists it in WorkerCapabilities.features when it can run
+// executions; a control plane lists it in WorkerWelcome.features when it
+// handles them. Execution messages flow only on a connection where both did.
+const FeatureManagedRuns = "managed_runs"
+
+// executionPackage is the protobuf package of the supervised-runs messages.
+const executionPackage protoreflect.FullName = "orchestrator.execution.v1"
+
+// IsExecutionMessage reports whether msg (a WorkerMessage or a
+// ControlPlaneMessage) carries a supervised-runs message in its body. It
+// looks at the body's package rather than a list of types, so a message
+// added to orchestrator.execution.v1 later is covered without a change here.
+func IsExecutionMessage(msg proto.Message) bool {
+	m := msg.ProtoReflect()
+	body := m.Descriptor().Oneofs().ByName("body")
+	if body == nil {
+		return false
+	}
+	f := m.WhichOneof(body)
+	if f == nil || f.Message() == nil {
+		return false
+	}
+	return f.Message().ParentFile().Package() == executionPackage
+}
 
 // MaxFrameBytes bounds a single frame.
 const MaxFrameBytes = 64 << 10
@@ -38,6 +65,9 @@ const (
 	// Reconnecting without fixing the client will fail again.
 	CloseProtocolViolation websocket.StatusCode = 4400
 	// CloseRejected: the hello was refused; a WorkerRejected frame preceded it.
+	// Its reason says whether retrying can help: only
+	// REASON_ANOTHER_INSTANCE_CONNECTED is retryable, because another
+	// process of the worker holds its connection and will let go of it.
 	CloseRejected websocket.StatusCode = 4401
 	// CloseSessionEnded: the session was superseded or timed out. The worker
 	// should reconnect and open a new session.

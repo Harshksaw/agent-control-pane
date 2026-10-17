@@ -46,3 +46,14 @@ func TestLoadRejectsCorruptIdentity(t *testing.T) {
 		t.Fatal("expected error for invalid stored id; silently replacing it would change identity")
 	}
 }
+
+func TestNewInstanceIDIsRandomAndFitsTheHello(t *testing.T) {
+	a, b := NewInstanceID(), NewInstanceID()
+	if a == b {
+		t.Fatalf("two instance ids are both %q", a)
+	}
+	// The gateway refuses an instance_id over 64 bytes.
+	if len(a) != 32 {
+		t.Fatalf("instance id %q is %d bytes, want 32 hex characters", a, len(a))
+	}
+}

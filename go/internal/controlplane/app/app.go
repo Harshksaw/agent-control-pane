@@ -223,6 +223,9 @@ type Stack struct {
 	Handler  http.Handler
 	Workers  *workers.Service
 	Accounts *accounts.Service
+	// Connections holds each worker's live connection, and whether a second
+	// copy of a worker has been refused (Registry.InstanceConflict).
+	Connections *gateway.Registry
 
 	gateway *gateway.Handler
 	streams *terminals.Endpoints
@@ -258,7 +261,7 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 	})
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)
-	return &Stack{Handler: mux, Workers: svc, Accounts: accts, gateway: gw, streams: streams}, nil
+	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, gateway: gw, streams: streams}, nil
 }
 
 // Drain waits for worker connections and terminal streams to finish, after

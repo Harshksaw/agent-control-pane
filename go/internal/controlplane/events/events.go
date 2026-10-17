@@ -9,6 +9,9 @@
 package events
 
 import (
+	"encoding/json"
+	"fmt"
+	"reflect"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
@@ -37,6 +40,23 @@ const (
 	// Worker joining (D-009). Payloads never carry a code or secret.
 	WorkerJoined            Type = "worker.joined"             // payload: account_id, join_code_id, worker_credential_id
 	WorkerCredentialRevoked Type = "worker.credential_revoked" // payload: account_id (the owner who revoked)
+
+	// Supervised runs (proposed). The timeline of one execution, numbered
+	// by its worker (SubjectSeq), except CancelRequested, which the control
+	// plane records. Tool output bodies and intermediate agent messages are
+	// never stored.
+	ExecutionStarted          Type = "execution.started"
+	ExecutionToolCallStarted  Type = "execution.tool_call_started"  // payload: title, kind, status, paths
+	ExecutionToolCallFinished Type = "execution.tool_call_finished" // payload: title, kind, status, paths
+	ExecutionApprovalAsked    Type = "execution.approval_asked"     // payload: approval_request_id
+	ExecutionApprovalAnswered Type = "execution.approval_answered"  // payload: approval_request_id, outcome
+	ExecutionUsageReported    Type = "execution.usage_reported"
+	ExecutionLimitReached     Type = "execution.limit_reached"
+	ExecutionCancelRequested  Type = "execution.cancel_requested"
+	// ExecutionEventsDropped is the gap event: the worker's buffer replaced
+	// a run of events with it. payload: covers_from, covers_to, as stored.
+	ExecutionEventsDropped Type = "execution.events_dropped"
+	ExecutionEnded         Type = "execution.ended"
 )
 
 // SubjectKind is the kind of entity an event is about.
@@ -47,6 +67,7 @@ const (
 	SubjectWorker          SubjectKind = "worker"
 	SubjectTerminalSession SubjectKind = "terminal_session"
 	SubjectAccount         SubjectKind = "account"
+	SubjectExecution       SubjectKind = "execution"
 )
 
 // Event is one ledger entry.
@@ -56,8 +77,12 @@ type Event struct {
 	SchemaVersion int
 	SubjectKind   SubjectKind
 	SubjectID     string
-	OccurredAt    time.Time
-	Payload       map[string]any
+	// SubjectSeq numbers the event within its subject when the subject's
+	// reporter numbers them (an execution's worker); zero otherwise. Unique
+	// per subject.
+	SubjectSeq uint64
+	OccurredAt time.Time
+	Payload    map[string]any
 }
 
 // New builds an event with a fresh ID and schema version 1.
@@ -74,4 +99,36 @@ func New(t Type, kind SubjectKind, subjectID string, at time.Time, payload map[s
 		OccurredAt:    at,
 		Payload:       payload,
 	}
+}
+
+// NormalizePayload returns p as it reads back from storage: a JSON round
+// trip, so numbers become float64. Stores keep payloads in this form, so a
+// comparison does not depend on where a payload came from. A nil payload
+// normalizes to an empty map, as an empty one does.
+func NormalizePayload(p map[string]any) (map[string]any, error) {
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, fmt.Errorf("encode payload: %w", err)
+	}
+	out := map[string]any{}
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, fmt.Errorf("decode payload: %w", err)
+	}
+	if out == nil { // a nil map encodes as null
+		out = map[string]any{}
+	}
+	return out, nil
+}
+
+// SameContent reports whether a and b record the same fact: the same type,
+// schema version, time (to the microsecond, as stored) and payload. Ids and
+// subjects are not compared: a resent event gets a new id.
+func SameContent(a, b Event) bool {
+	if a.Type != b.Type || a.SchemaVersion != b.SchemaVersion ||
+		!a.OccurredAt.Truncate(time.Microsecond).Equal(b.OccurredAt.Truncate(time.Microsecond)) {
+		return false
+	}
+	pa, errA := NormalizePayload(a.Payload)
+	pb, errB := NormalizePayload(b.Payload)
+	return errA == nil && errB == nil && reflect.DeepEqual(pa, pb)
 }

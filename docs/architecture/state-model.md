@@ -152,7 +152,8 @@ Holds:
 - `state`: dispatched, accepted, running, stopping, ended;
 - `last_contiguous_seq` of its events;
 - the worktree path and branch;
-- once ended: `end_reason`, `termination` (`verified` when the worker
+- once ended: its own `outcome` and `stop_reason` (the run's are taken
+  from them), `termination` (`verified` when the worker
   confirmed its cgroup or container is empty, `unverified` otherwise),
   `received_late`, usage as reported, and a diff summary (base and head
   commits, files changed, lines, bytes, the diff's SHA-256);

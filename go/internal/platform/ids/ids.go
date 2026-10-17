@@ -42,6 +42,10 @@ const (
 	LoginSession     Prefix = "login"
 	JoinCode         Prefix = "join"
 	WorkerCredential Prefix = "wcred"
+
+	// Supervised runs (proposed in docs/architecture/state-model.md).
+	// AgentRun and Execution are listed above.
+	ApprovalRequest Prefix = "appr"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -50,7 +54,7 @@ func Known() []Prefix {
 	return []Prefix{
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
-		Account, LoginSession, JoinCode, WorkerCredential,
+		Account, LoginSession, JoinCode, WorkerCredential, ApprovalRequest,
 	}
 }
 
