@@ -219,7 +219,7 @@ Built against the OpenAPI contract; nothing here is Claude Code's to build.
 
 Backend (Claude Code), one PR each:
 
-- [ ] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
+- [x] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
   `signup` field on `GET /auth/setup`, the per-IP limit, OpenAPI, tests.
 - [ ] **S2, connect requests:** the in-memory store, the five routes, the
   event, OpenAPI, tests (including expiry, deny, guessing limits, the
