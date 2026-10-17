@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
@@ -51,7 +52,7 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(b"[]")
+            self.wfile.write(json.dumps({"workers": []}).encode())
             return
 
         if parsed.path == "/api/v1/system/status":
@@ -78,9 +79,11 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             state["authenticated"] = True
             state["user_email"] = data.get("email", "admin@example.com")
 
-            self.send_response(204)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Set-Cookie", "ro_session=valid_session; Path=/; HttpOnly; SameSite=Lax")
             self.end_headers()
+            self.wfile.write(json.dumps({"id": "acct_0192a6b4", "email": state["user_email"]}).encode())
             return
 
         if parsed.path == "/api/v1/auth/login":
@@ -88,9 +91,11 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             state["authenticated"] = True
             state["user_email"] = data.get("email", "admin@example.com")
 
-            self.send_response(204)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
             self.send_header("Set-Cookie", "ro_session=valid_session; Path=/; HttpOnly; SameSite=Lax")
             self.end_headers()
+            self.wfile.write(json.dumps({"id": "acct_0192a6b4", "email": state["user_email"]}).encode())
             return
 
         if parsed.path == "/api/v1/auth/logout":
@@ -106,7 +111,9 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             resp = {
                 "code": "7Q4M-2XRA",
-                "expires_at": "2026-10-13T06:00:00Z",
+                "expires_at": (datetime.now(timezone.utc) + timedelta(minutes=15))
+                .isoformat()
+                .replace("+00:00", "Z"),
                 "command": f"ro-worker join --server http://127.0.0.1:{MOCK_PORT} --code 7Q4M-2XRA"
             }
             self.wfile.write(json.dumps(resp).encode())
@@ -169,13 +176,25 @@ def main():
             page.on("pageerror", lambda err: print(f"BROWSER ERROR: {err}"))
             page.on("response", lambda res: print(f"RESPONSE [{res.status}]: {res.url}"))
 
-            # 1. Visit root -> should redirect to /setup because setup is needed
-            print("  Testing initial visit (expecting redirect to /setup)...")
+            # 1. Visit root -> the public landing page (setup is needed), whose
+            #    primary call to action leads to first-run setup.
+            print("  Testing initial visit (expecting the public landing page)...")
             page.goto(f"http://127.0.0.1:{WEB_PORT}/")
+            page.wait_for_selector("[data-testid=landing-primary-cta]")
+            assert (
+                page.url.rstrip("/") == f"http://127.0.0.1:{WEB_PORT}"
+            ), f"Expected the landing page at /, got {page.url}"
+            assert page.is_visible("text=What runs today")
+            assert page.is_visible("text=Where this is going")
+            print("  ✓ Landing page shown to a signed-out visitor")
+
+            print("  Following the landing call to action to /setup...")
+            page.click("[data-testid=landing-primary-cta]")
             page.wait_for_url("**/setup", timeout=10000)
             assert "/setup" in page.url, f"Expected /setup, got {page.url}"
+            page.wait_for_selector("text=Initial Setup")
             assert page.is_visible("text=Initial Setup")
-            print("  ✓ Correctly redirected to /setup")
+            print("  ✓ Correctly reached /setup")
 
             # 2. Fill setup form
             print("  Filling setup form...")
@@ -220,6 +239,7 @@ def main():
             page.click("button:has-text('Sign out')")
             page.wait_for_url("**/login", timeout=10000)
             assert "/login" in page.url, f"Expected /login, got {page.url}"
+            page.wait_for_selector("text=Sign In")
             assert page.is_visible("text=Sign In")
             print("  ✓ Successfully signed out and redirected to /login")
 
