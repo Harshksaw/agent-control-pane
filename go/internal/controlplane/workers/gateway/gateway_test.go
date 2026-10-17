@@ -93,6 +93,7 @@ type target struct {
 	url string
 	svc *workers.Service
 	st  *memory.Store
+	gw  *gateway.Handler
 
 	mu      sync.Mutex
 	secrets map[string]string // worker id → secret, once joined
@@ -156,7 +157,7 @@ func startGateway(t *testing.T, sessions gateway.SessionHandler) (*target, *gate
 		_ = gw.Drain(ctx)
 	})
 	url := "ws" + strings.TrimPrefix(srv.URL, "http") + gateway.Path
-	return &target{url: url, svc: svc, st: st, secrets: map[string]string{}}, reg
+	return &target{url: url, svc: svc, st: st, gw: gw, secrets: map[string]string{}}, reg
 }
 
 // testWorker is one connection speaking the real protocol binding.
@@ -614,6 +615,40 @@ func TestConnectingNeedsALiveCredential(t *testing.T) {
 	}
 	if got := dialStatus(t, tg.url, bearer(secret)); got != http.StatusUnauthorized {
 		t.Errorf("a revoked secret: status %d, want 401", got)
+	}
+}
+
+// Drain refuses connections that arrive once it has started, so no
+// connection is added to the WaitGroup while Drain waits on it (F-04).
+func TestConnectingWhileDrainingIsRefused(t *testing.T) {
+	tg, _ := startGateway(t, nil)
+	secret := tg.secret(t, ids.New(ids.Worker))
+
+	// Workers keep dialling while Drain runs; under -race this caught the
+	// Add-during-Wait race the old code had.
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 5; j++ {
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				if conn, _, err := websocket.Dial(ctx, tg.url, bearer(secret)); err == nil {
+					conn.CloseNow()
+				}
+				cancel()
+			}
+		}()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := tg.gw.Drain(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	if got := dialStatus(t, tg.url, bearer(secret)); got != http.StatusServiceUnavailable {
+		t.Errorf("after Drain: status %d, want 503", got)
 	}
 }
 
