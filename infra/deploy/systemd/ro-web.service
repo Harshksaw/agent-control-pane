@@ -1,0 +1,19 @@
+[Unit]
+Description=Remote Orchestrator dashboard (Next.js)
+After=network-online.target ro-control-plane.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+EnvironmentFile=/etc/remote-orchestrator/web.env
+# WorkingDirectory is the checkout's apps/web, built with
+# RO_CONTROL_PLANE_URL set (the rewrite is fixed at next build).
+WorkingDirectory=/opt/remote-orchestrator/src/apps/web
+ExecStart=/usr/bin/env pnpm start
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

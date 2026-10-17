@@ -51,7 +51,7 @@ flowchart LR
     subgraph AFTER["After Phase 1"]
         direction TB
         auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(merged: PRs #21–#38)"]
-        d0["Deploy on own domain<br/>HTTPS (D-014)<br/>files: PR #39"]
+        d0["Deploy on own domain<br/>HTTPS (D-014)<br/>files merged: PR #39"]
         pub["Public hosting, CI/CD,<br/>worker install package"]
         prod["Product: supervised runs,<br/>budgets, review surface<br/>(docs/product.md)"]
         auth --> d0 --> pub --> prod
@@ -67,7 +67,8 @@ flowchart LR
     class f1,f2,f3,g1,g2,g3,t13,t45,t710 done
     class t11,auth done
     class goal goalc
-    class d0,t1213 pr
+    class d0 done
+    class t1213 pr
     class pub,prod later
 ```
 
