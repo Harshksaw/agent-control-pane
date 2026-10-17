@@ -300,3 +300,37 @@ for contract and security issues, not for look and feel.
 **Rules out:** Claude Code building or restyling pages and components. If
 a backend change needs UI follow-up, Claude Code writes it up as a task
 for Gemini or Codex (in the plan or STATUS) instead of doing it.
+
+## D-019 · 2026-10-15 · The dashboard's host name is cockpit.harshsaw.ca
+
+Deploy plan choice P1, made by the owner. The other choices (P2–P6) are
+taken as proposed: nginx in front, `/api/` straight to the control plane,
+the existing Postgres container (own role and database, `ro_prod`), the
+first worker on this VPS, and port 3000 closed in the firewall.
+
+**Why:** `ro` (Remote Orchestrator) says nothing to anyone else; the
+dashboard is where the owner steers agents from.
+**Rules out:** `ro.harshsaw.ca`, used as a placeholder in the plan. D-018 is
+taken on the unmerged `ui/radix-primitives` branch, hence D-019.
+
+## D-020 · 2026-10-15 · Release packages are published to the deployment's own server
+
+CI (`.github/workflows/release.yml`) builds `ro`, `ro-worker` and (Linux
+only) `control-plane` on each `v*` tag, for linux and darwin on amd64 and
+arm64. It uploads them to `https://cockpit.harshsaw.ca/downloads/<version>/`,
+with `SHA256SUMS`, `install.sh` and `LATEST`. A new machine installs with
+`curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh`.
+
+CI uploads as `ro-release`, whose one SSH key is forced to `rrsync -wo
+-no-del` on the download directory. It can add files there and nothing
+else. A published version is never overwritten. `LATEST` moves only for a
+final release.
+
+**Why:** the repository is private. GitHub Release assets would need a
+token to download, so a new worker machine would need a GitHub login first.
+The owner chose this over making the repository public.
+**Rules out, for now:** GitHub Releases as the distribution channel,
+package repositories (apt, Homebrew) and signed packages. The checksums
+come from the same server, so they catch a broken download, not a
+compromised server. Signing (e.g. minisign or cosign) is the next step if
+others install from it. The binaries are public; the source is not.

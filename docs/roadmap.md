@@ -44,14 +44,14 @@ flowchart LR
         t710["Tasks 7, 10 · session runtime,<br/>browser endpoint<br/>(PR #17, #18)"]
         t11["Task 11 · xterm.js<br/>browser terminal<br/>(PR #19)"]
         goal(["First test by hand<br/>on the VPS"])
-        t1213["Tasks 12–13 · activity,<br/>end-to-end test"]
+        t1213["Task 13 · end-to-end test<br/>(PR #34) · Task 12 activity<br/>dot: UI, to do"]
         t13 --> t45 --> t710 --> t11 --> goal --> t1213
     end
 
     subgraph AFTER["After Phase 1"]
         direction TB
-        auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(Tasks 1–2 merged, PRs #21–#22)"]
-        d0["Deploy on own domain<br/>HTTPS (D-014)"]
+        auth["D-009 · accounts,<br/>join codes, worker secrets<br/>(merged: PRs #21–#38)"]
+        d0["Deploy on own domain<br/>HTTPS (D-014)<br/>files: PR #39"]
         pub["Public hosting, CI/CD,<br/>worker install package"]
         prod["Product: supervised runs,<br/>budgets, review surface<br/>(docs/product.md)"]
         auth --> d0 --> pub --> prod
@@ -65,9 +65,10 @@ flowchart LR
     classDef goalc fill:#ffffff,stroke:#1d5b86,stroke-width:3px,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class f1,f2,f3,g1,g2,g3,t13,t45,t710 done
-    class t11 done
+    class t11,auth done
     class goal goalc
-    class t1213,d0,auth,pub,prod later
+    class d0,t1213 pr
+    class pub,prod later
 ```
 
 Why this order: the protocol had to be right before anything could stand on
@@ -161,7 +162,7 @@ flowchart LR
     T11["Task 11<br/>xterm.js terminal<br/>PR #19"]
     GOAL(["First test by hand<br/>on the VPS"])
     T12["Task 12<br/>activity dot"]
-    T13["Task 13<br/>end-to-end test<br/>incl. reconnect<br/>PR #34"]
+    T13["Task 13<br/>end-to-end test<br/>incl. reconnect<br/>PR #34 ✓"]
     DEP["D-009 accounts,<br/>then deploy on domain"]
 
     T4 --> T7
@@ -184,7 +185,7 @@ flowchart LR
     class T4,T5,T6,T7,T8,T9,T10 done
     class T11 done
     class GOAL goalc
-    class T13 pr
+    class T13 done
     class T12,DEP later
 ```
 
@@ -195,7 +196,7 @@ flowchart LR
 | 2 | ✅ Task 7 merged (PR #17) | ✅ Task 9 merged (PR #14) | |
 | 3 | | ✅ Task 10 merged (PR #18) | ✅ Task 11 merged (PR #19) |
 | 4 | | | Task 11 component → **first test by hand** |
-| 5 | Task 13 end-to-end test (draft PR #34, with auth Task 12), deploy v0 | | Task 12 |
+| 5 | ✅ Task 13 end-to-end test (PR #34, with auth Task 12); deploy files PR #39 | | Task 12 (UI) |
 
 Rough timing at the pace of Tasks 2–5: two to three days to the first manual
 test. Tasks 7 and 10 are the largest.
@@ -300,9 +301,9 @@ Candidates are not installed dependencies, and no prototype has passed yet.
 
 | Order | Work | Candidate | Acceptance gate |
 |---|---|---|---|
-| 1 | Second native terminal agent | Codex CLI through `worker/agents` | Input, resize, reconnect and agent mismatch tested through existing tmux/browser flow |
-| 2 | Structured-agent compatibility spike | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
-| 3 | Managed-run model | Our control plane and worker; study OpenHands boundaries | State model approved before tables/messages; ownership, idempotency, leases/fencing, approvals and event recovery defined |
+| 1 | ✅ Second native terminal agent (PR #36, 15 Oct) | Codex CLI through `worker/agents` | Input, resize, reconnect and agent mismatch tested through existing tmux/browser flow |
+| 2 | Structured-agent compatibility spike (PR #40: mock matrix and handshakes done; real prompts await quota approval) | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
+| 3 | Managed-run model (proposal for approval: PR #41) | Our control plane and worker; study OpenHands boundaries | State model approved before tables/messages; ownership, idempotency, leases/fencing, approvals and event recovery defined |
 | 4 | First complete supervised run | Git worktree per execution, Moby client, react-diff-view | Local deadline survives control-plane loss, full execution can be stopped, partial work and Git diff are reviewable, unsupported budget limits are explicit |
 | Conditional | Durable asynchronous dispatch | River inside the control plane | Restart/retry cannot create a duplicate remote execution; execution leases remain authoritative |
 | Conditional | Untrusted execution / configurable policy | gVisor or VM; OPA if policy needs justify it | Isolation validated before admitting untrusted workloads; policy tied to the approved action and execution |
