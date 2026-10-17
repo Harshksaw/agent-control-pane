@@ -92,9 +92,16 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
           >
             {primary.label}
           </Link>
+          <Link
+            href="/install"
+            data-testid="landing-install-link"
+            className="rounded-lg border border-zinc-300 px-4 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            Install and use
+          </Link>
           <a
             href="#today"
-            className="rounded-lg border border-zinc-300 px-4 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="rounded-lg px-4 py-2.5 text-sm font-medium text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             See what runs today
           </a>
@@ -124,6 +131,13 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
             </li>
           ))}
         </ol>
+        <p className="mt-6 text-sm text-zinc-500 dark:text-zinc-400">
+          The exact commands, and every installer option, are in the{" "}
+          <Link href="/install" className="font-medium underline">
+            install guide
+          </Link>
+          .
+        </p>
       </section>
 
       <section id="today" className="mt-24 scroll-mt-8">
@@ -166,7 +180,10 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
       </section>
 
       <footer className="mt-24 border-t border-zinc-200 pt-6 text-xs text-zinc-400 dark:border-zinc-800">
-        Early software. The worker and the live terminal work today; supervision is in progress.
+        Early software. The worker and the live terminal work today; supervision is in progress.{" "}
+        <Link href="/install" className="underline hover:text-zinc-600 dark:hover:text-zinc-300">
+          Install and use →
+        </Link>
       </footer>
     </main>
   );
