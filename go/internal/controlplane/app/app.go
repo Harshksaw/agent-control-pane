@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -51,6 +52,10 @@ type Config struct {
 	// SecureCookie sets Secure on the session cookie. On by default outside
 	// development, where the dashboard is served over plain localhost HTTP.
 	SecureCookie bool
+	// DownloadURL is where this deployment publishes release packages, such
+	// as https://cockpit.harshsaw.ca/downloads (D-020). When set, Add worker
+	// shows the one-command installer instead of `ro-worker join`.
+	DownloadURL string
 }
 
 // LoadConfig reads configuration from env.
@@ -79,11 +84,18 @@ func LoadConfig(e *config.Env) (Config, error) {
 	}
 	c.WebOrigins = splitList(e.String("RO_WEB_ORIGINS", defaultOrigins))
 	c.SecureCookie = e.Bool("RO_COOKIE_SECURE", c.Env != "development")
+	c.DownloadURL = strings.TrimRight(e.String("RO_DOWNLOAD_URL", ""), "/")
+	if c.DownloadURL != "" && !downloadURLPattern.MatchString(c.DownloadURL) {
+		// It is pasted into a shell on the new machine: https, no shell syntax.
+		return c, fmt.Errorf("RO_DOWNLOAD_URL must be a plain https URL such as https://host/downloads, got %q", c.DownloadURL)
+	}
 	if c.HeartbeatInterval%time.Second != 0 {
 		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
 	}
 	return c, e.Err()
 }
+
+var downloadURLPattern = regexp.MustCompile(`^https://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$`)
 
 // splitList splits a comma-separated setting, dropping blanks.
 func splitList(v string) []string {
@@ -257,7 +269,7 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
 		Terminals: streams, Accounts: accts, Connections: reg,
-		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, Log: log,
+		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, DownloadURL: cfg.DownloadURL, Log: log,
 	})
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
 	mux.Handle("GET "+gateway.Path, gw)

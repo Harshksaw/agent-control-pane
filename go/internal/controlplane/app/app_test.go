@@ -41,3 +41,24 @@ func TestWebOrigins(t *testing.T) {
 		})
 	}
 }
+
+// RO_DOWNLOAD_URL is pasted into a shell on a new machine, so only a plain
+// https URL is accepted.
+func TestDownloadURLMustBePlainHTTPS(t *testing.T) {
+	for v, ok := range map[string]bool{
+		"":                                      true,
+		"https://cockpit.harshsaw.ca/downloads": true,
+		"https://ro.example.com:8443/dl/":       true,
+		"http://ro.example.com/downloads":       false,
+		"https://ro.example.com/d;id":           false,
+		"https://ro.example.com/$(id)":          false,
+		"https://ro.example.com/a b":            false,
+	} {
+		_, err := LoadConfig(config.FromMap(map[string]string{
+			"RO_DATABASE_URL": "postgres://x", "RO_DOWNLOAD_URL": v,
+		}))
+		if (err == nil) != ok {
+			t.Errorf("RO_DOWNLOAD_URL=%q: err = %v, want ok=%v", v, err, ok)
+		}
+	}
+}

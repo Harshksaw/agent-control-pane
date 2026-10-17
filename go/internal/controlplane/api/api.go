@@ -64,6 +64,10 @@ type Deps struct {
 	WebOrigins []string
 	// SecureCookie sets Secure on the session cookie (RO_COOKIE_SECURE).
 	SecureCookie bool
+	// DownloadURL is where release packages are published
+	// (RO_DOWNLOAD_URL). When set, a join code's command is the
+	// one-command installer; validated by the app's config.
+	DownloadURL string
 	// Connections disconnects a worker whose credential is revoked.
 	Connections Disconnecter
 	// SessionRecheck is how often an open terminal stream re-checks its
