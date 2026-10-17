@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (#39–#47 merged; A2–A6 still off `main`; landing and stop-hardening branches ready to push)
+Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D-028; F-04 fixed on a branch; production Postgres incident)
 
 ## Where we are
 
@@ -24,14 +24,30 @@ Last updated: 2026-10-17 (#39–#47 merged; A2–A6 still off `main`; landing an
 
   It is the same trap as auth Tasks 7–9 (#37). **Before merging a stacked
   PR, check its base is `main`.**
+- **Review, 17 Oct:** `docs/reviews/2026-10-17-deepseek-review.md` (DeepSeek
+  V4.1, read-only, by the playbook; committed in `73398ec`). The baseline is green and auth is
+  clean. The worst findings:
+  - **F-01 (host):** `ubuntu` runs every service and the agent, and is in
+    `sudo` (passwordless), `docker` and `adm`.
+  - **F-02:** the runs tables were unapproved. Now approved, D-021.
+  - **F-04:** a gateway WaitGroup race. Fixed on a branch.
+  - **F-20:** dev compose and production share one Postgres container.
+- **Incident, 17 Oct 15:49Z:** a review sub-agent ran `task infra:up`,
+  which recreated `remote-orchestrator-postgres-1`, the container that
+  hosts `ro_prod`.
+  - `ro_prod` came through intact (same volume, migrations 1–3).
+  - The container lost its `--restart unless-stopped` policy and now
+    belongs to a compose project in `/tmp/opencode/ro-fresh`.
+  - Restart policy restored to `unless-stopped` (17 Oct, without a
+    restart). The container still belongs to the `/tmp` compose project,
+    until production gets its own Postgres (F-20).
 - **Branches (17 Oct):** the repository root is on `main`, with untracked
   UI files and `backups/`. There are no open PRs. Two local branches are
-  ready to push (the owner pushes; the agent's auto mode refuses):
-  - `runs/land-a2-a5` (`6f872e8`): merges A2–A6 and `main`.
-  - `runs/a6-stop-hardening` (`813e118`): two #47 fixes on top of it.
-
-  PR descriptions are in `.worktrees/land-runs-PR.md` and
-  `.worktrees/stop-hardening-PR.md`.
+  pushed on 17 Oct:
+  - **#48** `runs/land-a2-a5` → `main`: merges A2–A6.
+  - **#49** `runs/a6-stop-hardening` → `runs/land-a2-a5`: two #47 fixes.
+    Retarget it to `main` after #48 merges.
+  - **#50** `fix/gateway-drain-race` → `main`: F-04.
 - **Fresh checks on `origin/main` at `a489d3d` (16 Oct):** the full Go
   suite with `-race -count=1`, PostgreSQL store contracts against the test
   database, all 58 TypeScript tests, frontend type checks, and all 12 Python
@@ -50,10 +66,11 @@ Last updated: 2026-10-17 (#39–#47 merged; A2–A6 still off `main`; landing an
 
 | PR / branch | What | State |
 |---|---|---|
-| `runs/land-a2-a5` (local, `6f872e8`) | Lands A2–A6 (#43–#47) on `main`. Merges only, all clean | **Owner pushes and opens the PR to `main`.** Before A6 was added: full Go suite `-race` with Postgres (41 contract cases, 0 skipped), lint and `task generate` clean. With A6: worker suite `-race -count=2`, real systemd scope tests not skipped |
-| `runs/a6-stop-hardening` (local, `813e118`) | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **Owner pushes; PR against the landing branch,** then retarget to `main`. Both new tests fail on the old `Stop` and pass now |
+| **#48** `runs/land-a2-a5` | Lands A2–A6 (#43–#47) on `main`. Merges only, all clean | **For review; check the base is `main` before merging.** No longer blocked by the table rule: the tables were approved 17 Oct (D-021). Still inert until A7/A8 wire the worker's reconnect side (review F-22). Before A6 was added: full Go suite `-race` with Postgres (41 contract cases, 0 skipped), lint and `task generate` clean. With A6: worker suite `-race -count=2`, real systemd scope tests not skipped |
+| **#49** `runs/a6-stop-hardening` | Two #47 review fixes: a scope stop also kills and counts processes tagged with the execution's id (a process can move itself out of the scope's cgroup), and falls back to `cgroup.kill` when `systemctl kill` fails, logging why | **For review, after #48.** Then retarget to `main`. Both new tests fail on the old `Stop` and pass now |
+| **#50** `fix/gateway-drain-race` | Review F-04: the gateway counted a connection after the upgrade, so `conns.Add` could race `Drain`'s `Wait`. It now counts before the upgrade, under a mutex, and returns 503 once draining | **For review.** Independent of #48. The new test failed 20 of 20 runs on the old code and caught the race once. The gateway package passes `-race -count=150`; full suite and lint clean |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
-| `#41` follow-ups | Spec §13 decisions D-0xx-a…h are not in `DECISIONS.md`. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | Owner records the decisions; the credential boundary is designed before real-agent runs (A0) |
+| `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
@@ -111,10 +128,14 @@ one PR at a time. Then A7/A8.
        `setsid` child.
      - Three failed test scopes make `systemctl --user` show "degraded";
        `systemctl --user reset-failed` clears them.
-3. **Supervised runs:** land A2–A6 (Open work), fix their findings, and
-   record spec §13's decisions. Allow A0 (spends quota) only after the
-   credential boundary is designed.
-4. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
+3. **Supervised runs:** land A2–A6 (Open work) and fix their findings.
+   Spec §13 is approved (D-021–D-028). Allow A0 (spends quota) only after
+   the credential boundary is designed.
+4. **Before the deploy's `worker` stage (review F-01):** run `ro-worker`,
+   and so the agent, as a dedicated user outside `sudo`, `docker` and
+   `adm`. Today an agent prompt runs with `ubuntu`'s passwordless sudo.
+   Separate production Postgres from the dev compose stack (F-20).
+5. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
    with 1008 "signed out" should go to `/login`; the setup form's token
    placeholder says `7Q4M-2XRA`, but the real token is 32 hex characters; `/login` → `/setup` while
    setup is open; the auth UI test's mock to match the API; Phase 1 Task 12
