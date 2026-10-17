@@ -39,6 +39,11 @@ const maxInputChunk = 32 << 10
 // opens in that gap (discovery already lists the session) must neither be
 // told the worker is offline nor be attached ahead of the reply, which the
 // worker would ignore; it waits, and Assigned attaches it.
+//
+// The gap starts before Announce returns: the session's row is written, and
+// listed, while the store call is still running. A tab that opens while its
+// worker is announcing also waits. When the worker's last announce settles,
+// each such tab whose session was not assigned to it is told it is offline.
 type Bridge struct {
 	svc *Service
 	hub *Hub
@@ -50,6 +55,9 @@ type Bridge struct {
 	mu       sync.Mutex
 	assigned map[string]assignment // session id -> holder, while its connection is live
 	ended    map[string]struct{}   // sessions whose agent exited while this process ran
+
+	announcing map[string]int                 // worker id -> announces in progress
+	waiting    map[string]map[string]struct{} // worker id -> sessions with tabs that joined meanwhile
 }
 
 // assignment is the worker holding a session. ready is false while the
@@ -66,18 +74,39 @@ func NewBridge(svc *Service, hub *Hub, reg *gateway.Registry, log *slog.Logger) 
 	return &Bridge{
 		svc: svc, hub: hub, reg: reg, log: log,
 		assigned: make(map[string]assignment), ended: make(map[string]struct{}),
+		announcing: make(map[string]int), waiting: make(map[string]map[string]struct{}),
 	}
 }
 
 // Announce answers a worker's SessionAnnounce. A session id in the reply
-// makes the assignment pending until Assigned.
+// makes the assignment pending until Assigned. Tabs that joined while it
+// ran and are left without an assignment are told the worker is offline.
 func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.SessionAnnounce) *workerv1.SessionAssigned {
+	b.mu.Lock()
+	b.announcing[workerID]++
+	b.mu.Unlock()
+
 	reply := b.svc.Announce(ctx, workerID, a)
+
+	b.mu.Lock()
 	if id := reply.GetSessionId(); id != "" {
-		b.mu.Lock()
 		b.assigned[id] = assignment{workerID: workerID}
 		delete(b.ended, id)
-		b.mu.Unlock()
+	}
+	var offline []string
+	if b.announcing[workerID]--; b.announcing[workerID] == 0 {
+		delete(b.announcing, workerID)
+		for id := range b.waiting[workerID] {
+			if a, ok := b.assigned[id]; !ok || a.workerID != workerID {
+				offline = append(offline, id)
+			}
+		}
+		delete(b.waiting, workerID)
+	}
+	b.mu.Unlock()
+
+	for _, id := range offline {
+		b.hub.Broadcast(id, EncodeOffline())
 	}
 	return reply
 }
@@ -187,7 +216,8 @@ func (b *Bridge) holds(workerID, sessionID string) bool {
 
 // Join adds a browser tab to the hub as a viewer of the session and, if the
 // session is assigned to workerID, asks the worker to attach it. While the
-// assignment is pending it does nothing more: Assigned attaches the tab. It
+// assignment is pending, or the worker is announcing, it does nothing more:
+// Assigned attaches the tab, or Announce tells it the worker is offline. It
 // returns gateway.ErrWorkerOffline when the session is not assigned at all
 // (the worker is offline or has not announced); the viewer stays in the hub
 // either way, and Assigned attaches it when the worker returns.
@@ -200,6 +230,12 @@ func (b *Bridge) Join(workerID, sessionID string, c *websocket.Conn, cols, rows 
 	defer b.mu.Unlock()
 	viewerID, remove = b.hub.Add(sessionID, c, cols, rows)
 	switch a, ok := b.assigned[sessionID]; {
+	case (!ok || a.workerID != workerID) && b.announcing[workerID] > 0:
+		if b.waiting[workerID] == nil {
+			b.waiting[workerID] = make(map[string]struct{})
+		}
+		b.waiting[workerID][sessionID] = struct{}{}
+		return viewerID, remove, nil
 	case !ok || a.workerID != workerID:
 		return viewerID, remove, gateway.ErrWorkerOffline
 	case !a.ready:
@@ -248,13 +284,14 @@ func (b *Bridge) Input(ctx context.Context, workerID, sessionID string, data []b
 	b.mu.Lock()
 	_, ended := b.ended[sessionID]
 	a, ok := b.assigned[sessionID]
+	announcing := b.announcing[workerID] > 0
 	b.mu.Unlock()
 	switch {
 	case ended:
 		return ErrSessionEnded
-	case !ok || a.workerID != workerID:
+	case (!ok || a.workerID != workerID) && !announcing:
 		return gateway.ErrWorkerOffline
-	case !a.ready:
+	case !ok || a.workerID != workerID, !a.ready:
 		// The worker is connected and about to learn the session id; the tab
 		// has not drawn anything yet. Drop the bytes quietly.
 		return errAssignmentPending
