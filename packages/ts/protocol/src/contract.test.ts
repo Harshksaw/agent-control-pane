@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
-import { workerV1 } from "./index";
+import { executionV1, workerV1 } from "./index";
 
 // Golden fixtures written by the Go contract test
 // (go/internal/transport/workerws/contract_test.go).
@@ -61,5 +61,141 @@ describe("worker protocol v1 contract", () => {
     expect(msg.body.value.reason).toBe(workerV1.WorkerRejected_Reason.UNAUTHORIZED);
     expect(msg.body.value.detail).toBe("hello worker_id does not match the credential");
     expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+  });
+});
+
+describe("supervised runs contract (orchestrator.execution.v1)", () => {
+  const executionId = "exec_01j00000000000000000000000";
+
+  function worker(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    // TypeScript's encoder must agree with Go's byte for byte.
+    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  function controlPlane(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  it("decodes a hello with an instance id and managed_runs", () => {
+    const body = worker("worker_message_hello_instance.binpb");
+    if (body.case !== "hello") throw new Error(`body ${body.case}`);
+    expect(body.value.instanceId).toBe("5f0c2a9e8b7d4c3e9a1f6b2d8c4e7a90");
+    expect(body.value.capabilities?.features).toContain("managed_runs");
+  });
+
+  it("decodes WorkerRejected{REASON_ANOTHER_INSTANCE_CONNECTED}", () => {
+    const body = controlPlane("control_plane_message_rejected_another_instance.binpb");
+    if (body.case !== "rejected") throw new Error(`body ${body.case}`);
+    expect(body.value.reason).toBe(workerV1.WorkerRejected_Reason.ANOTHER_INSTANCE_CONNECTED);
+  });
+
+  it("decodes ExecutionDispatch with a wall-clock duration", () => {
+    const body = controlPlane("control_plane_message_execution_dispatch.binpb");
+    if (body.case !== "executionDispatch") throw new Error(`body ${body.case}`);
+    const d = body.value;
+    expect(d.executionId).toBe(executionId);
+    expect(d.runId).toBe("arun_01j00000000000000000000000");
+    expect(d.attempt).toBe(1);
+    expect(d.agentType).toBe("claude-code");
+    expect(d.workspace?.repoPath).toBe("/srv/project");
+    expect(d.workspace?.baseRef).toBe("main");
+    expect(d.limits?.wallClockMs).toBe(1_800_000n);
+    expect(d.limits?.tokenLimit).toBe(2_000_000n);
+    expect(d.policy).toBe(executionV1.Policy.ASK);
+    expect(d.isolation).toBe(executionV1.Isolation.HOST);
+  });
+
+  it("decodes ExecutionAccepted carrying the end report", () => {
+    const body = worker("worker_message_execution_accepted_ended.binpb");
+    if (body.case !== "executionAccepted") throw new Error(`body ${body.case}`);
+    expect(body.value.state).toBe(executionV1.ExecutionAccepted_State.ENDED);
+    expect(body.value.ended?.outcome).toBe(executionV1.Outcome.LIMIT_REACHED);
+  });
+
+  it("decodes ExecutionRefused", () => {
+    const body = worker("worker_message_execution_refused.binpb");
+    if (body.case !== "executionRefused") throw new Error(`body ${body.case}`);
+    expect(body.value.reason).toBe(executionV1.ExecutionRefused_Reason.LINGERING_UNAVAILABLE);
+    expect(body.value.detail).toBe("isolation unavailable: enable lingering");
+  });
+
+  it("decodes a tool-call ExecutionEvent", () => {
+    const body = worker("worker_message_execution_event_tool_call.binpb");
+    if (body.case !== "executionEvent") throw new Error(`body ${body.case}`);
+    expect(body.value.seq).toBe(3n);
+    const kind = body.value.kind;
+    if (kind.case !== "toolCall") throw new Error(`kind ${kind.case}`);
+    expect(kind.value.kind).toBe("edit");
+    expect(kind.value.status).toBe(executionV1.ToolCallStatus.IN_PROGRESS);
+    expect(kind.value.paths).toEqual(["pkg/clock/clock.go"]);
+  });
+
+  it("decodes a gap ExecutionEvent and the range it covers", () => {
+    const body = worker("worker_message_execution_event_gap.binpb");
+    if (body.case !== "executionEvent") throw new Error(`body ${body.case}`);
+    expect(body.value.seq).toBe(4n);
+    const kind = body.value.kind;
+    if (kind.case !== "gap") throw new Error(`kind ${kind.case}`);
+    expect([kind.value.coversFrom, kind.value.coversTo]).toEqual([4n, 9n]);
+  });
+
+  it("decodes ExecutionEventsAck", () => {
+    const body = controlPlane("control_plane_message_execution_events_ack.binpb");
+    if (body.case !== "executionEventsAck") throw new Error(`body ${body.case}`);
+    expect(body.value.lastContiguousSeq).toBe(17n);
+    expect(body.value.endRecorded).toBe(true);
+  });
+
+  it("decodes ApprovalAsked and ApprovalDecision", () => {
+    const asked = worker("worker_message_approval_asked.binpb");
+    if (asked.case !== "approvalAsked") throw new Error(`body ${asked.case}`);
+    expect(asked.value.approvalId).toBe("approval_1");
+    expect(asked.value.options).toEqual([executionV1.Decision.ALLOW_ONCE, executionV1.Decision.DENY]);
+    expect(asked.value.expiresAfterMs).toBe(1_800_000n);
+
+    const decided = controlPlane("control_plane_message_approval_decision.binpb");
+    if (decided.case !== "approvalDecision") throw new Error(`body ${decided.case}`);
+    expect(decided.value.decision).toBe(executionV1.Decision.ALLOW_ONCE);
+    expect(decided.value.decidedBy).toBe("acct_01j00000000000000000000000");
+  });
+
+  it("decodes ExecutionCancel", () => {
+    const body = controlPlane("control_plane_message_execution_cancel.binpb");
+    if (body.case !== "executionCancel") throw new Error(`body ${body.case}`);
+    expect(body.value.executionId).toBe(executionId);
+  });
+
+  it("decodes a recovery ExecutionEnded", () => {
+    const body = worker("worker_message_execution_ended.binpb");
+    if (body.case !== "executionEnded") throw new Error(`body ${body.case}`);
+    const e = body.value;
+    expect(e.stopReason).toBe(executionV1.StopReason.WALL_CLOCK);
+    expect(e.termination).toBe(executionV1.Termination.UNVERIFIED);
+    expect(e.leftoverPids).toEqual([4242, 4243]);
+    expect(e.usage?.totalTokens).toBe(1540n);
+    expect(e.diff?.filesChanged).toBe(3);
+    expect(e.diff?.sha256).toBe("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    expect(e.lastSeq).toBe(17n);
+    expect(e.recovery).toBe(true);
+  });
+
+  it("decodes the reconnect exchange", () => {
+    const held = worker("worker_message_held_executions.binpb");
+    if (held.case !== "heldExecutions") throw new Error(`body ${held.case}`);
+    expect(held.value.executions.map((h) => [h.executionId, h.lastSeq])).toEqual([[executionId, 17n]]);
+
+    const reply = controlPlane("control_plane_message_held_executions_reply.binpb");
+    if (reply.case !== "heldExecutionsReply") throw new Error(`body ${reply.case}`);
+    expect(reply.value.answers.map((a) => a.action)).toEqual([
+      executionV1.HeldExecutionsReply_Action.CONTINUE,
+      executionV1.HeldExecutionsReply_Action.UNKNOWN,
+    ]);
+    expect(reply.value.answers[0]?.lastContiguousSeq).toBe(12n);
   });
 });

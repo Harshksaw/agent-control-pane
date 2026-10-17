@@ -1,3 +1,4 @@
+from orchestrator.execution.v1 import execution_pb2 as _execution_pb2
 from google.protobuf.internal import containers as _containers
 from google.protobuf.internal import enum_type_wrapper as _enum_type_wrapper
 from google.protobuf import descriptor as _descriptor
@@ -15,13 +16,25 @@ class WorkerMessage(_message.Message):
     SESSION_SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
     SESSION_STATUS_FIELD_NUMBER: _ClassVar[int]
     SESSION_ANNOUNCE_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_REFUSED_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_EVENT_FIELD_NUMBER: _ClassVar[int]
+    APPROVAL_ASKED_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_ENDED_FIELD_NUMBER: _ClassVar[int]
+    HELD_EXECUTIONS_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
     session_snapshot: SessionSnapshot
     session_status: SessionStatus
     session_announce: SessionAnnounce
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ...) -> None: ...
+    execution_accepted: _execution_pb2.ExecutionAccepted
+    execution_refused: _execution_pb2.ExecutionRefused
+    execution_event: _execution_pb2.ExecutionEvent
+    approval_asked: _execution_pb2.ApprovalAsked
+    execution_ended: _execution_pb2.ExecutionEnded
+    held_executions: _execution_pb2.HeldExecutions
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -32,6 +45,11 @@ class ControlPlaneMessage(_message.Message):
     SESSION_INPUT_FIELD_NUMBER: _ClassVar[int]
     SESSION_RESIZE_FIELD_NUMBER: _ClassVar[int]
     SESSION_ASSIGNED_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_DISPATCH_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_EVENTS_ACK_FIELD_NUMBER: _ClassVar[int]
+    APPROVAL_DECISION_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_CANCEL_FIELD_NUMBER: _ClassVar[int]
+    HELD_EXECUTIONS_REPLY_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -39,7 +57,12 @@ class ControlPlaneMessage(_message.Message):
     session_input: SessionInput
     session_resize: SessionResize
     session_assigned: SessionAssigned
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ...) -> None: ...
+    execution_dispatch: _execution_pb2.ExecutionDispatch
+    execution_events_ack: _execution_pb2.ExecutionEventsAck
+    approval_decision: _execution_pb2.ApprovalDecision
+    execution_cancel: _execution_pb2.ExecutionCancel
+    held_executions_reply: _execution_pb2.HeldExecutionsReply
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -50,6 +73,7 @@ class WorkerHello(_message.Message):
     ARCHITECTURE_FIELD_NUMBER: _ClassVar[int]
     CAPABILITIES_FIELD_NUMBER: _ClassVar[int]
     DISPLAY_NAME_FIELD_NUMBER: _ClassVar[int]
+    INSTANCE_ID_FIELD_NUMBER: _ClassVar[int]
     worker_id: str
     worker_version: str
     supported_protocol_versions: _containers.RepeatedScalarFieldContainer[str]
@@ -57,7 +81,8 @@ class WorkerHello(_message.Message):
     architecture: str
     capabilities: WorkerCapabilities
     display_name: str
-    def __init__(self, worker_id: _Optional[str] = ..., worker_version: _Optional[str] = ..., supported_protocol_versions: _Optional[_Iterable[str]] = ..., os: _Optional[str] = ..., architecture: _Optional[str] = ..., capabilities: _Optional[_Union[WorkerCapabilities, _Mapping]] = ..., display_name: _Optional[str] = ...) -> None: ...
+    instance_id: str
+    def __init__(self, worker_id: _Optional[str] = ..., worker_version: _Optional[str] = ..., supported_protocol_versions: _Optional[_Iterable[str]] = ..., os: _Optional[str] = ..., architecture: _Optional[str] = ..., capabilities: _Optional[_Union[WorkerCapabilities, _Mapping]] = ..., display_name: _Optional[str] = ..., instance_id: _Optional[str] = ...) -> None: ...
 
 class WorkerCapabilities(_message.Message):
     __slots__ = ()
@@ -99,10 +124,12 @@ class WorkerRejected(_message.Message):
         REASON_UNSUPPORTED_PROTOCOL_VERSION: _ClassVar[WorkerRejected.Reason]
         REASON_INVALID_HELLO: _ClassVar[WorkerRejected.Reason]
         REASON_UNAUTHORIZED: _ClassVar[WorkerRejected.Reason]
+        REASON_ANOTHER_INSTANCE_CONNECTED: _ClassVar[WorkerRejected.Reason]
     REASON_UNSPECIFIED: WorkerRejected.Reason
     REASON_UNSUPPORTED_PROTOCOL_VERSION: WorkerRejected.Reason
     REASON_INVALID_HELLO: WorkerRejected.Reason
     REASON_UNAUTHORIZED: WorkerRejected.Reason
+    REASON_ANOTHER_INSTANCE_CONNECTED: WorkerRejected.Reason
     REASON_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     reason: WorkerRejected.Reason

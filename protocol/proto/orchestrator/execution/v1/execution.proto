@@ -1,0 +1,414 @@
+syntax = "proto3";
+
+// Supervised runs: what a control plane and a worker say to each other about
+// executions, version 1. Design:
+// docs/superpowers/specs/2026-10-15-supervised-runs-design.md §4.
+//
+// These messages are not frames of their own. They ride in fields of
+// orchestrator.worker.v1's WorkerMessage and ControlPlaneMessage, and either
+// side uses them only once both have agreed on the "managed_runs" feature:
+// the worker lists it in WorkerCapabilities.features, and the control plane
+// lists it in WorkerWelcome.features. A control plane never sends one to a
+// worker that did not list it, and a worker never sends one to a control
+// plane whose welcome did not.
+//
+// Every message about an execution carries its execution id. An execution
+// has one possible writer, the worker process (instance) that accepted it;
+// the control plane learns the instance from the connection's hello, so no
+// message repeats it. Only the worker's current connection is routed.
+//
+// Durations, not deadlines: limits and expiries the worker enforces travel as
+// durations and are timed on the worker's monotonic clock. The *_unix_ms
+// times are the worker's wall clock and are for display only.
+//
+// Compatibility rules: as in orchestrator.worker.v1. Never renumber or reuse
+// a field number; new fields must be optional in meaning.
+package orchestrator.execution.v1;
+
+// ---- control plane -> worker -------------------------------------------
+
+// Asks the worker to run one execution. The execution id is the dispatch id:
+// the worker fsyncs a record of it before it starts any process, and answers
+// a repeat from that record (ExecutionAccepted), never starting anything
+// twice. The control plane re-sends it on every hello while the execution is
+// still dispatched.
+message ExecutionDispatch {
+  // "exec_...", minted by the control plane.
+  string execution_id = 1;
+  // "arun_...": the AgentRun this execution is an attempt of.
+  string run_id = 2;
+  // 1 for a run's first execution.
+  uint32 attempt = 3;
+  // Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+  string agent_type = 4;
+  Workspace workspace = 5;
+  // The owner's instruction, given to the agent as its prompt.
+  string task = 6;
+  Limits limits = 7;
+  // POLICY_UNSPECIFIED is refused as REASON_INVALID.
+  Policy policy = 8;
+  // ISOLATION_UNSPECIFIED is refused as REASON_INVALID.
+  Isolation isolation = 9;
+}
+
+// Where the execution works. The worker makes a new branch and worktree (or
+// clone) from base_ref for each execution.
+message Workspace {
+  // Absolute path of the repository on the worker.
+  string repo_path = 1;
+  // What the execution's branch starts from: a branch, tag or commit.
+  string base_ref = 2;
+}
+
+message Limits {
+  // Wall-clock budget, measured from the execution's start. Hard: the worker
+  // enforces it, and so does a backstop that needs no worker (design §5).
+  // Zero is refused as REASON_INVALID.
+  uint64 wall_clock_ms = 1;
+  // Best effort, checked as usage reports arrive. Zero means no limit.
+  uint64 token_limit = 2;
+}
+
+// The approval policy, evaluated on the worker (design §6). On the host it
+// is advisory: it decides what the agent's requests are answered with, not
+// what the agent can do without asking.
+enum Policy {
+  POLICY_UNSPECIFIED = 0;
+  // Allow reads and searches; deny edits, commands and deletes.
+  POLICY_READ_ONLY = 1;
+  // Allow reads, searches and edits inside the worktree; ask a human for
+  // everything else.
+  POLICY_ASK = 2;
+  // Allow everything the agent asks about.
+  POLICY_TRUSTED = 3;
+}
+
+enum Isolation {
+  ISOLATION_UNSPECIFIED = 0;
+  // A worktree and a systemd scope on the worker's host. Not a sandbox.
+  ISOLATION_HOST = 1;
+  // A clone in a container.
+  ISOLATION_CONTAINER = 2;
+}
+
+// Acknowledges the execution's events up to last_contiguous_seq. After a
+// reconnect the worker resends from last_contiguous_seq + 1.
+message ExecutionEventsAck {
+  string execution_id = 1;
+  // The highest seq such that every seq up to it is stored. A gap event
+  // counts as storing every seq it covers.
+  uint64 last_contiguous_seq = 2;
+  // The execution's ExecutionEnded is stored. The worker may then reset the
+  // execution's scope and forget the execution's buffered events.
+  bool end_recorded = 3;
+}
+
+// A human's answer to an ApprovalAsked. It is an intent: the worker applies
+// it only if the request is still pending, and its approval_answered event
+// is the record.
+message ApprovalDecision {
+  string approval_id = 1;
+  string execution_id = 2;
+  // DECISION_UNSPECIFIED is ignored.
+  Decision decision = 3;
+  // The account that decided, "acct_...".
+  string decided_by = 4;
+}
+
+// What a human can answer. v1 answers "this once" only: an agent's "allow
+// always" options are never chosen.
+enum Decision {
+  DECISION_UNSPECIFIED = 0;
+  DECISION_ALLOW_ONCE = 1;
+  DECISION_DENY = 2;
+}
+
+// Stops an execution (design §5 escalation). Idempotent: a repeat, or a
+// cancel for an execution that has ended, changes nothing. The control plane
+// re-sends a pending cancel on every reconnect.
+message ExecutionCancel {
+  string execution_id = 1;
+}
+
+// The answer to HeldExecutions, one entry per execution the worker listed.
+// The control plane also re-sends ExecutionDispatch for executions still
+// dispatched and ExecutionCancel for pending cancels, which the worker may
+// not have listed.
+message HeldExecutionsReply {
+  repeated Answer answers = 1;
+
+  message Answer {
+    string execution_id = 1;
+    Action action = 2;
+    // For ACTION_CONTINUE: the worker resends events from this + 1.
+    uint64 last_contiguous_seq = 3;
+  }
+
+  enum Action {
+    ACTION_UNSPECIFIED = 0;
+    // Keep going and resend events from last_contiguous_seq + 1.
+    ACTION_CONTINUE = 1;
+    // A cancel is pending: stop the execution.
+    ACTION_CANCEL = 2;
+    // The control plane has no such execution: stop it and keep its
+    // worktree.
+    ACTION_UNKNOWN = 3;
+  }
+}
+
+// ---- worker -> control plane -------------------------------------------
+
+// The worker has a record for the dispatched execution. The reply to every
+// ExecutionDispatch, repeats included, that is not refused.
+message ExecutionAccepted {
+  string execution_id = 1;
+  State state = 2;
+  // Set when state is STATE_ENDED: the end report, as first sent.
+  ExecutionEnded ended = 3;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Recorded, nothing started yet.
+    STATE_ACCEPTED = 1;
+    STATE_RUNNING = 2;
+    STATE_ENDED = 3;
+  }
+}
+
+// The worker will not run the dispatched execution. Nothing was started.
+message ExecutionRefused {
+  string execution_id = 1;
+  Reason reason = 2;
+  // Human-readable, e.g. "isolation unavailable: enable lingering".
+  string detail = 3;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // A required field was empty or malformed.
+    REASON_INVALID = 1;
+    // agent_type is not an adapter this worker has.
+    REASON_UNKNOWN_AGENT = 2;
+    // workspace.repo_path is not a repository, or base_ref is not in it.
+    REASON_NO_SUCH_REPO = 3;
+    // The requested isolation is not available on this worker.
+    REASON_ISOLATION_UNAVAILABLE = 4;
+    // Host isolation needs systemd user lingering (or a delegated system
+    // service), and neither is set up.
+    REASON_LINGERING_UNAVAILABLE = 5;
+  }
+}
+
+// One entry of an execution's timeline. The worker numbers events per
+// execution from 1, fsyncs each to its buffer, then sends it. The control
+// plane accepts only last_contiguous_seq + 1. A repeat with identical content
+// is ignored; a repeat with different content is an integrity error.
+message ExecutionEvent {
+  string execution_id = 1;
+  uint64 seq = 2;
+  int64 time_unix_ms = 3;
+
+  oneof kind {
+    Started started = 4;
+    ToolCall tool_call = 5;
+    MessageSummary message_summary = 6;
+    Usage usage = 7;
+    ApprovalAsked approval_asked = 8;
+    ApprovalAnswered approval_answered = 9;
+    LimitReached limit_reached = 10;
+    Gap gap = 11;
+  }
+}
+
+// The agent's processes are running.
+message Started {
+  string worktree_path = 1;
+  string branch = 2;
+  // The commit base_ref resolved to.
+  string base_commit = 3;
+  Isolation isolation = 4;
+}
+
+// A tool call the agent made, as its adapter reports it. Tool output is not
+// carried.
+message ToolCall {
+  // The adapter's id for the call, unique within the execution. A call
+  // appears once per status change.
+  string tool_call_id = 1;
+  string title = 2;
+  // The adapter's kind, e.g. "read", "edit", "execute". Unknown kinds go to
+  // a human under POLICY_ASK.
+  string kind = 3;
+  ToolCallStatus status = 4;
+  // Paths the call names, as the adapter reports them.
+  repeated string paths = 5;
+}
+
+enum ToolCallStatus {
+  TOOL_CALL_STATUS_UNSPECIFIED = 0;
+  TOOL_CALL_STATUS_PENDING = 1;
+  TOOL_CALL_STATUS_IN_PROGRESS = 2;
+  TOOL_CALL_STATUS_COMPLETED = 3;
+  TOOL_CALL_STATUS_FAILED = 4;
+}
+
+// A message from the agent. Only the final summary is kept by the control
+// plane in v1.
+message MessageSummary {
+  string text = 1;
+  // The agent's last message of the execution.
+  bool final = 2;
+}
+
+// Usage as the adapter reports it. Zero means not reported.
+message Usage {
+  uint64 input_tokens = 1;
+  uint64 output_tokens = 2;
+  uint64 total_tokens = 3;
+  // Cost in millionths of currency, display only.
+  uint64 cost_micros = 4;
+  // ISO 4217, e.g. "USD". Empty when no cost was reported.
+  string currency = 5;
+}
+
+// The agent asked before acting, and the policy sent it to a human. Sent on
+// its own so the control plane can show and answer it, and inside an
+// ExecutionEvent as the timeline's record. Queued while the control plane is
+// away; it still expires on time.
+message ApprovalAsked {
+  // Chosen by the worker, unique within the execution.
+  string approval_id = 1;
+  string execution_id = 2;
+  ToolCall tool_call = 3;
+  // The answers the worker will accept.
+  repeated Decision options = 4;
+  int64 asked_unix_ms = 5;
+  // How long after asking the worker denies the request, on its own clock,
+  // whether or not the control plane is reachable.
+  uint64 expires_after_ms = 6;
+}
+
+// How an approval request ended, as the worker applied it.
+message ApprovalAnswered {
+  string approval_id = 1;
+  ApprovalOutcome outcome = 2;
+  // "policy", or the account ("acct_...") whose decision was applied.
+  string decided_by = 3;
+}
+
+enum ApprovalOutcome {
+  APPROVAL_OUTCOME_UNSPECIFIED = 0;
+  APPROVAL_OUTCOME_ALLOWED = 1;
+  APPROVAL_OUTCOME_DENIED = 2;
+  // Denied at expiry.
+  APPROVAL_OUTCOME_EXPIRED = 3;
+  // The execution stopped while the request was pending.
+  APPROVAL_OUTCOME_CANCELLED = 4;
+}
+
+// A limit was reached and the worker is stopping the execution.
+message LimitReached {
+  // STOP_REASON_WALL_CLOCK or STOP_REASON_TOKENS.
+  StopReason reason = 1;
+}
+
+// Stands for events the worker's bounded buffer dropped (failure model F9).
+// Its seq is covers_from, and it covers covers_from..covers_to inclusive.
+// The control plane keeps events it already accepted in that range and
+// advances last_contiguous_seq to covers_to.
+message Gap {
+  uint64 covers_from = 1;
+  uint64 covers_to = 2;
+}
+
+// The execution has ended and its processes are stopped (or, with
+// TERMINATION_UNVERIFIED, may not be). The worker re-sends it until an
+// ExecutionEventsAck with end_recorded arrives.
+message ExecutionEnded {
+  string execution_id = 1;
+  Outcome outcome = 2;
+  StopReason stop_reason = 3;
+  Termination termination = 4;
+  // With TERMINATION_UNVERIFIED: processes that may still be alive.
+  repeated int32 leftover_pids = 5;
+  Usage usage = 6;
+  DiffSummary diff = 7;
+  int64 ended_unix_ms = 8;
+  // The seq of the execution's last event. The timeline is complete once
+  // last_contiguous_seq reaches it.
+  uint64 last_seq = 9;
+  // Human-readable detail, e.g. an adapter error. Redacted by the worker.
+  string detail = 10;
+  // Sent by a restarted instance of the worker for an execution an earlier
+  // instance accepted: the recovery end report (failure model F4, F12). The
+  // worker sends at most one per execution, only for an end it verified on
+  // the accepting machine. The control plane decides whether to accept it;
+  // the gateway routes it like any other report from the current connection.
+  bool recovery = 11;
+}
+
+// Outcomes a worker reports. "lost" is the control plane's, never sent.
+enum Outcome {
+  OUTCOME_UNSPECIFIED = 0;
+  OUTCOME_SUCCEEDED = 1;
+  OUTCOME_FAILED = 2;
+  OUTCOME_CANCELLED = 3;
+  OUTCOME_LIMIT_REACHED = 4;
+}
+
+enum StopReason {
+  STOP_REASON_UNSPECIFIED = 0;
+  // The agent finished its turn.
+  STOP_REASON_END_TURN = 1;
+  // An ExecutionCancel, or HeldExecutionsReply's ACTION_CANCEL.
+  STOP_REASON_CANCEL_REQUESTED = 2;
+  STOP_REASON_WALL_CLOCK = 3;
+  STOP_REASON_TOKENS = 4;
+  // The agent or its adapter failed, or refused to continue.
+  STOP_REASON_AGENT_ERROR = 5;
+  // The worker shut down and stopped its executions.
+  STOP_REASON_WORKER_SHUTDOWN = 6;
+  // A restarted worker found and stopped the execution (failure model F4).
+  STOP_REASON_WORKER_RESTARTED = 7;
+  // The worker's credential was revoked.
+  STOP_REASON_CREDENTIAL_REVOKED = 8;
+  // The control plane did not know the execution (ACTION_UNKNOWN).
+  STOP_REASON_UNKNOWN_EXECUTION = 9;
+}
+
+enum Termination {
+  TERMINATION_UNSPECIFIED = 0;
+  // The worker confirmed the execution's cgroup is empty or its container
+  // is gone.
+  TERMINATION_VERIFIED = 1;
+  TERMINATION_UNVERIFIED = 2;
+}
+
+// What the execution changed, against its base. The diff itself stays on the
+// worker.
+message DiffSummary {
+  string base_commit = 1;
+  string head_commit = 2;
+  string branch = 3;
+  uint32 files_changed = 4;
+  uint64 lines_added = 5;
+  uint64 lines_deleted = 6;
+  // Size of the diff, untracked files included.
+  uint64 bytes = 7;
+  // SHA-256 of the diff, lowercase hex.
+  string sha256 = 8;
+}
+
+// Sent after every welcome that lists "managed_runs", before any other
+// execution message: the executions this worker holds a record of and has
+// not had end_recorded for. An empty list is sent too, so the control plane
+// knows the list is complete.
+message HeldExecutions {
+  repeated Held executions = 1;
+
+  message Held {
+    string execution_id = 1;
+    // The seq of the last event the worker has buffered for it.
+    uint64 last_seq = 2;
+    ExecutionAccepted.State state = 3;
+  }
+}

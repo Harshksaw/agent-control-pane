@@ -11,7 +11,7 @@ or shown to a user.
 
 | Kind of name | Owner | Other languages get it by | Guarded by |
 |---|---|---|---|
-| Worker protocol messages, fields, enums | `protocol/proto/orchestrator/worker/v1/*.proto` | `task generate`: Go, TypeScript, Python | `buf breaking`, generated-code drift check, contract fixtures in `tests/contract/` |
+| Worker protocol messages, fields, enums | `protocol/proto/orchestrator/worker/v1/*.proto`, and the supervised-runs messages it carries in `protocol/proto/orchestrator/execution/v1/*.proto` | `task generate`: Go, TypeScript, Python | `buf breaking`, generated-code drift check, contract fixtures in `tests/contract/` |
 | REST paths, request and response shapes, API enums | `protocol/openapi/` | `task generate`: TypeScript client (`schema.gen.ts`) | Generated-code drift check |
 | ID prefixes (`worker_`, `wsess_`, `tsess_`, ...) | `go/internal/platform/ids/ids.go` | Copied into SQL `CHECK` constraints | `TestMigrationIDPrefixesAreKnown` |
 | Event types and subject kinds | `go/internal/controlplane/events/events.go` | Go only, for now | — |

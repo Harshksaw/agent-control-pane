@@ -253,6 +253,13 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	if got := hello.GetCapabilities().GetFeatures(); !slices.Contains(got, "pty") || !slices.Contains(got, "tmux") {
 		t.Fatalf("capabilities.features = %v, want pty and tmux", got)
 	}
+	if got := hello.GetCapabilities().GetFeatures(); slices.Contains(got, workerws.FeatureManagedRuns) {
+		t.Fatalf("capabilities.features = %v: managed_runs without an executor", got)
+	}
+	instanceID := hello.GetInstanceId()
+	if len(instanceID) != 32 {
+		t.Fatalf("instance_id = %q, want 32 hex characters", instanceID)
+	}
 	a := cp.next(t, func(m *workerv1.WorkerMessage) bool { return m.GetSessionAnnounce() != nil }).GetSessionAnnounce()
 	if a.GetTmuxName() != "ro-main" || a.GetAgentType() != "claude-code" || a.GetWorkspaceDir() != "/srv/repo" {
 		t.Fatalf("announce = %v", a)
@@ -290,7 +297,11 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	// Drop the connection from the control plane's side, as a network
 	// failure would. The worker reconnects and announces again.
 	_ = (<-cp.conns).CloseNow()
-	<-cp.hellos
+	// The same process reconnecting is the same instance, so the control
+	// plane lets it replace its old connection.
+	if again := <-cp.hellos; again.GetInstanceId() != instanceID {
+		t.Fatalf("reconnect instance_id = %q, want %q", again.GetInstanceId(), instanceID)
+	}
 	cp.next(t, func(m *workerv1.WorkerMessage) bool { return m.GetSessionAnnounce() != nil })
 	assigned()
 
@@ -491,5 +502,45 @@ func TestJoinDoesNotFollowRedirects(t *testing.T) {
 	}
 	if leaked.Load() {
 		t.Error("the join code followed the redirect")
+	}
+}
+
+// noHooks is an executor that does nothing.
+type noHooks struct{}
+
+func (noHooks) Connected([]string, func(*workerv1.WorkerMessage) bool) {}
+func (noHooks) Disconnected()                                          {}
+func (noHooks) Handle(*workerv1.ControlPlaneMessage)                   {}
+
+// The worker lists managed_runs only with an executor, and every process
+// start is a new instance.
+func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
+	hello := func(executions connection.Hooks) *workerv1.WorkerHello {
+		t.Helper()
+		cp := newFakeControlPlane(t)
+		cfg := runConfig(t)
+		cfg.Executions = executions
+		saveCredential(t, cfg.StateDir, cp.URL)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- daemon.RunWithBackend(ctx, cfg, quietLog(), sessiontest.NewBackend(nil)) }()
+		defer func() { cancel(); <-done }()
+		select {
+		case h := <-cp.hellos:
+			return h
+		case <-time.After(5 * time.Second):
+			t.Fatal("no hello")
+			return nil
+		}
+	}
+	without, with := hello(nil), hello(noHooks{})
+	if slices.Contains(without.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns) {
+		t.Fatalf("features without an executor = %v", without.GetCapabilities().GetFeatures())
+	}
+	if !slices.Contains(with.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns) {
+		t.Fatalf("features with an executor = %v, want managed_runs", with.GetCapabilities().GetFeatures())
+	}
+	if without.GetInstanceId() == "" || without.GetInstanceId() == with.GetInstanceId() {
+		t.Fatalf("instance ids %q and %q, want a new one per process start", without.GetInstanceId(), with.GetInstanceId())
 	}
 }

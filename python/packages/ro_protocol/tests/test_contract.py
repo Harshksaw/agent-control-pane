@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from orchestrator.execution.v1 import execution_pb2
 from orchestrator.worker.v1 import worker_pb2
 
 FIXTURES = Path(__file__).parents[4] / "tests/contract/fixtures/worker/v1"
@@ -55,3 +56,109 @@ def test_decodes_golden_rejected_unauthorized() -> None:
     assert msg.rejected.reason == worker_pb2.WorkerRejected.REASON_UNAUTHORIZED
     assert msg.rejected.detail == "hello worker_id does not match the credential"
     assert msg.SerializeToString(deterministic=True) == data
+
+
+EXECUTION_ID = "exec_01j00000000000000000000000"
+
+
+def _worker(name: str) -> worker_pb2.WorkerMessage:
+    data = _read(name)
+    msg = worker_pb2.WorkerMessage.FromString(data)
+    assert msg.SerializeToString(deterministic=True) == data
+    return msg
+
+
+def _control_plane(name: str) -> worker_pb2.ControlPlaneMessage:
+    data = _read(name)
+    msg = worker_pb2.ControlPlaneMessage.FromString(data)
+    assert msg.SerializeToString(deterministic=True) == data
+    return msg
+
+
+def test_decodes_hello_with_instance_id_and_managed_runs() -> None:
+    msg = _worker("worker_message_hello_instance.binpb")
+    assert msg.WhichOneof("body") == "hello"
+    assert msg.hello.instance_id == "5f0c2a9e8b7d4c3e9a1f6b2d8c4e7a90"
+    assert "managed_runs" in msg.hello.capabilities.features
+
+
+def test_decodes_rejected_another_instance() -> None:
+    msg = _control_plane("control_plane_message_rejected_another_instance.binpb")
+    assert msg.rejected.reason == worker_pb2.WorkerRejected.REASON_ANOTHER_INSTANCE_CONNECTED
+
+
+def test_decodes_execution_dispatch() -> None:
+    msg = _control_plane("control_plane_message_execution_dispatch.binpb")
+    assert msg.WhichOneof("body") == "execution_dispatch"
+    d = msg.execution_dispatch
+    assert d.execution_id == EXECUTION_ID
+    assert d.run_id == "arun_01j00000000000000000000000"
+    assert d.attempt == 1
+    assert d.agent_type == "claude-code"
+    assert (d.workspace.repo_path, d.workspace.base_ref) == ("/srv/project", "main")
+    assert d.limits.wall_clock_ms == 1_800_000
+    assert d.limits.token_limit == 2_000_000
+    assert d.policy == execution_pb2.POLICY_ASK
+    assert d.isolation == execution_pb2.ISOLATION_HOST
+
+
+def test_decodes_execution_accepted_and_refused() -> None:
+    accepted = _worker("worker_message_execution_accepted_ended.binpb").execution_accepted
+    assert accepted.state == execution_pb2.ExecutionAccepted.STATE_ENDED
+    assert accepted.ended.outcome == execution_pb2.OUTCOME_LIMIT_REACHED
+    refused = _worker("worker_message_execution_refused.binpb").execution_refused
+    assert refused.reason == execution_pb2.ExecutionRefused.REASON_LINGERING_UNAVAILABLE
+    assert refused.detail == "isolation unavailable: enable lingering"
+
+
+def test_decodes_execution_events() -> None:
+    tool = _worker("worker_message_execution_event_tool_call.binpb").execution_event
+    assert tool.seq == 3
+    assert tool.WhichOneof("kind") == "tool_call"
+    assert tool.tool_call.kind == "edit"
+    assert tool.tool_call.status == execution_pb2.TOOL_CALL_STATUS_IN_PROGRESS
+    assert list(tool.tool_call.paths) == ["pkg/clock/clock.go"]
+    gap = _worker("worker_message_execution_event_gap.binpb").execution_event
+    assert gap.seq == 4
+    assert gap.WhichOneof("kind") == "gap"
+    assert (gap.gap.covers_from, gap.gap.covers_to) == (4, 9)
+    ack = _control_plane("control_plane_message_execution_events_ack.binpb").execution_events_ack
+    assert ack.last_contiguous_seq == 17
+    assert ack.end_recorded
+
+
+def test_decodes_approvals_and_cancel() -> None:
+    asked = _worker("worker_message_approval_asked.binpb").approval_asked
+    assert asked.approval_id == "approval_1"
+    assert list(asked.options) == [execution_pb2.DECISION_ALLOW_ONCE, execution_pb2.DECISION_DENY]
+    assert asked.expires_after_ms == 1_800_000
+    decided = _control_plane("control_plane_message_approval_decision.binpb").approval_decision
+    assert decided.decision == execution_pb2.DECISION_ALLOW_ONCE
+    assert decided.decided_by == "acct_01j00000000000000000000000"
+    cancel = _control_plane("control_plane_message_execution_cancel.binpb").execution_cancel
+    assert cancel.execution_id == EXECUTION_ID
+
+
+def test_decodes_recovery_execution_ended() -> None:
+    e = _worker("worker_message_execution_ended.binpb").execution_ended
+    assert e.stop_reason == execution_pb2.STOP_REASON_WALL_CLOCK
+    assert e.termination == execution_pb2.TERMINATION_UNVERIFIED
+    assert list(e.leftover_pids) == [4242, 4243]
+    assert e.usage.total_tokens == 1540
+    assert e.diff.files_changed == 3
+    assert e.diff.sha256 == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    assert e.last_seq == 17
+    assert e.recovery
+
+
+def test_decodes_reconnect_exchange() -> None:
+    held = _worker("worker_message_held_executions.binpb").held_executions
+    assert [(h.execution_id, h.last_seq) for h in held.executions] == [(EXECUTION_ID, 17)]
+    reply = _control_plane(
+        "control_plane_message_held_executions_reply.binpb"
+    ).held_executions_reply
+    assert [a.action for a in reply.answers] == [
+        execution_pb2.HeldExecutionsReply.ACTION_CONTINUE,
+        execution_pb2.HeldExecutionsReply.ACTION_UNKNOWN,
+    ]
+    assert reply.answers[0].last_contiguous_seq == 12

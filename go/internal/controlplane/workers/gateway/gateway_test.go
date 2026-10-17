@@ -132,6 +132,13 @@ func bearer(secret string) *websocket.DialOptions {
 // be nil, which means no terminal support.
 func startGateway(t *testing.T, sessions gateway.SessionHandler) (*target, *gateway.Registry) {
 	t.Helper()
+	return startGatewayWith(t, sessions, nil)
+}
+
+// startGatewayWith is startGateway with an execution handler, which may be
+// nil (no supervised runs).
+func startGatewayWith(t *testing.T, sessions gateway.SessionHandler, executions gateway.ExecutionHandler) (*target, *gateway.Registry) {
+	t.Helper()
 	st := memory.New()
 	ctx := context.Background()
 	if err := st.InTx(ctx, func(tx store.Tx) error {
@@ -146,6 +153,9 @@ func startGateway(t *testing.T, sessions gateway.SessionHandler) (*target, *gate
 	}
 	reg := gateway.NewRegistry()
 	gw := gateway.New(svc, reg, sessions, 3*time.Second, quiet)
+	if executions != nil {
+		gw.WithExecutions(executions)
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET "+gateway.Path, gw)
 	srv := httptest.NewServer(mux)
@@ -170,6 +180,25 @@ type testWorker struct {
 
 func dialWorker(t *testing.T, tg *target, workerID string) *testWorker {
 	t.Helper()
+	return dialInstance(t, tg, workerID, "")
+}
+
+// dialInstance connects as one ro-worker process, instanceID, listing
+// features, and fails the test unless it is welcomed.
+func dialInstance(t *testing.T, tg *target, workerID, instanceID string, features ...string) *testWorker {
+	t.Helper()
+	w, reply := helloAs(t, tg, workerID, instanceID, features...)
+	w.welcome = reply.GetWelcome()
+	if w.welcome == nil {
+		t.Fatalf("handshake reply = %v, want a welcome", reply)
+	}
+	w.sessionID = w.welcome.GetWorkerSessionId()
+	return w
+}
+
+// helloAs connects and sends a hello as instanceID, and returns the reply.
+func helloAs(t *testing.T, tg *target, workerID, instanceID string, features ...string) (*testWorker, *workerv1.ControlPlaneMessage) {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, tg.url, bearer(tg.secret(t, workerID)))
@@ -181,15 +210,10 @@ func dialWorker(t *testing.T, tg *target, workerID string) *testWorker {
 	w := &testWorker{t: t, conn: conn, id: workerID}
 	w.write(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_Hello{Hello: &workerv1.WorkerHello{
 		WorkerId: workerID, WorkerVersion: "0.0.0-test", SupportedProtocolVersions: []string{worker.ProtocolV1},
-		Os: runtime.GOOS, Architecture: runtime.GOARCH,
+		Os: runtime.GOOS, Architecture: runtime.GOARCH, InstanceId: instanceID,
+		Capabilities: &workerv1.WorkerCapabilities{Features: features},
 	}}})
-	reply := w.read()
-	w.welcome = reply.GetWelcome()
-	if w.welcome == nil {
-		t.Fatalf("handshake reply = %v, want a welcome", reply)
-	}
-	w.sessionID = w.welcome.GetWorkerSessionId()
-	return w
+	return w, w.read()
 }
 
 func (w *testWorker) write(msg *workerv1.WorkerMessage) {

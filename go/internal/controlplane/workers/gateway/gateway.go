@@ -13,7 +13,7 @@
 //
 //	worker                       control plane
 //	  | -- WorkerHello --------->  |  validate, open session (supersedes old)
-//	  | <-------- WorkerWelcome -- |
+//	  | <-------- WorkerWelcome -- |  (or WorkerRejected, then close 4401)
 //	  | -- WorkerHeartbeat ------> |  record liveness
 //	  | <---- WorkerHeartbeatAck - |
 //	  | -- SessionAnnounce ------> |  SessionHandler.Announce
@@ -21,8 +21,26 @@
 //	  | -- Session{Output,...} --> |  SessionHandler.FromWorker
 //	  | <-- Session{Input,...} --- |  Registry.Send, from elsewhere
 //	  |           ...              |
+//	  | -- Execution*, ... ------> |  ExecutionHandler.FromWorker, if both
+//	  | <-- ExecutionDispatch, ... |  sides negotiated managed_runs
 //	  | -- close / silence ------> |  end session (closed_by_worker,
 //	                                   disconnected, or heartbeat_timeout)
+//
+// One process speaks for a worker at a time. Each ro-worker process sends a
+// random instance_id in its hello. A hello from the live connection's
+// instance is a reconnect: it opens a new session, which supersedes the old
+// one, and replaces the connection. A hello from a different instance while
+// the live connection stands is a second copy of the worker, on this machine
+// or another (failure model F12). It is refused before any session is
+// opened, with WorkerRejected{REASON_ANOTHER_INSTANCE_CONNECTED} and close
+// code 4401 (workerws.CloseRejected), and the worker retries with backoff. It
+// gets in once the live connection ends: at once after a clean goodbye or
+// when the connection closes (a killed process's kernel closes its socket),
+// or after the heartbeat timeout when it goes silent without closing (the
+// machine crashed or hung, or the network is partitioned). The cost: a worker
+// restarted while its old connection is still open, as a new instance, waits
+// up to the session timeout (30 s by default) before it reconnects, terminal
+// sessions included.
 package gateway
 
 import (
@@ -31,6 +49,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -66,12 +85,33 @@ type SessionHandler interface {
 	WorkerGone(ctx context.Context, workerID string)
 }
 
+// Sender names who sent a message: the worker, the process (instance) that
+// holds its connection, and the connection's worker session.
+type Sender struct {
+	WorkerID        string
+	InstanceID      string
+	WorkerSessionID string
+}
+
+// ExecutionHandler receives a worker's supervised-runs messages
+// (orchestrator.execution.v1). The gateway calls it only for the worker's
+// current connection, and only when that connection negotiated
+// managed_runs. Which instance may report about which execution, including
+// a restarted instance's one recovery end report, is the handler's to
+// decide, not the gateway's: it routes every execution message from the
+// current connection. Called from the connection's read loop; it must not
+// block on the network.
+type ExecutionHandler interface {
+	FromWorker(ctx context.Context, from Sender, msg *workerv1.WorkerMessage)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	conns          sync.WaitGroup
 	svc            *workers.Service
 	reg            *Registry
 	sessions       SessionHandler
+	executions     ExecutionHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
@@ -82,6 +122,14 @@ type Handler struct {
 // may stay silent before it is dropped.
 func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, reg: reg, sessions: sessions, sessionTimeout: sessionTimeout, log: log}
+}
+
+// WithExecutions makes h handle supervised runs: its welcome lists
+// managed_runs, and execution messages from a worker that listed it too go
+// to e. Call it before h serves any connection.
+func (h *Handler) WithExecutions(e ExecutionHandler) *Handler {
+	h.executions = e
+	return h
 }
 
 // ServeHTTP authenticates the worker before the upgrade: the request must
@@ -172,11 +220,17 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.reject(ctx, conn, err)
 		return
 	}
+	if len(hello.GetInstanceId()) > maxInstanceIDBytes {
+		h.reject(ctx, conn, errInstanceIDTooLong)
+		return
+	}
 	workerID := hello.GetWorkerId()
 
 	// From here on only the writer goroutine writes to conn, except reject
 	// below, which runs while nothing has been queued.
 	out := newOutbound(outboundCapacity)
+	out.instanceID = hello.GetInstanceId()
+	out.managedRuns = h.executions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns)
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
 	go func() {
@@ -197,7 +251,10 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 
 	var features []string
 	if h.sessions != nil {
-		features = []string{workerws.FeatureTerminalSessions}
+		features = append(features, workerws.FeatureTerminalSessions)
+	}
+	if h.executions != nil {
+		features = append(features, workerws.FeatureManagedRuns)
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -222,10 +279,19 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	if err != nil {
 		stopWriter()
 		<-writerDone
+		if errors.Is(err, ErrAnotherInstance) {
+			c, _ := h.reg.InstanceConflict(workerID)
+			h.log.Warn("worker hello refused: a second copy of this worker is trying to connect",
+				slog.String(logging.WorkerID, workerID),
+				slog.String("instance_id", out.instanceID),
+				slog.String("connected_instance_id", c.ConnectedInstanceID),
+				slog.Uint64("refusals", c.Refusals))
+		}
 		h.reject(ctx, conn, err)
 		return
 	}
-	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID))
+	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID),
+		slog.String("instance_id", out.instanceID))
 
 	// A newer connection from the same worker retires this one, and revoking
 	// the worker's credential disconnects it. Close it so the read loop ends;
@@ -255,7 +321,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		_ = conn.Close(websocket.StatusInternalError, "credential check failed; reconnect")
 	}
 
-	reason := h.loop(ctx, serverCtx, conn, workerID, welcome.SessionID, out, log)
+	from := Sender{WorkerID: workerID, InstanceID: out.instanceID, WorkerSessionID: welcome.SessionID}
+	reason := h.loop(ctx, serverCtx, conn, from, out, log)
 
 	stopWriter()
 	<-writerDone
@@ -272,7 +339,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 }
 
 // loop handles frames until the connection ends and says why it ended.
-func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, workerID, sessionID string, out *Outbound, log *slog.Logger) worker.EndReason {
+func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, from Sender, out *Outbound, log *slog.Logger) worker.EndReason {
+	workerID, sessionID := from.WorkerID, from.WorkerSessionID
 	wd := workerws.NewWatchdog(conn, h.sessionTimeout, workerws.CloseSessionEnded, "heartbeat timeout")
 	defer wd.Stop()
 	for {
@@ -291,6 +359,21 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, wor
 			return worker.EndDisconnected
 		default:
 			return worker.EndDisconnected
+		}
+
+		if workerws.IsExecutionMessage(&msg) {
+			wd.Kick()
+			if !out.managedRuns {
+				// Not negotiated: as unknown to this connection as a body
+				// from a newer worker.
+				log.Debug("ignoring execution message on a connection without managed_runs",
+					slog.String("body", fmt.Sprintf("%T", msg.GetBody())))
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.executions.FromWorker(ctx, from, &msg) }) {
+				return h.retired(log)
+			}
+			continue
 		}
 
 		switch b := msg.GetBody().(type) {
@@ -365,7 +448,7 @@ func (h *Handler) heartbeat(ctx context.Context, conn *websocket.Conn, sessionID
 }
 
 // retired ends a connection that a newer one from the same worker replaced.
-// Its session messages are dropped: only the current connection speaks for
+// Its session and execution messages are dropped: only the current connection speaks for
 // the worker.
 func (h *Handler) retired(log *slog.Logger) worker.EndReason {
 	log.Info("dropping session message from a replaced connection")
@@ -393,6 +476,14 @@ func (h *Handler) closeSession(log *slog.Logger, sessionID string, reason worker
 // connection's credential belongs to.
 var errWrongWorker = errors.New("hello worker_id does not match the credential")
 
+// maxInstanceIDBytes bounds WorkerHello.instance_id. ro-worker sends 32 hex
+// characters; the bound only keeps a malformed hello out of the logs.
+const maxInstanceIDBytes = 64
+
+// errInstanceIDTooLong means the hello's instance_id exceeds
+// maxInstanceIDBytes.
+var errInstanceIDTooLong = errors.New("hello instance_id is too long")
+
 // errCredentialRevoked means the credential was revoked after the check
 // before the upgrade, while the hello was on its way.
 var errCredentialRevoked = errors.New("worker credential revoked")
@@ -404,7 +495,10 @@ func (h *Handler) reject(ctx context.Context, conn *websocket.Conn, err error) {
 		reason = workerv1.WorkerRejected_REASON_UNAUTHORIZED
 	case errors.Is(err, worker.ErrUnsupportedProtocol):
 		reason = workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION
-	case errors.Is(err, worker.ErrInvalidWorkerID), errors.Is(err, worker.ErrMissingPlatform), errors.Is(err, worker.ErrMissingVersion):
+	case errors.Is(err, ErrAnotherInstance):
+		reason = workerv1.WorkerRejected_REASON_ANOTHER_INSTANCE_CONNECTED
+	case errors.Is(err, errInstanceIDTooLong),
+		errors.Is(err, worker.ErrInvalidWorkerID), errors.Is(err, worker.ErrMissingPlatform), errors.Is(err, worker.ErrMissingVersion):
 	default:
 		h.log.Error("open worker session", slog.Any("error", err))
 		_ = conn.Close(websocket.StatusInternalError, "internal error")

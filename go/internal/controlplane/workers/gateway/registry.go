@@ -4,8 +4,10 @@ import (
 	"errors"
 	"hash/fnv"
 	"sync"
+	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
 // ErrWorkerOffline means the worker has no live connection.
@@ -14,6 +16,17 @@ var ErrWorkerOffline = errors.New("worker is not connected")
 // ErrQueueFull means the worker's connection is not keeping up. The message
 // was not queued; the caller decides whether to drop it or retry.
 var ErrQueueFull = errors.New("worker outbound queue is full")
+
+// ErrAnotherInstance means a different instance of the worker (another
+// ro-worker process with the same identity) holds the worker's live
+// connection. Nothing was opened or replaced. The hello may be retried; it
+// is admitted once that connection ends (failure model F12).
+var ErrAnotherInstance = errors.New("another instance of this worker is connected")
+
+// ErrFeatureNotNegotiated means the message needs a feature the worker's
+// connection did not negotiate, such as an execution message for a worker
+// without managed_runs. It was not queued.
+var ErrFeatureNotNegotiated = errors.New("the worker's connection did not negotiate the feature this message needs")
 
 // outboundCapacity is how many frames may wait for a connection's writer.
 const outboundCapacity = 256
@@ -28,6 +41,10 @@ type Outbound struct {
 
 	revokeOnce sync.Once
 	revoked    chan struct{} // closed when the worker's credential is revoked
+
+	// Set before the connection is admitted, and never changed after.
+	instanceID  string // the hello's instance_id; "" from older workers
+	managedRuns bool   // both sides listed managed_runs
 }
 
 func newOutbound(n int) *Outbound {
@@ -72,6 +89,10 @@ type Registry struct {
 	mu        sync.Mutex
 	conns     map[string]*Outbound
 	lifecycle map[string]*sync.Mutex
+	// conflicts records hellos refused because another instance holds the
+	// live connection, until that connection ends. Only authenticated
+	// workers reach admission, so it holds at most one entry per worker.
+	conflicts map[string]InstanceConflict
 	// admission serialises Admit per worker. It is a fixed set of striped
 	// locks, not a map, so a client sending hellos for endless invented
 	// worker IDs cannot grow it; workers sharing a stripe only wait for each
@@ -89,7 +110,10 @@ func (r *Registry) admissionLock(workerID string) *sync.Mutex {
 
 // NewRegistry returns an empty Registry.
 func NewRegistry() *Registry {
-	return &Registry{conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex)}
+	return &Registry{
+		conns: make(map[string]*Outbound), lifecycle: make(map[string]*sync.Mutex),
+		conflicts: make(map[string]InstanceConflict),
+	}
 }
 
 func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
@@ -114,10 +138,28 @@ func (r *Registry) lifecycleLock(workerID string) *sync.Mutex {
 // unregister's gone take, so a connection's welcome is not held up while an
 // earlier connection is still announcing that it has gone; only its
 // registration waits for that, as with Register.
+//
+// A connection whose instance differs from the live connection's is refused
+// with ErrAnotherInstance before open runs, so it neither ends the live
+// session nor replaces the connection; the refusal is recorded for
+// InstanceConflict. The same instance is a reconnect and is admitted, and
+// replaces the live connection, as before.
 func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unregister func(gone func()), err error) {
 	a := r.admissionLock(workerID)
 	a.Lock()
 	defer a.Unlock()
+	r.mu.Lock()
+	if live, ok := r.conns[workerID]; ok && live.instanceID != o.instanceID {
+		c := r.conflicts[workerID]
+		c.ConnectedInstanceID = live.instanceID
+		c.RefusedInstanceID = o.instanceID
+		c.Refusals++
+		c.LastRefusedAt = time.Now()
+		r.conflicts[workerID] = c
+		r.mu.Unlock()
+		return nil, ErrAnotherInstance
+	}
+	r.mu.Unlock()
 	if err := open(); err != nil {
 		return nil, err
 	}
@@ -152,6 +194,9 @@ func (r *Registry) Register(workerID string, o *Outbound) (unregister func(gone 
 		current := r.conns[workerID] == o
 		if current {
 			delete(r.conns, workerID)
+			// The conflict was with this connection; whoever was refused
+			// can now get in.
+			delete(r.conflicts, workerID)
 		}
 		r.mu.Unlock()
 		if current && gone != nil {
@@ -189,7 +234,10 @@ func (r *Registry) Disconnect(workerID string) {
 	}
 }
 
-// Send queues msg for the worker's live connection. It never blocks.
+// Send queues msg for the worker's live connection. It never blocks. An
+// execution message (orchestrator.execution.v1) is queued only for a
+// connection that negotiated managed_runs, so a worker without the feature,
+// such as an older ro-worker, is never sent a run: ErrFeatureNotNegotiated.
 func (r *Registry) Send(workerID string, msg *workerv1.ControlPlaneMessage) error {
 	r.mu.Lock()
 	o, ok := r.conns[workerID]
@@ -197,8 +245,47 @@ func (r *Registry) Send(workerID string, msg *workerv1.ControlPlaneMessage) erro
 	if !ok {
 		return ErrWorkerOffline
 	}
+	if !o.managedRuns && workerws.IsExecutionMessage(msg) {
+		return ErrFeatureNotNegotiated
+	}
 	if !o.enqueue(msg) {
 		return ErrQueueFull
 	}
 	return nil
+}
+
+// InstanceConflict describes hellos from a second instance of a worker,
+// refused while its live connection stood: two ro-worker processes are
+// running with one identity, for example from a copied state directory.
+type InstanceConflict struct {
+	// ConnectedInstanceID is the live connection's instance.
+	ConnectedInstanceID string
+	// RefusedInstanceID is the instance most recently refused.
+	RefusedInstanceID string
+	// Refusals counts refused hellos since the live connection was admitted
+	// or the first refusal, whichever is later.
+	Refusals      uint64
+	LastRefusedAt time.Time
+}
+
+// InstanceConflict reports whether a second instance of the worker has been
+// refused while its live connection stands, so the worker page can say "a
+// second copy of this worker is trying to connect". It is cleared when the
+// live connection ends.
+func (r *Registry) InstanceConflict(workerID string) (InstanceConflict, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	c, ok := r.conflicts[workerID]
+	return c, ok
+}
+
+// Instance returns the instance_id of the worker's live connection.
+func (r *Registry) Instance(workerID string) (instanceID string, connected bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return "", false
+	}
+	return o.instanceID, true
 }

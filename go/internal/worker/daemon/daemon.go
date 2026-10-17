@@ -23,6 +23,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
@@ -47,6 +48,10 @@ type Config struct {
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
+	// Executions, if set, runs supervised executions, and the worker then
+	// lists managed_runs in its hello. Nil until the executor exists
+	// (supervised-runs plan, A6), so no worker advertises managed runs yet.
+	Executions connection.Hooks
 }
 
 // LoadConfig reads configuration from env.
@@ -145,7 +150,10 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	if err != nil {
 		return err
 	}
-	log = log.With(slog.String(logging.WorkerID, workerID))
+	// A new instance id for every process start: the control plane tells a
+	// reconnect of this process from a second copy of the worker by it.
+	instanceID := identity.NewInstanceID()
+	log = log.With(slog.String(logging.WorkerID, workerID), slog.String("instance_id", instanceID))
 	hello := &workerv1.WorkerHello{
 		WorkerId:                  workerID,
 		WorkerVersion:             version.Version,
@@ -153,9 +161,10 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		Os:                        runtime.GOOS,
 		Architecture:              runtime.GOARCH,
 		DisplayName:               cfg.DisplayName,
+		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents:    agents.Names(),
-			Features:  []string{"pty", "tmux"},
+			Features:  helloFeatures(cfg.Executions != nil),
 			Resources: &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
 		},
 	}
@@ -175,7 +184,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	err = connection.Run(ctx, connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
-		Session: rt,
+		Session: rt, Executions: cfg.Executions,
 	})
 	switch {
 	case err == nil:
@@ -184,4 +193,15 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		log.Error("worker credential refused; run ro-worker join again")
 	}
 	return err
+}
+
+// helloFeatures lists what this worker can do. managed_runs is listed only
+// with an executor, so a control plane never sends runs to a worker that
+// cannot run them.
+func helloFeatures(managedRuns bool) []string {
+	features := []string{"pty", "tmux"}
+	if managedRuns {
+		features = append(features, workerws.FeatureManagedRuns)
+	}
+	return features
 }
