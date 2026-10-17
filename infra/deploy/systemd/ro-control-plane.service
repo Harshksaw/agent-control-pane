@@ -1,0 +1,21 @@
+[Unit]
+Description=Remote Orchestrator control plane
+Documentation=https://github.com/Harshksaw/agent-control-pane/blob/main/docs/superpowers/plans/2026-10-14-deploy-on-domain.md
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+EnvironmentFile=/etc/remote-orchestrator/control-plane.env
+ExecStart=/opt/remote-orchestrator/bin/control-plane
+Restart=on-failure
+RestartSec=2
+# Shutdown drains worker connections and terminal streams (10 s), then
+# writes pending failed-login events (5 s).
+TimeoutStopSec=30
+NoNewPrivileges=true
+ProtectSystem=full
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

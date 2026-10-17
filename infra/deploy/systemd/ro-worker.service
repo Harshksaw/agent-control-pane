@@ -1,0 +1,19 @@
+[Unit]
+Description=Remote Orchestrator worker
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=ubuntu
+EnvironmentFile=/etc/remote-orchestrator/worker.env
+ExecStart=/opt/remote-orchestrator/bin/ro-worker
+Restart=on-failure
+RestartSec=5
+# Exit status 3: the control plane refused this worker's secret (revoked).
+# Restarting cannot help; run `ro-worker join` again.
+RestartPreventExitStatus=3
+# tmux, and the agent inside it, outlive the worker: a restart re-attaches.
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target
