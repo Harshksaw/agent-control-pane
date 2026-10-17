@@ -164,20 +164,29 @@ func (s *Store) GetWorker(ctx context.Context, id, accountID string) (store.Work
 // ListEvents implements store.Store.
 func (s *Store) ListEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
 	rows, err := s.pool.Query(ctx, `
-		SELECT id, type, schema_version, subject_kind, subject_id, occurred_at, payload
-		FROM events WHERE subject_kind = $1 AND subject_id = $2 ORDER BY seq`, kind, subjectID)
+		SELECT `+eventCols+` FROM events WHERE subject_kind = $1 AND subject_id = $2 ORDER BY seq`, kind, subjectID)
 	if err != nil {
 		return nil, fmt.Errorf("list events: %w", err)
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (events.Event, error) {
-		var e events.Event
-		var payload []byte
-		if err := r.Scan(&e.ID, &e.Type, &e.SchemaVersion, &e.SubjectKind, &e.SubjectID, &e.OccurredAt, &payload); err != nil {
-			return e, err
-		}
-		e.OccurredAt = e.OccurredAt.UTC()
-		return e, json.Unmarshal(payload, &e.Payload)
-	})
+	return pgx.CollectRows(rows, scanEvent)
+}
+
+const eventCols = `id, type, schema_version, subject_kind, subject_id, subject_seq, occurred_at, payload`
+
+func scanEvent(r pgx.CollectableRow) (events.Event, error) {
+	var (
+		e       events.Event
+		seq     *int64
+		payload []byte
+	)
+	if err := r.Scan(&e.ID, &e.Type, &e.SchemaVersion, &e.SubjectKind, &e.SubjectID, &seq, &e.OccurredAt, &payload); err != nil {
+		return e, err
+	}
+	if seq != nil {
+		e.SubjectSeq = uint64(*seq)
+	}
+	e.OccurredAt = e.OccurredAt.UTC()
+	return e, json.Unmarshal(payload, &e.Payload)
 }
 
 const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, started_at, ended_at`
@@ -447,17 +456,32 @@ func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) er
 
 func (t *tx) AppendEvents(ctx context.Context, evts ...events.Event) error {
 	for _, e := range evts {
-		payload, err := json.Marshal(e.Payload)
-		if err != nil {
-			return fmt.Errorf("encode event %s: %w", e.ID, err)
+		if e.SubjectSeq != 0 {
+			return fmt.Errorf("append event %s: numbered events go through AppendExecutionEvents", e.ID)
 		}
-		_, err = t.Exec(ctx, `
-			INSERT INTO events (id, type, schema_version, subject_kind, subject_id, occurred_at, payload)
-			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-			e.ID, string(e.Type), e.SchemaVersion, string(e.SubjectKind), e.SubjectID, e.OccurredAt, payload)
-		if err != nil {
-			return fmt.Errorf("append event %s: %w", e.ID, err)
+		if err := t.insertEvent(ctx, e); err != nil {
+			return err
 		}
+	}
+	return nil
+}
+
+func (t *tx) insertEvent(ctx context.Context, e events.Event) error {
+	payload, err := json.Marshal(e.Payload)
+	if err != nil {
+		return fmt.Errorf("encode event %s: %w", e.ID, err)
+	}
+	var seq *int64
+	if e.SubjectSeq != 0 {
+		s := int64(e.SubjectSeq)
+		seq = &s
+	}
+	_, err = t.Exec(ctx, `
+		INSERT INTO events (id, type, schema_version, subject_kind, subject_id, subject_seq, occurred_at, payload)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		e.ID, string(e.Type), e.SchemaVersion, string(e.SubjectKind), e.SubjectID, seq, e.OccurredAt, payload)
+	if err != nil {
+		return fmt.Errorf("append event %s: %w", e.ID, insertErr("insert event", err))
 	}
 	return nil
 }

@@ -1,0 +1,685 @@
+package storetest
+
+import (
+	"context"
+	"errors"
+	"reflect"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+)
+
+// Contract cases for supervised runs (proposed; plan task A3). Run
+// registers them.
+var runTests = map[string]func(*testing.T, store.Store){
+	"AgentRunOwnershipAndUpdate":         testAgentRuns,
+	"ExecutionOneRowPerAttempt":          testExecutionInsert,
+	"ExecutionReportsRoundTrip":          testExecutionReports,
+	"EventsOnlyNextSeqAccepted":          testEventsContiguous,
+	"EventsGapAdvancesPastItsRange":      testEventsGap,
+	"EventsLostAckCompactionReplay":      testEventsLostAckCompaction,
+	"EventsIdenticalRepeatIgnored":       testEventsIdenticalRepeat,
+	"EventsDifferentRepeatIsIntegrity":   testEventsIntegrityError,
+	"EventsConcurrentIngestStoresOnce":   testEventsConcurrent,
+	"AppendEventsRefusesNumberedEvents":  testAppendEventsRefusesSeq,
+	"ReportsRefusedFromWrongSender":      testReportFencing,
+	"RecoveryEndReportOnceFromRestarted": testRecoveryEndReport,
+	"LateReportsAfterLost":               testLateReports,
+	"ApprovalRequestsFencedAndOnce":      testApprovalRequests,
+}
+
+const (
+	accepting  = "inst_accepting"
+	restarted  = "inst_restarted"
+	thirdCopy  = "inst_third"
+	worktree   = "/srv/worktrees/run"
+	branchName = "ro/run"
+)
+
+// runFixture is an owned worker with an open session, and a run with one
+// dispatched execution on it.
+type runFixture struct {
+	account store.Account
+	worker  string
+	session worker.Session
+	run     execution.AgentRun
+	exec    execution.Execution
+}
+
+// rep is a report from instance on the fixture's current session.
+func (f runFixture) rep(instance string) store.Reporter {
+	return store.Reporter{WorkerID: f.worker, SessionID: f.session.ID, InstanceID: instance}
+}
+
+func newRunFixture(t *testing.T, s store.Store) runFixture {
+	t.Helper()
+	ctx := context.Background()
+	f := runFixture{account: createAccount(t, s, ids.New(ids.Account)+"@example.com"), worker: createWorker(t, s)}
+	if err := claim(s, f.worker, f.account.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.session = openSession(t, s, f.worker, t0)
+	run, err := execution.NewAgentRun(execution.RunSpec{
+		AccountID: f.account.ID, WorkerID: f.worker, AgentType: "claude-code",
+		Workspace: execution.Workspace{RepoPath: "/srv/repo", BaseRef: "main"}, Task: "fix the flaky test",
+		Limits: execution.Limits{WallClock: 30 * time.Minute, TokenLimit: 50_000, Policy: approval.PolicyAsk},
+	}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run = run
+	if f.exec, err = execution.NewExecution(run, 1, t0); err != nil {
+		t.Fatal(err)
+	}
+	tx(t, s, func(tx store.Tx) error {
+		if err := tx.InsertAgentRun(ctx, f.run); err != nil {
+			return err
+		}
+		return tx.InsertExecution(ctx, f.exec)
+	})
+	return f
+}
+
+// openSession supersedes any open session of the worker with a new one, as
+// a hello does.
+func openSession(t *testing.T, s store.Store, workerID string, at time.Time) worker.Session {
+	t.Helper()
+	ss := newSession(workerID, at)
+	tx(t, s, func(tx store.Tx) error {
+		if _, err := tx.EndOpenSessions(context.Background(), workerID, worker.EndSuperseded, at); err != nil {
+			return err
+		}
+		return tx.InsertSession(context.Background(), ss)
+	})
+	return ss
+}
+
+func report(s store.Store, id string, rep store.Reporter, r execution.Report) (execution.Execution, error) {
+	var e execution.Execution
+	err := s.InTx(context.Background(), func(tx store.Tx) error {
+		var err error
+		e, err = tx.ReportExecution(context.Background(), id, rep, r, t0.Add(time.Minute))
+		return err
+	})
+	return e, err
+}
+
+func mustReport(t *testing.T, s store.Store, id string, rep store.Reporter, r execution.Report) execution.Execution {
+	t.Helper()
+	e, err := report(s, id, rep, r)
+	if err != nil {
+		t.Fatalf("report %T: %v", r, err)
+	}
+	return e
+}
+
+func acceptAndRun(t *testing.T, s store.Store, f runFixture) {
+	t.Helper()
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree, Branch: branchName})
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
+}
+
+func getExec(t *testing.T, s store.Store, id string) execution.Execution {
+	t.Helper()
+	e, err := s.GetExecution(context.Background(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+// toolEvent is the event a worker numbers seq. variant changes its content.
+func toolEvent(execID string, seq uint64, variant string) store.ExecutionEvent {
+	return store.ExecutionEvent{Seq: seq, Event: events.New(events.ExecutionToolCallStarted, events.SubjectExecution, execID,
+		t0.Add(time.Duration(seq)*time.Second), map[string]any{"title": "step " + variant, "seq": seq, "paths": []string{"a.go"}})}
+}
+
+func tool(execID string, seqs ...uint64) []store.ExecutionEvent {
+	var out []store.ExecutionEvent
+	for _, n := range seqs {
+		out = append(out, toolEvent(execID, n, "v1"))
+	}
+	return out
+}
+
+func gapEvent(execID string, from, to uint64) store.ExecutionEvent {
+	return store.ExecutionEvent{Seq: from, Gap: &execution.SeqRange{From: from, To: to},
+		Event: events.New(events.ExecutionEventsDropped, events.SubjectExecution, execID, t0.Add(time.Hour), map[string]any{"reason": "buffer_full"})}
+}
+
+func ingest(s store.Store, id string, rep store.Reporter, evts ...store.ExecutionEvent) (store.EventIngest, error) {
+	var res store.EventIngest
+	err := s.InTx(context.Background(), func(tx store.Tx) error {
+		var err error
+		res, err = tx.AppendExecutionEvents(context.Background(), id, rep, evts...)
+		return err
+	})
+	return res, err
+}
+
+func mustIngest(t *testing.T, s store.Store, id string, rep store.Reporter, evts ...store.ExecutionEvent) store.EventIngest {
+	t.Helper()
+	res, err := ingest(s, id, rep, evts...)
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	return res
+}
+
+func execEvents(t *testing.T, s store.Store, id string) []events.Event {
+	t.Helper()
+	got, err := s.ListEvents(context.Background(), events.SubjectExecution, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+func seqsOf(evts []events.Event) []uint64 {
+	var out []uint64
+	for _, e := range evts {
+		out = append(out, e.SubjectSeq)
+	}
+	return out
+}
+
+func wantSeqs(t *testing.T, what string, got, want []uint64) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Errorf("%s = %v, want %v", what, got, want)
+	}
+}
+
+func testAgentRuns(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+
+	got, err := s.GetAgentRun(ctx, f.run.ID, f.account.ID)
+	if err != nil || !reflect.DeepEqual(got, f.run) {
+		t.Fatalf("get by owner = %+v, %v; want %+v", got, err, f.run)
+	}
+	if _, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil {
+		t.Errorf("get by internal caller: %v", err)
+	}
+	if _, err := s.GetAgentRun(ctx, f.run.ID, ids.New(ids.Account)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("get by another account: err = %v, want ErrNotFound", err)
+	}
+
+	// A second run, later, for the same account; and one for another.
+	later := f.run
+	later.ID, later.CreatedAt = ids.New(ids.AgentRun), t0.Add(time.Hour)
+	other := newRunFixture(t, s)
+	tx(t, s, func(tx store.Tx) error { return tx.InsertAgentRun(ctx, later) })
+	list, err := s.ListAgentRuns(ctx, f.account.ID)
+	if err != nil || len(list) != 2 || list[0].ID != later.ID || list[1].ID != f.run.ID {
+		t.Errorf("list = %+v, %v; want [later, first]", list, err)
+	}
+	if all, _ := s.ListAgentRuns(ctx, ""); len(all) != 3 {
+		t.Errorf("list all = %d runs, want 3", len(all))
+	}
+
+	// Placing a run on another account's worker, or an unknown one.
+	onOther := f.run
+	onOther.ID, onOther.WorkerID = ids.New(ids.AgentRun), other.worker
+	err = s.InTx(ctx, func(tx store.Tx) error { return tx.InsertAgentRun(ctx, onOther) })
+	if !errors.Is(err, store.ErrForbidden) {
+		t.Errorf("run on another account's worker: err = %v, want ErrForbidden", err)
+	}
+	onOther.WorkerID = ids.New(ids.Worker)
+	err = s.InTx(ctx, func(tx store.Tx) error { return tx.InsertAgentRun(ctx, onOther) })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("run on an unknown worker: err = %v, want ErrNotFound", err)
+	}
+
+	// Cancel, then end, through the domain transitions.
+	var want execution.AgentRun
+	tx(t, s, func(tx store.Tx) error {
+		r, err := tx.GetAgentRunForUpdate(ctx, f.run.ID)
+		if err != nil {
+			return err
+		}
+		r = r.RequestCancel(t0.Add(time.Minute))
+		if r, err = r.End(execution.OutcomeCancelled, execution.StopCancelRequested, t0.Add(2*time.Minute)); err != nil {
+			return err
+		}
+		want = r
+		return tx.UpdateAgentRun(ctx, r)
+	})
+	if got, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("after update = %+v, %v; want %+v", got, err, want)
+	}
+}
+
+func testExecutionInsert(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	if got := getExec(t, s, f.exec.ID); !reflect.DeepEqual(got, f.exec) {
+		t.Errorf("get = %+v, want %+v", got, f.exec)
+	}
+	again, _ := execution.NewExecution(f.run, 1, t0)
+	err := s.InTx(ctx, func(tx store.Tx) error { return tx.InsertExecution(ctx, again) })
+	if !errors.Is(err, store.ErrConflict) {
+		t.Errorf("second attempt 1: err = %v, want ErrConflict", err)
+	}
+	second, _ := execution.NewExecution(f.run, 2, t0.Add(time.Hour))
+	tx(t, s, func(tx store.Tx) error { return tx.InsertExecution(ctx, second) })
+	list, err := s.ListExecutions(ctx, f.run.ID)
+	if err != nil || len(list) != 2 || list[0].ID != f.exec.ID || list[1].ID != second.ID {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+
+	orphan := f.exec
+	orphan.ID, orphan.RunID = ids.New(ids.Execution), ids.New(ids.AgentRun)
+	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.InsertExecution(ctx, orphan) }); err == nil {
+		t.Error("execution of an unknown run: err = nil")
+	}
+	if _, err := s.GetExecution(ctx, ids.New(ids.Execution)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown execution: err = %v", err)
+	}
+}
+
+func testExecutionReports(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	accepted := mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree, Branch: branchName})
+	if accepted.InstanceID != accepting || accepted.State != execution.StateAccepted || accepted.WorktreePath != worktree {
+		t.Fatalf("accepted = %+v", accepted)
+	}
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
+
+	// An illegal transition is refused and stores nothing.
+	if _, err := report(s, f.exec.ID, f.rep(accepting), execution.Accepted{}); !errors.Is(err, execution.ErrIllegalTransition) {
+		t.Errorf("accept twice: err = %v, want ErrIllegalTransition", err)
+	}
+	end := execution.EndReport{
+		Outcome: execution.OutcomeCancelled, StopReason: execution.StopCancelRequested,
+		Termination: execution.TerminationUnverified, LeftoverPIDs: []int{4242, 4243},
+		Usage: execution.Usage{InputTokens: 1200, OutputTokens: 340},
+		Diff: &execution.DiffSummary{BaseCommit: "abc", HeadCommit: "def", FilesChanged: 2,
+			LinesAdded: 10, LinesDeleted: 3, Bytes: 512, SHA256: "0f1e"},
+	}
+	ended := mustReport(t, s, f.exec.ID, f.rep(accepting), end)
+	got := getExec(t, s, f.exec.ID)
+	if !reflect.DeepEqual(got, ended) {
+		t.Errorf("stored = %+v\nreturned = %+v", got, ended)
+	}
+	if got.State != execution.StateEnded || got.Outcome != execution.OutcomeCancelled || got.Termination != execution.TerminationUnverified ||
+		!slices.Equal(got.LeftoverPIDs, []int{4242, 4243}) || got.Usage != end.Usage || *got.Diff != *end.Diff ||
+		got.AcceptedAt == nil || got.EndedAt == nil || got.ReceivedLate || got.RecoveringInstanceID != "" {
+		t.Errorf("ended execution = %+v", got)
+	}
+}
+
+// Only last_contiguous_seq + 1 is accepted.
+func testEventsContiguous(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	rep := f.rep(accepting)
+
+	res := mustIngest(t, s, f.exec.ID, rep, tool(f.exec.ID, 1, 3)...)
+	wantSeqs(t, "accepted", res.Accepted, []uint64{1})
+	wantSeqs(t, "early", res.Early, []uint64{3})
+	if res.LastContiguousSeq != 1 || getExec(t, s, f.exec.ID).LastContiguousSeq != 1 {
+		t.Errorf("last = %d, want 1", res.LastContiguousSeq)
+	}
+	res = mustIngest(t, s, f.exec.ID, rep, tool(f.exec.ID, 2, 3, 4)...)
+	wantSeqs(t, "accepted", res.Accepted, []uint64{2, 3, 4})
+	if res.LastContiguousSeq != 4 {
+		t.Errorf("last = %d, want 4", res.LastContiguousSeq)
+	}
+	got := execEvents(t, s, f.exec.ID)
+	wantSeqs(t, "stored", seqsOf(got), []uint64{1, 2, 3, 4})
+	if got[0].Type != events.ExecutionToolCallStarted || got[0].SubjectID != f.exec.ID || got[0].Payload["title"] != "step v1" {
+		t.Errorf("stored event = %+v", got[0])
+	}
+	if _, err := ingest(s, f.exec.ID, rep, toolEvent(f.exec.ID, 0, "v1")); !errors.Is(err, execution.ErrInvalidSeq) {
+		t.Errorf("seq 0: err = %v, want ErrInvalidSeq", err)
+	}
+}
+
+// A gap event advances last_contiguous_seq past its range.
+func testEventsGap(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	evts := append(tool(f.exec.ID, 1, 2), gapEvent(f.exec.ID, 3, 7), toolEvent(f.exec.ID, 8, "v1"))
+	res := mustIngest(t, s, f.exec.ID, f.rep(accepting), evts...)
+	wantSeqs(t, "accepted", res.Accepted, []uint64{1, 2, 3, 8})
+	if res.LastContiguousSeq != 8 {
+		t.Errorf("last = %d, want 8", res.LastContiguousSeq)
+	}
+	got := execEvents(t, s, f.exec.ID)
+	gap := got[2]
+	if gap.Type != events.ExecutionEventsDropped || gap.SubjectSeq != 3 ||
+		gap.Payload["covers_from"] != float64(3) || gap.Payload["covers_to"] != float64(7) || gap.Payload["reason"] != "buffer_full" {
+		t.Errorf("gap = %+v", gap)
+	}
+	// A gap must carry the gap type, and only a gap may.
+	wrong := gapEvent(f.exec.ID, 9, 9)
+	wrong.Event.Type = events.ExecutionToolCallStarted
+	if _, err := ingest(s, f.exec.ID, f.rep(accepting), wrong); !errors.Is(err, execution.ErrInvalidSeq) {
+		t.Errorf("gap of the wrong type: err = %v", err)
+	}
+}
+
+// Commit, lost ack, compaction into a gap overlapping stored events,
+// reconnect: stored events are kept and replay doesn't stall.
+func testEventsLostAckCompaction(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...) // acked
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 3, 4, 5)...)
+	before := execEvents(t, s, f.exec.ID) // the ack of 5 is lost
+
+	// The worker compacts 3..7 into a gap and reconnects on a new session.
+	f.session = openSession(t, s, f.worker, t0.Add(time.Minute))
+	replay := append(tool(f.exec.ID, 2), gapEvent(f.exec.ID, 3, 7), toolEvent(f.exec.ID, 8, "v1"), toolEvent(f.exec.ID, 9, "v1"))
+	res := mustIngest(t, s, f.exec.ID, f.rep(accepting), replay...)
+	wantSeqs(t, "accepted", res.Accepted, []uint64{6, 8, 9})
+	wantSeqs(t, "ignored", res.Ignored, []uint64{2})
+	if res.LastContiguousSeq != 9 || len(res.IntegrityErrors) != 0 {
+		t.Fatalf("replay stalled or erred: %+v", res)
+	}
+	after := execEvents(t, s, f.exec.ID)
+	wantSeqs(t, "stored", seqsOf(after), []uint64{1, 2, 3, 4, 5, 6, 8, 9})
+	if !reflect.DeepEqual(after[:5], before) {
+		t.Errorf("stored events changed:\nbefore %+v\nafter  %+v", before, after[:5])
+	}
+	if g := after[5]; g.Type != events.ExecutionEventsDropped || g.Payload["covers_from"] != float64(6) || g.Payload["covers_to"] != float64(7) {
+		t.Errorf("trimmed gap = %+v", g)
+	}
+
+	// The same replay again: everything is a repeat, nothing changes.
+	res = mustIngest(t, s, f.exec.ID, f.rep(accepting), replay...)
+	if len(res.Accepted) != 0 || len(res.IntegrityErrors) != 0 || res.LastContiguousSeq != 9 {
+		t.Errorf("second replay = %+v", res)
+	}
+	// A seq inside the stored gap, sent again, is covered and ignored.
+	res = mustIngest(t, s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, 7, "v1"))
+	wantSeqs(t, "ignored", res.Ignored, []uint64{7})
+	if e := getExec(t, s, f.exec.ID); e.IntegrityErrors != 0 || e.LastContiguousSeq != 9 {
+		t.Errorf("execution = %+v", e)
+	}
+}
+
+func testEventsIdenticalRepeat(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	// Resent events get new ids; the content is what counts.
+	res := mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	wantSeqs(t, "ignored", res.Ignored, []uint64{1, 2})
+	if len(res.Accepted)+len(res.IntegrityErrors) != 0 {
+		t.Errorf("repeat = %+v", res)
+	}
+	if n := len(execEvents(t, s, f.exec.ID)); n != 2 {
+		t.Errorf("%d events stored, want 2", n)
+	}
+}
+
+func testEventsIntegrityError(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	before := execEvents(t, s, f.exec.ID)
+
+	res := mustIngest(t, s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, 1, "v2"), toolEvent(f.exec.ID, 3, "v1"))
+	wantSeqs(t, "integrity errors", res.IntegrityErrors, []uint64{1})
+	wantSeqs(t, "accepted", res.Accepted, []uint64{3})
+	if e := getExec(t, s, f.exec.ID); e.IntegrityErrors != 1 || e.LastContiguousSeq != 3 {
+		t.Errorf("execution = %+v, want 1 integrity error", e)
+	}
+	if after := execEvents(t, s, f.exec.ID); !reflect.DeepEqual(after[:2], before) {
+		t.Errorf("accepted content was replaced: %+v", after[:2])
+	}
+	// A different time is different content too.
+	changed := toolEvent(f.exec.ID, 2, "v1")
+	changed.Event.OccurredAt = changed.Event.OccurredAt.Add(time.Millisecond)
+	res = mustIngest(t, s, f.exec.ID, f.rep(accepting), changed)
+	wantSeqs(t, "integrity errors", res.IntegrityErrors, []uint64{2})
+	if e := getExec(t, s, f.exec.ID); e.IntegrityErrors != 2 {
+		t.Errorf("integrity errors = %d, want 2", e.IntegrityErrors)
+	}
+}
+
+// Two deliveries of the same events racing each other store them once.
+func testEventsConcurrent(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		accs int
+		errs []error
+	)
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := ingest(s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2, 3)...)
+			mu.Lock()
+			defer mu.Unlock()
+			accs += len(res.Accepted)
+			if err != nil {
+				errs = append(errs, err)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(errs) != 0 || accs != 3 {
+		t.Errorf("accepted %d events in all, errors %v; want 3, none", accs, errs)
+	}
+	wantSeqs(t, "stored", seqsOf(execEvents(t, s, f.exec.ID)), []uint64{1, 2, 3})
+}
+
+func testAppendEventsRefusesSeq(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	e := events.New(events.ExecutionToolCallStarted, events.SubjectExecution, ids.New(ids.Execution), t0, nil)
+	e.SubjectSeq = 1
+	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.AppendEvents(ctx, e) }); err == nil {
+		t.Error("a numbered event through AppendEvents: err = nil")
+	}
+}
+
+// A report from another worker, from a superseded connection of the same
+// worker, or from another instance of it, is refused.
+func testReportFencing(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	other := newRunFixture(t, s) // another worker, with its own open session
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, execution.ErrReportRefused) {
+			t.Errorf("%s: err = %v, want ErrReportRefused", what, err)
+		}
+	}
+
+	_, err := report(s, f.exec.ID, other.rep(accepting), execution.Accepted{})
+	refused("accept from another worker", err)
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree})
+
+	_, err = report(s, f.exec.ID, other.rep(accepting), execution.Running{})
+	refused("report from another worker", err)
+	_, err = ingest(s, f.exec.ID, other.rep(accepting), tool(f.exec.ID, 1)...)
+	refused("events from another worker", err)
+
+	_, err = report(s, f.exec.ID, f.rep(restarted), execution.Running{})
+	refused("report from another instance", err)
+	_, err = ingest(s, f.exec.ID, f.rep(restarted), tool(f.exec.ID, 1)...)
+	refused("events from another instance", err)
+
+	// The same instance reconnects: the old connection is superseded.
+	old := f.rep(accepting)
+	f.session = openSession(t, s, f.worker, t0.Add(time.Minute))
+	_, err = report(s, f.exec.ID, old, execution.Running{})
+	refused("report on a superseded connection", err)
+	_, err = ingest(s, f.exec.ID, old, tool(f.exec.ID, 1)...)
+	refused("events on a superseded connection", err)
+	unknown := f.rep(accepting)
+	unknown.SessionID = ids.New(ids.WorkerSession)
+	_, err = ingest(s, f.exec.ID, unknown, tool(f.exec.ID, 1)...)
+	refused("events on an unknown connection", err)
+
+	// A reconnect keeps its executions: the accepting instance on its new
+	// connection is heard.
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
+	if res := mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1)...); len(res.Accepted) != 1 {
+		t.Errorf("events after reconnect = %+v", res)
+	}
+	if e := getExec(t, s, f.exec.ID); e.State != execution.StateRunning || e.LastContiguousSeq != 1 {
+		t.Errorf("refused reports changed the execution: %+v", e)
+	}
+	if _, err := report(s, ids.New(ids.Execution), f.rep(accepting), execution.Running{}); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown execution: err = %v, want ErrNotFound", err)
+	}
+}
+
+// One recovery end report from a restarted instance is accepted and recorded
+// as the recovering instance; a second one, or any event from it, is
+// refused (failure model F12).
+func testRecoveryEndReport(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+
+	// The worker crashed; its restarted process gets in on a new session.
+	f.session = openSession(t, s, f.worker, t0.Add(5*time.Minute))
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, execution.ErrReportRefused) {
+			t.Errorf("%s: err = %v, want ErrReportRefused", what, err)
+		}
+	}
+	_, err := ingest(s, f.exec.ID, f.rep(restarted), tool(f.exec.ID, 3)...)
+	refused("events from the restarted instance", err)
+	_, err = report(s, f.exec.ID, f.rep(restarted), execution.Stopping{})
+	refused("a state report from the restarted instance", err)
+
+	end := execution.EndReport{Outcome: execution.OutcomeLimitReached, StopReason: execution.StopWallClock,
+		Termination: execution.TerminationVerified}
+	got := mustReport(t, s, f.exec.ID, f.rep(restarted), end)
+	stored := getExec(t, s, f.exec.ID)
+	if !reflect.DeepEqual(got, stored) || stored.RecoveringInstanceID != restarted || stored.InstanceID != accepting ||
+		stored.State != execution.StateEnded || stored.Outcome != execution.OutcomeLimitReached {
+		t.Fatalf("after recovery: %+v", stored)
+	}
+
+	_, err = report(s, f.exec.ID, f.rep(restarted), end)
+	refused("a second recovery end report", err)
+	_, err = ingest(s, f.exec.ID, f.rep(restarted), tool(f.exec.ID, 3)...)
+	refused("events from the recovering instance", err)
+	_, err = report(s, f.exec.ID, f.rep(thirdCopy), end)
+	refused("an end report from a third instance", err)
+	if e := getExec(t, s, f.exec.ID); !reflect.DeepEqual(e, stored) {
+		t.Errorf("refused reports changed the execution: %+v", e)
+	}
+
+	// Reports from the accepting instance work as before: its buffered
+	// events are still accepted.
+	if res := mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 3)...); len(res.Accepted) != 1 {
+		t.Errorf("events from the accepting instance after recovery = %+v", res)
+	}
+}
+
+// After lost, the worker's late events and end report are accepted and
+// marked received_late, and the true outcome replaces lost.
+func testLateReports(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	var lost execution.Execution
+	tx(t, s, func(tx store.Tx) error {
+		var err error
+		lost, err = tx.MarkExecutionLost(ctx, f.exec.ID, t0.Add(40*time.Minute))
+		return err
+	})
+	if lost.Outcome != execution.OutcomeLost || lost.Termination != execution.TerminationUnverified || lost.ReceivedLate {
+		t.Fatalf("lost = %+v", lost)
+	}
+	err := s.InTx(ctx, func(tx store.Tx) error { _, err := tx.MarkExecutionLost(ctx, f.exec.ID, t0); return err })
+	if !errors.Is(err, execution.ErrIllegalTransition) {
+		t.Errorf("lost twice: err = %v", err)
+	}
+
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	if e := getExec(t, s, f.exec.ID); !e.ReceivedLate || e.Outcome != execution.OutcomeLost || e.LastContiguousSeq != 2 {
+		t.Errorf("after late events: %+v", e)
+	}
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.EndReport{
+		Outcome: execution.OutcomeSucceeded, StopReason: execution.StopCompleted, Termination: execution.TerminationVerified})
+	if e := getExec(t, s, f.exec.ID); e.Outcome != execution.OutcomeSucceeded || !e.ReceivedLate || e.Termination != execution.TerminationVerified {
+		t.Errorf("after late end: %+v", e)
+	}
+}
+
+func testApprovalRequests(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	call := approval.ToolCall{Title: "go test ./...", Kind: approval.KindExecute, Paths: []string{"go"}}
+	req, err := approval.NewRequest(ids.New(ids.ApprovalRequest), f.exec.ID, call, t0, t0.Add(30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	insert := func(rep store.Reporter, r approval.Request) error {
+		return s.InTx(ctx, func(tx store.Tx) error { return tx.InsertApprovalRequest(ctx, rep, r) })
+	}
+	decide := func(rep store.Reporter, o approval.Outcome, by approval.Decider) (approval.Request, error) {
+		var got approval.Request
+		err := s.InTx(ctx, func(tx store.Tx) error {
+			var err error
+			got, err = tx.DecideApprovalRequest(ctx, rep, req.ID, o, by, t0.Add(2*time.Minute))
+			return err
+		})
+		return got, err
+	}
+
+	if err := insert(f.rep(accepting), req); !errors.Is(err, execution.ErrReportRefused) {
+		t.Errorf("request before acceptance: err = %v, want ErrReportRefused", err)
+	}
+	acceptAndRun(t, s, f)
+	if err := insert(f.rep(restarted), req); !errors.Is(err, execution.ErrReportRefused) {
+		t.Errorf("request from another instance: err = %v, want ErrReportRefused", err)
+	}
+	if err := insert(f.rep(accepting), req); err != nil {
+		t.Fatal(err)
+	}
+	if err := insert(f.rep(accepting), req); !errors.Is(err, store.ErrConflict) {
+		t.Errorf("same request twice: err = %v, want ErrConflict", err)
+	}
+	if got, err := s.GetApprovalRequest(ctx, req.ID); err != nil || !reflect.DeepEqual(got, req) {
+		t.Errorf("get = %+v, %v; want %+v", got, err, req)
+	}
+
+	if _, err := decide(f.rep(restarted), approval.OutcomeAllowed, approval.ByAccount(f.account.ID)); !errors.Is(err, execution.ErrReportRefused) {
+		t.Errorf("answer from another instance: err = %v, want ErrReportRefused", err)
+	}
+	decided, err := decide(f.rep(accepting), approval.OutcomeAllowed, approval.ByAccount(f.account.ID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if decided.Outcome != approval.OutcomeAllowed || decided.DecidedBy != approval.ByAccount(f.account.ID) || decided.DecidedAt == nil {
+		t.Errorf("decided = %+v", decided)
+	}
+	if _, err := decide(f.rep(accepting), approval.OutcomeDenied, approval.ByPolicy()); !errors.Is(err, approval.ErrAlreadyDecided) {
+		t.Errorf("decide twice: err = %v, want ErrAlreadyDecided", err)
+	}
+
+	expiring, _ := approval.NewRequest(ids.New(ids.ApprovalRequest), f.exec.ID,
+		approval.ToolCall{Title: "fetch", Kind: "teleport"}, t0.Add(time.Minute), t0.Add(31*time.Minute))
+	if err := insert(f.rep(accepting), expiring); err != nil {
+		t.Fatal(err)
+	}
+	list, err := s.ListApprovalRequests(ctx, f.exec.ID)
+	if err != nil || len(list) != 2 || !reflect.DeepEqual(list[0], decided) || list[1].ID != expiring.ID ||
+		list[1].Call.Kind != "teleport" || list[1].Call.Paths != nil {
+		t.Errorf("list = %+v, %v", list, err)
+	}
+	if _, err := s.GetApprovalRequest(ctx, ids.New(ids.ApprovalRequest)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown request: err = %v", err)
+	}
+}
