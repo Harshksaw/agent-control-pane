@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D-028; F-04 fixed on a branch; production Postgres incident)
+Last updated: 2026-10-17 (evening: v0.1.0 published, production on `9af826a`, one-command install live, #52 guided install in review)
 
 ## Where we are
 
@@ -67,7 +67,7 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
 
 | PR / branch | What | State |
 |---|---|---|
-| **#51** `release/one-command-install` | One-command worker install: `curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh \| sh -s -- --code XXXX-XXXX` installs, joins and starts a systemd user service. The control plane's `RO_DOWNLOAD_URL` makes Add worker show that line | **For review.** Tested end to end against a local control plane. After merge: publish v0.1.0 by hand (deploy README), set `RO_DOWNLOAD_URL` in production and run `install.sh update` |
+| **#52** `release/guided-install` | Guided install: tmux installed if missing, the agent CLI checked (offer to install Claude Code), help with the agent's sign-in, wait for the handshake, a summary. `docs/install.md` (the user guide) and README "Add a machine" | **CI green; CodeRabbit's 7 threads fixed and resolved.** Merge, then republish only `install.sh` (`build.sh`, copy `dist/install.sh` to `/var/www/ro-downloads/`) |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
@@ -84,8 +84,9 @@ Last updated: 2026-10-17 (DeepSeek review; supervised runs approved as D-021–D
   for docs on `main`.
 
 **Branches (17 Oct, after cleanup):**
-- GitHub has `main` and `runs/a8-service` (A8 WIP, 3 commits not on
-  `main`).
+- GitHub has `main`, `runs/a8-service` (A8 WIP, 3 commits not on
+  `main`), `release/guided-install` (#52), and `release/one-command-install`
+  (#51, merged; delete it).
 - Local, not merged: `runs/a8-service` (adds WIP commit `b5585ce`),
   `ci/harden-workflow`, `ci/release-packages` (needs a token with
   `workflow` scope), `fix/real-test-inconclusive`, `ui/radix-primitives`
@@ -122,10 +123,22 @@ A7/A8.
      live**; headless Chrome renders `/setup`.
    - **Waiting on the owner:** `/setup` (token in `journalctl -u
      ro-control-plane`), then Add worker, then the `worker` stage.
-   - **Production is behind:** it runs `b7561d8` (started 15 Oct), without
-     #39's final installer fixes or #42. Update it with
-     `RO_HOST=cockpit.harshsaw.ca infra/deploy/install.sh update`; that
-     restarts the live services.
+   - **Updated 17 Oct** to `9af826a` (#51) with
+     `RO_HOST=cockpit.harshsaw.ca infra/deploy/install.sh update`.
+     - A backup was taken first; migration 4 (runs tables, D-021) is
+       applied.
+     - `RO_DOWNLOAD_URL=https://cockpit.harshsaw.ca/downloads` is set, so
+       Add worker shows the installer line.
+     - The binaries report `0.0.0-dev`: the deploy build stamps no version
+       (review F-31).
+   - **Release v0.1.0 published** (17 Oct, from `9af826a`, tag `v0.1.0`).
+     It is at `/var/www/ro-downloads/v0.1.0/` with `LATEST` and
+     `install.sh`, published by hand, owned by `ro-release`.
+     - Smoke-tested before publishing, and installed again from the public
+       URL.
+     - Add a machine: `curl -fsSL
+       https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code
+       XXXX-XXXX`; the guide is `docs/install.md` (after #52).
    - The VPS is ready for managed runs (checked 17 Oct):
      - cgroup v2, with `cpu memory pids` delegated to the user.
      - Lingering is on.
