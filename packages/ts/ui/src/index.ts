@@ -15,4 +15,35 @@ export {
 export { Input, type InputProps } from "./input";
 export { cn } from "./utils";
 export { StatusIndicator, type StatusTone } from "./status-indicator";
-export { Check, Copy, X } from "lucide-react";
+export {
+  Anchor,
+  Bird,
+  Bot,
+  Cat,
+  Check,
+  Cloud,
+  Coffee,
+  Compass,
+  Copy,
+  Cpu,
+  Dices,
+  Dog,
+  Fish,
+  Flame,
+  Gem,
+  HardDrive,
+  Laptop,
+  Leaf,
+  Monitor,
+  Moon,
+  Mountain,
+  Pencil,
+  Rocket,
+  Server,
+  Star,
+  Sun,
+  Turtle,
+  X,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";

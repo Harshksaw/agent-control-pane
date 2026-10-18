@@ -1,11 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import type { TerminalSession, Worker } from "@ro/api-client";
+import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
 import { useAddWorker } from "./components/app-shell";
+import { RenameWorkerDialog } from "./components/rename-worker-dialog";
 import { WorkerCard } from "./components/worker-card";
 
 interface FleetDashboardProps {
@@ -22,6 +23,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<FilterOption>("all");
   const [copied, setCopied] = useState(false);
+  const [renaming, setRenaming] = useState<Worker | null>(null);
 
   const loadData = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
@@ -55,6 +57,14 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
       setLoading(false);
     }
   }, []);
+
+  // The dialog shows the server's error; the saved worker replaces ours.
+  const handleRename = async (update: WorkerUpdate) => {
+    if (!renaming) return;
+    const saved = await api.updateWorker(renaming.id, update);
+    setWorkers((ws) => ws.map((w) => (w.id === saved.id ? saved : w)));
+    setRenaming(null);
+  };
 
   // 5 s visible-only polling (§4)
   useEffect(() => {
@@ -239,9 +249,27 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           {filteredWorkers.map((worker) => {
             const sessions = sessionsByWorker[worker.id] || [];
             const live = sessions.find((s) => s.status === "running") ?? sessions[0];
-            return <WorkerCard key={worker.id} worker={worker} liveSession={live} />;
+            return (
+              <WorkerCard
+                key={worker.id}
+                worker={worker}
+                liveSession={live}
+                onRename={() => setRenaming(worker)}
+              />
+            );
           })}
         </div>
+      )}
+
+      {renaming && (
+        <RenameWorkerDialog
+          worker={renaming}
+          open
+          onOpenChange={(open) => {
+            if (!open) setRenaming(null);
+          }}
+          onSave={handleRename}
+        />
       )}
     </div>
   );
