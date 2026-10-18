@@ -537,3 +537,39 @@ reconnect.
 the way to change what the dashboard shows; the machine overwriting a
 dashboard name; free-form emoji or uploaded images as icons for now.
 
+
+## D-033 · 2026-10-18 · Releases deploy themselves, and workers update themselves
+
+Asked for by the owner: production and workers should update without
+anyone re-running an installer. Design:
+`docs/superpowers/specs/2026-10-18-automatic-updates-design.md`.
+
+- **Production deploys from CI over SSH (owner's choice).** After
+  `publish`, a `deploy` job in `release.yml` connects as `ro-deploy`,
+  whose one key runs only `sudo /usr/local/sbin/ro-deploy <tag>`. The
+  wrapper deploys only a final tag that is on `main` and equals `LATEST`,
+  takes a backup first, and redeploys the previous tag if the health
+  checks fail. It never restores the database by itself.
+- **Releases are signed.** CI signs `SHA256SUMS` (bound to the version)
+  with an ed25519 key held in the `downloads` environment; `ro-worker`
+  carries the public key and installs nothing that is not signed.
+  `install.sh` keeps checking checksums only.
+- **Workers update automatically** to the control plane's
+  `server_version` (already in `WorkerWelcome`) when it is a newer final
+  release: download, verify, swap the binary, re-exec. Not while a
+  supervised run is active, never a downgrade, never from a dev build;
+  `RO_AUTO_UPDATE=off` opts a machine out. tmux and the agent keep
+  running. Three failed starts roll back to the previous binary and mark
+  that version failed.
+- **Root installs move their binaries** into the agent user's
+  `~/.local/bin`, so the worker can replace them, and nothing root runs
+  points at a file the agent user can write.
+
+**Why:** every release so far needed a manual deploy and a manual
+re-run on each machine, and "workers out of date" would only grow with
+more machines. Tying workers to the deployed control plane's version
+means a worker is never newer than the server it talks to.
+**Rules out:** a polling timer on the server (the owner chose CI push);
+unsigned self-updates; asking before each worker update (the dashboard
+button); workers following `LATEST` directly instead of the control
+plane; any root-run path that executes a file the agent user can write.
