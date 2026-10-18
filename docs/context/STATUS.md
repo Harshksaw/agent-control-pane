@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-17 (late: D-029 PRs #53–#55 open)
+Last updated: 2026-10-18 (D-029 S1–S3 merged; release workflow waiting on token scope)
 
 ## Where we are
 
@@ -70,10 +70,10 @@ Last updated: 2026-10-17 (late: D-029 PRs #53–#55 open)
 
 | PR / branch | What | State |
 |---|---|---|
-| #53 `auth/open-signup` | D-029 S1: `RO_SIGNUP=open`, `POST /api/v1/auth/signup` | Open; tests and lint pass |
-| #54 `auth/browser-connect` | D-029 S2: connect requests (`/workers/connect`, `/connect-requests/{code}`), approval issues a join code | Open; merge before #55 |
-| #55 `worker/browser-connect` | D-029 S3: `ro-worker join` without `--code`, `install.sh` browser flow, `--no-join` | Open. With #53 and #54 merged locally, a new e2e test (sign up → join with no code → approve → online → stream) passes. That test is kept in `.worktrees/e2e-check` (`go/internal/e2e/connect_test.go`) for a follow-up PR |
-| D-029 web pages (Gemini or Codex) | `/signup`, `?next=` on login, `/connect?code=` approval page, the empty-dashboard install command, and the `/install` page's command without `--code` (spec §6) | Not started; build against the OpenAPI in #53 and #54 |
+| D-029 S1–S3 | #53, #54, #55 **merged 18 Oct** (`6825d2f`, `4587e35`, `017d9c9`), with CodeRabbit's findings fixed: a non-refunded cap on sign-up attempts, an approval bound to the machine that asked (the poll joins it; the code never leaves the server), `replaces` on the approval data, and an undecodable poll answer failing at once. `main` at `22382a6` is green in CI and locally | Done |
+| #57 `test/e2e-signup-connect` | E2E: sign up → join with no code → approve → online → stream | Open |
+| `ci/release-workflow` (local, pushed nowhere) | Release on a `v*` tag on `main`: build 4 platforms, smoke-test, rsync as `ro-release`. Pre-releases leave `install.sh` and `LATEST` alone. Replaces `ci/release-packages` | Waiting on the token's `workflow` scope (`gh auth refresh -h github.com -s workflow`, device code flow) |
+| D-029 web pages (Gemini or Codex) | `/signup`, `?next=` on login, `/connect?code=` approval page (warn when `replaces` is set), the empty-dashboard install command, and the `/install` page's command without `--code` (spec §6) | Not started (#56 was the Radix restyle). The API is on `main` |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
@@ -110,7 +110,7 @@ A7/A8.
 
 ## Next steps, in order
 
-0. **D-029 (hosted service first):** merge #53, #54, then #55. Then S4:
+0. **D-029 (hosted service first):** #53–#55 merged. Next, S4:
    set `RO_SIGNUP=open` in production, cut a v0.2.0 release (the new
    `install.sh` and `ro-worker`), and update `cockpit.harshsaw.ca`. The web
    pages (spec §6) are needed for a stranger to finish the flow in the
