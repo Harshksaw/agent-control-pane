@@ -262,6 +262,9 @@ then `task generate` for the client.
 - [x] U7 Playwright: two workers render as two cards; a card opens its
       workspace; an offline worker shows its end reason; revoke asks first.
 
+**Phase 1.5: sidebar layout and modular code (Gemini or Codex).** U11–U15,
+see §11.
+
 **Phase 2: API (Claude Code), then UI wiring (Gemini or Codex).**
 
 - [ ] B1, B2 (one PR), then U8: cards and header show working/idle.
@@ -307,3 +310,145 @@ Multiple terminal sessions per worker (one tmux session per worker stays,
 Phase 1 design). Sharing a worker with another account. Metrics history or
 charts. Notifications. Mobile-first layouts beyond the narrow-screen rule in
 §5.3.
+
+## 11. Phase 1.5: sidebar layout, a bigger workspace, modular UI code
+
+Asked for by the owner on 18 Oct after seeing Phase 1 in a browser: "give
+more space to the workspace, make other things collapsible if needed, a
+sidebar, and modular UI code". Recorded as D-031. UI only (Gemini or
+Codex); no API change. It fixes three problems found in the same review
+(§11.4).
+
+### 11.1 App shell: a collapsible sidebar replaces the top bar
+
+```text
+expanded (240 px)                     collapsed (56 px)
+┌──────────────┬──────────────────┐   ┌────┬─────────────────────────┐
+│ RO  Remote O.│                  │   │ RO │                         │
+│ ⌘K Search    │                  │   │ ⌘K │                         │
+│──────────────│                  │   │────│                         │
+│ ▣ Fleet      │   page content   │   │ ▣  │   page content          │
+│ WORKERS      │   (full width)   │   │ ●  │   (full width)          │
+│ ● my-vps  ◉  │                  │   │ ●  │                         │
+│ ● laptop  ◌  │                  │   │ ○  │                         │
+│ ○ gpu-box    │                  │   │    │                         │
+│ + Add worker │                  │   │ +  │                         │
+│──────────────│                  │   │────│                         │
+│ you@… ▾  [«] │                  │   │ ▾ » │                        │
+└──────────────┴──────────────────┘   └────┴─────────────────────────┘
+```
+
+- **Contents, top to bottom:** product mark (link to `/`), the `⌘K`
+  switcher as a search field, **Fleet**, a **Workers** list (status dot,
+  name, activity dot from `lib/status.ts`; the current worker is
+  highlighted), **+ Add worker**, then the account menu (email, Service
+  status, Sign out) and the collapse button at the bottom.
+- **Collapsed** (56 px): icons and status dots only; names show as
+  tooltips. Toggle with the button or `⌘B`/`Ctrl-B`. The choice is kept in
+  `localStorage` (a per-browser convenience; the page renders correctly
+  without it, wrapped in try/catch).
+- **Default:** expanded at ≥1280 px, collapsed from 1024 to 1279 px.
+- **Below 1024 px:** no sidebar. A 48 px top bar with a menu button opens
+  the same sidebar as a drawer (Radix Dialog, already in `@ro/ui`), which
+  closes on navigation and on `Esc`.
+- The page area drops its `max-w-*` container on workspace pages and uses
+  the full width with a 16 px gutter (24 px from 1024 px). The fleet page
+  may keep a max width for the card grid.
+
+### 11.2 Worker workspace: the terminal gets the screen
+
+- **One header row:** `← Fleet / my-vps ● online · Claude Code ◌ idle`
+  on the left, the tabs on the right of the same row (they wrap under it
+  below 768 px). Saves the separate tab row.
+- **Terminal tab:** the terminal fills the remaining height
+  (`100dvh` minus the header), at least 360 px, and refits on resize as
+  today.
+- **Right rail is collapsible:** a toggle in the header (`⌘.`), kept in
+  `localStorage`. Open by default at ≥1440 px, closed from 1024 to 1439 px,
+  absent below 1024 px (§5.3 still holds). Each rail section (Machine,
+  Recent activity) is a collapsible section with its own header.
+- **Focus mode:** a button next to fullscreen (and `⌘⇧F`) hides the
+  sidebar, the rail and the header, leaving only the terminal and a slim
+  exit bar; `Esc` is passed to the terminal, so the exit is the button or
+  the same shortcut, never `Esc`.
+- **Details tab:** Machine facts open; Connection and Danger zone are
+  collapsible sections, Danger zone closed by default.
+- **Shortcuts never fire while the terminal has focus.** `Ctrl-B` is
+  the tmux prefix, and every key typed there belongs to the agent. The
+  buttons always work; the shortcuts work elsewhere on the page.
+- Collapsible sections use one `@ro/ui` component (§11.3) so they look
+  and behave the same everywhere: a chevron, the title, `aria-expanded`,
+  keyboard toggle.
+
+### 11.3 Modular UI code
+
+Today `app/workers/[id]/page.tsx` is 781 lines, `app-shell.tsx` 389, and
+`session-terminal.tsx` 508. `SessionTerminal` in that file is no longer
+used by any page. `app-shell.tsx` and `fleet-dashboard.tsx` each poll
+`listWorkers` every 5 s, so the fleet page makes the call twice.
+
+Target layout:
+
+```text
+packages/ts/ui/src/            generic, no API knowledge
+  sidebar.tsx                  Sidebar, SidebarItem, SidebarSection (collapsed state via props)
+  collapsible.tsx              CollapsibleSection (Radix Collapsible)
+  tabs.tsx                     Tabs bound to a value + onChange (Radix Tabs)
+  key-value-list.tsx           the label/value grid used by Machine and Details
+  data-table.tsx               simple table with header, rows, empty row
+  empty-state.tsx, panel.tsx
+apps/web/lib/
+  time.ts                      the one time formatter (§11.4)
+  hooks/use-visible-interval.ts   poll only while the tab is visible
+  hooks/use-workers.ts         one shared listWorkers poll (React context in the shell)
+  hooks/use-worker.ts          getWorker + listWorkerSessions for one workspace
+  hooks/use-persisted-toggle.ts   localStorage boolean with a default
+apps/web/app/components/
+  shell/   app-shell.tsx, app-sidebar.tsx, mobile-drawer.tsx, account-menu.tsx, worker-switcher.tsx
+  fleet/   fleet-dashboard.tsx, fleet-summary.tsx, worker-card.tsx, fleet-empty.tsx
+  workspace/  workspace-header.tsx, workspace-rail.tsx, offline-panel.tsx,
+              terminal-tab.tsx, activity-tab.tsx, sessions-tab.tsx, details-tab.tsx, revoke-dialog.tsx
+  terminal/   terminal-view.tsx, use-terminal-stream.ts
+```
+
+Rules:
+- A `page.tsx` only reads params, picks the data hook and composes
+  components; aim for under 150 lines. No file over ~300 lines.
+- Data fetching lives in hooks under `lib/hooks`; components under
+  `components/` take props and do not call `api` themselves (the revoke
+  dialog takes an `onConfirm`).
+- Anything with no knowledge of workers or the API goes to `@ro/ui`.
+- Delete `SessionTerminal` and its discovery code once nothing imports it.
+- Existing unit and Playwright tests keep passing; the refactor PR changes
+  no behaviour and no pixels.
+
+### 11.4 Fixes from the Phase 1 review (18 Oct)
+
+1. **Narrow screens scroll sideways.** At 390 px the top bar is about
+   500 px wide, and the workspace header shows a stray "·". The drawer in
+   §11.1 replaces the top bar; check there is no horizontal scroll at
+   390 px on every signed-in page.
+2. **"1 agent working" while the card says idle.** The summary counts
+   workers with a running session (`fleet-dashboard.tsx`), the card uses
+   the §6.2 rule. Both must call the same `lib/status.ts` function; until
+   B1 lands, the summary says "N running", not "working".
+3. **Three time formats** ("14:55", "02:05 PM", "10/18/2026, 2:05:28 PM"),
+   and Recent activity shows yesterday's exit as a bare time, out of order.
+   One formatter in `lib/time.ts`: relative under an hour ("4s ago",
+   "23 min ago"), the time today ("14:55"), "Yesterday 15:05", then
+   "16 Oct 15:05"; the full timestamp in a `title` tooltip. 24-hour clock
+   following the browser locale. Lists sorted newest first.
+
+### 11.5 Tasks (Gemini or Codex), one PR each, in order
+
+- [ ] U11 Modular refactor (§11.3): split files, shared `useWorkers`,
+      `@ro/ui` primitives, delete `SessionTerminal`. No behaviour change.
+- [ ] U12 Sidebar shell (§11.1): sidebar, collapse, `⌘B`, drawer below
+      1024 px, full-width page area.
+- [ ] U13 Workspace space (§11.2): one-row header, full-height terminal,
+      collapsible rail and sections, focus mode.
+- [ ] U14 Review fixes (§11.4): no horizontal scroll at 390 px, one
+      activity rule for summary and card, `lib/time.ts`.
+- [ ] U15 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
+      sidebar collapse persists, rail toggle, focus mode enter and exit);
+      unit tests for `lib/time.ts` and `use-persisted-toggle`.

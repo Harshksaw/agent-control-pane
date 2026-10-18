@@ -468,3 +468,26 @@ by about 1.4 MB (8.3 to 9.7 MB, stripped).
 **Rules out:** downloading `gum` or relying on `whiptail`/`dialog` at
 install time (an unverified extra download, or absent on macOS and minimal
 images); rewriting the installer in Go for now.
+
+## D-031 · 2026-10-18 · The signed-in dashboard gets a collapsible sidebar; the workspace gets the screen
+
+Asked for by the owner after seeing the Phase 1 dashboard: more space for
+the worker workspace, collapsible panels, a sidebar, and modular UI code.
+Design in `docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md` §11,
+tasks U11–U15 for Gemini or Codex (D-017).
+
+- A left sidebar (Fleet, the workers list, Add worker, account) replaces
+  the top bar. It collapses to a 56 px rail and is a drawer below 1024 px.
+- Workspace pages use the full width; the terminal fills the height; the
+  right rail and the Details sections are collapsible; a focus mode shows
+  only the terminal.
+- The UI is split into hooks (data), feature components (props only) and
+  `@ro/ui` primitives; one shared `listWorkers` poll.
+- Shell shortcuts never fire while the terminal has focus.
+
+**Why:** with the top bar, tab row and fixed-width container, the terminal,
+which is the product, got about half the screen; the 781-line workspace
+page was hard to change safely.
+**Rules out:** a top-bar-only layout for signed-in pages; per-page copies
+of polling and auth logic; storing layout preferences on the server (they
+are per-browser conveniences).
