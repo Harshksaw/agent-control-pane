@@ -264,7 +264,7 @@ then `task generate` for the client.
 - [x] U7 Playwright: two workers render as two cards; a card opens its
       workspace; an offline worker shows its end reason; revoke asks first.
 
-**Phase 1.5: sidebar layout and modular code (Gemini or Codex).** U11–U15,
+**Phase 1.5: top bar, sidebar and modular code (Gemini or Codex).** U11–U17,
 see §11.
 
 **Phase 2: API (Claude Code), then UI wiring (Gemini or Codex).**
@@ -315,7 +315,7 @@ Phase 1 design). Sharing a worker with another account. Metrics history or
 charts. Notifications. Mobile-first layouts beyond the narrow-screen rule in
 §5.3.
 
-## 11. Phase 1.5: sidebar layout, a bigger workspace, modular UI code
+## 11. Phase 1.5: top bar and sidebar, a bigger workspace, modular UI code
 
 Asked for by the owner on 18 Oct after seeing Phase 1 in a browser: "give
 more space to the workspace, make other things collapsible if needed, a
@@ -323,41 +323,87 @@ sidebar, and modular UI code". Recorded as D-031. UI only (Gemini or
 Codex); no API change. It fixes three problems found in the same review
 (§11.4).
 
-### 11.1 App shell: a collapsible sidebar replaces the top bar
+### 11.1 App shell: a top bar for status, a sidebar for management
+
+Revised the same day after the owner's review: both bars stay, each with
+its own job. The **top bar** answers "how is everything right now" (status
+and numbers). The **sidebar** is where you manage things and go next
+(workers, Add worker).
 
 ```text
-expanded (240 px)                     collapsed (56 px)
-┌──────────────┬──────────────────┐   ┌────┬─────────────────────────┐
-│ RO  Remote O.│                  │   │ RO │                         │
-│ ⌘K Search    │                  │   │ ⌘K │                         │
-│──────────────│                  │   │────│                         │
-│ ▣ Fleet      │   page content   │   │ ▣  │   page content          │
-│ WORKERS      │   (full width)   │   │ ●  │   (full width)          │
-│ ● my-vps  ◉  │                  │   │ ●  │                         │
-│ ● laptop  ◌  │                  │   │ ○  │                         │
-│ ○ gpu-box    │                  │   │    │                         │
-│ + Add worker │                  │   │ +  │                         │
-│──────────────│                  │   │────│                         │
-│ you@… ▾  [«] │                  │   │ ▾ » │                        │
-└──────────────┴──────────────────┘   └────┴─────────────────────────┘
+┌───────────────────────────────────────────────────────────────────────────────┐
+│ ☰ RO  Fleet / my-vps      ● 2/3 online  ◉ 1 running  ○ 1 offline   ⌘K  ● svc  me ▾│ top bar, 48 px
+├───────────────┬───────────────────────────────────────────────────────────────┤
+│ [+ Add worker]│ my-vps ● online · Claude Code ◌ idle   Terminal Activity Sessions…│
+│               │ ┌────────────────────────────────────────────────┬──────────┐ │
+│ WORKERS     3 │ │                                                │ Machine ▾│ │
+│ ● my-vps   ◉ ⋯│ │              terminal                           │ Recent  ▾│ │
+│ ● laptop   ◌ ⋯│ │                                                │       [»]│ │
+│ ○ gpu-box    ⋯│ │                                                │          │ │
+│ ───────────── │ └────────────────────────────────────────────────┴──────────┘ │
+│ Install guide │                                                               │
+│ «  collapse   │                                                               │
+└───────────────┴───────────────────────────────────────────────────────────────┘
 ```
 
-- **Contents, top to bottom:** product mark (link to `/`), the `⌘K`
-  switcher as a search field, **Fleet**, a **Workers** list (status dot,
-  name, activity dot from `lib/status.ts`; the current worker is
-  highlighted), **+ Add worker**, then the account menu (email, Service
-  status, Sign out) and the collapse button at the bottom.
-- **Collapsed** (56 px): icons and status dots only; names show as
-  tooltips. Toggle with the button or `⌘B`/`Ctrl-B`. The choice is kept in
+**Top bar** (48 px, full width, on every signed-in page). Fleet-wide only;
+anything about one worker lives in the workspace header below it, so the
+two never repeat each other.
+
+- Left: the menu button (below 1024 px only), the product mark (link to
+  `/`), and where you are: `Fleet` or `Fleet / my-vps`.
+- **Fleet numbers**, from the shared `useWorkers` poll (no extra calls):
+  `● 2/3 online · ◉ 1 running · ○ 1 offline`. Each number links to `/`
+  with the matching filter (`?filter=online|offline`). "running" becomes
+  "working" when B1 lands, using the §6.2 rule. A zero count is hidden,
+  except online. This replaces the summary line on the fleet page; the
+  fleet page keeps its filter and cards.
+- **Service health dot** from `getSystemStatus`: green when every
+  component is `ok`, amber when the context engine is unavailable, red
+  when the database is. A popover lists the components and versions. It
+  replaces "Service status" in the account menu. Polled every 30 s while
+  the tab is visible.
+- `⌘K` search (the existing worker switcher) and the account menu (email,
+  Sign out).
+- Below 1024 px: menu button, mark, one combined status dot (the worst of
+  workers-offline and service health) with the numbers in its popover,
+  and the account menu.
+
+**Sidebar** (240 px, collapsible to 56 px), below the top bar:
+
+- **+ Add worker**, the primary button, at the top.
+- **Workers**, with a count: online first, then offline, each sorted by
+  name. Each row: the worker's icon (§12), name, status and activity
+  dots (§6.2); the current worker
+  is highlighted. A `⋯` menu per row: Open terminal, Details, Copy ID,
+  Rename (§12), Revoke (the same confirmation dialog as the Details tab).
+- Footer: **Install guide** (`/install`) and the collapse button.
+- **Collapsed** (56 px): the Add worker icon, status dots, tooltips with
+  names. Toggle with the button or `⌘B`/`Ctrl-B`. The choice is kept in
   `localStorage` (a per-browser convenience; the page renders correctly
-  without it, wrapped in try/catch).
-- **Default:** expanded at ≥1280 px, collapsed from 1024 to 1279 px.
-- **Below 1024 px:** no sidebar. A 48 px top bar with a menu button opens
-  the same sidebar as a drawer (Radix Dialog, already in `@ro/ui`), which
-  closes on navigation and on `Esc`.
-- The page area drops its `max-w-*` container on workspace pages and uses
-  the full width with a 16 px gutter (24 px from 1024 px). The fleet page
-  may keep a max width for the card grid.
+  without it, wrapped in try/catch). Default: expanded at ≥1280 px,
+  collapsed from 1024 to 1279 px.
+- **Below 1024 px:** no sidebar; the top bar's menu button opens it as a
+  drawer (Radix Dialog, already in `@ro/ui`), which closes on navigation
+  and on `Esc`.
+
+**Only what works is shown.** No greyed-out "coming soon" entries in either
+bar (`docs/product.md`, "Honesty is a feature" and "plugin sprawl"). Each
+of these appears when its backend exists, and each kills one of the four
+fears:
+
+| Later item | Where | When | Fear |
+|---|---|---|---|
+| Approvals waiting (badge) | top bar; Approvals in the sidebar | Phase 4, supervised runs | break something I cannot undo |
+| Runs in progress, budget used | top bar; Runs in the sidebar | Phase 4 | burn $300 overnight |
+| Alerts: worker went offline, agent exited, disk full | top bar bell | after B4 (disk: P2) | wedged and I cannot tell |
+| Workspaces (git view) | sidebar | Phase 3, P1 | come back and not know |
+| Settings (account, later API tokens) | sidebar | when there is a setting | — |
+| Worker update available | top bar | from v0.3.0 (U17) | — |
+
+The page area drops its `max-w-*` container on workspace pages and uses
+the full width with a 16 px gutter (24 px from 1024 px). The fleet page
+may keep a max width for the card grid.
 
 ### 11.2 Worker workspace: the terminal gets the screen
 
@@ -372,7 +418,7 @@ expanded (240 px)                     collapsed (56 px)
   absent below 1024 px (§5.3 still holds). Each rail section (Machine,
   Recent activity) is a collapsible section with its own header.
 - **Focus mode:** a button next to fullscreen (and `⌘⇧F`) hides the
-  sidebar, the rail and the header, leaving only the terminal and a slim
+  top bar, the sidebar, the rail and the header, leaving only the terminal and a slim
   exit bar; `Esc` is passed to the terminal, so the exit is the button or
   the same shortcut, never `Esc`.
 - **Details tab:** Machine facts open; Connection and Danger zone are
@@ -406,10 +452,12 @@ apps/web/lib/
   hooks/use-visible-interval.ts   poll only while the tab is visible
   hooks/use-workers.ts         one shared listWorkers poll (React context in the shell)
   hooks/use-worker.ts          getWorker + listWorkerSessions for one workspace
+  hooks/use-system-status.ts   getSystemStatus, 30 s, visible-only
   hooks/use-persisted-toggle.ts   localStorage boolean with a default
 apps/web/app/components/
-  shell/   app-shell.tsx, app-sidebar.tsx, mobile-drawer.tsx, account-menu.tsx, worker-switcher.tsx
-  fleet/   fleet-dashboard.tsx, fleet-summary.tsx, worker-card.tsx, fleet-empty.tsx
+  shell/   app-shell.tsx, top-bar.tsx, fleet-stats.tsx, service-health.tsx, account-menu.tsx,
+           worker-switcher.tsx, app-sidebar.tsx, worker-row-menu.tsx, mobile-drawer.tsx
+  fleet/   fleet-dashboard.tsx, worker-card.tsx, fleet-empty.tsx
   workspace/  workspace-header.tsx, workspace-rail.tsx, offline-panel.tsx,
               terminal-tab.tsx, activity-tab.tsx, sessions-tab.tsx, details-tab.tsx, revoke-dialog.tsx
   terminal/   terminal-view.tsx, use-terminal-stream.ts
@@ -429,8 +477,8 @@ Rules:
 ### 11.4 Fixes from the Phase 1 review (18 Oct)
 
 1. **Narrow screens scroll sideways.** At 390 px the top bar is about
-   500 px wide, and the workspace header shows a stray "·". The drawer in
-   §11.1 replaces the top bar; check there is no horizontal scroll at
+   500 px wide, and the workspace header shows a stray "·". The narrow top
+   bar and the drawer in §11.1 fix it; check there is no horizontal scroll at
    390 px on every signed-in page.
 2. **"1 agent working" while the card says idle.** The summary counts
    workers with a running session (`fleet-dashboard.tsx`), the card uses
@@ -447,15 +495,26 @@ Rules:
 
 - [ ] U11 Modular refactor (§11.3): split files, shared `useWorkers`,
       `@ro/ui` primitives, delete `SessionTerminal`. No behaviour change.
-- [ ] U12 Sidebar shell (§11.1): sidebar, collapse, `⌘B`, drawer below
-      1024 px, full-width page area.
-- [ ] U13 Workspace space (§11.2): one-row header, full-height terminal,
+- [ ] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
+      (the fleet page's summary line moves here), service health dot and
+      popover, narrow-screen version.
+- [ ] U13 Sidebar (§11.1): Add worker, workers list with `⋯` menus,
+      collapse and `⌘B`, drawer below 1024 px, full-width page area.
+- [ ] U14 Workspace space (§11.2): one-row header, full-height terminal,
       collapsible rail and sections, focus mode.
-- [ ] U14 Review fixes (§11.4): no horizontal scroll at 390 px, one
+- [ ] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
       activity rule for summary and card, `lib/time.ts`.
-- [ ] U15 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
-      sidebar collapse persists, rail toggle, focus mode enter and exit);
-      unit tests for `lib/time.ts` and `use-persisted-toggle`.
+- [ ] U16 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
+      top-bar numbers match the cards and filter the fleet, sidebar
+      collapse persists, a row's `⋯` revoke asks first, rail toggle, focus
+      mode enter and exit); unit tests for `lib/time.ts` and
+      `use-persisted-toggle`.
+- [ ] U17 After v0.3.0 is released: "N workers out of date" in the top
+      bar. Read `/downloads/LATEST` (same origin; nginx already serves it,
+      `v0.2.1` today) once per page load, compare it with each
+      `worker_version` as semver, link to the update command on
+      `/install`. Hidden when the file is missing (self-hosted, dev) or
+      every worker is current.
 
 ## 12. Rename, icons and random names (D-032)
 
