@@ -206,6 +206,8 @@ skipped, so a new event type never leaks into the UI unreviewed:
 | `worker.session_opened` | Connected (protocol vN) |
 | `worker.session_ended` | Disconnected: {reason in words} |
 | `worker.credential_revoked` | Revoked |
+| `worker.renamed` | Renamed to "{name}" (or "Name reset to the host name") |
+| `worker.icon_changed` | Icon changed |
 | `terminal_session.started` | {Agent} started in tmux `{tmux_name}` |
 | `terminal_session.exited` | {Agent} exited |
 | `terminal_session.input_sent` | Input sent: {n} bytes (consecutive ones within 60 s collapse into one line: "Input sent ×7, 312 bytes") |
@@ -303,6 +305,8 @@ connect, so a name set in the browser would be overwritten. Either the
 dashboard name wins (a nullable override column on `workers`: a schema
 change needing state-model approval) or renaming stays on the machine.
 *Recommendation: stay on the machine for now.*
+**Decided 18 Oct (D-032): the dashboard name wins, with icons and random
+names. Design in §12.**
 
 ## 10. Out of scope
 
@@ -452,3 +456,100 @@ Rules:
 - [ ] U15 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
       sidebar collapse persists, rail toggle, focus mode enter and exit);
       unit tests for `lib/time.ts` and `use-persisted-toggle`.
+
+## 12. Rename, icons and random names (D-032)
+
+Asked for by the owner on 18 Oct: "an option to rename workers, and give
+them random names or icons". Backend and UI by Claude Code, at the owner's
+request.
+
+### 12.1 Data
+
+| Column | Written by | Meaning |
+|---|---|---|
+| `workers.display_name` | the worker, on every connect | the host name or `RO_WORKER_DISPLAY_NAME`, as today |
+| `workers.name` (new, nullable) | the owner; a random one at join | the name to show; wins over `display_name` |
+| `workers.icon` (new, nullable) | the owner; a random one at join | `glyph:colour`, e.g. `rocket:violet` |
+
+`UpsertWorker` writes `name` and `icon` only when it inserts the row, so a
+hello or a re-join never touches them. A worker with no `name` shows its
+host name; one with no `icon` shows the icon derived from its id (a stable
+hash into both lists), so older workers need no backfill.
+
+**Glyphs (24):** `server`, `laptop`, `monitor`, `cpu`, `hard-drive`,
+`cloud`, `bot`, `rocket`, `zap`, `flame`, `leaf`, `mountain`, `sun`, `moon`,
+`star`, `gem`, `anchor`, `compass`, `coffee`, `bird`, `cat`, `dog`, `fish`,
+`turtle`. **Colours (8):** `red`, `orange`, `amber`, `emerald`, `teal`,
+`sky`, `violet`, `pink`. The OpenAPI enums are the contract; the Go lists
+are checked against them in a test, and the UI's glyph map is typed by
+them, so a value missing on either side fails a build or a test.
+
+**Random names** are `adjective-animal` (for example `brave-otter`), from
+two fixed lists in Go of about 64 words each. They are not unique: a
+collision is unlikely in one account and harmless, and a reroll fixes it.
+
+### 12.2 API (additive)
+
+`Worker` gains:
+
+- `display_name`: the name to show (`name`, otherwise the host name). Its
+  meaning for existing clients does not change: it is still what to show.
+- `host_name`: what the machine reports.
+- `name`: the dashboard name, or null.
+- `icon`: `{glyph, color}` or null.
+
+`PATCH /api/v1/workers/{id}` with a JSON object; a field left out is
+unchanged, `null` clears it:
+
+```json
+{ "name": "build-box", "icon": { "glyph": "rocket", "color": "violet" } }
+```
+
+- `name`: trimmed; 1 to 64 characters; no control characters. An empty
+  string after trimming is 400 (send `null` to clear).
+- `icon`: both fields required, each from its enum.
+- 200 with the updated `Worker`; 400 on a bad body; 404 for an unknown
+  worker or another account's (D-009); 403 on a cross-origin request.
+- Each change appends a ledger event: `worker.renamed` (payload:
+  `account_id`, `name`, empty when cleared) and `worker.icon_changed`
+  (payload: `account_id`, `icon`, empty when cleared). Changing a field
+  to the value it already has appends nothing.
+
+`ro workers` / `ro worker` keep printing `display_name`, now the name to
+show.
+
+### 12.3 UI
+
+- **`WorkerAvatar`** in `@ro/ui`: a rounded square with the Lucide glyph
+  in the colour, sizes `sm` (sidebar, switcher), `md` (cards) and `lg`
+  (workspace header). Shown wherever a worker's name is: cards, the
+  switcher, the workspace header, and the Phase 1.5 sidebar when it
+  lands.
+- **Rename dialog** (`Rename` on the card's menu and next to the name in
+  the workspace header; also in Details): a name field with a 🎲 button
+  that fills a random `adjective-animal` name (generated in the browser
+  from the same lists as Go; the server does not need to make it), an
+  icon grid (24 glyphs) and a colour row (8), a live preview, **Reset to
+  host name** (sends `name: null`), and Save. Errors from the server show
+  in the dialog.
+- **Details** shows the host name next to the name.
+- **Activity** shows the two new event types (§6.5).
+
+### 12.4 Tasks
+
+Backend (one PR):
+- [ ] R1 Migration `00005_worker_name_icon.sql`; `worker.Worker` gains
+      `Name`, `Icon`; postgres and memory stores; `SetWorkerName` and
+      `SetWorkerIcon` on `Tx`; store contract tests.
+- [ ] R2 Appearance lists, validation and random picks in
+      `domain/worker`; a random name and icon at join; a test that the Go
+      lists equal the OpenAPI enums.
+- [ ] R3 `Service.UpdateAppearance` (owner only, events) and
+      `PATCH /api/v1/workers/{id}`; OpenAPI; `@ro/api-client`
+      `updateWorker`; handler and service tests.
+
+UI (one PR, after R3):
+- [ ] R4 `WorkerAvatar` in `@ro/ui`; avatars on cards, switcher and
+      header; the rename dialog; host name in Details; the two timeline
+      lines; Playwright coverage for rename, reroll, icon and reset.
+

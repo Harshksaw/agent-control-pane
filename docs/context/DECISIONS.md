@@ -491,3 +491,37 @@ page was hard to change safely.
 **Rules out:** a top-bar-only layout for signed-in pages; per-page copies
 of polling and auth logic; storing layout preferences on the server (they
 are per-browser conveniences).
+
+## D-032 · 2026-10-18 · Workers are renamed in the dashboard and get an icon; new workers get a random name
+
+Asked for by the owner: rename a worker from the dashboard, and give
+workers random names or icons. This settles §9 P3 of
+`docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md`
+the other way from its recommendation; the design is its §12.
+
+- **The dashboard name wins.** `workers` gains two nullable columns:
+  `name` (set from the dashboard) and `icon` (`glyph:colour`).
+  `display_name` stays what the machine reports on every connect (its host
+  name or `RO_WORKER_DISPLAY_NAME`) and is shown as the host name. The API's
+  `display_name` is the name to show: `name` when set, otherwise the
+  reported one. Clearing `name` falls back to the host name.
+- **Icons are a curated Lucide glyph plus a colour** from fixed lists (24
+  glyphs, 8 colours), enumerated in the OpenAPI spec. No emoji, no uploads.
+  A worker with no icon gets one derived from its id, so every worker has
+  one without a backfill.
+- **A new worker gets a random `adjective-animal` name and a random icon
+  when it joins** (by code or by browser approval). Existing workers keep
+  their names until renamed. The rename dialog can reroll a name.
+- `PATCH /api/v1/workers/{id}` changes either field, for the owner only;
+  each change is a ledger event (`worker.renamed`, `worker.icon_changed`).
+- At the owner's request Claude Code builds the UI too (an exception to
+  D-017, like `/connect` and `/signup`), kept in new components so the
+  Phase 1.5 refactor (U11) can move them.
+
+**Why:** host names such as `ubuntu` or `instance-20261018` do not tell
+machines apart, and a name typed in the browser must survive the next
+reconnect.
+**Rules out:** renaming only on the machine (`RO_WORKER_DISPLAY_NAME`) as
+the way to change what the dashboard shows; the machine overwriting a
+dashboard name; free-form emoji or uploaded images as icons for now.
+

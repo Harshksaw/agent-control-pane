@@ -24,6 +24,13 @@ joined; such a worker cannot connect once Task 8 lands. The ownership chain
 is account → worker → terminal session: a TerminalSession needs no owner
 column of its own.
 
+`display_name` is what the machine reports on every connect and is
+overwritten each time. Two nullable columns belong to the owner and are
+never written by the worker (approved 18 Oct, D-032): `name`, set from the
+dashboard, which wins over `display_name` when shown; and `icon`, a
+`glyph:colour` pair from the dashboard's fixed lists. A worker gets a
+random `name` and `icon` when it joins; null means "not set".
+
 ### WorkerSession
 
 One connection from a worker, `wsess_...`. A worker has at most one open
