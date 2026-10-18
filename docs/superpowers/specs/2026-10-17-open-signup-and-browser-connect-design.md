@@ -193,7 +193,10 @@ Built against the OpenAPI contract; nothing here is Claude Code's to build.
 3. **Connect page** `/connect?code=XXXX-XXXX`: signed out, redirect to
    `/login?next=…` (with a link to sign up). Signed in, show the machine's
    name, platform, IP address and how long ago it asked, the code to compare
-   with the terminal, and Approve / Deny. Afterwards say "Connected. Go
+   with the terminal, and Approve / Deny. When `replaces` is set, warn
+   plainly before Approve: "This gives your machine *<name>* a new key and
+   disconnects whatever uses the old one. Approve only if you are
+   reconnecting that machine." (CodeRabbit on #54.) Afterwards say "Connected. Go
    back to the terminal" or "Denied". A 404 says the code is unknown or
    expired, run the command again. A code typed by hand (no `?code=`) gets a
    text box.

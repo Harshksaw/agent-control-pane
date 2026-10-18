@@ -60,7 +60,7 @@ func TestConnectFromTheBrowser(t *testing.T) {
 	ck := "ro_session=" + tok
 	var info map[string]any
 	if resp := send(t, http.DefaultClient, "GET", path, "", nil, &info, "Cookie", ck); resp.StatusCode != 200 ||
-		info["display_name"] != "laptop" || info["os"] != "darwin" || info["user_code"] != s.UserCode || info["ip"] == "" {
+		info["display_name"] != "laptop" || info["os"] != "darwin" || info["user_code"] != s.UserCode || info["ip"] == "" || info["replaces"] != nil {
 		t.Errorf("GET connect request = %d %v", resp.StatusCode, info)
 	}
 	if resp := send(t, http.DefaultClient, "POST", path+"/approve", "https://evil.example", nil, nil, "Cookie", ck); resp.StatusCode != 403 {

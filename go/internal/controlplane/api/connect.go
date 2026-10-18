@@ -46,6 +46,13 @@ type connectInfoJSON struct {
 	IP           string    `json:"ip"`
 	CreatedAt    time.Time `json:"created_at"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// Replaces is null unless approving re-keys one of the caller's workers.
+	Replaces *replacedWorkerJSON `json:"replaces"`
+}
+
+type replacedWorkerJSON struct {
+	WorkerID    string `json:"worker_id"`
+	DisplayName string `json:"display_name"`
 }
 
 func (h *handlers) startConnect(w http.ResponseWriter, r *http.Request) {
@@ -107,10 +114,14 @@ func (h *handlers) getConnectRequest(w http.ResponseWriter, r *http.Request) {
 	if h.connectError(w, "read connect request", err) {
 		return
 	}
-	writeJSON(w, http.StatusOK, connectInfoJSON{
+	out := connectInfoJSON{
 		UserCode: info.UserCode, DisplayName: info.DisplayName, OS: info.OS, Architecture: info.Architecture,
 		IP: info.IP, CreatedAt: info.CreatedAt, ExpiresAt: info.ExpiresAt,
-	})
+	}
+	if info.Replaces != nil {
+		out.Replaces = &replacedWorkerJSON{WorkerID: info.Replaces.WorkerID, DisplayName: info.Replaces.DisplayName}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *handlers) approveConnect(w http.ResponseWriter, r *http.Request) {

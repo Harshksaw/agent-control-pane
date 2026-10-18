@@ -277,8 +277,22 @@ func TestConnectApprovalIsBoundToTheRequestingWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// A request naming the owned worker says, on the approval page, that it
+	// would re-key it; the display name is the asker's to choose.
+	pose, err := f.svc.StartConnect(ctx, workers.ConnectRequest{WorkerID: owned, DisplayName: "new laptop", OS: "linux", Architecture: "amd64"}, testIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := f.svc.ConnectInfo(ctx, testAccount, pose.UserCode, testIP)
+	if err != nil || info.Replaces == nil || info.Replaces.WorkerID != owned || info.Replaces.DisplayName != "build box" {
+		t.Errorf("info for a request naming an owned worker = %+v, %v; want Replaces set to it", info.Replaces, err)
+	}
+
 	stranger := ids.New(ids.Worker)
 	s := f.startConnect(t, stranger)
+	if info, err := f.svc.ConnectInfo(ctx, testAccount, s.UserCode, testIP); err != nil || info.Replaces != nil {
+		t.Errorf("info for a new machine: Replaces = %+v, %v; want nil", info.Replaces, err)
+	}
 	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); err != nil {
 		t.Fatal(err)
 	}

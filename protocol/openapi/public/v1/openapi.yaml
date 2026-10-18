@@ -542,7 +542,7 @@ components:
         secret: { type: string, description: "With approved only: the worker's key (`rowk_…`), shown once" }
     ConnectInfo:
       type: object
-      required: [user_code, display_name, os, architecture, ip, created_at, expires_at]
+      required: [user_code, display_name, os, architecture, ip, created_at, expires_at, replaces]
       properties:
         user_code: { type: string }
         display_name: { type: string }
@@ -551,6 +551,20 @@ components:
         ip: { type: string, description: "The address the request came from" }
         created_at: { type: string, format: date-time }
         expires_at: { type: string, format: date-time }
+        replaces:
+          description: |
+            Null for a new machine. Set when the request names one of the
+            caller's existing workers: approving gives that worker a new key
+            and disconnects the machine using the old one. Show a clear
+            warning naming it; the request's own display_name is chosen by
+            whoever started it.
+          oneOf:
+            - type: "null"
+            - type: object
+              required: [worker_id, display_name]
+              properties:
+                worker_id: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+                display_name: { type: string }
     JoinedWorker:
       type: object
       required: [worker_id, secret]

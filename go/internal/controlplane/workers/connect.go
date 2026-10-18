@@ -3,6 +3,7 @@ package workers
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/auth"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
@@ -99,6 +101,17 @@ type ConnectInfo struct {
 	IP           string
 	CreatedAt    time.Time
 	ExpiresAt    time.Time
+	// Replaces is set when the asking machine's worker id is already one of
+	// the approver's workers: approving gives that worker a new key and
+	// disconnects the machine holding the old one. The page must say so,
+	// since the id, and the display name above, are the asker's to choose.
+	Replaces *ReplacedWorker
+}
+
+// ReplacedWorker is the approver's existing worker that an approval re-keys.
+type ReplacedWorker struct {
+	WorkerID    string
+	DisplayName string
 }
 
 type connectState int
@@ -222,19 +235,29 @@ func (s *Service) PollConnect(ctx context.Context, pollToken, ip string) (Connec
 	return ConnectPoll{Status: ConnectApproved, Joined: j}, nil
 }
 
-// ConnectInfo returns what the approval page shows about a pending request.
-func (s *Service) ConnectInfo(_ context.Context, accountID, userCode, ip string) (ConnectInfo, error) {
+// ConnectInfo returns what the approval page shows about a pending request,
+// including whether approving it would re-key one of accountID's workers.
+func (s *Service) ConnectInfo(ctx context.Context, accountID, userCode, ip string) (ConnectInfo, error) {
 	if accountID == "" {
 		return ConnectInfo{}, errNoAccount
 	}
 	c := s.connects
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	r, err := c.find(s.clock.Now(), accountID, userCode, ip)
 	if err != nil {
+		c.mu.Unlock()
 		return ConnectInfo{}, err
 	}
-	return r.info, nil
+	info, workerID := r.info, r.worker.WorkerID
+	c.mu.Unlock()
+
+	switch v, err := s.Get(ctx, workerID, accountID); {
+	case err == nil:
+		info.Replaces = &ReplacedWorker{WorkerID: v.Worker.ID, DisplayName: v.Worker.DisplayName}
+	case !errors.Is(err, store.ErrNotFound):
+		return ConnectInfo{}, fmt.Errorf("read connect request: %w", err)
+	}
+	return info, nil
 }
 
 // ApproveConnect joins the request's machine to accountID: it issues a join

@@ -423,6 +423,17 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at: string;
+            /**
+             * @description Null for a new machine. Set when the request names one of the
+             *     caller's existing workers: approving gives that worker a new key
+             *     and disconnects the machine using the old one. Show a clear
+             *     warning naming it; the request's own display_name is chosen by
+             *     whoever started it.
+             */
+            replaces: null | {
+                worker_id: string;
+                display_name: string;
+            };
         };
         JoinedWorker: {
             worker_id: string;
