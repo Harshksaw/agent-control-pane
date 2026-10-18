@@ -47,6 +47,9 @@ type Config struct {
 	// SetupToken fixes the first-run setup token, for scripted installs.
 	// Empty means a random one, printed at start-up while no account exists.
 	SetupToken string
+	// OpenSignup lets anyone create an account on the website
+	// (RO_SIGNUP=open, D-029). Then there is no setup token.
+	OpenSignup bool
 	// SessionTTL is how long a login lasts.
 	SessionTTL time.Duration
 	// SecureCookie sets Secure on the session cookie. On by default outside
@@ -88,6 +91,13 @@ func LoadConfig(e *config.Env) (Config, error) {
 	if c.DownloadURL != "" && !downloadURLPattern.MatchString(c.DownloadURL) {
 		// It is pasted into a shell on the new machine: https, no shell syntax.
 		return c, fmt.Errorf("RO_DOWNLOAD_URL must be a plain https URL such as https://host/downloads, got %q", c.DownloadURL)
+	}
+	switch signup := e.String("RO_SIGNUP", "closed"); signup {
+	case "open":
+		c.OpenSignup = true
+	case "closed":
+	default:
+		return c, fmt.Errorf("RO_SIGNUP must be open or closed, got %q", signup)
 	}
 	if c.HeartbeatInterval%time.Second != 0 {
 		return c, fmt.Errorf("RO_WORKER_HEARTBEAT_INTERVAL must be whole seconds, got %v", c.HeartbeatInterval)
@@ -252,7 +262,7 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 		return nil, err
 	}
 	// Accounts (D-009): every /api/ route but sign-in needs a session.
-	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken}, log)
+	accts, err := accounts.New(ctx, db, clock.Real{}, accounts.Config{SessionTTL: cfg.SessionTTL, SetupToken: cfg.SetupToken, OpenSignup: cfg.OpenSignup}, log)
 	if err != nil {
 		return nil, err
 	}

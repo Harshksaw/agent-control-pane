@@ -18,7 +18,7 @@ func TestLoggingRedactsTokens(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, prefix := range []string{LoginTokenPrefix, WorkerSecretPrefix} {
+	for _, prefix := range []string{LoginTokenPrefix, WorkerSecretPrefix, ConnectPollPrefix} {
 		tok, _ := NewToken(prefix)
 		log.Info("got "+tok, "token", tok, "err", fmt.Errorf("lookup %s: %w", tok, errors.New("boom")))
 		if strings.Contains(buf.String(), strings.TrimPrefix(tok, prefix)) {

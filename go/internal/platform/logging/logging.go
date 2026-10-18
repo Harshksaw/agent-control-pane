@@ -59,13 +59,14 @@ func New(w io.Writer, o Options) (*slog.Logger, error) {
 }
 
 // secretToken matches the bearer secrets the control plane issues: login
-// session tokens (rols_) and worker keys (rowk_), base64url after the prefix.
+// session tokens (rols_), worker keys (rowk_) and connect poll tokens (rocp_),
+// base64url after the prefix.
 // The prefixes are owned by internal/controlplane/auth, whose tests check that
 // this stays in step. Logging cannot import it: workers use this package too.
 // There is no word boundary before the prefix, so a token glued to other
 // text (token_rols_…, %3Drols_… in a URL) is still caught; the 16-character
 // floor keeps ordinary words like "controls_" out.
-var secretToken = regexp.MustCompile(`(rols|rowk)_[A-Za-z0-9_-]{16,}`)
+var secretToken = regexp.MustCompile(`(rols|rowk|rocp)_[A-Za-z0-9_-]{16,}`)
 
 func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[REDACTED]") }
 

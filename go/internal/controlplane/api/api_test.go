@@ -41,6 +41,7 @@ type envOptions struct {
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
 	recheck      time.Duration // how often an open stream re-checks its session
+	openSignup   bool          // RO_SIGNUP=open
 }
 
 type env struct {
@@ -62,7 +63,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accts, err := accounts.New(context.Background(), st, clock.Real{}, accounts.Config{}, log)
+	accts, err := accounts.New(context.Background(), st, clock.Real{}, accounts.Config{OpenSignup: o.openSignup}, log)
 	if err != nil {
 		t.Fatal(err)
 	}

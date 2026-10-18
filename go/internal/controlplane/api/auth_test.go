@@ -243,3 +243,52 @@ func TestOpenStreamClosesOnLogout(t *testing.T) {
 		t.Fatalf("read after logout: err = %v, want close %d (signed out)", err, websocket.StatusPolicyViolation)
 	}
 }
+
+func TestSignupWhenClosed(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	u := e.srv.URL
+	var state struct{ Needed, Signup bool }
+	send(t, http.DefaultClient, "GET", u+"/api/v1/auth/setup", "", nil, &state)
+	if !state.Needed || state.Signup {
+		t.Errorf("setup state = %+v, want needed and no sign-up", state)
+	}
+	body := map[string]string{"email": testEmail, "password": testPassword}
+	if resp := send(t, http.DefaultClient, "POST", u+"/api/v1/auth/signup", u, body, nil); resp.StatusCode != 403 {
+		t.Errorf("sign-up while closed = %d, want 403", resp.StatusCode)
+	}
+}
+
+func TestSignup(t *testing.T) {
+	e := newEnv(t, envOptions{openSignup: true})
+	c := http.DefaultClient
+	u := e.srv.URL
+
+	var state struct{ Needed, Signup bool }
+	send(t, c, "GET", u+"/api/v1/auth/setup", "", nil, &state)
+	if state.Needed || !state.Signup {
+		t.Errorf("setup state = %+v, want sign-up and no setup", state)
+	}
+	body := map[string]string{"email": testEmail, "password": testPassword}
+	if resp := send(t, c, "POST", u+"/api/v1/auth/signup", "https://evil.example", body, nil); resp.StatusCode != 403 {
+		t.Errorf("sign-up from another origin = %d, want 403", resp.StatusCode)
+	}
+	if resp := send(t, c, "POST", u+"/api/v1/auth/signup", u, map[string]string{"email": "nope", "password": testPassword}, nil); resp.StatusCode != 400 {
+		t.Errorf("sign-up with a bad email = %d, want 400", resp.StatusCode)
+	}
+	var me struct{ ID, Email string }
+	resp := send(t, c, "POST", u+"/api/v1/auth/signup", u, body, &me)
+	ck := sessionCookie(resp)
+	if resp.StatusCode != 200 || me.Email != testEmail || ck == nil || !ck.HttpOnly {
+		t.Fatalf("sign-up = %d %+v, cookie %v", resp.StatusCode, me, ck)
+	}
+	var got struct{ ID, Email string }
+	if resp := send(t, c, "GET", u+"/api/v1/auth/me", "", nil, &got, "Cookie", "ro_session="+ck.Value); resp.StatusCode != 200 || got != me {
+		t.Errorf("me after sign-up = %d %+v, want %+v", resp.StatusCode, got, me)
+	}
+	if resp := send(t, c, "POST", u+"/api/v1/auth/signup", u, body, nil); resp.StatusCode != 409 {
+		t.Errorf("sign-up with a taken email = %d, want 409", resp.StatusCode)
+	}
+	if resp := send(t, c, "POST", u+"/api/v1/auth/setup", u, map[string]string{"setup_token": "x", "email": "b@example.com", "password": testPassword}, nil); resp.StatusCode != 409 {
+		t.Errorf("setup while sign-up is open = %d, want 409", resp.StatusCode)
+	}
+}

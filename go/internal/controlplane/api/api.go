@@ -90,6 +90,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a := http.NewServeMux()
 	a.HandleFunc("GET /api/v1/auth/setup", h.getSetup)
 	a.HandleFunc("POST /api/v1/auth/setup", h.setup)
+	a.HandleFunc("POST /api/v1/auth/signup", h.signup)
 	a.HandleFunc("POST /api/v1/auth/login", h.login)
 	a.HandleFunc("POST /api/v1/auth/logout", h.logout)
 
@@ -100,6 +101,9 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("GET /api/v1/workers/{id}", need(h.getWorker))
 	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
 	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
+	a.Handle("GET /api/v1/connect-requests/{code}", need(h.getConnectRequest))
+	a.Handle("POST /api/v1/connect-requests/{code}/approve", need(h.approveConnect))
+	a.Handle("POST /api/v1/connect-requests/{code}/deny", need(h.denyConnect))
 	if d.Terminals != nil {
 		// The session check runs before the WebSocket upgrade, and again
 		// while the stream is open.
@@ -115,8 +119,12 @@ func Routes(mux *http.ServeMux, d Deps) {
 	}))
 	mux.Handle("/api/", h.checkOrigin(a))
 	// The join exchange needs neither a session nor an Origin: the single-use
-	// code and the per-IP limit protect it.
+	// code and the per-IP limit protect it. Nor do a connect request's start
+	// and poll, which a new machine makes before it has any credential: the
+	// per-IP limit and the poll token protect them.
 	mux.HandleFunc("POST /api/v1/workers/join", h.joinWorker)
+	mux.HandleFunc("POST /api/v1/workers/connect", h.startConnect)
+	mux.HandleFunc("POST /api/v1/workers/connect/poll", h.pollConnect)
 }
 
 type handlers struct{ Deps }

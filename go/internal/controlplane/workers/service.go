@@ -47,6 +47,7 @@ type Service struct {
 	log   *slog.Logger
 
 	joinFails *ratelimit.Limiter // failed join-code exchanges per IP (join.go)
+	connects  *connects          // pending connect requests (connect.go)
 }
 
 // NewService returns a Service.
@@ -57,6 +58,7 @@ func NewService(st store.Store, clk clock.Clock, cfg Config, log *slog.Logger) (
 	return &Service{
 		store: st, clock: clk, cfg: cfg, log: log,
 		joinFails: ratelimit.New(maxFailedJoins, joinFailWindow),
+		connects:  newConnects(),
 	}, nil
 }
 

@@ -44,16 +44,17 @@ POST /api/v1/auth/signup  {email, password}
   400  bad email, password too short or too long
   403  sign-up is closed (RO_SIGNUP is not "open")
   409  the email already has an account
-  429  this IP has made too many accounts lately
+  429  this IP made 5 accounts, or 30 attempts, in the last hour
 ```
 
 - It needs the Origin check like every other API POST.
 - It reuses the setup path's account creation: one transaction creates the
   account, starts a login session, and records `account.created` with
   `via: "signup"` and `account.login_succeeded`.
-- Limit: 5 new accounts per IP (IPv6 by /64) per hour, counted on success.
-  Failed attempts are not counted; they cost the attacker nothing we need
-  to protect.
+- Limits per IP (IPv6 by /64) per hour: 5 new accounts, counted on success,
+  and 30 attempts, counted always. Each attempt hashes a password in one of
+  the hash slots that logins share, even when its email turns out to be
+  taken, so failures are not free (CodeRabbit on #53).
 - 409 tells a caller that an email has an account. Login does not. That is
   accepted: a sign-up form that hides it has to send mail to explain, and
   there is no mail delivery (§8).
@@ -64,8 +65,12 @@ POST /api/v1/auth/signup  {email, password}
 ## 4. Connecting a worker from the browser
 
 This is the OAuth 2.0 device authorization grant (RFC 8628) in shape, as
-`gh auth login` and the coding-agent CLIs use. Its end product is a join code,
-so the credential path of §4.3 of the accounts design is not touched.
+`gh auth login` and the coding-agent CLIs use. Approval issues an ordinary
+join code, and the control plane spends it itself, through the same `Join`,
+for the worker that started the request. So the credential path of §4.3 of
+the accounts design is not touched, and the code never leaves the server
+(CodeRabbit on #54: a code handed to the worker could have been spent on
+another worker id the approver owns, rotating that worker's key).
 
 ```mermaid
 sequenceDiagram
@@ -74,8 +79,8 @@ sequenceDiagram
     participant CP as Control plane
     participant B as Browser
     W->>CP: POST /api/v1/workers/connect {worker_id, display_name, os, architecture}
-    CP-->>W: {user_code "K7QM-2XRA", poll_token, verification_url, interval 3, expires_at}
-    W->>W: print the link and the code; open the browser if there is a display
+    CP-->>W: {user_code "K7QM-2XRA", poll_token, interval 3, expires_at}
+    W->>W: print <server>/connect?code=K7QM-2XRA; open the browser if there is a display
     loop every interval seconds
         W->>CP: POST /api/v1/workers/connect/poll {poll_token}
         CP-->>W: {status: "pending"}
@@ -86,17 +91,16 @@ sequenceDiagram
     B->>CP: POST /api/v1/connect-requests/K7QM-2XRA/approve
     CP->>CP: create a join code for the account; keep it with the request
     W->>CP: POST /api/v1/workers/connect/poll {poll_token}
-    CP-->>W: {status: "approved", code: "<join code>"}
-    W->>CP: POST /api/v1/workers/join {code, worker_id, …}   (unchanged)
-    CP-->>W: {worker_id, secret}
+    CP->>CP: Join(code, the request's worker_id, …)
+    CP-->>W: {status: "approved", worker_id, secret}
 ```
 
 ### Routes
 
 | Route | Auth | Result |
 |---|---|---|
-| `POST /api/v1/workers/connect` | none, per-IP limit | 201 `{user_code, poll_token, verification_url, interval, expires_at}` |
-| `POST /api/v1/workers/connect/poll` | the poll token | 200 `{status: pending \| approved \| denied, code?}`; 404 unknown or expired |
+| `POST /api/v1/workers/connect` | none, per-IP limit | 201 `{user_code, poll_token, interval, expires_at}`; 429 over the limit; 503 when 1,000 are pending |
+| `POST /api/v1/workers/connect/poll` | the poll token | 200 `{status: pending \| approved \| denied, worker_id?, secret?}`; 404 unknown or expired; 403 the worker belongs to another account |
 | `GET /api/v1/connect-requests/{user_code}` | session | 200 the request's machine details; 404 unknown, expired or already decided |
 | `POST /api/v1/connect-requests/{user_code}/approve` | session | 204; 404 as above |
 | `POST /api/v1/connect-requests/{user_code}/deny` | session | 204; 404 as above |
@@ -107,11 +111,13 @@ Origin. The three browser routes need both.
 ### Rules
 
 - A request lives 15 minutes, like a join code. It is decided once: approve
-  or deny. After approval, the first poll that receives the join code ends
-  the request; the join code then has its own 15 minutes.
+  or deny. After approval, the first poll joins the worker and ends the
+  request. If the approval came late, the request lives on for the join
+  code's own 15 minutes.
 - The user code is 8 Crockford base32 characters (40 bits), like a join code,
   and is normalised the same way. The poll token is a 32-byte random token.
-  Only its hash is kept. Only the poll token's holder receives the join code.
+  Only its hash is kept. Only the poll token's holder receives the secret,
+  and only for the worker id it started with.
 - Approving binds the machine to the **approver's** account. Two risks
   follow, as in every device flow:
   - *Guessing a live user code* to claim someone's machine. 40 bits, 15
@@ -124,9 +130,12 @@ Origin. The three browser routes need both.
     ran yourself just now.
 - Starting requests is limited to 10 per IP in 15 minutes. At most 1,000
   requests are pending at once. Beyond that, starting one returns 503.
-- `verification_url` is `https://<public host>/connect?code=<user code>`. The
-  public host is computed as for the join command (`publicHost`). The browser
-  does the sign-in and the return to `/connect` itself.
+- The worker builds the approval link itself, `<server>/connect?code=<user
+  code>`, from the `--server` it just reached. The server does not compute
+  it, so no Host header is trusted for it. The browser handles the sign-in
+  and the return to `/connect` itself.
+- The poll token has its own prefix, `rocp_`, which the logs redact like
+  `rols_` and `rowk_`.
 - Polling faster than `interval` is not punished; the worker keeps to it.
 
 ### `ro-worker join` without `--code`
@@ -165,7 +174,7 @@ events). Losing pending requests on a restart costs a re-run of the command.
 A second control-plane instance would need them shared; there is one.
 
 Events: `worker.connect_approved` (subject: the account; payload
-`join_code_id`, `display_name`, `ip`) is recorded in the same transaction as
+`join_code_id`, `worker_id`, `display_name`, `ip`) is recorded in the same transaction as
 the join code, so the ledger shows where the code came from.
 `worker.joined` follows as today. A denial is not recorded.
 
@@ -185,7 +194,10 @@ Built against the OpenAPI contract; nothing here is Claude Code's to build.
 3. **Connect page** `/connect?code=XXXX-XXXX`: signed out, redirect to
    `/login?next=…` (with a link to sign up). Signed in, show the machine's
    name, platform, IP address and how long ago it asked, the code to compare
-   with the terminal, and Approve / Deny. Afterwards say "Connected. Go
+   with the terminal, and Approve / Deny. When `replaces` is set, warn
+   plainly before Approve: "This gives your machine *<name>* a new key and
+   disconnects whatever uses the old one. Approve only if you are
+   reconnecting that machine." (CodeRabbit on #54.) Afterwards say "Connected. Go
    back to the terminal" or "Denied". A 404 says the code is unknown or
    expired, run the command again. A code typed by hand (no `?code=`) gets a
    text box.
@@ -219,9 +231,9 @@ Built against the OpenAPI contract; nothing here is Claude Code's to build.
 
 Backend (Claude Code), one PR each:
 
-- [ ] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
+- [x] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
   `signup` field on `GET /auth/setup`, the per-IP limit, OpenAPI, tests.
-- [ ] **S2, connect requests:** the in-memory store, the five routes, the
+- [x] **S2, connect requests:** the in-memory store, the five routes, the
   event, OpenAPI, tests (including expiry, deny, guessing limits, the
   single hand-over of the code).
 - [x] **S3, `ro-worker join` without `--code`**, and `install.sh` (no code →
