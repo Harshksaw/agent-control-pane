@@ -57,16 +57,23 @@ export default function ConnectPage() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const load = useCallback(async (code: string) => {
-    setState({ kind: "loading", code });
-    setActionError(null);
-    try {
-      const request = await getConnectRequest(code);
-      setState({ kind: "ready", code, request });
-    } catch (err) {
-      setState({ kind: "failed", message: explain(err) });
-    }
-  }, []);
+  const load = useCallback(
+    async (code: string) => {
+      setState({ kind: "loading", code });
+      setActionError(null);
+      try {
+        const request = await getConnectRequest(code);
+        setState({ kind: "ready", code, request });
+      } catch (err) {
+        if (err instanceof AuthError && err.status === 401) {
+          router.replace(withNext("/login", window.location.pathname + window.location.search));
+          return;
+        }
+        setState({ kind: "failed", message: explain(err) });
+      }
+    },
+    [router],
+  );
 
   useEffect(() => {
     let active = true;
@@ -110,6 +117,10 @@ export default function ConnectPage() {
         setState({ kind: "denied" });
       }
     } catch (err) {
+      if (err instanceof AuthError && err.status === 401) {
+        router.replace(withNext("/login", window.location.pathname + window.location.search));
+        return;
+      }
       if (err instanceof AuthError && err.status === 404) {
         setState({ kind: "failed", message: explain(err) });
       } else {

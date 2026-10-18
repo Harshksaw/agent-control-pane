@@ -10,7 +10,6 @@ import { nextFromLocation, withNext } from "@/lib/next-path";
 export default function LoginPage() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
-  const [setupNeeded, setSetupNeeded] = useState(false);
   const [signupOpen, setSignupOpen] = useState(false);
   // Where to go after signing in (?next=), e.g. back to /connect.
   const [next, setNext] = useState("/");
@@ -34,10 +33,11 @@ export default function LoginPage() {
           router.replace(target);
           return;
         }
-        setNext(target);
         if (setupStatus.needed) {
-          setSetupNeeded(true);
+          router.replace(withNext("/setup", target));
+          return;
         }
+        setNext(target);
         setSignupOpen(setupStatus.signup);
       })
       .finally(() => {
@@ -85,19 +85,6 @@ export default function LoginPage() {
           <h1 className="text-2xl font-semibold tracking-tight">Sign In</h1>
           <p className="mt-1 text-sm text-zinc-500">Sign in to access your remote control plane.</p>
         </div>
-
-        {setupNeeded && (
-          <div
-            role="status"
-            className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-200"
-          >
-            System is uninitialized.{" "}
-            <Link href={withNext("/setup", next)} className="font-semibold underline">
-              Run initial setup
-            </Link>{" "}
-            to create the first account.
-          </div>
-        )}
 
         {error && (
           <div
@@ -166,18 +153,6 @@ export default function LoginPage() {
               className="font-medium text-zinc-900 underline dark:text-zinc-100"
             >
               Sign up
-            </Link>
-          </p>
-        )}
-
-        {setupNeeded && (
-          <p className="mt-6 text-center text-xs text-zinc-500">
-            First time?{" "}
-            <Link
-              href={withNext("/setup", next)}
-              className="font-medium text-zinc-900 underline dark:text-zinc-100"
-            >
-              Set up control plane
             </Link>
           </p>
         )}

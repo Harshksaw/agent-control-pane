@@ -15,7 +15,7 @@ import {
   DialogTitle,
 } from "@ro/ui";
 
-import { createJoinCode, type JoinCodeResponse } from "@/lib/auth";
+import { AuthError, createJoinCode, type JoinCodeResponse } from "@/lib/auth";
 
 interface AddWorkerProps {
   isOpen: boolean;
@@ -48,6 +48,18 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
       const diff = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
       setRemainingSeconds(diff);
     } catch (err: unknown) {
+      if (
+        (err instanceof AuthError && err.status === 401) ||
+        (err &&
+          typeof err === "object" &&
+          "status" in err &&
+          (err as { status: number }).status === 401)
+      ) {
+        // Sign-out: a full reload clears in-memory state.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/login");
+        return;
+      }
       setError(err instanceof Error ? err.message : "Failed to generate join code.");
     } finally {
       setLoading(false);
@@ -68,6 +80,18 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
       })
       .catch((err: unknown) => {
         if (!active) return;
+        if (
+          (err instanceof AuthError && err.status === 401) ||
+          (err &&
+            typeof err === "object" &&
+            "status" in err &&
+            (err as { status: number }).status === 401)
+        ) {
+          // Sign-out: a full reload clears in-memory state.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          window.location.assign("/login");
+          return;
+        }
         setError(err instanceof Error ? err.message : "Failed to generate join code.");
       });
 

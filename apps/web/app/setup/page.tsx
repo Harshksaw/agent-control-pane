@@ -141,7 +141,7 @@ export default function SetupPage() {
               required
               value={setupToken}
               onChange={(e) => setSetupToken(e.target.value)}
-              placeholder="e.g. 7Q4M-2XRA"
+              placeholder="32 hex characters, e.g. 4a1f0b2c3d4e5f6a7b8c9d0e1f2a3b4c"
               className="mt-1.5 block w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-400"
             />
             <p className="mt-1 text-xs text-zinc-400">
