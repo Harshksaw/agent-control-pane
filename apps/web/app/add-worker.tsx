@@ -16,6 +16,7 @@ import {
 } from "@ro/ui";
 
 import { AuthError, createJoinCode, type JoinCodeResponse } from "@/lib/auth";
+import { withNext } from "@/lib/next-path";
 
 interface AddWorkerProps {
   isOpen: boolean;
@@ -56,8 +57,9 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
           (err as { status: number }).status === 401)
       ) {
         // Sign-out: a full reload clears in-memory state.
-        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-        window.location.assign("/login");
+        window.location.assign(
+          withNext("/login", window.location.pathname + window.location.search),
+        );
         return;
       }
       setError(err instanceof Error ? err.message : "Failed to generate join code.");
@@ -88,8 +90,9 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
             (err as { status: number }).status === 401)
         ) {
           // Sign-out: a full reload clears in-memory state.
-          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-          window.location.assign("/login");
+          window.location.assign(
+            withNext("/login", window.location.pathname + window.location.search),
+          );
           return;
         }
         setError(err instanceof Error ? err.message : "Failed to generate join code.");

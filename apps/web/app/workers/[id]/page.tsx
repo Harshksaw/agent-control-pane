@@ -37,7 +37,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
-  const [liveStatus, setLiveStatus] = useState<SessionStatus | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  // The last status frame, with the session it came from, so a frame from an
+  // ended session never describes the next one.
+  const [statusFrame, setStatusFrame] = useState<{
+    sessionId: string;
+    status: SessionStatus;
+  } | null>(null);
 
   // Revoke dialog state
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
@@ -88,13 +94,16 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const loadWorkerData = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
     try {
+      // A failed sessions poll keeps the previous list: dropping it would
+      // unmount the live terminal and lose its scrollback.
       const [w, s] = await Promise.all([
         api.getWorker(workerId),
-        api.listWorkerSessions(workerId).catch(() => []),
+        api.listWorkerSessions(workerId).catch(() => null),
       ]);
       setWorker(w);
-      setSessions(s);
+      if (s !== null) setSessions(s);
       setNotFound(false);
+      setLoadFailed(false);
     } catch (err: unknown) {
       if (
         err &&
@@ -103,6 +112,8 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
         (err as { status: number }).status === 404
       ) {
         setNotFound(true);
+      } else {
+        setLoadFailed(true);
       }
     } finally {
       setLoading(false);
@@ -162,7 +173,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   if (account === null) return null;
 
   // 404 Error page (§5.4)
-  if (notFound || !worker) {
+  if (notFound) {
     return (
       <AppShell account={account}>
         <div className="mx-auto max-w-lg py-16 text-center">
@@ -187,9 +198,59 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     );
   }
 
+  // Any other failure before the first load: the worker may well exist.
+  if (!worker) {
+    return (
+      <AppShell account={account}>
+        <div className="mx-auto max-w-lg py-16 text-center">
+          <div
+            data-testid="worker-load-error"
+            className="rounded-xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+          >
+            <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              Could not load this worker
+            </h2>
+            <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+              {loadFailed
+                ? "The control plane did not answer. This page keeps retrying."
+                : "Waiting for the control plane."}
+            </p>
+            <div className="mt-6 flex items-center justify-center gap-4">
+              <Button type="button" variant="secondary" size="sm" onClick={loadWorkerData}>
+                Retry now
+              </Button>
+              <Link
+                href="/"
+                className="inline-flex items-center gap-1 text-xs font-medium text-zinc-800 dark:text-zinc-200 underline hover:text-zinc-600 dark:hover:text-zinc-400"
+              >
+                ← Return to fleet dashboard
+              </Link>
+            </div>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
   const isOnline = worker.status === "online";
   const liveSession = sessions.find((s) => s.status === "running") ?? null;
   const lastEndedSession = sessions.find((s) => s.status === "exited") ?? null;
+  const liveStatus =
+    statusFrame && liveSession && statusFrame.sessionId === liveSession.id
+      ? statusFrame.status
+      : null;
+
+  // The header's session: the live one, or else the last one that ended.
+  // A STATE_EXITED frame wins over a poll that has not caught up yet.
+  const headerSessionStatus =
+    liveStatus?.state === "STATE_EXITED"
+      ? "exited"
+      : liveSession
+        ? "running"
+        : lastEndedSession
+          ? "exited"
+          : null;
+  const headerEndedAt = liveSession?.ended_at ?? lastEndedSession?.ended_at;
 
   const agentLabel = liveSession
     ? formatAgentLabel(liveSession.agent_type)
@@ -237,11 +298,9 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               </span>
               <ActivityDot
                 workerStatus={worker.status}
-                sessionStatus={
-                  liveStatus ? "running" : (liveSession?.status ?? (isOnline ? "running" : null))
-                }
+                sessionStatus={headerSessionStatus}
                 lastOutputUnixMs={liveStatus?.lastOutputUnixMs}
-                endedAt={liveSession?.ended_at}
+                endedAt={headerEndedAt}
                 lastHeartbeatAt={worker.session?.last_heartbeat_at}
               />
             </div>
@@ -310,7 +369,9 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                   <TerminalView
                     key={liveSession.id}
                     sessionId={liveSession.id}
-                    onStatusChange={(status: SessionStatus) => setLiveStatus(status)}
+                    onStatusChange={(status: SessionStatus) =>
+                      setStatusFrame({ sessionId: liveSession.id, status })
+                    }
                   />
                 ) : (
                   /* No Live Session Panel */

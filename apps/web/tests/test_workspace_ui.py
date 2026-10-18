@@ -1,11 +1,14 @@
+import atexit
 import http.server
 import json
 import os
+import pathlib
 import signal
 import subprocess
 import sys
 import threading
 import time
+import urllib.request
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
@@ -200,7 +203,8 @@ def main():
     if os.path.exists(manifest_path):
         try:
             with open(manifest_path, "r") as f:
-                manifest = json.load(f)
+                original = f.read()
+            manifest = json.loads(original)
             modified = False
             for rw in manifest.get("rewrites", {}).get("afterFiles", []):
                 if rw.get("source") == "/api/v1/:path*":
@@ -211,6 +215,9 @@ def main():
             if modified:
                 with open(manifest_path, "w") as f:
                     json.dump(manifest, f, indent=2)
+                # Put the build's own destination back however the test ends,
+                # or a later `pnpm start` of this build proxies to the mock.
+                atexit.register(pathlib.Path(manifest_path).write_text, original)
         except Exception as e:
             print(f"Warning: could not inspect routes-manifest.json: {e}")
 
@@ -218,23 +225,25 @@ def main():
         ["pnpm", "start", "--port", str(WEB_PORT)],
         cwd=worktree_apps_web,
         env=env,
-        stdout=subprocess.PIPE,
+        # Nothing reads a pipe once the server is up, and a full one would
+        # block next start mid-test.
+        stdout=subprocess.DEVNULL,
         stderr=subprocess.STDOUT,
-        text=True,
         start_new_session=True,
     )
 
     ready = False
-    for line in web_proc.stdout:
-        print(line, end="")
-        if "ready" in line.lower() or "started" in line.lower() or "localhost:" in line:
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{WEB_PORT}/login", timeout=1)
             ready = True
             break
-        if web_proc.poll() is not None:
-            break
+        except Exception:
+            time.sleep(0.5)
 
     if not ready:
-        time.sleep(2)
+        os.killpg(web_proc.pid, signal.SIGKILL)
+        sys.exit("Next.js did not start within 30 seconds")
 
     print(f"[3/4] Running Playwright U7 tests against http://127.0.0.1:{WEB_PORT}...")
     try:

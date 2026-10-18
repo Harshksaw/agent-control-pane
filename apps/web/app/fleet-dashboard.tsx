@@ -19,6 +19,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<FilterOption>("all");
   const [copied, setCopied] = useState(false);
 
@@ -27,6 +28,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     try {
       const workerList = await api.listWorkers();
       setWorkers(workerList);
+      setLoadFailed(false);
 
       // In Phase 1: poll sessions per online worker
       const onlineWorkers = workerList.filter((w) => w.status === "online");
@@ -48,6 +50,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
       setSessionsByWorker(mapping);
     } catch (err) {
       console.warn("Failed to refresh fleet workers", err);
+      setLoadFailed(true);
     } finally {
       setLoading(false);
     }
@@ -114,6 +117,29 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
         <div className="flex items-center gap-2 text-sm text-zinc-500">
           <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
           Loading fleet status…
+        </div>
+      </div>
+    );
+  }
+
+  // A failed load is not an empty fleet: keep the onboarding text for a list
+  // that came back empty.
+  if (loadFailed && workers.length === 0) {
+    return (
+      <div className="mx-auto max-w-2xl py-8">
+        <div
+          data-testid="fleet-load-error"
+          className="rounded-2xl border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+        >
+          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+            Could not load your machines
+          </h2>
+          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+            The dashboard keeps retrying every few seconds.
+          </p>
+          <Button type="button" variant="secondary" size="sm" onClick={loadData} className="mt-4">
+            Retry now
+          </Button>
         </div>
       </div>
     );
