@@ -146,9 +146,54 @@ func withTTY(f func(*os.File) error) error {
 	return f(tty)
 }
 
+func themeRO() *huh.Theme {
+	t := huh.ThemeBase()
+
+	var (
+		normalFg  = lipgloss.AdaptiveColor{Light: "235", Dark: "252"}
+		emerald   = lipgloss.AdaptiveColor{Light: "#059669", Dark: "#10B981"}
+		emeraldBg = lipgloss.AdaptiveColor{Light: "#047857", Dark: "#059669"}
+		white     = lipgloss.Color("#FFFFFF")
+		muted     = lipgloss.AdaptiveColor{Light: "244", Dark: "243"}
+		red       = lipgloss.AdaptiveColor{Light: "#DC2626", Dark: "#F87171"}
+	)
+
+	t.Focused.Base = t.Focused.Base.BorderForeground(lipgloss.Color("238"))
+	t.Focused.Card = t.Focused.Base
+	t.Focused.Title = t.Focused.Title.Foreground(normalFg).Bold(true)
+	t.Focused.Directory = t.Focused.Directory.Foreground(emerald)
+	t.Focused.Description = t.Focused.Description.Foreground(muted)
+	t.Focused.ErrorIndicator = t.Focused.ErrorIndicator.Foreground(red)
+	t.Focused.ErrorMessage = t.Focused.ErrorMessage.Foreground(red)
+	t.Focused.SelectSelector = t.Focused.SelectSelector.Foreground(emerald).SetString("> ")
+	t.Focused.NextIndicator = t.Focused.NextIndicator.Foreground(emerald)
+	t.Focused.PrevIndicator = t.Focused.PrevIndicator.Foreground(emerald)
+	t.Focused.Option = t.Focused.Option.Foreground(normalFg)
+	t.Focused.SelectedOption = t.Focused.SelectedOption.Foreground(emerald).Bold(true)
+	t.Focused.SelectedPrefix = lipgloss.NewStyle().Foreground(emerald).SetString("✓ ")
+	t.Focused.UnselectedPrefix = lipgloss.NewStyle().Foreground(muted).SetString("• ")
+	t.Focused.UnselectedOption = t.Focused.UnselectedOption.Foreground(normalFg)
+	t.Focused.FocusedButton = t.Focused.FocusedButton.Foreground(white).Background(emeraldBg).Bold(true)
+	t.Focused.BlurredButton = t.Focused.BlurredButton.Foreground(normalFg).Background(lipgloss.AdaptiveColor{Light: "252", Dark: "237"})
+
+	t.Focused.TextInput.Cursor = t.Focused.TextInput.Cursor.Foreground(emerald)
+	t.Focused.TextInput.Placeholder = t.Focused.TextInput.Placeholder.Foreground(muted)
+	t.Focused.TextInput.Prompt = t.Focused.TextInput.Prompt.Foreground(emerald)
+
+	t.Blurred = t.Focused
+	t.Blurred.Base = t.Focused.Base.BorderStyle(lipgloss.HiddenBorder())
+	t.Blurred.Card = t.Blurred.Base
+	t.Blurred.NextIndicator = lipgloss.NewStyle()
+	t.Blurred.PrevIndicator = lipgloss.NewStyle()
+
+	t.Group.Title = t.Focused.Title
+	t.Group.Description = t.Focused.Description
+	return t
+}
+
 func runForm(tty *os.File, field huh.Field) error {
 	err := huh.NewForm(huh.NewGroup(field)).
-		WithTheme(huh.ThemeCharm()).
+		WithTheme(themeRO()).
 		WithInput(tty).
 		WithOutput(tty).
 		WithShowHelp(true).
