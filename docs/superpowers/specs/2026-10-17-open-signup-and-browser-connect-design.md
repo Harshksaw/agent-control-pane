@@ -238,7 +238,7 @@ Backend (Claude Code), one PR each:
   single hand-over of the code).
 - [x] **S3, `ro-worker join` without `--code`**, and `install.sh` (no code →
   browser flow, `--no-join`), with installer tests.
-- [ ] **S4, deploy:** `RO_SIGNUP=open` in production, a v0.2.0 release with
+- [x] **S4, deploy:** `RO_SIGNUP=open` in production, a v0.2.0 release with
   the new installer, update `cockpit.harshsaw.ca`.
 
 Web (Gemini or Codex): §6 items 1–4.
