@@ -7,6 +7,7 @@
 //	ro-worker                                          run (default)
 //	ro-worker join --server https://<host> [--code XXXX-XXXX] [--allow-http]
 //	ro-worker version
+//	ro-worker ui check|choose|confirm ...              install.sh's menus (ui.go)
 //
 // join without --code prints a link to approve this machine in the browser
 // and waits for it (D-029). With --code it exchanges a code from the
@@ -40,6 +41,10 @@ const exitCredentialRefused = 3
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
+		var status exitStatus
+		if errors.As(err, &status) {
+			os.Exit(int(status))
+		}
 		fmt.Fprintln(os.Stderr, "ro-worker:", err)
 		os.Exit(exitCode(err))
 	}
@@ -62,8 +67,10 @@ func run(args []string) error {
 			return nil
 		case "join":
 			return join(args[1:])
+		case "ui":
+			return ui(args[1:], os.Stdout)
 		}
-		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version]", args[0])
+		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|ui]", args[0])
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
 	if err != nil {

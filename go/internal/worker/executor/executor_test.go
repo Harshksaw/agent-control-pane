@@ -341,3 +341,12 @@ func TestAdapterAgentsRefusesAnUnknownPolicy(t *testing.T) {
 		t.Fatalf("read-only: %+v, %v", spec, err)
 	}
 }
+
+// A terminal-only adapter refuses a supervised dispatch instead of running
+// something that has not been through the ACP matrix.
+func TestAdapterAgentsRefusesATerminalOnlyAgent(t *testing.T) {
+	_, err := executor.AdapterAgents(executor.Dispatch{AgentType: "opencode", Policy: "read-only"})
+	if err == nil || !strings.Contains(err.Error(), "cannot run supervised") {
+		t.Fatalf("opencode dispatch: err = %v, want cannot run supervised", err)
+	}
+}

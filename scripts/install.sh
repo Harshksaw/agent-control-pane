@@ -6,21 +6,26 @@
 #   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh -s -- --code XXXX-XXXX
 #
 # Steps: download ro and ro-worker (checked against SHA256SUMS); install
-# tmux if it is missing; check the agent's CLI (offer to install Claude Code)
-# and its sign-in; join, by approving this machine in the browser (it prints
-# a link) or with the code from the dashboard's "Add worker"; start a
-# systemd user service; wait until the worker has registered.
-# Questions are read from the terminal and skipped when there is none.
+# tmux if it is missing; choose the agent (Claude Code, Codex or OpenCode),
+# install its CLI if needed and check its sign-in; join, by approving this
+# machine in the browser (it prints a link) or with the code from the
+# dashboard's "Add worker"; start a systemd user service; wait until the
+# worker has registered.
+# Questions are read from the terminal and skipped when there is none. Once
+# ro-worker is installed, they are drawn as menus by `ro-worker ui`; with an
+# older ro-worker, or TERM=dumb, they are plain prompts.
 #
 # Options (after `sh -s --`):
 #   --code XXXX-XXXX  the code from "Add worker". Without it, the installer
 #                     prints a link to approve this machine in the browser.
 #   --no-join         install the binaries only
-#   --agent NAME      claude-code or codex (default: whichever is installed,
-#                     claude-code first)
+#   --agent NAME      claude-code, codex or opencode. Without it, a terminal
+#                     shows a menu; with none, the first one installed is
+#                     used (claude-code, then codex, then opencode)
 #   --name NAME       the worker's display name (default: the host name)
 #   --no-start        join, but do not install or start the service
-#   --yes             answer yes to the install questions (tmux, Claude Code)
+#   --yes             answer yes to the install questions (tmux, the agent's
+#                     CLI; Claude Code when no agent is installed or named)
 #                     for unattended installs; the agent's sign-in is not
 #                     run and may still be needed later
 #
@@ -45,10 +50,17 @@ set -eu
 base=${RO_DOWNLOAD_URL:-__RO_DOWNLOAD_URL__}
 server=${RO_SERVER:-${base%/downloads}}
 
+# Colour only on a terminal that has it, and not under NO_COLOR.
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+	c_bold=$(printf '\033[1m') c_green=$(printf '\033[32m') c_yellow=$(printf '\033[33m')
+	c_cyan=$(printf '\033[36m') c_off=$(printf '\033[0m')
+else
+	c_bold= c_green= c_yellow= c_cyan= c_off=
+fi
 say() { printf '%s\n' "$*"; }
-step() { printf '\n==> %s\n' "$*"; }
-ok() { printf '    ok: %s\n' "$*"; }
-warn() { printf '    !  %s\n' "$*"; }
+step() { printf '\n%s==>%s %s%s%s\n' "$c_cyan" "$c_off" "$c_bold" "$*" "$c_off"; }
+ok() { printf '    %sok:%s %s\n' "$c_green" "$c_off" "$*"; }
+warn() { printf '    %s!%s  %s\n' "$c_yellow" "$c_off" "$*"; }
 fail() { printf 'install: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "needs $1"; }
 has() { command -v "$1" >/dev/null 2>&1; }
@@ -68,7 +80,7 @@ while [ $# -gt 0 ]; do
 	*) fail "unknown option $1 (see the top of install.sh)" ;;
 	esac
 done
-case $agent in "" | claude-code | codex) ;; *) fail "--agent must be claude-code or codex, got $agent" ;; esac
+case $agent in "" | claude-code | codex | opencode) ;; *) fail "--agent must be claude-code, codex or opencode, got $agent" ;; esac
 if [ -n "$code" ] && [ -z "$join" ]; then
 	fail "--code and --no-join do not go together"
 fi
@@ -77,10 +89,19 @@ fi
 # terminal. With no terminal, the default answer is taken.
 tty=
 if (: </dev/tty) 2>/dev/null; then tty=1; fi
+# Set once ro-worker is installed and can draw menus on this terminal.
+ui=
 # ask QUESTION DEFAULT(y|n): succeeds on yes.
 ask() {
 	if [ -n "$yes" ]; then return 0; fi
 	if [ -z "$tty" ]; then [ "$2" = y ]; return; fi
+	if [ -n "$ui" ]; then
+		if [ "$2" = y ]; then d=yes; else d=no; fi
+		rc=0
+		"$dir/ro-worker" ui confirm --default "$d" "$1" </dev/null || rc=$?
+		[ $rc != 130 ] || fail "cancelled"
+		return $rc
+	fi
 	if [ "$2" = y ]; then hint="Y/n"; else hint="y/N"; fi
 	printf '    ?  %s [%s] ' "$1" "$hint" >/dev/tty
 	# End of input (Ctrl-D) is not consent: only an empty line takes the default.
@@ -242,6 +263,9 @@ for b in ro ro-worker; do
 done
 ok "$version ($os/$arch) in $dir"
 case ":$PATH:" in *":$dir:"*) ;; *) warn "$dir is not on your PATH; add it to use ro and ro-worker directly" ;; esac
+if [ -n "$tty" ] && [ -z "$yes" ] && "$dir/ro-worker" ui check </dev/null >/dev/null 2>&1; then
+	ui=1
+fi
 
 if [ -z "$join" ]; then
 	say
@@ -261,46 +285,160 @@ else
 	fail "tmux is needed: install it (e.g. sudo apt install tmux) and run this command again"
 fi
 
-if [ -z "$agent" ]; then
-	if has claude; then
-		agent=claude-code
-	elif has codex; then
-		agent=codex
-	fi
-fi
-if [ -z "$agent" ]; then
-	warn "no agent CLI found (claude or codex)"
-	# Installing software nobody asked for needs a yes: on a terminal, or --yes.
-	# The installer is downloaded in full before it runs, never piped: a
-	# truncated download must not run half a script.
-	if { [ -n "$tty" ] || [ -n "$yes" ]; } &&
-		ask "Install Claude Code now, with Anthropic's installer (claude.ai/install.sh)?" y &&
-		curl -fsSL -o "$tmp/claude-install.sh" https://claude.ai/install.sh &&
-		bash "$tmp/claude-install.sh" >/dev/null 2>&1; then
-		PATH=$HOME/.local/bin:$PATH
-		has claude && agent=claude-code
-	fi
-	[ -n "$agent" ] || fail "install an agent CLI first: Claude Code (https://claude.ai/install.sh) or Codex (npm i -g @openai/codex), then run this command again"
-fi
-case $agent in
-claude-code) cli=claude ;;
-codex) cli=codex ;;
-esac
-has "$cli" || fail "--agent $agent needs the $cli command on PATH"
-ok "agent: $agent ($(command -v "$cli"))"
+# ---- the agent ----
+
+# Where the agents' own installers put their CLIs; on PATH here and in
+# worker.env, so the service finds them too.
+add_agent_paths() {
+	for d in "$HOME/.local/bin" "$HOME/.opencode/bin"; do
+		[ -d "$d" ] || continue
+		case ":$PATH:" in *":$d:"*) ;; *) PATH=$d:$PATH ;; esac
+	done
+}
+add_agent_paths
+
+agent_cli() {
+	case $1 in
+	claude-code) echo claude ;;
+	codex) echo codex ;;
+	opencode) echo opencode ;;
+	esac
+}
+agent_title() {
+	case $1 in
+	claude-code) echo "Claude Code" ;;
+	codex) echo "Codex" ;;
+	opencode) echo "OpenCode" ;;
+	esac
+}
+agent_installer() {
+	case $1 in
+	claude-code) echo "Anthropic's installer (claude.ai/install.sh)" ;;
+	codex) echo "npm (@openai/codex)" ;;
+	opencode) echo "OpenCode's installer (opencode.ai/install)" ;;
+	esac
+}
 
 # The agent's own sign-in happens once on this machine; the dashboard then
 # opens straight into a working agent. Credentials stay with the agent. Only
 # stored credentials count: a key exported in this shell does not reach the
 # service, which starts the agent with worker.env's environment.
 signed_in() {
-	case $agent in
+	case $1 in
 	claude-code) [ -s "$HOME/.claude/.credentials.json" ] ||
 		grep -q '"oauthAccount"' "$HOME/.claude.json" 2>/dev/null ;;
 	codex) [ -s "${CODEX_HOME:-$HOME/.codex}/auth.json" ] ;;
+	# Each stored provider has a "type" (api, oauth). OpenCode also runs
+	# with none, on its free models.
+	opencode) grep -q '"type"' "${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json" 2>/dev/null ;;
 	esac
 }
-if signed_in; then
+
+# agent_status NAME: one line for the menu.
+agent_status() {
+	if has "$(agent_cli "$1")"; then
+		if signed_in "$1"; then echo "installed, signed in"; else echo "installed, not signed in"; fi
+	elif [ "$1" = codex ] && ! has npm; then
+		echo "not installed (needs npm)"
+	else
+		echo "not installed: installs now"
+	fi
+}
+
+# install_agent NAME: run the agent's own installer. Each is downloaded in
+# full before it runs, never piped: a truncated download must not run half
+# a script.
+install_agent() {
+	log=$tmp/agent-install.log
+	say "    installing $(agent_title "$1") with $(agent_installer "$1") ..."
+	rc=0
+	case $1 in
+	claude-code)
+		curl -fsSL -o "$tmp/agent-install.sh" https://claude.ai/install.sh >"$log" 2>&1 &&
+			bash "$tmp/agent-install.sh" >>"$log" 2>&1 || rc=1 ;;
+	opencode)
+		curl -fsSL -o "$tmp/agent-install.sh" https://opencode.ai/install >"$log" 2>&1 &&
+			bash "$tmp/agent-install.sh" >>"$log" 2>&1 || rc=1 ;;
+	codex)
+		if ! has npm; then
+			echo "npm is not installed" >"$log"
+			rc=1
+		else
+			# Into ~/.local, which needs no sudo.
+			npm install -g --prefix "$HOME/.local" @openai/codex >"$log" 2>&1 || rc=1
+		fi ;;
+	esac
+	add_agent_paths
+	if [ $rc = 0 ] && has "$(agent_cli "$1")"; then
+		ok "$(agent_title "$1") installed"
+		return 0
+	fi
+	warn "installing $(agent_title "$1") failed:"
+	tail -n 5 "$log" 2>/dev/null | sed 's/^/       /'
+	return 1
+}
+
+# pick_agent DEFAULT: ask which agent to run; prints its name.
+pick_agent() {
+	if [ -n "$ui" ]; then
+		rc=0
+		"$dir/ro-worker" ui choose --title "Which agent should this worker run?" --default "$1" \
+			"claude-code=$(printf '%-12s %s' "Claude Code" "$(agent_status claude-code)")" \
+			"codex=$(printf '%-12s %s' "Codex" "$(agent_status codex)")" \
+			"opencode=$(printf '%-12s %s' "OpenCode" "$(agent_status opencode)")" </dev/null || rc=$?
+		[ $rc != 130 ] || fail "cancelled"
+		# Anything else the menu could not do, the plain prompt below asks.
+		[ $rc != 0 ] || return 0
+	fi
+	{
+		printf '    ?  Which agent should this worker run?\n'
+		i=1
+		for a in claude-code codex opencode; do
+			printf '       %s) %-12s %s\n' $i "$(agent_title $a)" "$(agent_status $a)"
+			i=$((i + 1))
+		done
+	} >/dev/tty
+	case $1 in claude-code) n=1 ;; codex) n=2 ;; opencode) n=3 ;; esac
+	while :; do
+		printf '       Choose [%s]: ' "$n" >/dev/tty
+		read -r answer </dev/tty || fail "cancelled"
+		case ${answer:-$n} in
+		1) echo claude-code; return ;;
+		2) echo codex; return ;;
+		3) echo opencode; return ;;
+		esac
+	done
+}
+
+detected=
+for a in claude-code codex opencode; do
+	if has "$(agent_cli $a)"; then detected=$a; break; fi
+done
+picked=
+if [ -z "$agent" ] && [ -n "$tty" ] && [ -z "$yes" ]; then
+	# pick_agent runs in a subshell: its fail has already said why.
+	agent=$(pick_agent "${detected:-claude-code}") || exit 1
+	picked=1
+elif [ -z "$agent" ]; then
+	agent=$detected
+	if [ -z "$agent" ] && [ -n "$yes" ]; then agent=claude-code; fi
+fi
+[ -n "$agent" ] || fail "install an agent CLI first: Claude Code (https://claude.ai/install.sh), Codex (npm i -g @openai/codex) or OpenCode (https://opencode.ai/install), then run this command again; or run it on a terminal to choose one"
+cli=$(agent_cli "$agent")
+if ! has "$cli"; then
+	# Installing software nobody asked for needs a yes: choosing it in the
+	# menu, answering the question, or --yes.
+	warn "$(agent_title "$agent") is not installed ($cli is not on PATH)"
+	if [ -n "$picked" ] || { { [ -n "$tty" ] || [ -n "$yes" ]; } &&
+		ask "Install $(agent_title "$agent") now, with $(agent_installer "$agent")?" y; }; then
+		install_agent "$agent" || fail "install $(agent_title "$agent") yourself, then run this command again"
+	else
+		fail "--agent $agent needs the $cli command on PATH"
+	fi
+fi
+ok "agent: $agent ($(command -v "$cli"))"
+
+if signed_in "$agent"; then
 	ok "$cli is signed in"
 else
 	warn "$cli has not been signed in on this machine yet"
@@ -308,10 +446,12 @@ else
 		case $agent in
 		claude-code) say "    Starting claude: choose a login method, open the link it shows, then type /exit." ; claude </dev/tty >/dev/tty 2>&1 || true ;;
 		codex) codex login </dev/tty >/dev/tty 2>&1 || true ;;
+		opencode) opencode auth login </dev/tty >/dev/tty 2>&1 || true ;;
 		esac
-		if signed_in; then ok "$cli is signed in"; else warn "still not signed in; the dashboard terminal will show $cli's login prompt instead"; fi
+		if signed_in "$agent"; then ok "$cli is signed in"; else warn "still not signed in; the dashboard terminal will show $cli's login prompt instead"; fi
 	else
-		warn "sign in later by running '$cli' once on this machine, or from the dashboard terminal"
+		case $agent in opencode) how="opencode auth login" ;; *) how=$cli ;; esac
+		warn "sign in later by running '$how' once on this machine, or from the dashboard terminal"
 	fi
 fi
 
@@ -338,7 +478,7 @@ umask 077
 	echo "RO_TMUX_SESSION=ro-main"
 	echo "RO_WORKSPACE_DIR=$HOME/ro-workspace"
 	[ -n "$name" ] && echo "RO_WORKER_DISPLAY_NAME=$name"
-	echo "PATH=$dir:$PATH"
+	case ":$PATH:" in *":$dir:"*) echo "PATH=$PATH" ;; *) echo "PATH=$dir:$PATH" ;; esac
 } >"$env_file"
 umask 022
 

@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-18 (#59–#61 merged; v0.2.1 released; sign-up open in production; no open PRs)
+Last updated: 2026-10-18 (#59–#61 merged; v0.2.1 released; sign-up open in production; #62, #63, #64 open: OpenCode, UI follow-ups, and Fleet Dashboard Phase 1 UI)
 
 ## Where we are
 
@@ -73,8 +73,10 @@ Last updated: 2026-10-18 (#59–#61 merged; v0.2.1 released; sign-up open in pro
 | D-029 S1–S3 | #53, #54, #55 **merged 18 Oct** (`6825d2f`, `4587e35`, `017d9c9`), with CodeRabbit's findings fixed: a non-refunded cap on sign-up attempts, an approval bound to the machine that asked (the poll joins it; the code never leaves the server), `replaces` on the approval data, and an undecodable poll answer failing at once. `main` at `22382a6` is green in CI and locally | Done |
 | #57 `test/e2e-signup-connect` | E2E: sign up → join with no code → approve → online → stream | **Merged 18 Oct** (`3a2efe7`) |
 | #58 `ci/release-workflow` | Release on a `v*` tag on `main`: build 4 platforms, smoke-test, rsync as `ro-release`. Pre-releases leave `install.sh` and `LATEST` alone. Replaces `ci/release-packages` | **Merged 18 Oct** (`e0ab059`) |
-| D-029 web pages | Claude Code, at the owner's request: `/connect` (#59) and `/signup` (#60), both merged and live (production on `9a184f5`). **Gemini or Codex:** the empty-dashboard command, `/install`, and fixing `test_auth_ui.py` (`landing-install-link` is gone since #56). Handoff: `docs/handoffs/2026-10-18-signup-and-connect-pages.md` | Claude's part done |
+| D-029 web pages | Claude Code: `/connect` (#59) and `/signup` (#60) merged. **Gemini or Codex:** empty dashboard command, `/install` guide, Task 12 activity indicator, and auth polish implemented in **PR #63** (`ui/signup-connect`, open) | PR #63 open |
 | #61 `release/root-handoff` | `install.sh` run as root creates `ro-agent` (no sudo) and runs the worker as that user; a re-run stops and restarts a running worker | **Merged 18 Oct** (`a4b13c9`), released as **v0.2.1** |
+| #62 `worker/opencode-and-installer-tui` | OpenCode as a third agent (terminal-only, D-030) and installer menus via `ro-worker ui` (charmbracelet/huh). **Web follow-up (Gemini or Codex):** `/install` still says "Claude Code or Codex" and `--agent claude-code\|codex` | Open; needs a release (v0.3.0) after merge for the menus to reach users |
+| Dashboard and worker workspace | Spec `docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md`. Phase 1 UI (U1–U7) implemented by Gemini/Codex in **PR #64** (`ui/fleet-and-workspace`, open). Phase 2 API B1–B4 is Claude Code's. Phase 3 (workspace git view, host vitals, rename) waits for the owner | PR #64 open (Phase 1 complete) |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |

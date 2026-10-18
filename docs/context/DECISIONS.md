@@ -447,3 +447,24 @@ all.
 service. A self-hosted install with sign-up closed behaves as before.
 **Rules out, for now:** building for self-hosting, and email verification
 before mail delivery exists (needed before the service is advertised widely).
+
+## D-030 · 2026-10-18 · OpenCode is a terminal agent; the installer draws its questions with `ro-worker ui`
+
+Asked for by the owner: OpenCode as a third agent, chosen at install time,
+in a better terminal UI than plain prompts.
+
+- **OpenCode** is the adapter `opencode` (runs `opencode`, no arguments). It
+  is terminal-only: it does not implement `ACPAdapter`, so a supervised run
+  on it is refused ("cannot run supervised") until it has been through the
+  ACP compatibility matrix (#40), although `opencode acp` exists.
+- **The installer's menus** come from `ro-worker ui` (choose, confirm),
+  built on `charmbracelet/huh`. `install.sh` stays POSIX sh and calls it
+  once ro-worker is installed and checksummed; it falls back to plain
+  prompts when `ui check` fails (older ro-worker, TERM=dumb, no terminal).
+
+**Why:** the installer already downloads a verified Go binary, so the menus
+need no extra download and run the same on Linux and macOS. ro-worker grows
+by about 1.4 MB (8.3 to 9.7 MB, stripped).
+**Rules out:** downloading `gum` or relying on `whiptail`/`dialog` at
+install time (an unverified extra download, or absent on macOS and minimal
+images); rewriting the installer in Go for now.
