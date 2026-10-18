@@ -3,6 +3,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import signal
 import subprocess
 import sys
@@ -20,6 +21,9 @@ workers_db = [
     {
         "id": "wrk_online01",
         "display_name": "my-vps",
+        "host_name": "ip-10-0-0-5",
+        "name": "my-vps",
+        "icon": {"glyph": "rocket", "color": "violet"},
         "status": "online",
         "os": "linux",
         "architecture": "arm64",
@@ -43,6 +47,9 @@ workers_db = [
     {
         "id": "wrk_offline02",
         "display_name": "gpu-box",
+        "host_name": "gpu-box",
+        "name": None,
+        "icon": None,
         "status": "offline",
         "os": "linux",
         "architecture": "x86_64",
@@ -89,6 +96,7 @@ sessions_db = {
 }
 
 revoked_workers = set()
+patches = []  # PATCH bodies, in order, as the UI sent them
 
 
 class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
@@ -180,6 +188,33 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
 
         self.send_response(404)
         self.end_headers()
+
+
+    def do_PATCH(self):
+        parsed = urlparse(self.path)
+        worker_id = parsed.path.split("/")[4] if parsed.path.startswith("/api/v1/workers/") else ""
+        match = next((w for w in workers_db if w["id"] == worker_id), None)
+        if not match:
+            self.send_response(404)
+            self.end_headers()
+            return
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+        patches.append(body)
+        if body.get("name") == "taken":
+            self.send_response(400)
+            self.send_header("Content-Type", "application/problem+json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"title": "Bad Request", "status": 400, "detail": "that name is not allowed here"}).encode())
+            return
+        if "name" in body:
+            match["name"] = body["name"].strip() if body["name"] is not None else None
+            match["display_name"] = match["name"] or match["host_name"]
+        if "icon" in body:
+            match["icon"] = body["icon"]
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(match).encode())
 
 
 def run_mock_server():
@@ -331,6 +366,62 @@ def main():
             page.click("button:has-text('Cancel')")
             page.wait_for_selector("[data-testid=revoke-confirm-dialog]", state="hidden")
             print("  ✓ Revoke cancelled cleanly")
+
+            # 7b. Rename and icon from the workspace (D-032)
+            print("  7b. Renaming the worker and picking an icon...")
+            assert page.inner_text("[data-testid=details-host-name]") == "ip-10-0-0-5"
+            page.click("[data-testid=details-rename-button]")
+            page.wait_for_selector("[data-testid=rename-worker-dialog]")
+            assert page.input_value("[data-testid=rename-name-input]") == "my-vps"
+            assert page.is_disabled("[data-testid=rename-save-button]"), "nothing changed yet"
+            page.click("[data-testid=rename-random-button]")
+            rolled = page.input_value("[data-testid=rename-name-input]")
+            assert re.fullmatch(r"[a-z]+-[a-z]+", rolled), rolled
+            assert page.inner_text("[data-testid=rename-preview-name]") == rolled
+            page.fill("[data-testid=rename-name-input]", "   ")
+            assert page.is_visible("text=Enter a name, or reset to the host name.")
+            assert page.is_disabled("[data-testid=rename-save-button]")
+            page.fill("[data-testid=rename-name-input]", "  build-box ")
+            page.click("[data-testid=rename-glyph-cat]")
+            page.click("[data-testid=rename-color-pink]")
+            page.click("[data-testid=rename-save-button]")
+            page.wait_for_selector("[data-testid=rename-worker-dialog]", state="hidden")
+            assert patches[-1] == {"name": "build-box", "icon": {"glyph": "cat", "color": "pink"}}, patches[-1]
+            assert page.inner_text("[data-testid=workspace-worker-name]") == "build-box"
+            assert page.get_attribute("h1[data-testid=workspace-worker-name] >> xpath=.. >> [data-testid=worker-avatar]", "data-icon") == "cat:pink"
+            print("  ✓ Renamed to build-box with a pink cat; only the changed fields were sent")
+
+            print("  7c. A server error stays in the dialog...")
+            page.click("[data-testid=workspace-rename-button]")
+            page.fill("[data-testid=rename-name-input]", "taken")
+            page.click("[data-testid=rename-save-button]")
+            page.wait_for_selector("[data-testid=rename-error]")
+            assert page.inner_text("[data-testid=rename-error]") == "that name is not allowed here"
+            assert page.is_visible("[data-testid=rename-worker-dialog]")
+            print("  ✓ The problem detail is shown and the dialog stays open")
+
+            print("  7d. Reset to host name...")
+            page.click("[data-testid=rename-reset-button]")
+            assert page.inner_text("[data-testid=rename-preview-name]") == "ip-10-0-0-5"
+            page.click("[data-testid=rename-save-button]")
+            page.wait_for_selector("[data-testid=rename-worker-dialog]", state="hidden")
+            assert patches[-1] == {"name": None}, patches[-1]
+            assert page.inner_text("[data-testid=workspace-worker-name]") == "ip-10-0-0-5"
+            print("  ✓ Name cleared; the host name is shown")
+
+            print("  7e. Renaming from a fleet card...")
+            page.goto(f"http://127.0.0.1:{WEB_PORT}/")
+            page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
+            page.click("[data-testid=rename-worker-wrk_offline02]")
+            page.wait_for_selector("[data-testid=rename-worker-dialog]")
+            assert page.input_value("[data-testid=rename-name-input]") == ""
+            page.click("[data-testid=rename-glyph-turtle]")
+            page.click("[data-testid=rename-save-button]")
+            page.wait_for_selector("[data-testid=rename-worker-dialog]", state="hidden")
+            assert list(patches[-1]) == ["icon"] and patches[-1]["icon"]["glyph"] == "turtle", patches[-1]
+            card_icon = page.get_attribute("[data-testid=worker-card-wrk_offline02] [data-testid=worker-avatar]", "data-icon")
+            assert card_icon.startswith("turtle:"), card_icon
+            print("  ✓ Card rename sent only the icon and the card shows it")
 
             # 8. Check Offline worker workspace shows offline panel (§5.2)
             print("  8. Checking offline worker workspace shows end reason and offline notice...")

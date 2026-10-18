@@ -9,8 +9,10 @@ import { Button } from "@ro/ui";
 import { api } from "@/lib/api";
 import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
+import { iconOf } from "@/lib/worker-appearance";
 import { AddWorkerModal } from "../add-worker";
 import { SystemStatusPanel } from "../system-status";
+import { WorkerAvatar } from "./worker-avatar";
 
 const AddWorkerContext = createContext<() => void>(() => {});
 export const useAddWorker = () => useContext(AddWorkerContext);
@@ -111,6 +113,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
   const filteredWorkers = workers.filter(
     (w) =>
       w.display_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      w.host_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
       w.id.toLowerCase().includes(searchQuery.toLowerCase()),
   );
 
@@ -156,6 +159,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                         currentWorker.status === "online" ? "bg-emerald-500" : "bg-zinc-400"
                       }`}
                     />
+                    <WorkerAvatar icon={iconOf(currentWorker)} size="sm" />
                     <span className="max-w-[140px] truncate sm:max-w-[200px]">
                       {currentWorker.display_name}
                     </span>
@@ -238,6 +242,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                                   w.status === "online" ? "bg-emerald-500" : "bg-zinc-400"
                                 }`}
                               />
+                              <WorkerAvatar icon={iconOf(w)} size="sm" />
                               <span className="truncate">{w.display_name}</span>
                             </span>
                             <span className="shrink-0 font-mono text-[10px] text-zinc-400">

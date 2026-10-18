@@ -579,9 +579,11 @@ show.
 
 ### 12.3 UI
 
-- **`WorkerAvatar`** in `@ro/ui`: a rounded square with the Lucide glyph
-  in the colour, sizes `sm` (sidebar, switcher), `md` (cards) and `lg`
-  (workspace header). Shown wherever a worker's name is: cards, the
+- **`WorkerAvatar`** (`apps/web/app/components/worker-avatar.tsx`; it is
+  typed by the API's icon enums, so it is not an `@ro/ui` primitive, which
+  only re-exports the glyphs): a rounded square with the Lucide glyph in
+  the colour, sizes `sm` (sidebar, switcher, Details), `md` (cards,
+  workspace header) and `lg` (the dialog's preview). Shown wherever a worker's name is: cards, the
   switcher, the workspace header, and the Phase 1.5 sidebar when it
   lands.
 - **Rename dialog** (`Rename` on the card's menu and next to the name in
@@ -608,7 +610,7 @@ Backend (one PR):
       `updateWorker`; handler and service tests.
 
 UI (one PR, after R3):
-- [ ] R4 `WorkerAvatar` in `@ro/ui`; avatars on cards, switcher and
+- [x] R4 `WorkerAvatar`; avatars on cards, switcher and
       header; the rename dialog; host name in Details; the two timeline
       lines; Playwright coverage for rename, reroll, icon and reset.
 

@@ -2,18 +2,21 @@
 
 import Link from "next/link";
 import type { TerminalSession, Worker } from "@ro/api-client";
-import { Badge } from "@ro/ui";
+import { Badge, Pencil } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatTimeAgo } from "@/lib/status";
+import { iconOf } from "@/lib/worker-appearance";
 import { ActivityDot } from "./activity-dot";
+import { WorkerAvatar } from "./worker-avatar";
 
 interface WorkerCardProps {
   worker: Worker;
   liveSession?: TerminalSession | null | undefined;
+  onRename?: (() => void) | undefined;
 }
 
-export function WorkerCard({ worker, liveSession }: WorkerCardProps) {
+export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
   const isOnline = worker.status === "online";
   const agentLabel = liveSession
     ? formatAgentLabel(liveSession.agent_type)
@@ -31,13 +34,19 @@ export function WorkerCard({ worker, liveSession }: WorkerCardProps) {
       <div>
         {/* Header: Name and Status */}
         <div className="flex items-start justify-between gap-2">
-          <div className="truncate">
-            <h3 className="font-semibold text-zinc-900 dark:text-zinc-100 truncate text-base">
-              {worker.display_name}
-            </h3>
-            <p className="font-mono text-xs text-zinc-400 truncate mt-0.5" title={worker.id}>
-              {worker.id}
-            </p>
+          <div className="flex min-w-0 items-center gap-3">
+            <WorkerAvatar icon={iconOf(worker)} size="md" />
+            <div className="min-w-0">
+              <h3 className="font-semibold text-zinc-900 dark:text-zinc-100 truncate text-base">
+                {worker.display_name}
+              </h3>
+              <p
+                className="font-mono text-xs text-zinc-400 truncate mt-0.5"
+                title={`${worker.host_name} · ${worker.id}`}
+              >
+                {worker.host_name !== worker.display_name ? worker.host_name : worker.id}
+              </p>
+            </div>
           </div>
 
           <Badge
@@ -90,7 +99,20 @@ export function WorkerCard({ worker, liveSession }: WorkerCardProps) {
       </div>
 
       {/* Footer Action */}
-      <div className="mt-5 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-end">
+      <div className="mt-5 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+        {onRename ? (
+          <button
+            type="button"
+            data-testid={`rename-worker-${worker.id}`}
+            onClick={onRename}
+            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors"
+          >
+            <Pencil className="h-3 w-3" />
+            <span>Rename</span>
+          </button>
+        ) : (
+          <span />
+        )}
         <Link
           href={
             isOnline

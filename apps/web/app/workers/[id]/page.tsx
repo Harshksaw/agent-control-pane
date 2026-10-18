@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useCallback, useEffect, useMemo, useState } from "react";
-import type { TerminalSession, Worker } from "@ro/api-client";
+import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import {
   Badge,
   Button,
@@ -13,15 +13,19 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Pencil,
 } from "@ro/ui";
 
 import { api } from "@/lib/api";
 import { formatAgentLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
 import { formatDuration, formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
+import { iconOf } from "@/lib/worker-appearance";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import { ActivityDot } from "../../components/activity-dot";
 import { AppShell } from "../../components/app-shell";
+import { RenameWorkerDialog } from "../../components/rename-worker-dialog";
+import { WorkerAvatar } from "../../components/worker-avatar";
 import { TerminalView } from "../../session-terminal";
 
 type WorkspaceTab = "terminal" | "activity" | "sessions" | "details";
@@ -49,6 +53,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
   const [revoking, setRevoking] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
+  const [showRenameDialog, setShowRenameDialog] = useState(false);
 
   // Active tab from query param (?tab=)
   const activeTab: WorkspaceTab = useMemo(() => {
@@ -146,6 +151,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
       setRevoking(false);
       setShowRevokeDialog(false);
     }
+  };
+
+  // The dialog shows the server's error; the saved worker replaces ours.
+  const handleRename = async (update: WorkerUpdate) => {
+    const saved = await api.updateWorker(workerId, update);
+    setWorker(saved);
+    setShowRenameDialog(false);
   };
 
   const copyWorkerId = async () => {
@@ -273,9 +285,30 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
 
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
 
-            <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-              {worker.display_name}
-            </h1>
+            <div className="flex items-center gap-2">
+              <WorkerAvatar icon={iconOf(worker)} size="md" />
+              <h1
+                data-testid="workspace-worker-name"
+                className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100"
+                title={
+                  worker.host_name !== worker.display_name
+                    ? `Host name: ${worker.host_name}`
+                    : undefined
+                }
+              >
+                {worker.display_name}
+              </h1>
+              <button
+                type="button"
+                data-testid="workspace-rename-button"
+                onClick={() => setShowRenameDialog(true)}
+                aria-label="Rename worker"
+                title="Rename"
+                className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+              </button>
+            </div>
 
             <Badge
               variant={isOnline ? "secondary" : "outline"}
@@ -527,9 +560,30 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                     </div>
 
                     <div>
-                      <dt className="text-zinc-400 font-mono">Display Name</dt>
-                      <dd className="mt-1 font-medium text-zinc-900 dark:text-zinc-100">
-                        {worker.display_name}
+                      <dt className="text-zinc-400 font-mono">Name</dt>
+                      <dd className="mt-1 flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
+                        <WorkerAvatar icon={iconOf(worker)} size="sm" />
+                        <span className="truncate" data-testid="details-worker-name">
+                          {worker.display_name}
+                        </span>
+                        <button
+                          type="button"
+                          data-testid="details-rename-button"
+                          onClick={() => setShowRenameDialog(true)}
+                          className="shrink-0 text-xs font-normal text-zinc-400 underline hover:text-zinc-700 dark:hover:text-zinc-200"
+                        >
+                          Rename
+                        </button>
+                      </dd>
+                    </div>
+
+                    <div>
+                      <dt className="text-zinc-400 font-mono">Host Name</dt>
+                      <dd
+                        data-testid="details-host-name"
+                        className="mt-1 font-mono text-zinc-900 dark:text-zinc-100"
+                      >
+                        {worker.host_name}
                       </dd>
                     </div>
 
@@ -745,6 +799,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
       </div>
 
       {/* Revoke Confirmation Dialog (§5.2, U5) */}
+      <RenameWorkerDialog
+        worker={worker}
+        open={showRenameDialog}
+        onOpenChange={setShowRenameDialog}
+        onSave={handleRename}
+      />
+
       <Dialog open={showRevokeDialog} onOpenChange={setShowRevokeDialog}>
         <DialogContent data-testid="revoke-confirm-dialog">
           <DialogHeader>
