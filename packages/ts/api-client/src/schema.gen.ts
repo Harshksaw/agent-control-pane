@@ -45,11 +45,28 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Whether first-run setup is still open (no account exists yet). */
+        /** Whether first-run setup is still open, and whether anyone may sign up. */
         get: operations["getSetup"];
         put?: never;
         /** Create the first account with the setup token from the control-plane log, and sign in. */
         post: operations["setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/signup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create an account and sign in. Only when sign-up is open (`RO_SIGNUP=open`). */
+        post: operations["signup"];
         delete?: never;
         options?: never;
         head?: never;
@@ -474,7 +491,10 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
+                        /** @description No account exists and sign-up is closed, so the first account comes from setup. */
                         needed: boolean;
+                        /** @description Anyone may create an account with `POST /api/v1/auth/signup` (`RO_SIGNUP=open`). */
+                        signup: boolean;
                     };
                 };
             };
@@ -521,6 +541,64 @@ export interface operations {
             /** @description Setup is already done */
             409: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    signup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    email: string;
+                    /** @description At least 12 characters, at most 256 bytes. */
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Account created and signed in; sets the `ro_session` cookie, valid for 30 days. */
+            200: {
+                headers: {
+                    "Set-Cookie"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Account"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Sign-up is closed on this server, or a disallowed Origin */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description An account with this email already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many sign-ups from this address in the last hour (5 accounts made, or 30 attempts) */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

@@ -44,16 +44,17 @@ POST /api/v1/auth/signup  {email, password}
   400  bad email, password too short or too long
   403  sign-up is closed (RO_SIGNUP is not "open")
   409  the email already has an account
-  429  this IP has made too many accounts lately
+  429  this IP made 5 accounts, or 30 attempts, in the last hour
 ```
 
 - It needs the Origin check like every other API POST.
 - It reuses the setup path's account creation: one transaction creates the
   account, starts a login session, and records `account.created` with
   `via: "signup"` and `account.login_succeeded`.
-- Limit: 5 new accounts per IP (IPv6 by /64) per hour, counted on success.
-  Failed attempts are not counted; they cost the attacker nothing we need
-  to protect.
+- Limits per IP (IPv6 by /64) per hour: 5 new accounts, counted on success,
+  and 30 attempts, counted always. Each attempt hashes a password in one of
+  the hash slots that logins share, even when its email turns out to be
+  taken, so failures are not free (CodeRabbit on #53).
 - 409 tells a caller that an email has an account. Login does not. That is
   accepted: a sign-up form that hides it has to send mail to explain, and
   there is no mail delivery (§8).
@@ -219,7 +220,7 @@ Built against the OpenAPI contract; nothing here is Claude Code's to build.
 
 Backend (Claude Code), one PR each:
 
-- [ ] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
+- [x] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
   `signup` field on `GET /auth/setup`, the per-IP limit, OpenAPI, tests.
 - [ ] **S2, connect requests:** the in-memory store, the five routes, the
   event, OpenAPI, tests (including expiry, deny, guessing limits, the
