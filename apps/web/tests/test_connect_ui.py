@@ -31,7 +31,7 @@ REQUESTS = {
         "replaces": {"worker_id": "worker_01m5000000000000000000000a", "display_name": "build box"},
     },
 }
-state = {"authenticated": False, "decisions": []}
+state = {"authenticated": False, "decisions": [], "signup": False, "signups": []}
 
 
 def normalize(code):
@@ -62,7 +62,7 @@ class MockControlPlane(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         if path == "/api/v1/auth/setup":
-            return self.reply(200, {"needed": False, "signup": False})
+            return self.reply(200, {"needed": False, "signup": state["signup"]})
         if path == "/api/v1/auth/me":
             if state["authenticated"]:
                 return self.reply(200, {"id": "acct_1", "email": "owner@example.com"})
@@ -89,8 +89,14 @@ class MockControlPlane(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         path = urlparse(self.path).path
         length = int(self.headers.get("Content-Length") or 0)
-        if length:
-            self.rfile.read(length)
+        body = json.loads(self.rfile.read(length) or b"{}") if length else {}
+        if path == "/api/v1/auth/signup" and body.get("email") == "taken@example.com":
+            return self.reply(409, {"title": "Conflict", "detail": "an account with this email already exists"}, problem=True)
+        if path == "/api/v1/auth/signup":
+            if not state["signup"]:
+                return self.reply(403, {"title": "Forbidden", "detail": "sign-up is closed on this server"}, problem=True)
+            state["signups"].append(True)
+            path = "/api/v1/auth/login"  # same answer: account, cookie
         if path == "/api/v1/auth/login":
             state["authenticated"] = True
             self.send_response(200)
@@ -191,6 +197,38 @@ def main():
             page.click("button[type=submit]")
             page.wait_for_load_state("networkidle")
             assert page.url.startswith(base), page.url
+
+            print("6. sign-up closed: /signup says so")
+            state["authenticated"] = False
+            page.goto(base + "/signup")
+            page.get_by_text("Sign-up is closed").wait_for()
+
+            print("7. sign-up open: link -> login -> Sign up -> back to approve")
+            state["signup"] = True
+            REQUESTS["DDDD-4444"] = {"display_name": "vps", "os": "linux", "architecture": "amd64", "replaces": None}
+            page.goto(base + "/connect?code=DDDD-4444")
+            page.wait_for_url("**/login?next=**")
+            page.get_by_role("link", name="Sign up").click()
+            page.wait_for_url("**/signup?next=%2Fconnect%3Fcode%3DDDDD-4444")
+            page.fill("#email", "taken@example.com")
+            page.fill("#password", "correct horse battery")
+            page.fill("#confirm", "correct horse battery")
+            page.get_by_role("button", name="Create account").click()
+            page.get_by_text("already exists").wait_for()
+            page.fill("#email", "new@example.com")
+            page.get_by_role("button", name="Create account").click()
+            page.wait_for_url("**/connect?code=DDDD-4444")
+            page.get_by_text("DDDD-4444").wait_for()
+            shot("signup-then-connect")
+            page.get_by_role("button", name="Approve").click()
+            page.get_by_text("Connected.").wait_for()
+            assert state["signups"] and state["decisions"][-1] == ("DDDD-4444", "approve"), state
+
+            print("8. sign-up open: /setup forwards to /signup")
+            state["authenticated"] = False
+            page.goto(base + "/setup")
+            page.wait_for_url("**/signup")
+            shot("signup")
 
             assert not errors, errors
             browser.close()

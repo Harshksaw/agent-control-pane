@@ -26,7 +26,10 @@ export default function SetupPage() {
       .then((status) => {
         if (!active) return;
         setSetupNeeded(status.needed);
-        if (!status.needed) {
+        if (status.signup) {
+          // Open sign-up has no first-run setup: just an email and a password.
+          router.replace(withNext("/signup", nextFromLocation()));
+        } else if (!status.needed) {
           router.replace(withNext("/login", nextFromLocation()));
         }
       })

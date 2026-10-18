@@ -258,10 +258,18 @@ function ArchDiagram() {
   );
 }
 
-export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
-  const primary = setupNeeded
-    ? { href: "/setup", label: "Create the first account" }
-    : { href: "/login", label: "Open the dashboard" };
+export function Landing({
+  setupNeeded,
+  signupOpen = false,
+}: {
+  setupNeeded: boolean;
+  signupOpen?: boolean;
+}) {
+  const primary = signupOpen
+    ? { href: "/signup", label: "Get started" }
+    : setupNeeded
+      ? { href: "/setup", label: "Create the first account" }
+      : { href: "/login", label: "Open the dashboard" };
 
   return (
     <main className="mx-auto max-w-6xl px-4 py-16">
@@ -312,9 +320,11 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
           </a>
         </div>
         <p className="mt-4 text-xs text-zinc-400">
-          {setupNeeded
-            ? "This instance has no account yet. The first one is created with a setup token."
-            : "Sign in with the account that owns these machines."}
+          {signupOpen
+            ? "Free to start: an email and a password. Already have an account? Sign in above."
+            : setupNeeded
+              ? "This instance has no account yet. The first one is created with a setup token."
+              : "Sign in with the account that owns these machines."}
         </p>
       </section>
 
@@ -414,7 +424,7 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
             href={primary.href}
             className="text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
-            {setupNeeded ? "Set up →" : "Sign in →"}
+            {signupOpen ? "Get started →" : setupNeeded ? "Set up →" : "Sign in →"}
           </Link>
         </div>
       </footer>
