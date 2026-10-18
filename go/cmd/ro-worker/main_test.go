@@ -18,9 +18,11 @@ func TestARefusedCredentialExitsWithStatus3(t *testing.T) {
 	}
 }
 
-func TestJoinNeedsServerAndCode(t *testing.T) {
+// join needs --server; without --code it connects through the browser
+// (D-029), so that alone is not a usage error.
+func TestJoinNeedsAServer(t *testing.T) {
 	for _, args := range [][]string{
-		{"join"}, {"join", "--server", "https://ro.example.com"}, {"join", "--code", "AAAA-BBBB"},
+		{"join"}, {"join", "--code", "AAAA-BBBB"}, {"join", "--server", "https://ro.example.com", "extra"},
 	} {
 		if err := run(args); err == nil || !strings.Contains(err.Error(), "usage: ro-worker join") {
 			t.Errorf("%v: err = %v, want the usage", args, err)

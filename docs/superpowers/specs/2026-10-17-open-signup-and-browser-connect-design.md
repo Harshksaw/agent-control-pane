@@ -236,7 +236,7 @@ Backend (Claude Code), one PR each:
 - [x] **S2, connect requests:** the in-memory store, the five routes, the
   event, OpenAPI, tests (including expiry, deny, guessing limits, the
   single hand-over of the code).
-- [ ] **S3, `ro-worker join` without `--code`**, and `install.sh` (no code →
+- [x] **S3, `ro-worker join` without `--code`**, and `install.sh` (no code →
   browser flow, `--no-join`), with installer tests.
 - [ ] **S4, deploy:** `RO_SIGNUP=open` in production, a v0.2.0 release with
   the new installer, update `cockpit.harshsaw.ca`.
