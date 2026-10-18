@@ -42,3 +42,13 @@ export function toRows(result: StatusResult): StatusRow[] {
     },
   ];
 }
+
+/** Activity derived from byte timing alone — no agent output is parsed. */
+export function activity(
+  state: string,
+  lastOutputUnixMs: number,
+  now: number,
+): "working" | "idle" | "stopped" {
+  if (state === "STATE_EXITED") return "stopped";
+  return now - lastOutputUnixMs < 2_000 ? "working" : "idle";
+}

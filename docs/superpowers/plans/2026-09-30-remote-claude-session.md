@@ -2174,7 +2174,7 @@ git commit -m "Render the agent terminal in the dashboard"
 - Consumes: the `0x04` status frame from Task 10, carrying `{state, lastOutputUnixMs}`.
 - Produces: `activity(state: string, lastOutputUnixMs: number, now: number): "working" | "idle" | "stopped"`.
 
-- [ ] **Step 1: Write the failing test**
+- [x] **Step 1: Write the failing test**
 
 Append to `apps/web/lib/status.test.ts`:
 
@@ -2196,12 +2196,12 @@ describe("activity", () => {
 });
 ```
 
-- [ ] **Step 2: Run it and confirm it fails**
+- [x] **Step 2: Run it and confirm it fails**
 
 Run: `pnpm --filter web test`
 Expected: FAIL, `activity` is not exported.
 
-- [ ] **Step 3: Implement**
+- [x] **Step 3: Implement**
 
 In `apps/web/lib/status.ts`:
 
@@ -2217,16 +2217,16 @@ export function activity(
 }
 ```
 
-- [ ] **Step 4: Run it and confirm it passes**
+- [x] **Step 4: Run it and confirm it passes**
 
 Run: `pnpm --filter web test`
 Expected: PASS.
 
-- [ ] **Step 5: Show it**
+- [x] **Step 5: Show it**
 
 In `session-terminal.tsx`, hold the latest status frame in state and render a line above the terminal: a filled dot and `working`, a hollow dot and `idle`, a cross and `stopped`. Re-evaluate on a one-second interval so `idle` appears without a new frame arriving.
 
-- [ ] **Step 6: Document attaching by hand**
+- [x] **Step 6: Document attaching by hand**
 
 Add to `README.md`, in the operations section:
 
@@ -2241,12 +2241,12 @@ Use `-d`. tmux sizes a window to its smallest attached client, so attaching an
 80-column SSH window without it will shrink what the browser shows.
 ```
 
-- [ ] **Step 7: Run the full suite**
+- [x] **Step 7: Run the full suite**
 
 Run: `task lint:web && task test:web && task test:go && task test:python`
 Expected: all PASS.
 
-- [ ] **Step 8: Commit**
+- [x] **Step 8: Commit**
 
 ```bash
 git add apps/web README.md

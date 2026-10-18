@@ -123,6 +123,24 @@ def main():
     env = os.environ.copy()
     env["RO_CONTROL_PLANE_URL"] = f"http://127.0.0.1:{MOCK_PORT}"
     web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    manifest_path = os.path.join(web_dir, ".next", "routes-manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r") as f:
+                manifest = json.load(f)
+            modified = False
+            for rw in manifest.get("rewrites", {}).get("afterFiles", []):
+                if rw.get("source") == "/api/v1/:path*":
+                    dest = f"http://127.0.0.1:{MOCK_PORT}/api/v1/:path*"
+                    if rw.get("destination") != dest:
+                        rw["destination"] = dest
+                        modified = True
+            if modified:
+                with open(manifest_path, "w") as f:
+                    json.dump(manifest, f, indent=2)
+        except Exception:
+            pass
+
     # Its own process group: pnpm starts next-server as a child, which must
     # stop with it, or the next run finds the port taken by a stale server.
     web = subprocess.Popen(["pnpm", "start", "--port", str(WEB_PORT)], cwd=web_dir, env=env,

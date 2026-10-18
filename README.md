@@ -154,6 +154,15 @@ task dev:worker
 go -C go run ./cmd/ro worker status
 ```
 
+### Attaching to the session by hand
+
+The agent runs in an ordinary tmux session, so you can watch it over SSH:
+
+    tmux attach -d -t ro-main
+
+Use `-d`. tmux sizes a window to its smallest attached client, so attaching an
+80-column SSH window without it will shrink what the browser shows.
+
 ## Everyday commands
 
 ```bash

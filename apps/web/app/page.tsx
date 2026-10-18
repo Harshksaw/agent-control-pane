@@ -3,8 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
-import { Badge, Button } from "@ro/ui";
+import type { Worker } from "@ro/api-client";
+import { Badge, Button, Check, Copy } from "@ro/ui";
 
+import { api } from "@/lib/api";
 import { type Account, checkSetup, getMe, logout } from "@/lib/auth";
 
 import { AddWorkerModal } from "./add-worker";
@@ -20,6 +22,9 @@ export default function HomePage() {
   const [checking, setChecking] = useState(true);
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  const [workers, setWorkers] = useState<Worker[] | null>(null);
+  const [copied, setCopied] = useState(false);
+  const origin = typeof window !== "undefined" ? window.location.origin : "";
 
   useEffect(() => {
     let active = true;
@@ -47,6 +52,43 @@ export default function HomePage() {
       active = false;
     };
   }, []);
+
+  useEffect(() => {
+    if (!account) return;
+    let active = true;
+    let timer: ReturnType<typeof setInterval> | null = null;
+
+    const poll = async () => {
+      try {
+        const list = await api.listWorkers();
+        if (!active) return;
+        setWorkers(list);
+        if (list.length > 0 && timer) {
+          clearInterval(timer);
+          timer = null;
+        }
+      } catch (err: unknown) {
+        if (
+          err &&
+          typeof err === "object" &&
+          "status" in err &&
+          (err as { status: number }).status === 401
+        ) {
+          // Sign-out: a full reload clears in-memory state.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          window.location.assign("/login");
+        }
+      }
+    };
+
+    void poll();
+    timer = setInterval(poll, 3000);
+
+    return () => {
+      active = false;
+      if (timer) clearInterval(timer);
+    };
+  }, [account]);
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -116,7 +158,59 @@ export default function HomePage() {
         <SystemStatusPanel />
       </section>
 
-      <SessionTerminal onAddWorker={() => setShowAddWorker(true)} />
+      {workers !== null && workers.length === 0 ? (
+        <section className="mt-10">
+          <div className="rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <h2 className="text-lg font-semibold tracking-tight">Connect your first machine</h2>
+            <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-400">
+              Run it as your normal user on the machine. It prints a link to approve here.
+            </p>
+            <div className="mt-4 flex items-center gap-2">
+              <pre className="flex-1 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-950 p-3 font-mono text-xs text-zinc-200 dark:border-zinc-800">
+                <code>{`curl -fsSL ${origin || "https://..."}/downloads/install.sh | sh`}</code>
+              </pre>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  if (!origin) return;
+                  await navigator.clipboard.writeText(
+                    `curl -fsSL ${origin}/downloads/install.sh | sh`,
+                  );
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 2000);
+                }}
+                className="shrink-0 gap-1.5"
+              >
+                {copied ? (
+                  <Check className="h-4 w-4 text-emerald-500" />
+                ) : (
+                  <Copy className="h-4 w-4" />
+                )}
+                {copied ? "Copied" : "Copy"}
+              </Button>
+            </div>
+            <div className="mt-4 flex items-center justify-between border-t border-zinc-100 pt-4 dark:border-zinc-800">
+              <p className="text-xs text-zinc-400">
+                The installer verifies SHA256 checksums, sets up tmux, and runs the worker service.
+              </p>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="terminal-add-worker-button"
+                onClick={() => setShowAddWorker(true)}
+                className="text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+              >
+                Or use a one-time code →
+              </Button>
+            </div>
+          </div>
+        </section>
+      ) : (
+        <SessionTerminal onAddWorker={() => setShowAddWorker(true)} />
+      )}
 
       <AddWorkerModal isOpen={showAddWorker} onClose={() => setShowAddWorker(false)} />
     </main>
