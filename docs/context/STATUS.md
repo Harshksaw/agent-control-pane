@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-18 (D-029 S1–S3 merged; release workflow waiting on token scope)
+Last updated: 2026-10-18 (D-029 S1–S3 and #56–#58 merged; no open PRs)
 
 ## Where we are
 
@@ -41,9 +41,9 @@ Last updated: 2026-10-18 (D-029 S1–S3 merged; release workflow waiting on toke
   - Restart policy restored to `unless-stopped` (17 Oct, without a
     restart). The container still belongs to the `/tmp` compose project,
     until production gets its own Postgres (F-20).
-- **Branches (17 Oct):** the repository root is on `main`, with untracked
-  UI files and `backups/`. There are no open PRs. Two local branches are
-  pushed on 17 Oct:
+- **Branches (18 Oct):** the repository root is on `main` and clean apart
+  from the untracked `.claude/` and `backups/`. There are no open PRs. Two
+  local branches were pushed on 17 Oct:
   - **#48** `runs/land-a2-a5`: A2–A6, **merged 17 Oct** (`dc66229`), with
     fixes for CodeRabbit's five threads (`4a5138b`).
   - **#49** `runs/a6-stop-hardening`: two #47 fixes plus a `--kill-who`
@@ -71,33 +71,34 @@ Last updated: 2026-10-18 (D-029 S1–S3 merged; release workflow waiting on toke
 | PR / branch | What | State |
 |---|---|---|
 | D-029 S1–S3 | #53, #54, #55 **merged 18 Oct** (`6825d2f`, `4587e35`, `017d9c9`), with CodeRabbit's findings fixed: a non-refunded cap on sign-up attempts, an approval bound to the machine that asked (the poll joins it; the code never leaves the server), `replaces` on the approval data, and an undecodable poll answer failing at once. `main` at `22382a6` is green in CI and locally | Done |
-| #57 `test/e2e-signup-connect` | E2E: sign up → join with no code → approve → online → stream | Open |
-| `ci/release-workflow` (local, pushed nowhere) | Release on a `v*` tag on `main`: build 4 platforms, smoke-test, rsync as `ro-release`. Pre-releases leave `install.sh` and `LATEST` alone. Replaces `ci/release-packages` | Waiting on the token's `workflow` scope (`gh auth refresh -h github.com -s workflow`, device code flow) |
+| #57 `test/e2e-signup-connect` | E2E: sign up → join with no code → approve → online → stream | **Merged 18 Oct** (`3a2efe7`) |
+| #58 `ci/release-workflow` | Release on a `v*` tag on `main`: build 4 platforms, smoke-test, rsync as `ro-release`. Pre-releases leave `install.sh` and `LATEST` alone. Replaces `ci/release-packages` | **Merged 18 Oct** (`e0ab059`) |
 | D-029 web pages (Gemini or Codex) | `/signup`, `?next=` on login, `/connect?code=` approval page (warn when `replaces` is set), the empty-dashboard install command, and the `/install` page's command without `--code` (spec §6) | Not started (#56 was the Radix restyle). The API is on `main` |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
 | `runs/a8-service` (local) | Supervised-run control-plane service and routes | WIP commit `b5585ce` holds the uncommitted work (16 Oct). Not pushed (GitHub has `2f114c3`); no PR |
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
-| `ui/radix-primitives` (Gemini, local, uncommitted) | Radix/Lucide in `@ro/ui` | Gemini's. Pin `lucide-react` 1.56.0 and drop its `minimumReleaseAgeExclude`. The stray `af98849` STATUS commit on it is the owner's call |
+| `ui/radix-primitives` / #56 `ui/radix-beautify` | Radix/Lucide in `@ro/ui` and the dashboard restyle | **#56 merged 18 Oct** (`22382a6`), with CodeRabbit's 9 threads fixed. The stale local `ui/radix-primitives` branch and its stash are superseded and can be deleted |
 
-**Worktrees (17 Oct):**
-- All the old ones are gone. The three `.claude/worktrees`
-  (agent-a297…, task6, task8) were saved first as patches in
-  `~/worktree-archive/2026-10-16/`. Each holds a `.staged.patch` and a
-  `.HEAD`, and each patch applies cleanly to its commit.
-- `.worktrees/land` holds the two branches above. `.worktrees/docs` is used
-  for docs on `main`.
+**Worktrees (18 Oct):**
+- `.worktrees/docs` holds docs on `main` (detached HEAD).
+- The D-029 worktrees (`signup`, `connect`, `worker-connect`, `e2e-check`)
+  and `release` belong to branches that have merged; they can be removed
+  with `git worktree remove`.
+- The old `.claude/worktrees` were saved as patches in
+  `~/worktree-archive/2026-10-16/` and removed. `.worktrees/land` is gone.
 
-**Branches (17 Oct, after cleanup):**
-- GitHub has `main`, `runs/a8-service` (A8 WIP, 3 commits not on
-  `main`), and `ui/public-landing` (merged straight into `main` on 17 Oct,
-  not through a PR).
+**Branches (18 Oct):**
+- GitHub has `main` (`e0ab059`), `runs/a8-service`, and the heads of merged
+  PRs not yet deleted: `auth/open-signup`, `auth/browser-connect`,
+  `worker/browser-connect`, `test/e2e-signup-connect`, `ci/release-workflow`,
+  `ui/radix-beautify` and `ui/public-landing`.
 - Local, not merged: `runs/a8-service` (adds WIP commit `b5585ce`),
-  `ci/harden-workflow`, `ci/release-packages` (needs a token with
-  `workflow` scope), `fix/real-test-inconclusive`, `ui/radix-primitives`
-  (Gemini's), and `runs/a6-with-a5-fix`. The last is superseded: #47 landed
-  the same merge, differing only in a comment.
+  `runs/a6-with-a5-fix` (superseded by #47),
+  `fix/real-test-inconclusive`, `ci/harden-workflow`, and
+  `ci/release-packages` (superseded by #58). `ui/radix-primitives` and
+  `ui/beautify-and-improve` are stale and superseded by #56.
 - Deleted (all fully in `main`): `deploy/infra-files`,
   `spike/acp-compatibility`, `fix/announce-gap-offline`, `dev`,
   `design/supervised-runs`, `runs/a2-domain`, `runs/a3-store`,
