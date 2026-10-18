@@ -1,6 +1,7 @@
 import http.server
 import json
 import os
+import signal
 import subprocess
 import sys
 import threading
@@ -15,6 +16,7 @@ WEB_PORT = 3199
 
 state = {
     "setup_needed": True,
+    "signup": False,
     "user_email": "admin@example.com",
     "authenticated": False,
 }
@@ -32,7 +34,12 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
-            self.wfile.write(json.dumps({"needed": state["setup_needed"]}).encode())
+            self.wfile.write(
+                json.dumps({
+                    "needed": state["setup_needed"],
+                    "signup": state.get("signup", False),
+                }).encode()
+            )
             return
 
         if parsed.path == "/api/v1/auth/me":
@@ -137,6 +144,26 @@ def main():
     env["RO_WEB_PORT"] = str(WEB_PORT)
     worktree_apps_web = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
+    # If the app was built against a different RO_CONTROL_PLANE_URL, update
+    # the routes manifest rewrite destination so Next.js proxies to MOCK_PORT.
+    manifest_path = os.path.join(worktree_apps_web, ".next", "routes-manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r") as f:
+                manifest = json.load(f)
+            modified = False
+            for rw in manifest.get("rewrites", {}).get("afterFiles", []):
+                if rw.get("source") == "/api/v1/:path*":
+                    dest = f"http://127.0.0.1:{MOCK_PORT}/api/v1/:path*"
+                    if rw.get("destination") != dest:
+                        rw["destination"] = dest
+                        modified = True
+            if modified:
+                with open(manifest_path, "w") as f:
+                    json.dump(manifest, f, indent=2)
+        except Exception as e:
+            print(f"Warning: could not inspect routes-manifest.json: {e}")
+
     web_proc = subprocess.Popen(
         ["pnpm", "start", "--port", str(WEB_PORT)],
         cwd=worktree_apps_web,
@@ -144,6 +171,7 @@ def main():
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        start_new_session=True,
     )
 
     # Wait for Next.js to be ready
@@ -202,13 +230,13 @@ def main():
             page.go_back()
             page.wait_for_selector("[data-testid=landing-primary-cta]")
 
-            print("  Following the landing call to action to /setup...")
-            page.click("[data-testid=landing-primary-cta]")
+            # 1c. Visiting /login while setup is still open redirects to /setup
+            print("  Testing /login redirects to /setup while setup is open...")
+            page.goto(f"http://127.0.0.1:{WEB_PORT}/login")
             page.wait_for_url("**/setup", timeout=10000)
             assert "/setup" in page.url, f"Expected /setup, got {page.url}"
             page.wait_for_selector("text=Initial Setup")
-            assert page.is_visible("text=Initial Setup")
-            print("  ✓ Correctly reached /setup")
+            print("  ✓ /login redirected to /setup while setup is open")
 
             # 2. Fill setup form
             print("  Filling setup form...")
@@ -225,7 +253,11 @@ def main():
             assert page.is_visible("text=admin@example.com")
             assert page.is_visible("text=Remote Orchestrator")
             assert page.is_visible("text=+ Add Worker")
-            print("  ✓ Setup completed, landed on home page with account email badge")
+            # Empty dashboard state card
+            page.wait_for_selector("text=Connect your first machine")
+            assert page.is_visible("text=Connect your first machine")
+            assert page.is_visible("text=curl -fsSL")
+            print("  ✓ Setup completed, landed on home page with account email badge and connect command card")
 
             # 4. Open Add Worker Modal from Header
             print("  Testing '+ Add Worker' modal from header...")
@@ -240,13 +272,13 @@ def main():
             print("  ✓ Modal closed cleanly")
 
             # 5. Open Add Worker Modal from Empty Terminal State Link
-            print("  Testing 'Add a worker' link from empty terminal state...")
+            print("  Testing 'Or use a one-time code' link from empty state...")
             page.click("[data-testid=terminal-add-worker-button]")
             page.wait_for_selector("text=Add a Worker Machine")
             assert page.is_visible("text=7Q4M-2XRA")
             page.click("button[aria-label=Close]")
             page.wait_for_selector("text=Add a Worker Machine", state="hidden")
-            print("  ✓ Empty terminal state button opened modal, closed via ✕")
+            print("  ✓ Empty state button opened modal, closed via ✕")
 
             # 6. Sign out
             print("  Testing 'Sign out' button...")
@@ -272,11 +304,14 @@ def main():
         print("[4/4] ALL HEADLESS CHROMIUM VERIFICATION CHECKS PASSED! 🎉")
 
     finally:
-        web_proc.terminate()
         try:
+            os.killpg(web_proc.pid, signal.SIGTERM)
             web_proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            web_proc.kill()
+        except Exception:
+            try:
+                os.killpg(web_proc.pid, signal.SIGKILL)
+            except Exception:
+                pass
 
 if __name__ == "__main__":
     main()

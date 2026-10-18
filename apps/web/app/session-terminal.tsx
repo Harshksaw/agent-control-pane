@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
+import { activity } from "@/lib/status";
 import {
   type Notice,
   pickSession,
@@ -217,10 +218,10 @@ export function TerminalView({
   const [status, setStatus] = useState<SessionStatus | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Track recent output for the activity dot — re-render every 3s
-  const [, setTick] = useState(0);
+  // Re-evaluate on a 1-second interval so idle appears without a new frame arriving
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const t = setInterval(() => setTick((n) => n + 1), 3000);
+    const t = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(t);
   }, []);
 
@@ -413,6 +414,36 @@ export function TerminalView({
       >
         {notice !== null ? NOTICE_TEXT[notice] : ""}
       </p>
+
+      {status !== null &&
+        (() => {
+          const act = activity(status.state, status.lastOutputUnixMs, now);
+          return (
+            <div
+              data-testid="terminal-activity-line"
+              className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/60 px-3 py-1 font-mono text-xs text-zinc-300"
+            >
+              {act === "working" && (
+                <>
+                  <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
+                  <span>working</span>
+                </>
+              )}
+              {act === "idle" && (
+                <>
+                  <span className="inline-block h-2 w-2 rounded-full border border-zinc-400 bg-transparent" />
+                  <span>idle</span>
+                </>
+              )}
+              {act === "stopped" && (
+                <>
+                  <span className="inline-block text-xs font-bold text-zinc-500">×</span>
+                  <span>stopped</span>
+                </>
+              )}
+            </div>
+          );
+        })()}
 
       <div
         ref={hostRef}

@@ -143,25 +143,25 @@ export default async function InstallPage() {
           <ol className="space-y-8">
             <li>
               <p className="text-sm font-semibold tracking-tight">
-                1. Mint a one-time code on the dashboard
+                1. Run the installer on that machine
               </p>
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                Sign in, then choose <strong className="font-medium">Add worker</strong>. The
-                dashboard shows a single-use code and the exact command for it. A code is valid for
-                15 minutes.
+                Run this on the new machine. As root on a fresh VPS is fine (creates a dedicated{" "}
+                <code className="font-mono text-xs">ro-agent</code> user):
               </p>
+              <Code>{`curl -fsSL ${origin}/downloads/install.sh | sh`}</Code>
             </li>
 
             <li>
               <p className="text-sm font-semibold tracking-tight">
-                2. Run the installer on that machine
+                2. Approve the machine in your browser
               </p>
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                As the user the agent should run as — not root:
-              </p>
-              <Code>{`curl -fsSL ${origin}/downloads/install.sh \\\n  | sh -s -- --code XXXX-XXXX`}</Code>
-              <p className="mt-3 text-xs leading-relaxed text-zinc-400">
-                The code is one-time and expires; if it is rejected, mint a new one and run again.
+                The command prints a link like{" "}
+                <code className="font-mono text-xs">{origin}/connect?code=K7QM-2XRA</code>, and
+                opens it if the machine has a browser. Open it anywhere, sign in or sign up, check
+                that the code matches, and click <strong className="font-medium">Approve</strong>.
+                The link is valid for 15 minutes.
               </p>
             </li>
 
@@ -189,14 +189,12 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Trades the code for a long-lived credential and dials out to the control plane —
-                  no inbound port is opened.
+                  Trades the approval for a long-lived credential and dials out to the control plane
+                  — no inbound port is opened.
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Starts it as a <em>systemd user service</em> so it comes back after a reboot. If
-                  you want it to keep running after you log out, the installer tells you to enable
-                  linger.
+                  Starts it as a <em>systemd user service</em> so it comes back after a reboot.
                 </li>
               </ul>
             </li>
@@ -204,8 +202,23 @@ export default async function InstallPage() {
             <li>
               <p className="text-sm font-semibold tracking-tight">4. Open its terminal</p>
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-                The machine appears on the dashboard, online or offline. Attach to its terminal to
-                type into the live session from the browser.
+                The machine appears on the dashboard as{" "}
+                <strong className="font-medium text-emerald-600 dark:text-emerald-400">
+                  online
+                </strong>
+                . Attach to its terminal to type into the live session from the browser.
+              </p>
+            </li>
+
+            <li className="border-t border-zinc-100 pt-6 dark:border-zinc-800">
+              <p className="text-sm font-semibold tracking-tight">Or with a code from Add worker</p>
+              <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
+                On the dashboard, click <strong className="font-medium">Add worker</strong> and run
+                the command it shows. That suits scripts and headless automation:
+              </p>
+              <Code>{`curl -fsSL ${origin}/downloads/install.sh \\\n  | sh -s -- --code XXXX-XXXX`}</Code>
+              <p className="mt-3 text-xs leading-relaxed text-zinc-400">
+                The code is single-use and expires after 15 minutes.
               </p>
             </li>
           </ol>

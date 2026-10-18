@@ -281,12 +281,21 @@ export function Landing({
           </span>
           Remote Orchestrator
         </span>
-        <Link
-          href={setupNeeded ? "/setup" : "/login"}
-          className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-        >
-          {setupNeeded ? "Set up this control plane" : "Sign in"}
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            href="/install"
+            data-testid="landing-install-link"
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+          >
+            Install and use
+          </Link>
+          <Link
+            href={setupNeeded ? "/setup" : "/login"}
+            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+          >
+            {setupNeeded ? "Set up this control plane" : "Sign in"}
+          </Link>
+        </div>
       </header>
 
       {/* ── Hero ────────────────────────────────────────────── */}
@@ -312,9 +321,15 @@ export function Landing({
           >
             {primary.label} →
           </Link>
+          <Link
+            href="/install"
+            className="rounded-lg border border-zinc-300 px-5 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+          >
+            Install and use
+          </Link>
           <a
             href="#today"
-            className="rounded-lg border border-zinc-300 px-5 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="rounded-lg px-5 py-2.5 text-sm font-medium text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             See what runs today
           </a>
