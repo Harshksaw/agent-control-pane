@@ -469,28 +469,40 @@ by about 1.4 MB (8.3 to 9.7 MB, stripped).
 install time (an unverified extra download, or absent on macOS and minimal
 images); rewriting the installer in Go for now.
 
-## D-031 · 2026-10-18 · The signed-in dashboard gets a collapsible sidebar; the workspace gets the screen
+## D-031 · 2026-10-18 · Signed-in pages get a status top bar and a management sidebar; the workspace gets the screen
 
 Asked for by the owner after seeing the Phase 1 dashboard: more space for
-the worker workspace, collapsible panels, a sidebar, and modular UI code.
-Design in `docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md` §11,
-tasks U11–U15 for Gemini or Codex (D-017).
+the worker workspace, collapsible panels, a sidebar and a top bar each with
+its own job, and modular UI code. Design in
+`docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md` §11,
+tasks U11–U17 for Gemini or Codex (D-017).
 
-- A left sidebar (Fleet, the workers list, Add worker, account) replaces
-  the top bar. It collapses to a 56 px rail and is a drawer below 1024 px.
+- **Top bar = status, fleet-wide:** where you are, the fleet numbers
+  (online, running/working, offline; each filters the fleet), a service
+  health dot, `⌘K`, the account. The fleet page's summary line moves here.
+  Anything about one worker stays in the workspace header.
+- **Sidebar = management:** Add worker first, the workers list with a `⋯`
+  menu per worker, the install guide. Collapses to a 56 px rail; a drawer
+  below 1024 px.
+- **Only what works is shown.** Approvals, runs, budgets, alerts,
+  workspaces and settings each appear when their backend exists, never as
+  "coming soon".
 - Workspace pages use the full width; the terminal fills the height; the
   right rail and the Details sections are collapsible; a focus mode shows
   only the terminal.
 - The UI is split into hooks (data), feature components (props only) and
   `@ro/ui` primitives; one shared `listWorkers` poll.
 - Shell shortcuts never fire while the terminal has focus.
+- "Worker out of date" in the top bar only from v0.3.0, read from
+  `/downloads/LATEST`.
 
-**Why:** with the top bar, tab row and fixed-width container, the terminal,
-which is the product, got about half the screen; the 781-line workspace
-page was hard to change safely.
-**Rules out:** a top-bar-only layout for signed-in pages; per-page copies
-of polling and auth logic; storing layout preferences on the server (they
-are per-browser conveniences).
+**Why:** with a top bar, a tab row and a fixed-width container, the
+terminal, which is the product, got about half the screen, and the bars
+mixed status with navigation. The 781-line workspace page was hard to
+change safely.
+**Rules out:** a sidebar-only or top-bar-only layout; placeholder nav for
+unbuilt features; per-page copies of polling and auth logic; storing
+layout preferences on the server (they are per-browser conveniences).
 
 ## D-032 · 2026-10-18 · Workers are renamed in the dashboard and get an icon; new workers get a random name
 
