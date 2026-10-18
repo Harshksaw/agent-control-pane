@@ -1,0 +1,220 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import type { TerminalSession, Worker } from "@ro/api-client";
+import { Button } from "@ro/ui";
+
+import { api } from "@/lib/api";
+import { WorkerCard } from "./components/worker-card";
+
+interface FleetDashboardProps {
+  onAddWorker?: () => void;
+}
+
+type FilterOption = "all" | "online" | "offline";
+
+export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
+  const [workers, setWorkers] = useState<Worker[]>([]);
+  const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
+  const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<FilterOption>("all");
+  const [copied, setCopied] = useState(false);
+
+  const loadData = useCallback(async () => {
+    if (document.visibilityState === "hidden") return;
+    try {
+      const workerList = await api.listWorkers();
+      setWorkers(workerList);
+
+      // In Phase 1: poll sessions per online worker
+      const onlineWorkers = workerList.filter((w) => w.status === "online");
+      const sessionResults = await Promise.all(
+        onlineWorkers.map(async (w) => {
+          try {
+            const list = await api.listWorkerSessions(w.id);
+            return { id: w.id, list };
+          } catch {
+            return { id: w.id, list: [] };
+          }
+        }),
+      );
+
+      const mapping: Record<string, TerminalSession[]> = {};
+      for (const res of sessionResults) {
+        mapping[res.id] = res.list;
+      }
+      setSessionsByWorker(mapping);
+    } catch (err) {
+      console.warn("Failed to refresh fleet workers", err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  // 5 s visible-only polling (§4)
+  useEffect(() => {
+    const kick = setTimeout(loadData, 0);
+    const interval = setInterval(loadData, 5000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") loadData();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      clearTimeout(kick);
+      clearInterval(interval);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [loadData]);
+
+  // Sorted: online first, then by display_name
+  const sortedWorkers = useMemo(() => {
+    return [...workers].sort((a, b) => {
+      if (a.status === "online" && b.status !== "online") return -1;
+      if (a.status !== "online" && b.status === "online") return 1;
+      return a.display_name.localeCompare(b.display_name);
+    });
+  }, [workers]);
+
+  const filteredWorkers = useMemo(() => {
+    if (filter === "all") return sortedWorkers;
+    return sortedWorkers.filter((w) => w.status === filter);
+  }, [sortedWorkers, filter]);
+
+  // Counts for summary line
+  const totalCount = workers.length;
+  const onlineCount = workers.filter((w) => w.status === "online").length;
+  // In Phase 1: online workers that have a running session
+  const workingCount = useMemo(() => {
+    return workers.filter((w) => {
+      if (w.status !== "online") return false;
+      const sessions = sessionsByWorker[w.id];
+      return sessions?.some((s) => s.status === "running");
+    }).length;
+  }, [workers, sessionsByWorker]);
+
+  const installOrigin =
+    typeof window !== "undefined" ? window.location.origin : "https://cockpit.harshsaw.ca";
+  const installCommand = `curl -fsSL ${installOrigin}/downloads/install.sh | sh`;
+
+  const copyInstallCommand = async () => {
+    try {
+      await navigator.clipboard.writeText(installCommand);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Fallback
+    }
+  };
+
+  if (loading && workers.length === 0) {
+    return (
+      <div className="flex h-64 items-center justify-center">
+        <div className="flex items-center gap-2 text-sm text-zinc-500">
+          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          Loading fleet status…
+        </div>
+      </div>
+    );
+  }
+
+  // Empty state (§4)
+  if (workers.length === 0) {
+    return (
+      <div className="mx-auto max-w-2xl py-8">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              Connect your first machine
+            </h2>
+            <span className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
+              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+              waiting for your machine…
+            </span>
+          </div>
+
+          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+            Run this command on any Linux or macOS machine to connect it to your fleet:
+          </p>
+
+          <div className="mt-4 flex items-center justify-between rounded-lg bg-zinc-950 p-3.5 font-mono text-xs text-zinc-100 border border-zinc-800">
+            <code className="truncate mr-3 select-all">{installCommand}</code>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={copyInstallCommand}
+              className="shrink-0 text-xs py-1 h-7"
+            >
+              {copied ? "Copied!" : "Copy"}
+            </Button>
+          </div>
+
+          <div className="mt-6 flex items-center justify-between border-t border-zinc-100 pt-4 dark:border-zinc-800 text-xs">
+            <span className="text-zinc-400">Prefer a single-use join code?</span>
+            <button
+              type="button"
+              data-testid="terminal-add-worker-button"
+              onClick={onAddWorker}
+              className="font-medium text-zinc-800 dark:text-zinc-200 underline hover:text-zinc-600 dark:hover:text-zinc-400 transition-colors"
+            >
+              Or use a one-time code →
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Summary line & filter (§4) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
+        <div className="flex items-center gap-2 font-mono text-xs text-zinc-500 dark:text-zinc-400">
+          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+            {totalCount} {totalCount === 1 ? "worker" : "workers"}
+          </span>
+          <span>·</span>
+          <span>{onlineCount} online</span>
+          <span>·</span>
+          <span>
+            {workingCount} {workingCount === 1 ? "agent working" : "agents working"}
+          </span>
+        </div>
+
+        {/* Filter controls */}
+        <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-800/80">
+          {(["all", "online", "offline"] as const).map((opt) => (
+            <button
+              key={opt}
+              type="button"
+              onClick={() => setFilter(opt)}
+              data-testid={`filter-${opt}`}
+              className={`rounded-md px-2.5 py-1 capitalize transition-all ${
+                filter === opt
+                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-zinc-100"
+                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
+              }`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Cards Grid */}
+      {filteredWorkers.length === 0 ? (
+        <div className="rounded-xl border border-dashed border-zinc-300 p-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
+          No {filter} workers found
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredWorkers.map((worker) => {
+            const sessions = sessionsByWorker[worker.id] || [];
+            const live = sessions.find((s) => s.status === "running") ?? sessions[0];
+            return <WorkerCard key={worker.id} worker={worker} liveSession={live} />;
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

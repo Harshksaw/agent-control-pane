@@ -122,7 +122,9 @@ function useSession(): Discovery {
   return found;
 }
 
-/** Pulsing activity dot shown when the agent is running and producing output */
+import { ACTIVITY_TIMEOUT_MS } from "@/lib/status";
+
+/** Pulsing activity dot shown when the agent is running and producing output (§6.2) */
 function ActivityDot({ status }: { status: SessionStatus | null }) {
   const isRunning = status?.state === "STATE_RUNNING";
   const recentMs = status?.lastOutputUnixMs ?? 0;
@@ -133,8 +135,8 @@ function ActivityDot({ status }: { status: SessionStatus | null }) {
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, []);
-  // Active (pulsing) when output was seen in the last 3 seconds
-  const isActive = isRunning && recentMs > 0 && now > 0 && now - recentMs < 3000;
+  // Active (pulsing) when output was seen in the last 10 seconds (§6.2)
+  const isActive = isRunning && recentMs > 0 && now > 0 && now - recentMs < ACTIVITY_TIMEOUT_MS;
 
   if (!isRunning) return null;
 
@@ -197,8 +199,18 @@ export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = 
   );
 }
 
-function TerminalView({ sessionId }: { sessionId: string }) {
+export function TerminalView({
+  sessionId,
+  onStatusChange,
+}: {
+  sessionId: string;
+  onStatusChange?: (status: SessionStatus) => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const statusCallbackRef = useRef(onStatusChange);
+  useEffect(() => {
+    statusCallbackRef.current = onStatusChange;
+  });
   // notice is kept in the DOM via aria-live even when null, so screen readers
   // hear the update without a hard page change.
   const [notice, setNotice] = useState<Notice>(null);
@@ -283,6 +295,7 @@ function TerminalView({ sessionId }: { sessionId: string }) {
                 break;
               case "status":
                 setStatus(a.status);
+                statusCallbackRef.current?.(a.status);
                 break;
             }
           }
