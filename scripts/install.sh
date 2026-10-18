@@ -337,11 +337,15 @@ signed_in() {
 # agent_status NAME: one line for the menu.
 agent_status() {
 	if has "$(agent_cli "$1")"; then
-		if signed_in "$1"; then echo "installed, signed in"; else echo "installed, not signed in"; fi
+		if signed_in "$1"; then
+			printf '%s✓ installed, signed in%s' "$c_green" "$c_off"
+		else
+			printf '%s! installed, not signed in%s' "$c_yellow" "$c_off"
+		fi
 	elif [ "$1" = codex ] && ! has npm; then
-		echo "not installed (needs npm)"
+		printf '%s! not installed (needs npm)%s' "$c_yellow" "$c_off"
 	else
-		echo "not installed: installs now"
+		printf '%s↓ not installed: installs now%s' "$c_cyan" "$c_off"
 	fi
 }
 
