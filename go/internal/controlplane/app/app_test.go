@@ -62,3 +62,19 @@ func TestDownloadURLMustBePlainHTTPS(t *testing.T) {
 		}
 	}
 }
+
+func TestSignupSetting(t *testing.T) {
+	for v, want := range map[string]bool{"": false, "closed": false, "open": true} {
+		m := map[string]string{"RO_DATABASE_URL": "postgres://x"}
+		if v != "" {
+			m["RO_SIGNUP"] = v
+		}
+		c, err := LoadConfig(config.FromMap(m))
+		if err != nil || c.OpenSignup != want {
+			t.Errorf("RO_SIGNUP=%q: OpenSignup = %v, %v; want %v", v, c.OpenSignup, err, want)
+		}
+	}
+	if _, err := LoadConfig(config.FromMap(map[string]string{"RO_DATABASE_URL": "postgres://x", "RO_SIGNUP": "yes"})); err == nil {
+		t.Error("RO_SIGNUP=yes was accepted")
+	}
+}

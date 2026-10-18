@@ -1,5 +1,5 @@
 // Package accounts is the control-plane module that owns sign-in: first-run
-// setup, login and logout, resolving a session token to an account, and the
+// setup, open sign-up (D-029), login and logout, resolving a session token to an account, and the
 // admin commands (D-009, D-015). It is transport-agnostic; the HTTP layer
 // (Task 5) and tests drive it through Service. Design:
 // docs/superpowers/specs/2026-10-12-accounts-and-worker-joining-design.md.
@@ -36,6 +36,8 @@ var (
 	ErrInvalidEmail       = errors.New("email address is not valid")
 	ErrEmailInUse         = errors.New("an account with this email already exists")
 	ErrNoSuchAccount      = errors.New("no account with this email")
+	ErrSignupClosed       = errors.New("sign-up is closed on this server")
+	ErrSignupRateLimited  = errors.New("too many new accounts from this address; try again later")
 )
 
 const (
@@ -53,12 +55,21 @@ const (
 	maxConcurrentHashes = 4
 	// recordTimeout bounds the background write of a failed-login event.
 	recordTimeout = 5 * time.Second
+	// Sign-up limits, per IP (D-029 design §3): accounts made, and attempts.
+	// Attempts are capped too, since each one hashes a password in one of the
+	// hash slots that logins share, even when its email turns out taken.
+	maxSignups        = 5
+	maxSignupAttempts = 30
+	signupWindow      = time.Hour
 )
 
 // Config tunes the service.
 type Config struct {
 	SessionTTL time.Duration // DefaultSessionTTL if zero
 	SetupToken string        // RO_SETUP_TOKEN; random if empty
+	// OpenSignup lets anyone create an account (RO_SIGNUP=open, D-029).
+	// There is then no first-run setup and no setup token.
+	OpenSignup bool
 }
 
 // Account is an account as callers see it: never its password hash.
@@ -82,6 +93,10 @@ type Service struct {
 	log   *slog.Logger
 	fails *ratelimit.Limiter
 
+	openSignup     bool
+	signups        *ratelimit.Limiter // accounts made; a failure is refunded
+	signupAttempts *ratelimit.Limiter // every attempt; never refunded
+
 	// setupMu serialises Setup, so two browsers racing to set up cannot both
 	// create a first account. setupToken is empty once an account exists.
 	setupMu    sync.Mutex
@@ -97,8 +112,8 @@ type Service struct {
 	background sync.WaitGroup
 }
 
-// New returns a Service. While no account exists it holds a setup token,
-// cfg.SetupToken or a random one, for the first account.
+// New returns a Service. While no account exists, and sign-up is closed, it
+// holds a setup token, cfg.SetupToken or a random one, for the first account.
 func New(ctx context.Context, st store.Store, clk clock.Clock, cfg Config, log *slog.Logger) (*Service, error) {
 	if cfg.SessionTTL == 0 {
 		cfg.SessionTTL = DefaultSessionTTL
@@ -108,15 +123,17 @@ func New(ctx context.Context, st store.Store, clk clock.Clock, cfg Config, log *
 	}
 	s := &Service{
 		store: st, clock: clk, ttl: cfg.SessionTTL, log: log,
-		fails:  ratelimit.New(maxFailedLogins, failWindow),
-		verify: auth.VerifyPassword, dummyVerify: auth.DummyVerify,
+		fails:      ratelimit.New(maxFailedLogins, failWindow),
+		openSignup: cfg.OpenSignup, signups: ratelimit.New(maxSignups, signupWindow),
+		signupAttempts: ratelimit.New(maxSignupAttempts, signupWindow),
+		verify:         auth.VerifyPassword, dummyVerify: auth.DummyVerify,
 		hashSlots: make(chan struct{}, maxConcurrentHashes),
 	}
 	n, err := st.CountAccounts(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("count accounts: %w", err)
 	}
-	if n == 0 {
+	if n == 0 && !cfg.OpenSignup {
 		s.setupToken = cfg.SetupToken
 		if s.setupToken == "" {
 			s.setupToken = newSetupToken()
@@ -164,7 +181,7 @@ func (s *Service) Setup(ctx context.Context, token, email, pw string) (Account, 
 		s.setupToken = ""
 		return Account{}, Session{}, ErrSetupDone
 	}
-	a, sess, err := s.create(ctx, email, pw, true)
+	a, sess, err := s.create(ctx, email, pw, viaSetup)
 	if errors.Is(err, ErrSetupDone) {
 		s.setupToken = "" // the admin command won the race
 	}
@@ -176,30 +193,73 @@ func (s *Service) Setup(ctx context.Context, token, email, pw string) (Account, 
 	return a, sess, nil
 }
 
+// SignupOpen reports whether anyone may create an account (RO_SIGNUP=open).
+func (s *Service) SignupOpen() bool { return s.openSignup }
+
+// Signup creates an account and signs it in, if sign-up is open. Five
+// accounts per IP an hour are allowed; only accounts actually made count
+// toward that, so a mistyped form costs little. Every attempt counts toward
+// a looser limit of thirty, which keeps failing attempts from tying up the
+// hash slots that logins need.
+func (s *Service) Signup(ctx context.Context, email, pw, ip string) (Account, Session, error) {
+	if !s.openSignup {
+		return Account{}, Session{}, ErrSignupClosed
+	}
+	now := s.clock.Now()
+	key := ratelimit.IPKey(ip)
+	if !s.signupAttempts.Reserve(now, key) || !s.signups.Reserve(now, key) {
+		s.log.Warn("sign-up rate limited", slog.String("ip", ip))
+		return Account{}, Session{}, ErrSignupRateLimited
+	}
+	a, sess, err := s.create(ctx, email, pw, viaSignup)
+	if err != nil {
+		s.signups.Refund(now, key)
+		return Account{}, Session{}, err
+	}
+	s.log.Info("account signed up", slog.String("account_id", a.ID))
+	return a, sess, nil
+}
+
 // CreateAccount adds an account for the admin command. It does not sign in.
 func (s *Service) CreateAccount(ctx context.Context, email, pw string) (Account, error) {
-	a, _, err := s.create(ctx, email, pw, false)
+	a, _, err := s.create(ctx, email, pw, viaAdmin)
 	return a, err
 }
 
+// How an account was made, recorded as account.created's "via".
+const (
+	viaSetup  = "setup"
+	viaSignup = "signup"
+	viaAdmin  = "admin"
+)
+
 // create adds an account. For setup it must be the first account, checked
 // under the store's account lock, since the admin command runs in another
-// process that setupMu cannot see; setup also signs the account in.
-func (s *Service) create(ctx context.Context, email, pw string, setup bool) (Account, Session, error) {
+// process that setupMu cannot see. Setup and sign-up also sign the account
+// in. Sign-up is open to anyone, so its hashing takes a hash slot like a
+// login does.
+func (s *Service) create(ctx context.Context, email, pw, via string) (Account, Session, error) {
+	setup := via == viaSetup
 	email, err := checkEmail(email)
 	if err != nil {
 		return Account{}, Session{}, err
 	}
+	if via == viaSignup {
+		select {
+		case s.hashSlots <- struct{}{}:
+		case <-ctx.Done():
+			return Account{}, Session{}, ctx.Err()
+		}
+	}
 	hash, err := auth.HashPassword(pw)
+	if via == viaSignup {
+		<-s.hashSlots
+	}
 	if err != nil {
 		return Account{}, Session{}, err
 	}
 	now := s.clock.Now()
 	a := store.Account{ID: ids.NewAt(ids.Account, now), Email: email, PasswordHash: hash, CreatedAt: now}
-	via := "admin"
-	if setup {
-		via = "setup"
-	}
 	var sess Session
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		if n, err := tx.LockAccounts(ctx); err != nil {
@@ -211,7 +271,7 @@ func (s *Service) create(ctx context.Context, email, pw string, setup bool) (Acc
 			return err
 		}
 		evts := []events.Event{events.New(events.AccountCreated, events.SubjectAccount, a.ID, now, map[string]any{"via": via})}
-		if setup {
+		if via != viaAdmin {
 			var e events.Event
 			if sess, e, err = s.startSession(ctx, tx, a.ID, now); err != nil {
 				return err

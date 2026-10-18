@@ -90,6 +90,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a := http.NewServeMux()
 	a.HandleFunc("GET /api/v1/auth/setup", h.getSetup)
 	a.HandleFunc("POST /api/v1/auth/setup", h.setup)
+	a.HandleFunc("POST /api/v1/auth/signup", h.signup)
 	a.HandleFunc("POST /api/v1/auth/login", h.login)
 	a.HandleFunc("POST /api/v1/auth/logout", h.logout)
 
