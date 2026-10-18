@@ -146,7 +146,7 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "429":
-          description: Too many new accounts from this address in the last hour
+          description: Too many sign-ups from this address in the last hour (5 accounts made, or 30 attempts)
           headers:
             Retry-After: { schema: { type: integer } }
           content:

@@ -44,7 +44,7 @@ POST /api/v1/auth/signup  {email, password}
   400  bad email, password too short or too long
   403  sign-up is closed (RO_SIGNUP is not "open")
   409  the email already has an account
-  429  this IP has made too many accounts lately
+  429  this IP made 5 accounts, or 30 attempts, in the last hour
 ```
 
 - It needs the Origin check like every other API POST.

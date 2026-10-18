@@ -595,7 +595,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description Too many new accounts from this address in the last hour */
+            /** @description Too many sign-ups from this address in the last hour (5 accounts made, or 30 attempts) */
             429: {
                 headers: {
                     "Retry-After"?: number;
