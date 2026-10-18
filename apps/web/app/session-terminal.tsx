@@ -59,7 +59,16 @@ function useSession(): Discovery {
         const workers = await api.listWorkers({ signal });
         const lists = await Promise.all(
           workers.map((w) =>
-            api.listWorkerSessions(w.id, { signal }).catch(() => {
+            api.listWorkerSessions(w.id, { signal }).catch((err: unknown) => {
+              // Let a 401 reach the outer handler so we bounce to /login.
+              if (
+                err &&
+                typeof err === "object" &&
+                "status" in err &&
+                (err as { status: number }).status === 401
+              ) {
+                throw err;
+              }
               partial = true;
               return [];
             }),
@@ -364,10 +373,8 @@ function TerminalView({ sessionId }: { sessionId: string }) {
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
       hostRef.current?.parentElement?.requestFullscreen().catch(() => {});
-      setIsFullscreen(true);
     } else {
       document.exitFullscreen().catch(() => {});
-      setIsFullscreen(false);
     }
   };
 
@@ -378,13 +385,17 @@ function TerminalView({ sessionId }: { sessionId: string }) {
   }, []);
 
   return (
-    <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-950 dark:border-zinc-800">
+    <div
+      className={`mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
+        isFullscreen ? "flex h-screen flex-col" : ""
+      }`}
+    >
       {/* aria-live region: always in the DOM, so assistive tech hears updates */}
       <p
         role="status"
         aria-live="polite"
         className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
-          notice !== null ? "block" : "hidden"
+          notice !== null ? "block" : "sr-only"
         }`}
       >
         {notice !== null ? NOTICE_TEXT[notice] : ""}
@@ -392,7 +403,7 @@ function TerminalView({ sessionId }: { sessionId: string }) {
 
       <div
         ref={hostRef}
-        className={`${isFullscreen ? "h-screen" : "h-[70vh] min-h-80"} w-full p-2`}
+        className={`${isFullscreen ? "min-h-0 flex-1" : "h-[70vh] min-h-80"} w-full p-2`}
       />
 
       {status !== null && (

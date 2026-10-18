@@ -104,7 +104,7 @@ function ArchDiagram() {
               <span className="h-2 w-2 rounded-full bg-amber-500/70" />
               <span className="h-2 w-2 rounded-full bg-emerald-500/70" />
             </div>
-            <div className="text-zinc-400 text-[10px] mb-1">cockpit.harshsaw.ca</div>
+            <div className="text-zinc-400 text-[10px] mb-1">app.example.com</div>
             <div className="rounded bg-zinc-950 border border-zinc-800 px-2 py-1 text-left text-[10px] w-28">
               <span className="text-emerald-400">$</span>{" "}
               <span className="text-zinc-300">claude code</span>

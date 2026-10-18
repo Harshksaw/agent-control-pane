@@ -13,5 +13,6 @@ export {
   DialogTrigger,
 } from "./dialog";
 export { Input, type InputProps } from "./input";
+export { cn } from "./utils";
 export { StatusIndicator, type StatusTone } from "./status-indicator";
 export { Check, Copy, X } from "lucide-react";

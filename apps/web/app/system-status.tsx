@@ -31,11 +31,16 @@ export function SystemStatusPanel() {
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
   const [secondsAgo, setSecondsAgo] = useState(0);
   const controllerRef = useRef<AbortController | null>(null);
+  const busyRef = useRef(false);
 
-  const load = useCallback(() => {
+  const load = useCallback((force = false) => {
+    // Skip a scheduled poll while a request is still in flight; a manual
+    // refresh (force) may replace it.
+    if (busyRef.current && !force) return;
     controllerRef.current?.abort();
     const ctrl = new AbortController();
     controllerRef.current = ctrl;
+    busyRef.current = true;
     setFetching(true);
     api
       .getSystemStatus({ signal: ctrl.signal })
@@ -48,6 +53,8 @@ export function SystemStatusPanel() {
         if (!ctrl.signal.aborted) setResult({ kind: "unreachable" });
       })
       .finally(() => {
+        if (controllerRef.current !== ctrl) return;
+        busyRef.current = false;
         if (!ctrl.signal.aborted) setFetching(false);
       });
   }, []);
@@ -87,7 +94,7 @@ export function SystemStatusPanel() {
       <div className="mt-2 flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={load}
+          onClick={() => load(true)}
           className="flex items-center gap-2 text-xs text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 transition-colors"
           title="Refresh now"
         >

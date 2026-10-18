@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   Badge,
@@ -28,6 +28,14 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
   const [error, setError] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [copied, setCopied] = useState(false);
+  // There is no DialogTrigger here: the page button controls the dialog, so
+  // remember what had focus and restore it when the dialog closes.
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (isOpen && document.activeElement instanceof HTMLElement) {
+      restoreFocusRef.current = document.activeElement;
+    }
+  }, [isOpen]);
 
   const generateCode = async () => {
     setLoading(true);
@@ -111,7 +119,12 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
 
   return (
     <Dialog open={isOpen} onOpenChange={handleOpenChange}>
-      <DialogContent>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocusRef.current?.focus();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>Add a Worker Machine</DialogTitle>
           <DialogDescription>
