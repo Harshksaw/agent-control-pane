@@ -111,7 +111,11 @@ function ArchDiagram() {
               <Cursor />
             </div>
           </div>
-          <span className="text-zinc-500 text-[10px] text-center leading-tight">Your browser<br />any device</span>
+          <span className="text-zinc-500 text-[10px] text-center leading-tight">
+            Your browser
+            <br />
+            any device
+          </span>
         </div>
 
         {/* Arrow + label */}
@@ -120,12 +124,26 @@ function ArchDiagram() {
           <div className="flex items-center gap-1 w-full justify-center">
             <div className="h-px flex-1 bg-gradient-to-r from-transparent via-indigo-500/50 to-indigo-500/50" />
             <svg width="8" height="8" viewBox="0 0 8 8" className="text-indigo-400 flex-shrink-0">
-              <path d="M0 4 L8 4 M4 0 L8 4 L4 8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M0 4 L8 4 M4 0 L8 4 L4 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </div>
           <div className="flex items-center gap-1 w-full justify-center">
             <svg width="8" height="8" viewBox="0 0 8 8" className="text-indigo-400 flex-shrink-0">
-              <path d="M8 4 L0 4 M4 0 L0 4 L4 8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M8 4 L0 4 M4 0 L0 4 L4 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
             <div className="h-px flex-1 bg-gradient-to-l from-transparent via-indigo-500/50 to-indigo-500/50" />
           </div>
@@ -135,7 +153,9 @@ function ArchDiagram() {
         {/* Control plane */}
         <div className="flex flex-col items-center gap-2">
           <div className="rounded-lg border border-indigo-900/60 bg-indigo-950/30 px-4 py-3 text-center shadow-lg ring-1 ring-indigo-500/20">
-            <div className="text-indigo-300 font-semibold mb-1 text-[10px] uppercase tracking-widest">Control Plane</div>
+            <div className="text-indigo-300 font-semibold mb-1 text-[10px] uppercase tracking-widest">
+              Control Plane
+            </div>
             <div className="space-y-0.5 text-left text-[10px]">
               <div className="flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -151,7 +171,11 @@ function ArchDiagram() {
               </div>
             </div>
           </div>
-          <span className="text-zinc-500 text-[10px] text-center leading-tight">Your server<br />self-hosted</span>
+          <span className="text-zinc-500 text-[10px] text-center leading-tight">
+            Your server
+            <br />
+            self-hosted
+          </span>
         </div>
 
         {/* Arrow */}
@@ -160,12 +184,26 @@ function ArchDiagram() {
           <div className="flex items-center gap-1 w-full justify-center">
             <div className="h-px flex-1 bg-gradient-to-r from-transparent via-amber-500/50 to-amber-500/50" />
             <svg width="8" height="8" viewBox="0 0 8 8" className="text-amber-400 flex-shrink-0">
-              <path d="M0 4 L8 4 M4 0 L8 4 L4 8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M0 4 L8 4 M4 0 L8 4 L4 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
           </div>
           <div className="flex items-center gap-1 w-full justify-center">
             <svg width="8" height="8" viewBox="0 0 8 8" className="text-amber-400 flex-shrink-0">
-              <path d="M8 4 L0 4 M4 0 L0 4 L4 8" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+              <path
+                d="M8 4 L0 4 M4 0 L0 4 L4 8"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                fill="none"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
             </svg>
             <div className="h-px flex-1 bg-gradient-to-l from-transparent via-amber-500/50 to-amber-500/50" />
           </div>
@@ -175,7 +213,9 @@ function ArchDiagram() {
         {/* Worker */}
         <div className="flex flex-col items-center gap-2">
           <div className="rounded-lg border border-amber-900/60 bg-amber-950/20 px-4 py-3 text-center shadow-lg ring-1 ring-amber-500/20">
-            <div className="text-amber-300 font-semibold mb-1 text-[10px] uppercase tracking-widest">ro-worker</div>
+            <div className="text-amber-300 font-semibold mb-1 text-[10px] uppercase tracking-widest">
+              ro-worker
+            </div>
             <div className="space-y-0.5 text-left text-[10px]">
               <div className="flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
@@ -191,7 +231,11 @@ function ArchDiagram() {
               </div>
             </div>
           </div>
-          <span className="text-zinc-500 text-[10px] text-center leading-tight">Your machines<br />no SSH needed</span>
+          <span className="text-zinc-500 text-[10px] text-center leading-tight">
+            Your machines
+            <br />
+            no SSH needed
+          </span>
         </div>
       </div>
 
@@ -276,10 +320,13 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
 
       {/* ── Architecture diagram ─────────────────────────────── */}
       <section className="mt-20">
-        <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">How it connects</p>
+        <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+          How it connects
+        </p>
         <p className="mt-2 text-sm text-zinc-500 max-w-xl">
-          Your browser talks only to this control plane. Workers dial out — you open no inbound ports,
-          expose no SSH, and the terminal stream is end-to-end between your tab and your machine.
+          Your browser talks only to this control plane. Workers dial out — you open no inbound
+          ports, expose no SSH, and the terminal stream is end-to-end between your tab and your
+          machine.
         </p>
         <div className="mt-6">
           <ArchDiagram />
@@ -299,7 +346,9 @@ export function Landing({ setupNeeded }: { setupNeeded: boolean }) {
                 <span className="flex h-7 w-7 items-center justify-center rounded-full border border-zinc-200 bg-zinc-50 text-sm dark:border-zinc-700 dark:bg-zinc-800">
                   {step.icon}
                 </span>
-                <span className="font-mono text-xs text-zinc-400">{String(i + 1).padStart(2, "0")}</span>
+                <span className="font-mono text-xs text-zinc-400">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
               </div>
               <h3 className="mt-3 text-sm font-semibold tracking-tight">{step.title}</h3>
               <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">

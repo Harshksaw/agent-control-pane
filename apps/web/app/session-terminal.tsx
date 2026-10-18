@@ -84,8 +84,15 @@ function useSession(): Discovery {
         );
       } catch (err: unknown) {
         // A 401 means we've been signed out — bounce to login
-        if (err && typeof err === "object" && "status" in err && (err as { status: number }).status === 401) {
-          window.location.href = "/login";
+        if (
+          err &&
+          typeof err === "object" &&
+          "status" in err &&
+          (err as { status: number }).status === 401
+        ) {
+          // Sign-out: a full reload clears in-memory state.
+          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+          window.location.assign("/login");
           return;
         }
         // Keep a session on screen through a blip; its socket reconnects.
@@ -110,17 +117,29 @@ function useSession(): Discovery {
 function ActivityDot({ status }: { status: SessionStatus | null }) {
   const isRunning = status?.state === "STATE_RUNNING";
   const recentMs = status?.lastOutputUnixMs ?? 0;
+  // Tick a clock so the "active" window closes on its own, without calling
+  // Date.now() during render.
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   // Active (pulsing) when output was seen in the last 3 seconds
-  const isActive = isRunning && recentMs > 0 && Date.now() - recentMs < 3000;
+  const isActive = isRunning && recentMs > 0 && now > 0 && now - recentMs < 3000;
 
   if (!isRunning) return null;
 
   return (
-    <span className="relative flex h-2 w-2 shrink-0" aria-label={isActive ? "Agent active" : "Agent running"}>
+    <span
+      className="relative flex h-2 w-2 shrink-0"
+      aria-label={isActive ? "Agent active" : "Agent running"}
+    >
       {isActive && (
         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
       )}
-      <span className={`relative inline-flex h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-emerald-400"}`} />
+      <span
+        className={`relative inline-flex h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-emerald-400"}`}
+      />
     </span>
   );
 }
@@ -285,7 +304,9 @@ function TerminalView({ sessionId }: { sessionId: string }) {
             if (ws !== sock || disposed) return;
             // 1008 Policy Violation = signed out; send the user to /login.
             if (ev.code === WS_POLICY_VIOLATION) {
-              window.location.href = "/login";
+              // Sign-out: a full reload clears in-memory state.
+              // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+              window.location.assign("/login");
               return;
             }
             setNotice((n) => (n === "exited" ? n : "reconnecting"));
@@ -369,7 +390,10 @@ function TerminalView({ sessionId }: { sessionId: string }) {
         {notice !== null ? NOTICE_TEXT[notice] : ""}
       </p>
 
-      <div ref={hostRef} className={`${isFullscreen ? "h-screen" : "h-[70vh] min-h-80"} w-full p-2`} />
+      <div
+        ref={hostRef}
+        className={`${isFullscreen ? "h-screen" : "h-[70vh] min-h-80"} w-full p-2`}
+      />
 
       {status !== null && (
         <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-1">
@@ -389,16 +413,36 @@ function TerminalView({ sessionId }: { sessionId: string }) {
             className="text-zinc-500 hover:text-zinc-300 transition-colors p-1"
           >
             {isFullscreen ? (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="8 3 3 3 3 8" /><line x1="3" y1="3" x2="10" y2="10" />
-                <polyline points="16 3 21 3 21 8" /><line x1="21" y1="3" x2="14" y2="10" />
-                <polyline points="8 21 3 21 3 16" /><line x1="3" y1="21" x2="10" y2="14" />
-                <polyline points="16 21 21 21 21 16" /><line x1="21" y1="21" x2="14" y2="14" />
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <polyline points="8 3 3 3 3 8" />
+                <line x1="3" y1="3" x2="10" y2="10" />
+                <polyline points="16 3 21 3 21 8" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <polyline points="8 21 3 21 3 16" />
+                <line x1="3" y1="21" x2="10" y2="14" />
+                <polyline points="16 21 21 21 21 16" />
+                <line x1="21" y1="21" x2="14" y2="14" />
               </svg>
             ) : (
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <polyline points="15 3 21 3 21 9" /><line x1="21" y1="3" x2="14" y2="10" />
-                <polyline points="9 21 3 21 3 15" /><line x1="3" y1="21" x2="10" y2="14" />
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <polyline points="15 3 21 3 21 9" />
+                <line x1="21" y1="3" x2="14" y2="10" />
+                <polyline points="9 21 3 21 3 15" />
+                <line x1="3" y1="21" x2="10" y2="14" />
               </svg>
             )}
           </button>

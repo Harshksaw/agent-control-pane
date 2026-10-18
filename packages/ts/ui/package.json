@@ -14,7 +14,9 @@
   "dependencies": {
     "@radix-ui/react-dialog": "^1.1.14",
     "@radix-ui/react-slot": "^1.2.3",
-    "lucide-react": "1.56.0"
+    "clsx": "2.1.1",
+    "lucide-react": "1.56.0",
+    "tailwind-merge": "3.7.0"
   },
   "peerDependencies": {
     "react": "^19.2.0"

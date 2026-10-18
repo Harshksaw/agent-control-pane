@@ -52,11 +52,13 @@ export function SystemStatusPanel() {
       });
   }, []);
 
-  // Auto-poll
+  // Auto-poll. The first load is deferred so it does not call setState
+  // synchronously inside the effect body.
   useEffect(() => {
-    void load();
+    const kick = setTimeout(load, 0);
     const timer = setInterval(load, POLL_MS);
     return () => {
+      clearTimeout(kick);
       clearInterval(timer);
       controllerRef.current?.abort();
     };

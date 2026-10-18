@@ -175,12 +175,7 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
               {isExpired ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-200">
                   This code has expired. Join codes are valid for 15 minutes.
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={generateCode}
-                    className="mt-2 block"
-                  >
+                  <Button variant="outline" size="sm" onClick={generateCode} className="mt-2 block">
                     Generate a new join code
                   </Button>
                 </div>
