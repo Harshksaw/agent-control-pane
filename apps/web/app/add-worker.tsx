@@ -1,6 +1,19 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+import {
+  Badge,
+  Button,
+  Check,
+  Copy,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@ro/ui";
 
 import { createJoinCode, type JoinCodeResponse } from "@/lib/auth";
 
@@ -15,6 +28,14 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
   const [error, setError] = useState<string | null>(null);
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [copied, setCopied] = useState(false);
+  // There is no DialogTrigger here: the page button controls the dialog, so
+  // remember what had focus and restore it when the dialog closes.
+  const restoreFocusRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (isOpen && document.activeElement instanceof HTMLElement) {
+      restoreFocusRef.current = document.activeElement;
+    }
+  }, [isOpen]);
 
   const generateCode = async () => {
     setLoading(true);
@@ -71,8 +92,6 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
     return () => clearInterval(interval);
   }, [data, remainingSeconds]);
 
-  if (!isOpen) return null;
-
   const formatCountdown = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
@@ -86,35 +105,37 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Fallback
+      // Fallback: nothing we can do without user gesture
     }
   };
 
   const isExpired = remainingSeconds <= 0 && data !== null;
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-lg rounded-2xl border border-zinc-200 bg-white p-6 shadow-xl dark:border-zinc-800 dark:bg-zinc-900">
-        <div className="flex items-center justify-between pb-3 border-b border-zinc-100 dark:border-zinc-800">
-          <div>
-            <h2 className="text-lg font-semibold tracking-tight">Add a Worker Machine</h2>
-            <p className="text-xs text-zinc-500 mt-0.5">
-              Enroll a remote VPS or host to run coding agents under your account.
-            </p>
-          </div>
-          <button
-            onClick={onClose}
-            type="button"
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-            aria-label="Close"
-          >
-            ✕
-          </button>
-        </div>
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      onClose();
+    }
+  };
 
-        <div className="mt-4">
+  return (
+    <Dialog open={isOpen} onOpenChange={handleOpenChange}>
+      <DialogContent
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          restoreFocusRef.current?.focus();
+        }}
+      >
+        <DialogHeader>
+          <DialogTitle>Add a Worker Machine</DialogTitle>
+          <DialogDescription>
+            Enroll a remote VPS or host to run coding agents under your account.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="mt-2">
           {loading && !data && (
             <div className="py-12 text-center text-sm text-zinc-500">
+              <div className="mx-auto mb-3 h-4 w-4 animate-spin rounded-full border-2 border-zinc-300 border-t-zinc-900 dark:border-zinc-600 dark:border-t-zinc-100" />
               Generating one-time join code…
             </div>
           )}
@@ -125,13 +146,14 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
               className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-200"
             >
               <p>{error}</p>
-              <button
-                type="button"
+              <Button
+                variant="link"
+                size="sm"
                 onClick={generateCode}
-                className="mt-2 text-xs font-semibold underline"
+                className="mt-1 h-auto p-0 text-xs text-red-800 dark:text-red-200"
               >
                 Try again
-              </button>
+              </Button>
             </div>
           )}
 
@@ -150,30 +172,25 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
                   <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
                     Expires in
                   </span>
-                  <p
-                    className={`font-mono text-sm font-semibold ${
-                      isExpired
-                        ? "text-red-500"
-                        : remainingSeconds < 120
-                          ? "text-amber-500"
-                          : "text-emerald-600 dark:text-emerald-400"
-                    }`}
-                  >
-                    {isExpired ? "Expired" : formatCountdown(remainingSeconds)}
-                  </p>
+                  <div className="mt-0.5">
+                    <Badge
+                      variant={
+                        isExpired ? "destructive" : remainingSeconds < 120 ? "warning" : "success"
+                      }
+                      className="font-mono text-sm font-semibold"
+                    >
+                      {isExpired ? "Expired" : formatCountdown(remainingSeconds)}
+                    </Badge>
+                  </div>
                 </div>
               </div>
 
               {isExpired ? (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-200">
                   This code has expired. Join codes are valid for 15 minutes.
-                  <button
-                    type="button"
-                    onClick={generateCode}
-                    className="mt-2 block font-semibold underline"
-                  >
+                  <Button variant="outline" size="sm" onClick={generateCode} className="mt-2 block">
                     Generate a new join code
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <div>
@@ -181,16 +198,27 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
                     Run this command on your worker machine:
                   </label>
                   <div className="relative">
-                    <pre className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-950 p-3 pr-20 font-mono text-xs text-zinc-200 dark:border-zinc-800">
+                    <pre className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-950 p-3 pr-24 font-mono text-xs text-zinc-200 dark:border-zinc-800">
                       <code>{data.command}</code>
                     </pre>
-                    <button
-                      type="button"
+                    <Button
+                      variant="secondary"
+                      size="sm"
                       onClick={handleCopy}
-                      className="absolute right-2 top-2 rounded-md bg-zinc-800 px-2.5 py-1 text-xs font-medium text-white transition hover:bg-zinc-700 active:scale-95"
+                      className="absolute right-2 top-2 h-7 px-2.5 text-xs bg-zinc-800 text-white hover:bg-zinc-700 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700 border-none"
                     >
-                      {copied ? "✓ Copied" : "Copy"}
-                    </button>
+                      {copied ? (
+                        <>
+                          <Check className="size-3 text-emerald-400" />
+                          <span>Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="size-3" />
+                          <span>Copy</span>
+                        </>
+                      )}
+                    </Button>
                   </div>
                   <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
                     This trades the one-time code for a long-term worker secret saved in{" "}
@@ -202,16 +230,12 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
           )}
         </div>
 
-        <div className="mt-6 flex justify-end gap-2 border-t border-zinc-100 pt-3 dark:border-zinc-800">
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg border border-zinc-300 px-4 py-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-          >
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>
             Done
-          </button>
-        </div>
-      </div>
-    </div>
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }

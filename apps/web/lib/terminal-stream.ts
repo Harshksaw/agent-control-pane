@@ -97,8 +97,14 @@ export function pickSession(
   if (current?.status === "running") return current;
   const newest = sessions
     .filter((s) => s.status === "running")
-    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+    .sort((a, b) => startedAt(b) - startedAt(a))[0];
   return newest ?? current ?? null;
+}
+
+/** Sorts missing or invalid start times below every real timestamp. */
+function startedAt(session: TerminalSession): number {
+  const parsed = Date.parse(session.started_at ?? "");
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
 }
 
 /** The stream endpoint on the page's own host; next.config.ts proxies it. */
