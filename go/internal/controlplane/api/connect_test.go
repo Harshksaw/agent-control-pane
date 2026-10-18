@@ -15,8 +15,9 @@ type connectStarted struct {
 }
 
 type connectPoll struct {
-	Status string `json:"status"`
-	Code   string `json:"code"`
+	Status   string `json:"status"`
+	WorkerID string `json:"worker_id"`
+	Secret   string `json:"secret"`
 }
 
 // startConnect starts a request as ro-worker would: no session, no Origin.
@@ -44,7 +45,7 @@ func TestConnectFromTheBrowser(t *testing.T) {
 		t.Fatalf("started = %+v", s)
 	}
 	var p connectPoll
-	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "pending" || p.Code != "" {
+	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "pending" || p.Secret != "" {
 		t.Errorf("poll = %d %+v, want 200 pending", code, p)
 	}
 	if code := e.pollConnect(t, "rocp_not-a-real-token-at-all", nil); code != 404 {
@@ -71,12 +72,9 @@ func TestConnectFromTheBrowser(t *testing.T) {
 	if resp := send(t, http.DefaultClient, "POST", path+"/approve", u, nil, nil, "Cookie", ck); resp.StatusCode != 404 {
 		t.Errorf("second approve = %d, want 404", resp.StatusCode)
 	}
-	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "approved" || p.Code == "" {
-		t.Fatalf("poll after approve = %d %+v", code, p)
-	}
-	var joined struct{ WorkerID, Secret string }
-	if code := e.join(t, p.Code, id, &joined); code != 200 {
-		t.Fatalf("join with the collected code = %d", code)
+	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "approved" || p.WorkerID != id ||
+		!strings.HasPrefix(p.Secret, "rowk_") {
+		t.Fatalf("poll after approve = %d %+v, want approved with this worker's secret", code, p)
 	}
 	var list struct {
 		Workers []struct{ ID string } `json:"workers"`
@@ -96,7 +94,7 @@ func TestConnectDeniedFromTheBrowser(t *testing.T) {
 		t.Fatalf("deny = %d, want 204", resp.StatusCode)
 	}
 	var p connectPoll
-	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "denied" || p.Code != "" {
+	if code := e.pollConnect(t, s.PollToken, &p); code != 200 || p.Status != "denied" || p.Secret != "" {
 		t.Errorf("poll after deny = %d %+v, want denied", code, p)
 	}
 }

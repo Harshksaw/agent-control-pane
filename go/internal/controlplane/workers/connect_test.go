@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -30,7 +31,7 @@ func (f fixture) startConnect(t *testing.T, workerID string) workers.ConnectStar
 
 func (f fixture) poll(t *testing.T, token string) workers.ConnectPoll {
 	t.Helper()
-	p, err := f.svc.PollConnect(token)
+	p, err := f.svc.PollConnect(context.Background(), token, testIP)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestConnectApprovedEndsInAJoin(t *testing.T) {
 		s.Interval != workers.ConnectPollInterval || !s.ExpiresAt.Equal(f.clock.Now().Add(workers.ConnectTTL)) {
 		t.Fatalf("started = %+v", s)
 	}
-	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectPending || p.Code != "" {
+	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectPending || p.Joined.Secret != "" {
 		t.Errorf("first poll = %+v, want pending with no code", p)
 	}
 
@@ -72,21 +73,21 @@ func TestConnectApprovedEndsInAJoin(t *testing.T) {
 		t.Errorf("deny after approve: err = %v, want ErrConnectNotFound", err)
 	}
 
+	// The poll joins the machine that asked, and hands it its secret once.
 	p := f.poll(t, s.PollToken)
-	if p.Status != workers.ConnectApproved || p.Code == "" {
-		t.Fatalf("poll after approve = %+v, want approved with a code", p)
+	if p.Status != workers.ConnectApproved || p.Joined.WorkerID != id || p.Joined.AccountID != testAccount ||
+		!f.liveCredential(t, p.Joined.Secret) {
+		t.Fatalf("poll after approve = %+v, want approved and joined as %s", p, id)
 	}
-	// The code is handed over once; the request is gone after that.
-	if _, err := f.svc.PollConnect(s.PollToken); !errors.Is(err, workers.ErrConnectNotFound) {
+	if _, err := f.svc.PollConnect(context.Background(), s.PollToken, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
 		t.Errorf("poll after collecting: err = %v, want ErrConnectNotFound", err)
 	}
-	j, err := f.svc.Join(ctx, joinReq(p.Code, id), testIP)
-	if err != nil || j.AccountID != testAccount {
-		t.Fatalf("join with the collected code = %+v, %v", j, err)
+	if got := f.eventTypes(t, id); !slices.Contains(got, events.WorkerJoined) {
+		t.Errorf("worker events = %v, want worker.joined", got)
 	}
 	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, testAccount)
 	if len(evts) != 1 || evts[0].Type != events.WorkerConnectApproved || evts[0].Payload["display_name"] != "laptop" ||
-		evts[0].Payload["ip"] != testIP || evts[0].Payload["join_code_id"] == "" {
+		evts[0].Payload["ip"] != testIP || evts[0].Payload["join_code_id"] == "" || evts[0].Payload["worker_id"] != id {
 		t.Errorf("account events = %+v, want one worker.connect_approved", evts)
 	}
 }
@@ -101,10 +102,10 @@ func TestConnectDenied(t *testing.T) {
 	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
 		t.Errorf("approve after deny: err = %v, want ErrConnectNotFound", err)
 	}
-	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectDenied || p.Code != "" {
+	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectDenied || p.Joined.Secret != "" {
 		t.Errorf("poll after deny = %+v, want denied", p)
 	}
-	if _, err := f.svc.PollConnect(s.PollToken); !errors.Is(err, workers.ErrConnectNotFound) {
+	if _, err := f.svc.PollConnect(context.Background(), s.PollToken, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
 		t.Errorf("poll after denied was reported: err = %v, want ErrConnectNotFound", err)
 	}
 }
@@ -114,7 +115,7 @@ func TestConnectExpires(t *testing.T) {
 	ctx := context.Background()
 	s := f.startConnect(t, ids.New(ids.Worker))
 	f.clock.Advance(workers.ConnectTTL)
-	if _, err := f.svc.PollConnect(s.PollToken); !errors.Is(err, workers.ErrConnectNotFound) {
+	if _, err := f.svc.PollConnect(context.Background(), s.PollToken, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
 		t.Errorf("poll after expiry: err = %v, want ErrConnectNotFound", err)
 	}
 	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
@@ -132,8 +133,8 @@ func TestConnectApprovedLateCanStillBeCollected(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.clock.Advance(workers.ConnectPollInterval)
-	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectApproved || p.Code == "" {
-		t.Errorf("poll = %+v, want approved with a code", p)
+	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectApproved || p.Joined.Secret == "" {
+		t.Errorf("poll = %+v, want approved and joined", p)
 	}
 }
 
@@ -260,5 +261,80 @@ func TestConnectNeedsAnAccount(t *testing.T) {
 	}
 	if p := f.poll(t, s.PollToken); p.Status != workers.ConnectPending {
 		t.Errorf("poll = %+v, want still pending", p)
+	}
+}
+
+// CodeRabbit on #54: an approval must not be spendable on another worker id,
+// such as one the approver already owns, which would rotate that worker's
+// key to whoever asked. The join code never leaves the control plane, and
+// the poll joins only the machine that started the request.
+func TestConnectApprovalIsBoundToTheRequestingWorker(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	owned := ids.New(ids.Worker)
+	j, err := f.svc.Join(ctx, joinReq(f.code(t, testAccount).Code, owned), testIP)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	stranger := ids.New(ids.Worker)
+	s := f.startConnect(t, stranger)
+	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); err != nil {
+		t.Fatal(err)
+	}
+	p := f.poll(t, s.PollToken)
+	if p.Joined.WorkerID != stranger {
+		t.Fatalf("the approval joined %s, want the requesting worker %s", p.Joined.WorkerID, stranger)
+	}
+	if !f.liveCredential(t, j.Secret) {
+		t.Error("the owned worker's key was rotated by someone else's approval")
+	}
+}
+
+// A machine already owned by another account is refused, and the request
+// ends.
+func TestConnectRefusesAWorkerOwnedElsewhere(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	f.addAccount(t, "acct_other")
+	id := ids.New(ids.Worker)
+	if _, err := f.svc.Join(ctx, joinReq(f.code(t, "acct_other").Code, id), testIP); err != nil {
+		t.Fatal(err)
+	}
+	s := f.startConnect(t, id)
+	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.svc.PollConnect(ctx, s.PollToken, testIP); !errors.Is(err, workers.ErrWorkerOwnedElsewhere) {
+		t.Errorf("poll: err = %v, want ErrWorkerOwnedElsewhere", err)
+	}
+	if _, err := f.svc.PollConnect(ctx, s.PollToken, testIP); !errors.Is(err, workers.ErrConnectNotFound) {
+		t.Errorf("poll again: err = %v, want ErrConnectNotFound", err)
+	}
+}
+
+// Parallel polls after approval join once.
+func TestConnectJoinsOnce(t *testing.T) {
+	f := setup(t)
+	ctx := context.Background()
+	s := f.startConnect(t, ids.New(ids.Worker))
+	if err := f.svc.ApproveConnect(ctx, testAccount, s.UserCode, testIP); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	secrets := 0
+	for range 8 {
+		wg.Go(func() {
+			if p, err := f.svc.PollConnect(ctx, s.PollToken, testIP); err == nil && p.Joined.Secret != "" {
+				mu.Lock()
+				secrets++
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	if secrets != 1 {
+		t.Errorf("%d polls got a secret, want 1", secrets)
 	}
 }

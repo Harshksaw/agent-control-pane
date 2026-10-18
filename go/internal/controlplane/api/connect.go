@@ -13,7 +13,7 @@ import (
 // Connecting a worker from the browser (D-029 design §4):
 //
 //	POST /api/v1/workers/connect                       {worker_id, display_name, os, architecture} → {user_code, poll_token, interval, expires_at}
-//	POST /api/v1/workers/connect/poll                  {poll_token} → {status, code?}
+//	POST /api/v1/workers/connect/poll                  {poll_token} → {status, worker_id?, secret?}
 //	GET  /api/v1/connect-requests/{code}               session → the machine's details
 //	POST /api/v1/connect-requests/{code}/approve       session → 204
 //	POST /api/v1/connect-requests/{code}/deny          session → 204
@@ -33,8 +33,9 @@ type connectPollRequest struct {
 }
 
 type connectPollJSON struct {
-	Status string `json:"status"`
-	Code   string `json:"code,omitempty"`
+	Status   string `json:"status"`
+	WorkerID string `json:"worker_id,omitempty"`
+	Secret   string `json:"secret,omitempty"`
 }
 
 type connectInfoJSON struct {
@@ -78,16 +79,27 @@ func (h *handlers) pollConnect(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
-	p, err := h.Workers.PollConnect(req.PollToken)
-	if errors.Is(err, workers.ErrConnectNotFound) {
+	p, err := h.Workers.PollConnect(r.Context(), req.PollToken, clientIP(r))
+	switch {
+	case errors.Is(err, workers.ErrConnectNotFound):
 		problem(w, http.StatusNotFound, "Not Found", err.Error())
 		return
-	}
-	if err != nil {
+	case errors.Is(err, workers.ErrWorkerOwnedElsewhere):
+		problem(w, http.StatusForbidden, "Forbidden", err.Error())
+		return
+	case errors.Is(err, workers.ErrJoinRateLimited):
+		w.Header().Set("Retry-After", strconv.Itoa(int((15 * time.Minute).Seconds())))
+		problem(w, http.StatusTooManyRequests, "Too Many Requests", err.Error())
+		return
+	case err != nil:
 		h.internalError(w, "poll connect", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, connectPollJSON{Status: string(p.Status), Code: p.Code})
+	if p.Status == workers.ConnectApproved && h.Connections != nil {
+		// As for /workers/join: a re-join revoked the worker's old secret.
+		h.Connections.Disconnect(p.Joined.WorkerID)
+	}
+	writeJSON(w, http.StatusOK, connectPollJSON{Status: string(p.Status), WorkerID: p.Joined.WorkerID, Secret: p.Joined.Secret})
 }
 
 func (h *handlers) getConnectRequest(w http.ResponseWriter, r *http.Request) {

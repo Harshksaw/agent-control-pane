@@ -272,9 +272,10 @@ export interface paths {
         /**
          * The worker asks whether its connect request was decided.
          * @description Needs no session and no Origin; the poll token is the credential.
-         *     `approved` carries a join code, once: the request ends with that
-         *     answer, and the worker exchanges the code at `/api/v1/workers/join`.
-         *     `denied` also ends the request.
+         *     After approval, the poll joins the worker that started the request
+         *     (as `/api/v1/workers/join` would, with a join code that never leaves
+         *     the control plane) and answers `approved` with its secret, once: the
+         *     request ends with that answer. `denied` also ends the request.
          */
         post: operations["pollConnect"];
         delete?: never;
@@ -406,8 +407,10 @@ export interface components {
         ConnectPoll: {
             /** @enum {string} */
             status: "pending" | "approved" | "denied";
-            /** @description With approved only: the join code to exchange */
-            code?: string;
+            /** @description With approved only */
+            worker_id?: string;
+            /** @description With approved only: the worker's key (`rowk_…`), shown once */
+            secret?: string;
         };
         ConnectInfo: {
             user_code: string;
@@ -1055,9 +1058,28 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            /** @description The worker belongs to another account. The request ends. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
             /** @description Unknown or expired, or its decision was already collected */
             404: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many failed joins from this address */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

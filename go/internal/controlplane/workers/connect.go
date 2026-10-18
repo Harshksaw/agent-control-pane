@@ -21,9 +21,12 @@ import (
 // docs/superpowers/specs/2026-10-17-open-signup-and-browser-connect-design.md
 // §4), shaped like the OAuth device flow: ro-worker starts a connect request
 // and polls it; a signed-in person approves it by its user code; approval
-// issues an ordinary join code, which the poll hands to the worker once. The
-// worker then joins with it as usual. Requests live only in memory: a restart
-// loses the pending ones, and the worker is told to run its command again.
+// issues an ordinary join code, which never leaves the control plane: the
+// next poll joins with it, for the worker that started the request, and
+// hands that worker its secret. The approval therefore cannot be spent on
+// another worker id, such as one the approver already owns. Requests live
+// only in memory: a restart loses the pending ones, and the worker is told
+// to run its command again.
 
 const (
 	// ConnectTTL is how long a connect request waits for a decision.
@@ -80,11 +83,11 @@ type ConnectStarted struct {
 	Interval  time.Duration
 }
 
-// ConnectPoll is a poll's answer. Code, the join code, is set once, on the
-// first poll after approval.
+// ConnectPoll is a poll's answer. Joined is set once, on the poll that
+// joins the worker after approval; its Secret is shown once.
 type ConnectPoll struct {
 	Status ConnectStatus
-	Code   string
+	Joined Joined
 }
 
 // ConnectInfo is what the approval page shows about the machine.
@@ -104,14 +107,15 @@ const (
 	statePending connectState = iota
 	stateApproving
 	stateApproved
+	stateJoining
 	stateDenied
 )
 
 type connectReq struct {
 	info     ConnectInfo
+	worker   JoinRequest // the requesting machine; Code is set on approval
 	pollHash string
 	state    connectState
-	joinCode string
 }
 
 // connects holds the pending requests, by user code and by poll token hash.
@@ -160,6 +164,9 @@ func (s *Service) StartConnect(_ context.Context, req ConnectRequest, ip string)
 			UserCode: code, DisplayName: shortName(req.DisplayName), OS: req.OS, Architecture: req.Architecture,
 			IP: ip, CreatedAt: now, ExpiresAt: now.Add(ConnectTTL),
 		},
+		worker: JoinRequest{
+			WorkerID: req.WorkerID, DisplayName: shortName(req.DisplayName), OS: req.OS, Architecture: req.Architecture,
+		},
 		pollHash: string(pollHash),
 	}
 	c.byCode[code] = r
@@ -169,27 +176,50 @@ func (s *Service) StartConnect(_ context.Context, req ConnectRequest, ip string)
 }
 
 // PollConnect reports a request's state to the worker holding its poll
-// token. An approved or denied request ends with the poll that reports it.
-func (s *Service) PollConnect(pollToken string) (ConnectPoll, error) {
+// token. Once approved, the poll joins the worker that started the request
+// (Join, with the approval's join code) and returns its secret. A denied or
+// joined request ends with the poll that reports it; a join that fails for
+// a reason other than ownership leaves the request to be retried.
+func (s *Service) PollConnect(ctx context.Context, pollToken, ip string) (ConnectPoll, error) {
 	now := s.clock.Now()
 	c := s.connects
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.sweep(now)
 	r := c.byPoll[string(auth.HashToken(pollToken))]
 	if r == nil {
+		c.mu.Unlock()
 		return ConnectPoll{}, ErrConnectNotFound
 	}
 	switch r.state {
-	case stateApproved:
-		c.remove(r)
-		return ConnectPoll{Status: ConnectApproved, Code: r.joinCode}, nil
 	case stateDenied:
 		c.remove(r)
+		c.mu.Unlock()
 		return ConnectPoll{Status: ConnectDenied}, nil
+	case stateApproved:
+		// Joining keeps a parallel poll from joining twice, and the
+		// request from being swept, while the join is written.
+		r.state = stateJoining
 	default:
+		c.mu.Unlock()
 		return ConnectPoll{Status: ConnectPending}, nil
 	}
+	req := r.worker
+	c.mu.Unlock()
+
+	j, err := s.Join(ctx, req, ip)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	switch {
+	case errors.Is(err, ErrWorkerOwnedElsewhere):
+		c.remove(r)
+		return ConnectPoll{}, err
+	case err != nil:
+		r.state = stateApproved
+		return ConnectPoll{}, err
+	}
+	c.remove(r)
+	return ConnectPoll{Status: ConnectApproved, Joined: j}, nil
 }
 
 // ConnectInfo returns what the approval page shows about a pending request.
@@ -224,12 +254,12 @@ func (s *Service) ApproveConnect(ctx context.Context, accountID, userCode, ip st
 	// Approving keeps the request from being decided twice, or swept, while
 	// the join code is written.
 	r.state = stateApproving
-	info := r.info
+	info, workerID := r.info, r.worker.WorkerID
 	c.mu.Unlock()
 
 	jc, err := s.issueJoinCode(ctx, accountID, func(joinCodeID string, now time.Time) []events.Event {
 		return []events.Event{events.New(events.WorkerConnectApproved, events.SubjectAccount, accountID, now, map[string]any{
-			"join_code_id": joinCodeID, "display_name": info.DisplayName, "ip": info.IP,
+			"join_code_id": joinCodeID, "worker_id": workerID, "display_name": info.DisplayName, "ip": info.IP,
 		})}
 	})
 
@@ -240,7 +270,7 @@ func (s *Service) ApproveConnect(ctx context.Context, accountID, userCode, ip st
 		return err
 	}
 	r.state = stateApproved
-	r.joinCode = jc.Code
+	r.worker.Code = jc.Code
 	// The worker has the join code's own lifetime to collect it.
 	r.info.ExpiresAt = jc.ExpiresAt
 	s.log.Info("connect request approved", slog.String("account_id", accountID))
@@ -284,10 +314,11 @@ func (c *connects) find(now time.Time, accountID, userCode, ip string) (*connect
 	return r, nil
 }
 
-// sweep drops expired requests, except one being approved. Callers hold mu.
+// sweep drops expired requests, except one being approved or joined.
+// Callers hold mu.
 func (c *connects) sweep(now time.Time) {
 	for _, r := range c.byCode {
-		if r.state != stateApproving && !now.Before(r.info.ExpiresAt) {
+		if r.state != stateApproving && r.state != stateJoining && !now.Before(r.info.ExpiresAt) {
 			c.remove(r)
 		}
 	}

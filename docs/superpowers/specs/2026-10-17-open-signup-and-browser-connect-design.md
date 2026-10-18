@@ -64,8 +64,12 @@ POST /api/v1/auth/signup  {email, password}
 ## 4. Connecting a worker from the browser
 
 This is the OAuth 2.0 device authorization grant (RFC 8628) in shape, as
-`gh auth login` and the coding-agent CLIs use. Its end product is a join code,
-so the credential path of §4.3 of the accounts design is not touched.
+`gh auth login` and the coding-agent CLIs use. Approval issues an ordinary
+join code, and the control plane spends it itself, through the same `Join`,
+for the worker that started the request. So the credential path of §4.3 of
+the accounts design is not touched, and the code never leaves the server
+(CodeRabbit on #54: a code handed to the worker could have been spent on
+another worker id the approver owns, rotating that worker's key).
 
 ```mermaid
 sequenceDiagram
@@ -86,9 +90,8 @@ sequenceDiagram
     B->>CP: POST /api/v1/connect-requests/K7QM-2XRA/approve
     CP->>CP: create a join code for the account; keep it with the request
     W->>CP: POST /api/v1/workers/connect/poll {poll_token}
-    CP-->>W: {status: "approved", code: "<join code>"}
-    W->>CP: POST /api/v1/workers/join {code, worker_id, …}   (unchanged)
-    CP-->>W: {worker_id, secret}
+    CP->>CP: Join(code, the request's worker_id, …)
+    CP-->>W: {status: "approved", worker_id, secret}
 ```
 
 ### Routes
@@ -96,7 +99,7 @@ sequenceDiagram
 | Route | Auth | Result |
 |---|---|---|
 | `POST /api/v1/workers/connect` | none, per-IP limit | 201 `{user_code, poll_token, interval, expires_at}`; 429 over the limit; 503 when 1,000 are pending |
-| `POST /api/v1/workers/connect/poll` | the poll token | 200 `{status: pending \| approved \| denied, code?}`; 404 unknown or expired |
+| `POST /api/v1/workers/connect/poll` | the poll token | 200 `{status: pending \| approved \| denied, worker_id?, secret?}`; 404 unknown or expired; 403 the worker belongs to another account |
 | `GET /api/v1/connect-requests/{user_code}` | session | 200 the request's machine details; 404 unknown, expired or already decided |
 | `POST /api/v1/connect-requests/{user_code}/approve` | session | 204; 404 as above |
 | `POST /api/v1/connect-requests/{user_code}/deny` | session | 204; 404 as above |
@@ -107,11 +110,13 @@ Origin. The three browser routes need both.
 ### Rules
 
 - A request lives 15 minutes, like a join code. It is decided once: approve
-  or deny. After approval, the first poll that receives the join code ends
-  the request; the join code then has its own 15 minutes.
+  or deny. After approval, the first poll joins the worker and ends the
+  request. If the approval came late, the request lives on for the join
+  code's own 15 minutes.
 - The user code is 8 Crockford base32 characters (40 bits), like a join code,
   and is normalised the same way. The poll token is a 32-byte random token.
-  Only its hash is kept. Only the poll token's holder receives the join code.
+  Only its hash is kept. Only the poll token's holder receives the secret,
+  and only for the worker id it started with.
 - Approving binds the machine to the **approver's** account. Two risks
   follow, as in every device flow:
   - *Guessing a live user code* to claim someone's machine. 40 bits, 15
@@ -168,7 +173,7 @@ events). Losing pending requests on a restart costs a re-run of the command.
 A second control-plane instance would need them shared; there is one.
 
 Events: `worker.connect_approved` (subject: the account; payload
-`join_code_id`, `display_name`, `ip`) is recorded in the same transaction as
+`join_code_id`, `worker_id`, `display_name`, `ip`) is recorded in the same transaction as
 the join code, so the ledger shows where the code came from.
 `worker.joined` follows as today. A denial is not recorded.
 

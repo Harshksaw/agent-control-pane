@@ -355,9 +355,10 @@ paths:
       summary: The worker asks whether its connect request was decided.
       description: |
         Needs no session and no Origin; the poll token is the credential.
-        `approved` carries a join code, once: the request ends with that
-        answer, and the worker exchanges the code at `/api/v1/workers/join`.
-        `denied` also ends the request.
+        After approval, the poll joins the worker that started the request
+        (as `/api/v1/workers/join` would, with a join code that never leaves
+        the control plane) and answers `approved` with its secret, once: the
+        request ends with that answer. `denied` also ends the request.
       security: []
       requestBody:
         required: true
@@ -375,6 +376,18 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/ConnectPoll" }
         "400": { $ref: "#/components/responses/BadRequest" }
+        "403":
+          description: The worker belongs to another account. The request ends.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: Too many failed joins from this address
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "404":
           description: Unknown or expired, or its decision was already collected
           content:
@@ -525,7 +538,8 @@ components:
       required: [status]
       properties:
         status: { type: string, enum: [pending, approved, denied] }
-        code: { type: string, description: "With approved only: the join code to exchange" }
+        worker_id: { type: string, pattern: "^worker_[0-9a-z]{26}$", description: "With approved only" }
+        secret: { type: string, description: "With approved only: the worker's key (`rowk_…`), shown once" }
     ConnectInfo:
       type: object
       required: [user_code, display_name, os, architecture, ip, created_at, expires_at]
