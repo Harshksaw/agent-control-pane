@@ -3,13 +3,13 @@
 For: Gemini or Codex (UI owner, D-017). From: Claude Code, 18 Oct 2026.
 Read `AGENTS.md` first. Design: `docs/superpowers/specs/2026-10-17-open-signup-and-browser-connect-design.md` §6.
 
-> **Update 18 Oct:** at the owner's request, Claude Code built page 3
-> (`/connect`) and the `?next=` part of page 2 in **#59**, along with
-> `lib/next-path.ts` (`safeNext`, `withNext`), the `lib/auth.ts` connect
-> calls, and `signup` in `@ro/api-client`. **Still yours:** page 1
-> (`/signup`), the sign-up link on `/login`, page 4 (empty dashboard) and
-> page 5 (`/install`). Build them on top of #59 once it merges, and reuse
-> `safeNext`/`withNext` for `/signup`'s `?next=`.
+> **Update 18 Oct:** at the owner's request, Claude Code built pages 1–3:
+> `/connect` and `?next=` in **#59** (merged, live), and `/signup` in **#60**
+> (with the link from `/login`, `/setup` forwarding to it when sign-up is
+> open, and the landing's "Get started"). **Still yours:** page 4 (empty
+> dashboard) and page 5 (`/install`). Also fix
+> `apps/web/tests/test_auth_ui.py`: it clicks
+> `[data-testid=landing-install-link]`, which the landing lost in #56.
 
 ## Why
 
