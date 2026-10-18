@@ -55,10 +55,14 @@ function Section({
 }
 
 const OPTIONS = [
-  ["--code XXXX-XXXX", "Join and start the worker. Without it, only the binaries are installed."],
   [
-    "--agent claude-code|codex",
-    "Which agent to run. Default: whichever is on PATH, Claude Code first.",
+    "--code XXXX-XXXX",
+    "Join with a code from Add worker. Without it, the installer prints a link and waits for you to approve the machine in the browser.",
+  ],
+  ["--no-join", "Install the binaries only."],
+  [
+    "--agent claude-code|codex|opencode",
+    "Which agent to run. Default: a menu in a terminal, otherwise the first one installed (Claude Code, Codex, then OpenCode).",
   ],
   ["--name NAME", "The worker's display name on the dashboard. Default: the host name."],
   ["--no-start", "Join, but do not install or start the service."],
@@ -128,7 +132,7 @@ export default async function InstallPage() {
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
               <span>
                 <strong className="font-medium text-zinc-900 dark:text-zinc-100">
-                  Claude Code or Codex
+                  Claude Code, Codex or OpenCode
                 </strong>{" "}
                 — installed and <em>signed in</em> on that machine. The worker starts the agent; it
                 does not log it in for you.
@@ -194,7 +198,8 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Starts it as a <em>systemd user service</em> so it comes back after a reboot.
+                  Starts it as a <em>systemd user service</em>. It comes back after a reboot when
+                  the user has linger enabled; run as root, the installer turns that on for you.
                 </li>
               </ul>
             </li>

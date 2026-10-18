@@ -1,0 +1,382 @@
+import atexit
+import http.server
+import json
+import os
+import pathlib
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from urllib.parse import urlparse
+
+from playwright.sync_api import sync_playwright
+
+MOCK_PORT = 8299
+WEB_PORT = 3299
+
+workers_db = [
+    {
+        "id": "wrk_online01",
+        "display_name": "my-vps",
+        "status": "online",
+        "os": "linux",
+        "architecture": "arm64",
+        "worker_version": "v0.2.1",
+        "capabilities": {
+            "agents": ["claude-code", "shell"],
+            "features": ["tmux"],
+            "cpu_count": 4,
+            "memory_bytes": 8589934592,
+        },
+        "first_seen_at": "2026-10-18T08:00:00Z",
+        "last_connected_at": "2026-10-18T10:00:00Z",
+        "session": {
+            "id": "wsess_01",
+            "protocol_version": "1",
+            "started_at": "2026-10-18T10:00:00Z",
+            "last_heartbeat_at": "2026-10-18T10:45:00Z",
+            "ended_at": None,
+        },
+    },
+    {
+        "id": "wrk_offline02",
+        "display_name": "gpu-box",
+        "status": "offline",
+        "os": "linux",
+        "architecture": "x86_64",
+        "worker_version": "v0.2.0",
+        "capabilities": {
+            "agents": ["codex"],
+            "features": ["tmux"],
+            "cpu_count": 16,
+            "memory_bytes": 34359738368,
+        },
+        "first_seen_at": "2026-10-17T12:00:00Z",
+        "last_connected_at": "2026-10-18T08:00:00Z",
+        "session": {
+            "id": "wsess_02",
+            "protocol_version": "1",
+            "started_at": "2026-10-18T06:00:00Z",
+            "last_heartbeat_at": "2026-10-18T08:00:00Z",
+            "ended_at": "2026-10-18T08:02:00Z",
+            "end_reason": "heartbeat_timeout",
+        },
+    },
+]
+
+sessions_db = {
+    "wrk_online01": [
+        {
+            "id": "tsess_live",
+            "tmux_name": "ro-main",
+            "agent_type": "claude-code",
+            "status": "running",
+            "started_at": "2026-10-18T10:05:00Z",
+            "ended_at": None,
+        },
+        {
+            "id": "tsess_old",
+            "tmux_name": "ro-old",
+            "agent_type": "claude-code",
+            "status": "exited",
+            "started_at": "2026-10-18T09:00:00Z",
+            "ended_at": "2026-10-18T09:45:00Z",
+        },
+    ],
+    "wrk_offline02": [],
+}
+
+revoked_workers = set()
+
+
+class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+
+        if parsed.path == "/api/v1/auth/me":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"id": "acct_01", "email": "test@example.com"}).encode())
+            return
+
+        if parsed.path == "/api/v1/workers":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            active = [w for w in workers_db if w["id"] not in revoked_workers]
+            self.wfile.write(json.dumps({"workers": active}).encode())
+            return
+
+        if parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/sessions"):
+            worker_id = parsed.path.split("/")[4]
+            if worker_id in revoked_workers:
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"title": "Not Found", "status": 404}).encode())
+                return
+            sessions = sessions_db.get(worker_id, [])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"sessions": sessions}).encode())
+            return
+
+        if parsed.path.startswith("/api/v1/workers/"):
+            worker_id = parsed.path.split("/")[4]
+            if worker_id in revoked_workers:
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"title": "Not Found", "status": 404}).encode())
+                return
+            match = next((w for w in workers_db if w["id"] == worker_id), None)
+            if not match:
+                self.send_response(404)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps({"title": "Not Found", "status": 404}).encode())
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps(match).encode())
+            return
+
+        if parsed.path == "/api/v1/system/status":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(
+                json.dumps({
+                    "control_plane": {"status": "ok"},
+                    "database": {"status": "ok"},
+                    "context_engine": {"status": "ok"},
+                    "workers": {"total": 2, "online": 1},
+                }).encode()
+            )
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+
+        if parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/revoke"):
+            worker_id = parsed.path.split("/")[4]
+            revoked_workers.add(worker_id)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({"revoked": True}).encode())
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+
+def run_mock_server():
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", MOCK_PORT), MockControlPlaneHandler)
+    server.serve_forever()
+
+
+def main():
+    print(f"[1/4] Starting mock control plane on 127.0.0.1:{MOCK_PORT}...")
+    mock_thread = threading.Thread(target=run_mock_server, daemon=True)
+    mock_thread.start()
+
+    print(f"[2/4] Starting Next.js app on port {WEB_PORT}...")
+    env = os.environ.copy()
+    env["RO_CONTROL_PLANE_URL"] = f"http://127.0.0.1:{MOCK_PORT}"
+    env["RO_WEB_PORT"] = str(WEB_PORT)
+    worktree_apps_web = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+    # Rewrite proxy destination in manifest if needed
+    manifest_path = os.path.join(worktree_apps_web, ".next", "routes-manifest.json")
+    if os.path.exists(manifest_path):
+        try:
+            with open(manifest_path, "r") as f:
+                original = f.read()
+            manifest = json.loads(original)
+            modified = False
+            for rw in manifest.get("rewrites", {}).get("afterFiles", []):
+                if rw.get("source") == "/api/v1/:path*":
+                    dest = f"http://127.0.0.1:{MOCK_PORT}/api/v1/:path*"
+                    if rw.get("destination") != dest:
+                        rw["destination"] = dest
+                        modified = True
+            if modified:
+                with open(manifest_path, "w") as f:
+                    json.dump(manifest, f, indent=2)
+                # Put the build's own destination back however the test ends,
+                # or a later `pnpm start` of this build proxies to the mock.
+                atexit.register(pathlib.Path(manifest_path).write_text, original)
+        except Exception as e:
+            print(f"Warning: could not inspect routes-manifest.json: {e}")
+
+    web_proc = subprocess.Popen(
+        ["pnpm", "start", "--port", str(WEB_PORT)],
+        cwd=worktree_apps_web,
+        env=env,
+        # Nothing reads a pipe once the server is up, and a full one would
+        # block next start mid-test.
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
+        start_new_session=True,
+    )
+
+    ready = False
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{WEB_PORT}/login", timeout=1)
+            ready = True
+            break
+        except Exception:
+            time.sleep(0.5)
+
+    if not ready:
+        os.killpg(web_proc.pid, signal.SIGKILL)
+        sys.exit("Next.js did not start within 30 seconds")
+
+    print(f"[3/4] Running Playwright U7 tests against http://127.0.0.1:{WEB_PORT}...")
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(
+                viewport={"width": 1280, "height": 800},
+                extra_http_headers={"Cookie": "ro_session=valid_session"},
+            )
+            page = context.new_page()
+
+            # 1. Fleet Dashboard: Two workers render as two cards
+            print("  1. Checking fleet dashboard renders two cards...")
+            page.goto(f"http://127.0.0.1:{WEB_PORT}/")
+            page.wait_for_selector("[data-testid=worker-card-wrk_online01]")
+            page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
+            assert page.is_visible("text=my-vps")
+            assert page.is_visible("text=gpu-box")
+            assert page.is_visible("text=Claude Code")
+            assert page.is_visible("text=Codex")
+            print("  ✓ Two worker cards visible with agent labels")
+
+            # 2. Offline end reason on card (§6.3)
+            print("  2. Checking offline card shows end reason in words...")
+            assert page.is_visible("text=stopped responding")
+            print("  ✓ Offline card displays end reason 'stopped responding'")
+
+            # 3. Filter buttons: all, online, offline
+            print("  3. Testing filter buttons...")
+            page.click("[data-testid=filter-offline]")
+            page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
+            assert not page.is_visible("[data-testid=worker-card-wrk_online01]")
+            print("  ✓ Offline filter shows only offline worker")
+
+            page.click("[data-testid=filter-online]")
+            page.wait_for_selector("[data-testid=worker-card-wrk_online01]")
+            assert not page.is_visible("[data-testid=worker-card-wrk_offline02]")
+            print("  ✓ Online filter shows only online worker")
+
+            page.click("[data-testid=filter-all]")
+            page.wait_for_selector("[data-testid=worker-card-wrk_online01]")
+            page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
+            print("  ✓ All filter restores both workers")
+
+            # 4. Open workspace for online worker
+            print("  4. Opening workspace for online worker...")
+            page.click("[data-testid=worker-card-wrk_online01] a:has-text('Open workspace')")
+            page.wait_for_url("**/workers/wrk_online01")
+            page.wait_for_selector("text=my-vps")
+            page.wait_for_selector("[data-testid=tab-terminal]")
+            page.wait_for_selector("[data-testid=tab-sessions]")
+            page.wait_for_selector("[data-testid=tab-details]")
+            print("  ✓ Navigated to /workers/wrk_online01 workspace with tabs")
+
+            # 5. Right rail at >=1024px
+            print("  5. Checking right rail on wide viewport...")
+            assert page.is_visible("text=Machine")
+            assert page.is_visible("text=Recent Activity")
+            print("  ✓ Right rail visible at 1280px viewport")
+
+            # 6. Sessions tab
+            print("  6. Checking Sessions tab...")
+            page.click("[data-testid=tab-sessions]")
+            page.wait_for_selector("[data-testid=sessions-tab-content]")
+            assert page.is_visible("text=ro-main")
+            assert page.is_visible("text=ro-old")
+            print("  ✓ Sessions tab lists running and exited sessions")
+
+            # 7. Details tab and Revoke dialog
+            print("  7. Checking Details tab and Revoke confirmation dialog...")
+            page.click("[data-testid=tab-details]")
+            page.wait_for_selector("[data-testid=details-tab-content]")
+            assert page.is_visible("text=Machine Facts")
+            assert page.is_visible("text=arm64")
+            assert page.is_visible("[data-testid=revoke-worker-button]")
+
+            # Revoke asks first (§5.2, U7)
+            page.click("[data-testid=revoke-worker-button]")
+            page.wait_for_selector("[data-testid=revoke-confirm-dialog]")
+            assert page.is_visible("text=Revoke this worker?")
+            assert page.is_visible("text=The machine must be joined again with a new code to reconnect.")
+            print("  ✓ Revoke dialog opened with warning before proceeding")
+
+            # Cancel dialog
+            page.click("button:has-text('Cancel')")
+            page.wait_for_selector("[data-testid=revoke-confirm-dialog]", state="hidden")
+            print("  ✓ Revoke cancelled cleanly")
+
+            # 8. Check Offline worker workspace shows offline panel (§5.2)
+            print("  8. Checking offline worker workspace shows end reason and offline notice...")
+            page.goto(f"http://127.0.0.1:{WEB_PORT}/workers/wrk_offline02")
+            page.wait_for_selector("[data-testid=offline-panel]")
+            assert page.is_visible("text=Worker is Offline")
+            assert page.is_visible("text=stopped responding")
+            assert page.is_visible("text=keeps running in tmux on the machine; this reconnects by itself")
+            print("  ✓ Offline panel displays end reason and reconnection explanation")
+
+            # 9. Perform Revoke on offline worker
+            print("  9. Performing revoke on offline worker...")
+            page.click("[data-testid=tab-details]")
+            page.wait_for_selector("[data-testid=revoke-worker-button]")
+            page.click("[data-testid=revoke-worker-button]")
+            page.wait_for_selector("[data-testid=confirm-revoke-button]")
+            page.click("[data-testid=confirm-revoke-button]")
+            page.wait_for_url(f"http://127.0.0.1:{WEB_PORT}/")
+            print("  ✓ Revoke confirmed, redirected to /")
+
+            # Verify wrk_offline02 is no longer on dashboard
+            page.wait_for_selector("[data-testid=worker-card-wrk_online01]")
+            assert not page.is_visible("[data-testid=worker-card-wrk_offline02]")
+            print("  ✓ Revoked worker removed from fleet dashboard")
+
+            # 10. Check 404 page for missing or revoked worker (§5.4)
+            print("  10. Checking 404 page for unknown worker...")
+            page.goto(f"http://127.0.0.1:{WEB_PORT}/workers/wrk_offline02")
+            page.wait_for_selector("text=This worker does not exist or is not yours.")
+            assert page.is_visible("text=Return to fleet dashboard")
+            print("  ✓ 404 message correctly shown for missing worker")
+
+            browser.close()
+
+        print("[4/4] ALL PLAYWRIGHT U7 FLEET & WORKSPACE CHECKS PASSED! 🎉")
+
+    finally:
+        try:
+            os.killpg(web_proc.pid, signal.SIGTERM)
+            web_proc.wait(timeout=5)
+        except Exception:
+            try:
+                os.killpg(web_proc.pid, signal.SIGKILL)
+            except Exception:
+                pass
+
+
+if __name__ == "__main__":
+    main()

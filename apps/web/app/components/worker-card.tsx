@@ -1,0 +1,108 @@
+"use client";
+
+import Link from "next/link";
+import type { TerminalSession, Worker } from "@ro/api-client";
+import { Badge } from "@ro/ui";
+
+import { formatAgentLabel } from "@/lib/agents";
+import { formatEndReason, formatTimeAgo } from "@/lib/status";
+import { ActivityDot } from "./activity-dot";
+
+interface WorkerCardProps {
+  worker: Worker;
+  liveSession?: TerminalSession | null | undefined;
+}
+
+export function WorkerCard({ worker, liveSession }: WorkerCardProps) {
+  const isOnline = worker.status === "online";
+  const agentLabel = liveSession
+    ? formatAgentLabel(liveSession.agent_type)
+    : worker.capabilities.agents.length > 0
+      ? formatAgentLabel(worker.capabilities.agents[0])
+      : "No agent";
+
+  const endReasonText = formatEndReason(worker.session?.end_reason);
+
+  return (
+    <div
+      data-testid={`worker-card-${worker.id}`}
+      className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5 shadow-sm hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700 transition-all"
+    >
+      <div>
+        {/* Header: Name and Status */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="truncate">
+            <h3 className="font-semibold text-zinc-900 dark:text-zinc-100 truncate text-base">
+              {worker.display_name}
+            </h3>
+            <p className="font-mono text-xs text-zinc-400 truncate mt-0.5" title={worker.id}>
+              {worker.id}
+            </p>
+          </div>
+
+          <Badge
+            variant={isOnline ? "secondary" : "outline"}
+            className="shrink-0 gap-1.5 font-mono text-xs"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                isOnline ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600"
+              }`}
+            />
+            <span>{isOnline ? "online" : "offline"}</span>
+          </Badge>
+        </div>
+
+        {/* Middle: Agent and Activity Status */}
+        <div className="mt-4 space-y-1.5 border-t border-zinc-100 pt-3 dark:border-zinc-800">
+          <div className="flex items-center justify-between text-sm">
+            <span className="font-medium text-zinc-800 dark:text-zinc-200">{agentLabel}</span>
+            {isOnline ? (
+              <ActivityDot
+                workerStatus="online"
+                sessionStatus={liveSession?.status ?? "running"}
+                endedAt={liveSession?.ended_at}
+              />
+            ) : (
+              <span className="text-xs text-zinc-400 font-mono">
+                {worker.session?.last_heartbeat_at
+                  ? `last seen ${formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}`
+                  : "never seen"}
+              </span>
+            )}
+          </div>
+
+          {/* Machine info or end reason */}
+          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 font-mono pt-1">
+            <span>
+              {worker.os}/{worker.architecture} {worker.worker_version}
+            </span>
+            {!isOnline && endReasonText && (
+              <span
+                className="text-rose-500 dark:text-rose-400 truncate ml-2"
+                title={endReasonText}
+              >
+                {endReasonText}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Footer Action */}
+      <div className="mt-5 pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-end">
+        <Link
+          href={
+            isOnline
+              ? `/workers/${encodeURIComponent(worker.id)}`
+              : `/workers/${encodeURIComponent(worker.id)}?tab=details`
+          }
+          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white transition-colors"
+        >
+          <span>{isOnline ? "Open workspace" : "Details"}</span>
+          <span>→</span>
+        </Link>
+      </div>
+    </div>
+  );
+}

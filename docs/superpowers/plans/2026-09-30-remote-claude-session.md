@@ -2186,8 +2186,8 @@ describe("activity", () => {
     expect(activity("STATE_RUNNING", now - 500, now)).toBe("working");
   });
 
-  it("is idle after two quiet seconds", () => {
-    expect(activity("STATE_RUNNING", now - 2_500, now)).toBe("idle");
+  it("is idle after 10s", () => {
+    expect(activity("STATE_RUNNING", now - 11_000, now)).toBe("idle");
   });
 
   it("is stopped once the agent exits, however recent the output", () => {
@@ -2203,9 +2203,13 @@ Expected: FAIL, `activity` is not exported.
 
 - [x] **Step 3: Implement**
 
-In `apps/web/lib/status.ts`:
+In `apps/web/lib/status.ts` (the threshold was 2 s; §6.2 of the dashboard
+spec, `docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md`,
+raised it to 10 s):
 
 ```ts
+export const ACTIVITY_TIMEOUT_MS = 10_000;
+
 /** Activity derived from byte timing alone — no agent output is parsed. */
 export function activity(
   state: string,
@@ -2213,7 +2217,7 @@ export function activity(
   now: number,
 ): "working" | "idle" | "stopped" {
   if (state === "STATE_EXITED") return "stopped";
-  return now - lastOutputUnixMs < 2_000 ? "working" : "idle";
+  return now - lastOutputUnixMs < ACTIVITY_TIMEOUT_MS ? "working" : "idle";
 }
 ```
 
