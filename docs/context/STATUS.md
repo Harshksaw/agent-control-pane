@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-18 (#59–#64 merged; v0.2.1 released; sign-up open in production; fleet dashboard Phase 1 UI on `main`; #65 and #66 open (worker rename and icons, D-032); v0.3.0 not cut yet; dashboard Phase 1.5 (D-031) handed to Gemini or Codex)
+Last updated: 2026-10-18 (#59–#64 merged; v0.2.1 released; sign-up open in production; fleet dashboard Phase 1 UI on `main`; #65 and #66 merged (worker rename and icons, D-032; production needs migration 00005); v0.3.0 not cut yet; dashboard Phase 1.5 (D-031) handed to Gemini or Codex; #67 installer theme open)
 
 ## Where we are
 
@@ -41,9 +41,11 @@ Last updated: 2026-10-18 (#59–#64 merged; v0.2.1 released; sign-up open in pro
   - Restart policy restored to `unless-stopped` (17 Oct, without a
     restart). The container still belongs to the `/tmp` compose project,
     until production gets its own Postgres (F-20).
-- **Branches (18 Oct):** the repository root is on `main` and clean apart
-  from the untracked `.claude/` and `backups/`. There are no open PRs
-  (#62–#64 merged 18 Oct). Two local branches were pushed on 17 Oct:
+- **Branches (18 Oct):** the repository root is on `worker/rename-and-icons`
+  (merged) and holds another session's uncommitted web edits (an "Add worker"
+  button on the fleet page, `worker-card.tsx`, `test_workspace_ui.py`); they
+  belong to Gemini or Codex. Open PR: #67 (installer theme). #62–#66 merged
+  18 Oct. Two local branches were pushed on 17 Oct:
   - **#48** `runs/land-a2-a5`: A2–A6, **merged 17 Oct** (`dc66229`), with
     fixes for CodeRabbit's five threads (`4a5138b`).
   - **#49** `runs/a6-stop-hardening`: two #47 fixes plus a `--kill-who`
@@ -77,7 +79,8 @@ Last updated: 2026-10-18 (#59–#64 merged; v0.2.1 released; sign-up open in pro
 | #61 `release/root-handoff` | `install.sh` run as root creates `ro-agent` (no sudo) and runs the worker as that user; a re-run stops and restarts a running worker | **Merged 18 Oct** (`a4b13c9`), released as **v0.2.1** |
 | #62 `worker/opencode-and-installer-tui` | OpenCode as a third agent (terminal-only, D-030) and installer menus via `ro-worker ui` (charmbracelet/huh). The `/install` page now lists OpenCode (fixed in #64) | **Merged 18 Oct** (`4d28353`). **Next: cut v0.3.0** so the menus and OpenCode reach users |
 | Dashboard and worker workspace | Spec `docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md`. Phase 1 UI (U1–U7) by Gemini/Codex in **#64** (`ui/fleet-and-workspace`). Claude Code fixed CodeRabbit's 11 threads before merge, at the owner's request (`0f75ee1`): error states on the fleet and workspace pages, the terminal surviving a failed sessions poll, the header's exited state, `?next=` after a 401, `/install` copy, and UI tests that restore `.next/routes-manifest.json`. Phase 2 API B1–B4 is Claude Code's. Phase 3 (workspace git view, host vitals, rename) waits for the owner | **Merged 18 Oct** (`316a7b7`); Phase 1 done, **B1+B2 next** |
-| Worker rename, icons, random names (D-032) | Owner's request: rename from the dashboard (the dashboard name wins over the host name), a curated icon + colour per worker, a random `adjective-animal` name and icon at join. Spec §12, tasks R1–R4; Claude Code does backend and UI | **#65** `worker/rename-and-icons` (R1–R3: migration 00005, store, random name and icon at join, `PATCH /api/v1/workers/{id}`, api-client) and **#66** `ui/worker-rename-icons` (R4: avatars, rename dialog) **open, merge #65 first**; #66 targets `main`. Production needs `db:migrate` (00005) with the deploy. Land #66 before U11 starts, or U11 moves its components |
+| Worker rename, icons, random names (D-032) | Owner's request: rename from the dashboard (the dashboard name wins over the host name), a curated icon + colour per worker, a random `adjective-animal` name and icon at join. Spec §12, tasks R1–R4; Claude Code does backend and UI | **#65** `worker/rename-and-icons` (R1–R3: migration 00005, store, random name and icon at join, `PATCH /api/v1/workers/{id}`, api-client) and **#66** `ui/worker-rename-icons` (R4: avatars, rename dialog) **merged 18 Oct** (`bfac4f6`, `0ea42de`). Production needs `db:migrate` (00005) with the next deploy. U11 can start from `main` |
+| #67 `worker/installer-theme` | `ro-worker ui` draws with an emerald theme of its own; `install.sh` marks each agent's status (✓ signed in, ! not signed in, ↓ installs now), coloured only on a colour terminal | **Open.** Merge before cutting v0.3.0 |
 | Dashboard Phase 1.5 (D-031) | Status top bar + management sidebar, bigger workspace, collapsible panels, modular UI code, and three review fixes (narrow-screen overflow, "working" count vs card, time formats). Spec §11, tasks U11–U17 (U17 waits for v0.3.0) | **Gemini or Codex.** Not started; U11 (refactor, no behaviour change) first, one PR per task |
 | Open review findings, A2–A6 | Listed in log 2026-10-16 (#43–#46) and 2026-10-17 (#47) | To fix after landing. Worst open ones: approvals attributable to another account (A3); execution/approval reads not scoped by account (A3); symlinks not resolved by the worktree check (A2); a torn event-buffer write can reuse sent seqs (A5); ended executions keep a file and a goroutine (A5); the agent inherits `SSH_AUTH_SOCK`, `GH_TOKEN` and the user bus (A5/A6) |
 | `#41` follow-ups | Spec §13 is approved and recorded as D-021–D-028 (17 Oct); `state-model.md` is marked approved. Two CodeRabbit threads were open at merge: a recovery report claims `verified` without a confirmed stop (F5), and nothing keeps the agent from the host's `gh` token (`~/.config/gh/hosts.yml` is readable by `ubuntu`, which runs `ro-worker`) | The credential boundary is designed before real-agent runs (A0). The review rated #41-1 (F5) fixed on the runs branch |
