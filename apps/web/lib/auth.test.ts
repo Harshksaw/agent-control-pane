@@ -12,6 +12,7 @@ import {
   logout,
   resolveEntryRoute,
   setup,
+  signup,
 } from "./auth";
 
 // A real Response, with problem+json for errors as the control plane sends.
@@ -280,5 +281,35 @@ describe("connect requests (lib/auth.ts)", () => {
       "/api/v1/connect-requests/K7QM-2XRA/deny",
       expect.objectContaining({ method: "POST" }),
     );
+  });
+});
+
+describe("signup (lib/auth.ts)", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("posts the email and password", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(respond(200, { id: "acct_1", email: "a@example.com" }));
+    await signup({ email: "a@example.com", password: "long enough pw" });
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "/api/v1/auth/signup",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ email: "a@example.com", password: "long enough pw" }),
+      }),
+    );
+  });
+
+  it("explains a taken email", async () => {
+    const detail = "an account with this email already exists";
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(respond(409, { title: "Conflict", detail }));
+    await expect(
+      signup({ email: "a@example.com", password: "long enough pw" }),
+    ).rejects.toMatchObject({ name: "AuthError", status: 409, message: detail });
   });
 });

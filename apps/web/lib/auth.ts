@@ -71,6 +71,18 @@ export async function setup(
   );
 }
 
+/**
+ * Creates an account and signs in, when sign-up is open (D-029). The server
+ * sets the session cookie. 409: the email has an account; 403: sign-up is
+ * closed; 429: too many from this address.
+ */
+export async function signup(
+  params: { email: string; password: string },
+  init?: RequestInit,
+): Promise<void> {
+  await call(api.signup(params, init));
+}
+
 /** Signs in; the server sets the session cookie. */
 export async function login(
   params: { email: string; password: string },

@@ -16,6 +16,7 @@ export default function HomePage() {
   const router = useRouter();
   const [account, setAccount] = useState<Account | null>(null);
   const [setupNeeded, setSetupNeeded] = useState(false);
+  const [signupOpen, setSignupOpen] = useState(false);
   const [checking, setChecking] = useState(true);
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -29,9 +30,10 @@ export default function HomePage() {
         if (me === null) {
           // Signed out: show the public landing page instead of bouncing to
           // the auth pages. Only /setup and /login redirect.
-          const status = await checkSetup().catch(() => ({ needed: false }));
+          const status = await checkSetup().catch(() => ({ needed: false, signup: false }));
           if (!active) return;
           setSetupNeeded(status.needed);
+          setSignupOpen(status.signup);
         }
         setChecking(false);
       })
@@ -68,7 +70,7 @@ export default function HomePage() {
   }
 
   if (account === null) {
-    return <Landing setupNeeded={setupNeeded} />;
+    return <Landing setupNeeded={setupNeeded} signupOpen={signupOpen} />;
   }
 
   return (

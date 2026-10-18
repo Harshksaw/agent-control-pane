@@ -11,6 +11,7 @@ export default function LoginPage() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
   const [setupNeeded, setSetupNeeded] = useState(false);
+  const [signupOpen, setSignupOpen] = useState(false);
   // Where to go after signing in (?next=), e.g. back to /connect.
   const [next, setNext] = useState("/");
 
@@ -22,7 +23,10 @@ export default function LoginPage() {
 
   useEffect(() => {
     let active = true;
-    Promise.all([getMe().catch(() => null), checkSetup().catch(() => ({ needed: false }))])
+    Promise.all([
+      getMe().catch(() => null),
+      checkSetup().catch(() => ({ needed: false, signup: false })),
+    ])
       .then(([me, setupStatus]) => {
         if (!active) return;
         const target = nextFromLocation();
@@ -34,6 +38,7 @@ export default function LoginPage() {
         if (setupStatus.needed) {
           setSetupNeeded(true);
         }
+        setSignupOpen(setupStatus.signup);
       })
       .finally(() => {
         if (active) setChecking(false);
@@ -152,6 +157,18 @@ export default function LoginPage() {
             {submitting ? "Signing in…" : "Sign In"}
           </button>
         </form>
+
+        {signupOpen && (
+          <p className="mt-6 text-center text-xs text-zinc-500">
+            No account?{" "}
+            <Link
+              href={withNext("/signup", next)}
+              className="font-medium text-zinc-900 underline dark:text-zinc-100"
+            >
+              Sign up
+            </Link>
+          </p>
+        )}
 
         {setupNeeded && (
           <p className="mt-6 text-center text-xs text-zinc-500">
