@@ -55,10 +55,25 @@ func (s *Service) CreateJoinCode(ctx context.Context, accountID string) (JoinCod
 	if accountID == "" {
 		return JoinCode{}, errNoAccount
 	}
+	return s.issueJoinCode(ctx, accountID, nil)
+}
+
+// issueJoinCode stores a new code for accountID, with the events withEvents
+// returns for it, if any, in the same transaction.
+func (s *Service) issueJoinCode(ctx context.Context, accountID string, withEvents func(joinCodeID string, now time.Time) []events.Event) (JoinCode, error) {
 	now := s.clock.Now()
 	code, hash := auth.NewJoinCode()
 	jc := store.JoinCode{ID: ids.NewAt(ids.JoinCode, now), AccountID: accountID, CodeHash: hash, CreatedAt: now, ExpiresAt: now.Add(JoinCodeTTL)}
-	if err := s.store.InTx(ctx, func(tx store.Tx) error { return tx.InsertJoinCode(ctx, jc) }); err != nil {
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		if err := tx.InsertJoinCode(ctx, jc); err != nil {
+			return err
+		}
+		if withEvents == nil {
+			return nil
+		}
+		return tx.AppendEvents(ctx, withEvents(jc.ID, now)...)
+	})
+	if err != nil {
 		return JoinCode{}, fmt.Errorf("create join code: %w", err)
 	}
 	return JoinCode{Code: code, ExpiresAt: jc.ExpiresAt}, nil

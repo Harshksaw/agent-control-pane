@@ -74,8 +74,8 @@ sequenceDiagram
     participant CP as Control plane
     participant B as Browser
     W->>CP: POST /api/v1/workers/connect {worker_id, display_name, os, architecture}
-    CP-->>W: {user_code "K7QM-2XRA", poll_token, verification_url, interval 3, expires_at}
-    W->>W: print the link and the code; open the browser if there is a display
+    CP-->>W: {user_code "K7QM-2XRA", poll_token, interval 3, expires_at}
+    W->>W: print <server>/connect?code=K7QM-2XRA; open the browser if there is a display
     loop every interval seconds
         W->>CP: POST /api/v1/workers/connect/poll {poll_token}
         CP-->>W: {status: "pending"}
@@ -95,7 +95,7 @@ sequenceDiagram
 
 | Route | Auth | Result |
 |---|---|---|
-| `POST /api/v1/workers/connect` | none, per-IP limit | 201 `{user_code, poll_token, verification_url, interval, expires_at}` |
+| `POST /api/v1/workers/connect` | none, per-IP limit | 201 `{user_code, poll_token, interval, expires_at}`; 429 over the limit; 503 when 1,000 are pending |
 | `POST /api/v1/workers/connect/poll` | the poll token | 200 `{status: pending \| approved \| denied, code?}`; 404 unknown or expired |
 | `GET /api/v1/connect-requests/{user_code}` | session | 200 the request's machine details; 404 unknown, expired or already decided |
 | `POST /api/v1/connect-requests/{user_code}/approve` | session | 204; 404 as above |
@@ -124,9 +124,12 @@ Origin. The three browser routes need both.
     ran yourself just now.
 - Starting requests is limited to 10 per IP in 15 minutes. At most 1,000
   requests are pending at once. Beyond that, starting one returns 503.
-- `verification_url` is `https://<public host>/connect?code=<user code>`. The
-  public host is computed as for the join command (`publicHost`). The browser
-  does the sign-in and the return to `/connect` itself.
+- The worker builds the approval link itself, `<server>/connect?code=<user
+  code>`, from the `--server` it just reached. The server does not compute
+  it, so no Host header is trusted for it. The browser handles the sign-in
+  and the return to `/connect` itself.
+- The poll token has its own prefix, `rocp_`, which the logs redact like
+  `rols_` and `rowk_`.
 - Polling faster than `interval` is not punished; the worker keeps to it.
 
 ### `ro-worker join` without `--code`
@@ -221,7 +224,7 @@ Backend (Claude Code), one PR each:
 
 - [ ] **S1, open sign-up:** `RO_SIGNUP`, `POST /api/v1/auth/signup`, the
   `signup` field on `GET /auth/setup`, the per-IP limit, OpenAPI, tests.
-- [ ] **S2, connect requests:** the in-memory store, the five routes, the
+- [x] **S2, connect requests:** the in-memory store, the five routes, the
   event, OpenAPI, tests (including expiry, deny, guessing limits, the
   single hand-over of the code).
 - [ ] **S3, `ro-worker join` without `--code`**, and `install.sh` (no code →

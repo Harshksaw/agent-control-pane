@@ -34,6 +34,7 @@ define it as a Go constant in the owning package.
 | One signed-in browser or CLI | `LoginSession` | `login_` | `login_sessions` | `login_session.revoked` |
 | One-time code that joins a worker | `JoinCode` | `join_` | `join_codes` | `worker.joined` (when used) |
 | A worker's long-term secret | `WorkerCredential` | `wcred_` | `worker_credentials` | `worker.credential_revoked` |
+| A new machine waiting for browser approval (D-029) | `workers.ConnectRequest` | — (user code `XXXX-XXXX`, poll token `rocp_`) | none, in memory | `worker.connect_approved` (subject: the account) |
 | What the owner asked an agent to do | `execution.AgentRun` | `arun_` | `agent_runs` | — |
 | One attempt at a run on its worker | `execution.Execution` | `exec_` | `executions` | `execution.started`, `.tool_call_started`, `.tool_call_finished`, `.approval_asked`, `.approval_answered`, `.usage_reported`, `.limit_reached`, `.cancel_requested`, `.events_dropped` (the gap event), `.ended` |
 | One time the agent asked before acting | `approval.Request` | `appr_` | `approval_requests` | (on the execution) |

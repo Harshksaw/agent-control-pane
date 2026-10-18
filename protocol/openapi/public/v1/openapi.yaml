@@ -307,6 +307,123 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/workers/connect:
+    post:
+      operationId: startConnect
+      summary: A new machine asks to be connected; a signed-in person approves it in the browser.
+      description: |
+        Called by `ro-worker join` without a code, not a browser: it needs no
+        session and no Origin. The worker shows
+        `<server>/connect?code=<user_code>`, then polls
+        `/api/v1/workers/connect/poll` every `interval` seconds. Requests live
+        in memory for 15 minutes; a control-plane restart drops them, and the
+        poll then answers 404. Starting is limited per address (D-029).
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConnectRequest" }
+      responses:
+        "201":
+          description: Started. The poll token is shown once and never stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectStarted" }
+        "400":
+          description: The body is malformed, the worker id is not valid, or os or architecture is missing
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "429":
+          description: Too many connect requests from this address
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "503":
+          description: Too many machines are waiting to connect at once
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/workers/connect/poll:
+    post:
+      operationId: pollConnect
+      summary: The worker asks whether its connect request was decided.
+      description: |
+        Needs no session and no Origin; the poll token is the credential.
+        `approved` carries a join code, once: the request ends with that
+        answer, and the worker exchanges the code at `/api/v1/workers/join`.
+        `denied` also ends the request.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [poll_token]
+              properties:
+                poll_token: { type: string }
+      responses:
+        "200":
+          description: The request's state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectPoll" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404":
+          description: Unknown or expired, or its decision was already collected
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/connect-requests/{code}:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string }, description: "The user code; case and the dash do not matter" }
+    get:
+      operationId: getConnectRequest
+      summary: The machine behind a pending connect request, for the approval page.
+      responses:
+        "200":
+          description: The pending request
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ConnectInfo" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/ConnectNotFound" }
+        "429": { $ref: "#/components/responses/ConnectLookupLimited" }
+  /api/v1/connect-requests/{code}/approve:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: approveConnect
+      summary: Connect the machine to the signed-in account.
+      description: |
+        Issues a join code for the account, which the worker's next poll
+        receives. Show the machine's details first, and approve only a
+        command the person ran just now: an approved machine becomes one of
+        the account's workers.
+      responses:
+        "204": { description: Approved }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "404": { $ref: "#/components/responses/ConnectNotFound" }
+        "429": { $ref: "#/components/responses/ConnectLookupLimited" }
+  /api/v1/connect-requests/{code}/deny:
+    parameters:
+      - { name: code, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: denyConnect
+      summary: Refuse the machine. Its next poll answers denied.
+      responses:
+        "204": { description: Denied }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "404": { $ref: "#/components/responses/ConnectNotFound" }
+        "429": { $ref: "#/components/responses/ConnectLookupLimited" }
   /api/v1/workers/{id}/revoke:
     post:
       operationId: revokeWorker
@@ -351,6 +468,18 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    ConnectNotFound:
+      description: The connect request is unknown, expired or already decided. They are not told apart.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ConnectLookupLimited:
+      description: Too many unknown codes from this account or address in 15 minutes
+      headers:
+        Retry-After: { schema: { type: integer } }
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     BadRequest:
       description: The body is malformed, or an email or password does not meet the rules
       content:
@@ -375,6 +504,39 @@ components:
         display_name: { type: string }
         os: { type: string }
         architecture: { type: string }
+    ConnectRequest:
+      type: object
+      required: [worker_id, os, architecture]
+      properties:
+        worker_id: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+        display_name: { type: string, description: "Shown on the approval page; cut to 128 bytes" }
+        os: { type: string }
+        architecture: { type: string }
+    ConnectStarted:
+      type: object
+      required: [user_code, poll_token, interval, expires_at]
+      properties:
+        user_code: { type: string, description: "XXXX-XXXX; the worker shows it and the approval link" }
+        poll_token: { type: string, description: "`rocp_…`, shown once" }
+        interval: { type: integer, description: "Seconds between polls" }
+        expires_at: { type: string, format: date-time }
+    ConnectPoll:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [pending, approved, denied] }
+        code: { type: string, description: "With approved only: the join code to exchange" }
+    ConnectInfo:
+      type: object
+      required: [user_code, display_name, os, architecture, ip, created_at, expires_at]
+      properties:
+        user_code: { type: string }
+        display_name: { type: string }
+        os: { type: string }
+        architecture: { type: string }
+        ip: { type: string, description: "The address the request came from" }
+        created_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time }
     JoinedWorker:
       type: object
       required: [worker_id, secret]

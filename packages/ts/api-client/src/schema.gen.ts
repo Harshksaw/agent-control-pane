@@ -235,6 +235,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/connect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * A new machine asks to be connected; a signed-in person approves it in the browser.
+         * @description Called by `ro-worker join` without a code, not a browser: it needs no
+         *     session and no Origin. The worker shows
+         *     `<server>/connect?code=<user_code>`, then polls
+         *     `/api/v1/workers/connect/poll` every `interval` seconds. Requests live
+         *     in memory for 15 minutes; a control-plane restart drops them, and the
+         *     poll then answers 404. Starting is limited per address (D-029).
+         */
+        post: operations["startConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/connect/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * The worker asks whether its connect request was decided.
+         * @description Needs no session and no Origin; the poll token is the credential.
+         *     `approved` carries a join code, once: the request ends with that
+         *     answer, and the worker exchanges the code at `/api/v1/workers/join`.
+         *     `denied` also ends the request.
+         */
+        post: operations["pollConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connect-requests/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The user code; case and the dash do not matter */
+                code: string;
+            };
+            cookie?: never;
+        };
+        /** The machine behind a pending connect request, for the approval page. */
+        get: operations["getConnectRequest"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connect-requests/{code}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Connect the machine to the signed-in account.
+         * @description Issues a join code for the account, which the worker's next poll
+         *     receives. Show the machine's details first, and approve only a
+         *     command the person ran just now: an approved machine becomes one of
+         *     the account's workers.
+         */
+        post: operations["approveConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connect-requests/{code}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refuse the machine. Its next poll answers denied. */
+        post: operations["denyConnect"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workers/{id}/revoke": {
         parameters: {
             query?: never;
@@ -273,6 +385,41 @@ export interface components {
             display_name?: string;
             os: string;
             architecture: string;
+        };
+        ConnectRequest: {
+            worker_id: string;
+            /** @description Shown on the approval page; cut to 128 bytes */
+            display_name?: string;
+            os: string;
+            architecture: string;
+        };
+        ConnectStarted: {
+            /** @description XXXX-XXXX; the worker shows it and the approval link */
+            user_code: string;
+            /** @description `rocp_…`, shown once */
+            poll_token: string;
+            /** @description Seconds between polls */
+            interval: number;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        ConnectPoll: {
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied";
+            /** @description With approved only: the join code to exchange */
+            code?: string;
+        };
+        ConnectInfo: {
+            user_code: string;
+            display_name: string;
+            os: string;
+            architecture: string;
+            /** @description The address the request came from */
+            ip: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         JoinedWorker: {
             worker_id: string;
@@ -386,6 +533,25 @@ export interface components {
         /** @description A state-changing request from an Origin that is not allowed */
         ForbiddenOrigin: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The connect request is unknown, expired or already decided. They are not told apart. */
+        ConnectNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Too many unknown codes from this account or address in 15 minutes */
+        ConnectLookupLimited: {
+            headers: {
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -809,6 +975,169 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    startConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConnectRequest"];
+            };
+        };
+        responses: {
+            /** @description Started. The poll token is shown once and never stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectStarted"];
+                };
+            };
+            /** @description The body is malformed, the worker id is not valid, or os or architecture is missing */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many connect requests from this address */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Too many machines are waiting to connect at once */
+            503: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    pollConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    poll_token: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The request's state */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectPoll"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description Unknown or expired, or its decision was already collected */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getConnectRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The user code; case and the dash do not matter */
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending request */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConnectInfo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["ConnectNotFound"];
+            429: components["responses"]["ConnectLookupLimited"];
+        };
+    };
+    approveConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["ConnectNotFound"];
+            429: components["responses"]["ConnectLookupLimited"];
+        };
+    };
+    denyConnect: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                code: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Denied */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["ConnectNotFound"];
+            429: components["responses"]["ConnectLookupLimited"];
         };
     };
     revokeWorker: {
