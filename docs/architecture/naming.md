@@ -48,7 +48,7 @@ A login session is `login_`, not `lsess_`, which would sit one letter away
 from `wsess_` and `tsess_`. Secrets have their own token prefixes, which are
 not ids: `rols_` for a login token and `rowk_` for a worker key.
 
-Agent types: `claude-code`, `codex`, `shell`.
+Agent types: `claude-code`, `codex`, `opencode`, `shell`.
 
 Terminal session states (proto `SessionStatus.State`): `STARTING`, `RUNNING`,
 `EXITED`.
