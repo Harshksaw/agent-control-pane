@@ -55,9 +55,12 @@ const (
 	maxConcurrentHashes = 4
 	// recordTimeout bounds the background write of a failed-login event.
 	recordTimeout = 5 * time.Second
-	// Sign-up limit, per IP: accounts made, not attempts (D-029 design §3).
-	maxSignups   = 5
-	signupWindow = time.Hour
+	// Sign-up limits, per IP (D-029 design §3): accounts made, and attempts.
+	// Attempts are capped too, since each one hashes a password in one of the
+	// hash slots that logins share, even when its email turns out taken.
+	maxSignups        = 5
+	maxSignupAttempts = 30
+	signupWindow      = time.Hour
 )
 
 // Config tunes the service.
@@ -90,8 +93,9 @@ type Service struct {
 	log   *slog.Logger
 	fails *ratelimit.Limiter
 
-	openSignup bool
-	signups    *ratelimit.Limiter
+	openSignup     bool
+	signups        *ratelimit.Limiter // accounts made; a failure is refunded
+	signupAttempts *ratelimit.Limiter // every attempt; never refunded
 
 	// setupMu serialises Setup, so two browsers racing to set up cannot both
 	// create a first account. setupToken is empty once an account exists.
@@ -121,7 +125,8 @@ func New(ctx context.Context, st store.Store, clk clock.Clock, cfg Config, log *
 		store: st, clock: clk, ttl: cfg.SessionTTL, log: log,
 		fails:      ratelimit.New(maxFailedLogins, failWindow),
 		openSignup: cfg.OpenSignup, signups: ratelimit.New(maxSignups, signupWindow),
-		verify: auth.VerifyPassword, dummyVerify: auth.DummyVerify,
+		signupAttempts: ratelimit.New(maxSignupAttempts, signupWindow),
+		verify:         auth.VerifyPassword, dummyVerify: auth.DummyVerify,
 		hashSlots: make(chan struct{}, maxConcurrentHashes),
 	}
 	n, err := st.CountAccounts(ctx)
@@ -192,15 +197,17 @@ func (s *Service) Setup(ctx context.Context, token, email, pw string) (Account, 
 func (s *Service) SignupOpen() bool { return s.openSignup }
 
 // Signup creates an account and signs it in, if sign-up is open. Five
-// accounts per IP an hour are allowed; only accounts actually made count, so
-// a mistyped form costs nothing.
+// accounts per IP an hour are allowed; only accounts actually made count
+// toward that, so a mistyped form costs little. Every attempt counts toward
+// a looser limit of thirty, which keeps failing attempts from tying up the
+// hash slots that logins need.
 func (s *Service) Signup(ctx context.Context, email, pw, ip string) (Account, Session, error) {
 	if !s.openSignup {
 		return Account{}, Session{}, ErrSignupClosed
 	}
 	now := s.clock.Now()
 	key := ratelimit.IPKey(ip)
-	if !s.signups.Reserve(now, key) {
+	if !s.signupAttempts.Reserve(now, key) || !s.signups.Reserve(now, key) {
 		s.log.Warn("sign-up rate limited", slog.String("ip", ip))
 		return Account{}, Session{}, ErrSignupRateLimited
 	}

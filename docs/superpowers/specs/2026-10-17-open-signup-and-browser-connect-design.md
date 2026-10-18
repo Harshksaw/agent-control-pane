@@ -51,9 +51,10 @@ POST /api/v1/auth/signup  {email, password}
 - It reuses the setup path's account creation: one transaction creates the
   account, starts a login session, and records `account.created` with
   `via: "signup"` and `account.login_succeeded`.
-- Limit: 5 new accounts per IP (IPv6 by /64) per hour, counted on success.
-  Failed attempts are not counted; they cost the attacker nothing we need
-  to protect.
+- Limits per IP (IPv6 by /64) per hour: 5 new accounts, counted on success,
+  and 30 attempts, counted always. Each attempt hashes a password in one of
+  the hash slots that logins share, even when its email turns out to be
+  taken, so failures are not free (CodeRabbit on #53).
 - 409 tells a caller that an email has an account. Login does not. That is
   accepted: a sign-up form that hides it has to send mail to explain, and
   there is no mail delivery (§8).

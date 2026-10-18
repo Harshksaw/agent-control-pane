@@ -613,3 +613,22 @@ func TestSignupRateLimitCountsAccountsMade(t *testing.T) {
 		t.Errorf("after the window: %v", err)
 	}
 }
+
+// Failed attempts are not free: each hashes a password, so they have their
+// own, looser limit, which is never refunded.
+func TestSignupAttemptsAreLimitedToo(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Config{OpenSignup: true})
+	const ip = "198.51.100.1"
+	if _, _, err := f.svc.Signup(ctx, email, pw, "203.0.113.9"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxSignupAttempts {
+		if _, _, err := f.svc.Signup(ctx, email, pw, ip); !errors.Is(err, ErrEmailInUse) {
+			t.Fatalf("attempt %d: err = %v, want ErrEmailInUse", i+1, err)
+		}
+	}
+	if _, _, err := f.svc.Signup(ctx, "fresh@example.com", pw, ip); !errors.Is(err, ErrSignupRateLimited) {
+		t.Errorf("after %d failed attempts: err = %v, want ErrSignupRateLimited", maxSignupAttempts, err)
+	}
+}
