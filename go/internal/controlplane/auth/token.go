@@ -14,6 +14,7 @@ import (
 const (
 	LoginTokenPrefix   = "rols_" // login session cookie or CLI bearer token
 	WorkerSecretPrefix = "rowk_" // a worker's long-term key
+	ConnectPollPrefix  = "rocp_" // a pending connect request's poll token (D-029)
 )
 
 // NewToken returns prefix followed by 32 random bytes in base64url, and the

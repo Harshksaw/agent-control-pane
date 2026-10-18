@@ -538,3 +538,97 @@ func TestParallelLoginsOnAWeakHashBothSucceed(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestSignupIsClosedByDefault(t *testing.T) {
+	f := newFixture(t, Config{})
+	if f.svc.SignupOpen() {
+		t.Error("sign-up open without OpenSignup")
+	}
+	if _, _, err := f.svc.Signup(context.Background(), email, pw, "198.51.100.1"); !errors.Is(err, ErrSignupClosed) {
+		t.Errorf("sign-up while closed: err = %v, want ErrSignupClosed", err)
+	}
+}
+
+func TestSignupCreatesAndSignsIn(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Config{OpenSignup: true})
+	// Open sign-up has no first-run setup.
+	if f.svc.SetupToken() != "" {
+		t.Error("a setup token was made although sign-up is open")
+	}
+	if needed, err := f.svc.SetupNeeded(ctx); err != nil || needed {
+		t.Errorf("setup needed = %v, %v; want false", needed, err)
+	}
+	if _, _, err := f.svc.Signup(ctx, "not-an-email", pw, "198.51.100.1"); !errors.Is(err, ErrInvalidEmail) {
+		t.Errorf("bad email: err = %v, want ErrInvalidEmail", err)
+	}
+	if _, _, err := f.svc.Signup(ctx, email, "short", "198.51.100.1"); !errors.Is(err, auth.ErrPasswordTooShort) {
+		t.Errorf("short password: err = %v, want ErrPasswordTooShort", err)
+	}
+
+	a, s, err := f.svc.Signup(ctx, email, pw, "198.51.100.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.svc.Resolve(ctx, s.Token); err != nil || got.ID != a.ID {
+		t.Errorf("sign-up's session resolves to %+v, %v; want %s", got, err, a.ID)
+	}
+	if _, _, err := f.svc.Login(ctx, email, pw, "198.51.100.1"); err != nil {
+		t.Errorf("login after sign-up: %v", err)
+	}
+	if _, _, err := f.svc.Signup(ctx, "OWNER@example.com", pw, "203.0.113.9"); !errors.Is(err, ErrEmailInUse) {
+		t.Errorf("same email again: err = %v, want ErrEmailInUse", err)
+	}
+	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, a.ID)
+	if len(evts) < 2 || evts[0].Type != events.AccountCreated || evts[0].Payload["via"] != "signup" ||
+		evts[1].Type != events.AccountLoginSucceeded {
+		t.Errorf("events = %+v, want account.created via signup, then account.login_succeeded", evts)
+	}
+}
+
+func TestSignupRateLimitCountsAccountsMade(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Config{OpenSignup: true})
+	const ip = "198.51.100.1"
+	if _, _, err := f.svc.Signup(ctx, "other@example.com", pw, "203.0.113.9"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxSignups {
+		// A failed attempt is not counted.
+		if _, _, err := f.svc.Signup(ctx, "other@example.com", pw, ip); !errors.Is(err, ErrEmailInUse) {
+			t.Fatalf("taken email %d: err = %v, want ErrEmailInUse", i+1, err)
+		}
+		if _, _, err := f.svc.Signup(ctx, fmt.Sprintf("u%d@example.com", i), pw, ip); err != nil {
+			t.Fatalf("sign-up %d: %v", i+1, err)
+		}
+	}
+	if _, _, err := f.svc.Signup(ctx, "next@example.com", pw, ip); !errors.Is(err, ErrSignupRateLimited) {
+		t.Errorf("sign-up %d from one IP: err = %v, want ErrSignupRateLimited", maxSignups+1, err)
+	}
+	if _, _, err := f.svc.Signup(ctx, "third@example.com", pw, "203.0.113.9"); err != nil {
+		t.Errorf("another IP: %v", err)
+	}
+	f.clock.Advance(signupWindow)
+	if _, _, err := f.svc.Signup(ctx, "next@example.com", pw, ip); err != nil {
+		t.Errorf("after the window: %v", err)
+	}
+}
+
+// Failed attempts are not free: each hashes a password, so they have their
+// own, looser limit, which is never refunded.
+func TestSignupAttemptsAreLimitedToo(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t, Config{OpenSignup: true})
+	const ip = "198.51.100.1"
+	if _, _, err := f.svc.Signup(ctx, email, pw, "203.0.113.9"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxSignupAttempts {
+		if _, _, err := f.svc.Signup(ctx, email, pw, ip); !errors.Is(err, ErrEmailInUse) {
+			t.Fatalf("attempt %d: err = %v, want ErrEmailInUse", i+1, err)
+		}
+	}
+	if _, _, err := f.svc.Signup(ctx, "fresh@example.com", pw, ip); !errors.Is(err, ErrSignupRateLimited) {
+		t.Errorf("after %d failed attempts: err = %v, want ErrSignupRateLimited", maxSignupAttempts, err)
+	}
+}

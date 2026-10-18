@@ -13,8 +13,9 @@ import (
 
 // The sign-in routes (design §4.1, §4.2, §6):
 //
-//	GET  /api/v1/auth/setup    {needed}
+//	GET  /api/v1/auth/setup    {needed, signup}
 //	POST /api/v1/auth/setup    {setup_token, email, password} → account, cookie
+//	POST /api/v1/auth/signup   {email, password} → account, cookie (D-029)
 //	POST /api/v1/auth/login    {email, password} → account, cookie
 //	POST /api/v1/auth/logout   revoke the session, clear the cookie
 //	GET  /api/v1/auth/me       the signed-in account
@@ -29,12 +30,19 @@ type accountJSON struct {
 
 type setupStateJSON struct {
 	Needed bool `json:"needed"`
+	// Signup says whether anyone may create an account here.
+	Signup bool `json:"signup"`
 }
 
 type setupRequest struct {
 	SetupToken string `json:"setup_token"`
 	Email      string `json:"email"`
 	Password   string `json:"password"`
+}
+
+type signupRequest struct {
+	Email    string `json:"email"`
+	Password string `json:"password"`
 }
 
 type loginRequest struct {
@@ -48,7 +56,7 @@ func (h *handlers) getSetup(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "check setup", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, setupStateJSON{Needed: needed})
+	writeJSON(w, http.StatusOK, setupStateJSON{Needed: needed, Signup: h.Accounts.SignupOpen()})
 }
 
 func (h *handlers) setup(w http.ResponseWriter, r *http.Request) {
@@ -66,6 +74,30 @@ func (h *handlers) setup(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
 	case err != nil:
 		h.internalError(w, "setup", err)
+	default:
+		h.setSessionCookie(w, s)
+		writeJSON(w, http.StatusOK, accountJSON{ID: a.ID, Email: a.Email})
+	}
+}
+
+func (h *handlers) signup(w http.ResponseWriter, r *http.Request) {
+	var req signupRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	a, s, err := h.Accounts.Signup(r.Context(), req.Email, req.Password, clientIP(r))
+	switch {
+	case errors.Is(err, accounts.ErrSignupClosed):
+		problem(w, http.StatusForbidden, "Forbidden", err.Error())
+	case errors.Is(err, accounts.ErrEmailInUse):
+		problem(w, http.StatusConflict, "Conflict", err.Error())
+	case errors.Is(err, accounts.ErrSignupRateLimited):
+		w.Header().Set("Retry-After", strconv.Itoa(int(time.Hour.Seconds())))
+		problem(w, http.StatusTooManyRequests, "Too Many Requests", err.Error())
+	case badInput(err):
+		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
+	case err != nil:
+		h.internalError(w, "sign up", err)
 	default:
 		h.setSessionCookie(w, s)
 		writeJSON(w, http.StatusOK, accountJSON{ID: a.ID, Email: a.Email})

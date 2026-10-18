@@ -7,17 +7,22 @@ from your browser. The machine needs no open port and no domain of its own.
 
 ## The short version
 
-1. Sign in at **https://cockpit.harshsaw.ca** and click **Add worker**.
-2. Copy the command it shows and run it on the new machine, as your normal
-   user (not root):
+1. Run this on the new machine, as your normal user (not root):
 
    ```sh
-   curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code XXXX-XXXX
+   curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh
    ```
 
+2. It prints a link like `https://cockpit.harshsaw.ca/connect?code=K7QM-2XRA`,
+   and opens it if the machine has a browser. Open it anywhere, sign in or
+   sign up, check the code matches, and click **Approve**.
 3. Back in the browser, the machine shows as **online**. Open its terminal.
 
-The code works once and expires after 15 minutes.
+The link works for 15 minutes.
+
+**Or with a code:** on the dashboard, click **Add worker** and run the command
+it shows (`… | sh -s -- --code XXXX-XXXX`). That suits scripts. The code works
+once and expires after 15 minutes.
 
 ## What you need
 
@@ -58,7 +63,8 @@ Remote Orchestrator worker is ready.
    - It finds `claude` or `codex`. If neither is there, it offers to install
      Claude Code with Anthropic's installer.
    - It checks the agent is signed in. If not, it offers to sign in now.
-3. **Join.** It exchanges the one-time code for this worker's own key.
+3. **Join.** Once you approve the machine in the browser (or with
+   `--code`), it trades a one-time code for this worker's own key.
    - The key is stored in `~/.config/remote-orchestrator/worker/credential.json`
      (readable only by you).
    - The settings are in `~/.config/remote-orchestrator/worker.env`.
@@ -103,7 +109,8 @@ Pass options after `sh -s --`:
 
 | Option | Meaning |
 |---|---|
-| `--code XXXX-XXXX` | The code from Add worker. Without it, only the binaries are installed |
+| `--code XXXX-XXXX` | The code from Add worker. Without it, the installer prints a link to approve the machine in the browser |
+| `--no-join` | Install the binaries only |
 | `--agent claude-code` or `--agent codex` | Which agent to run (default: whichever is installed, Claude Code first) |
 | `--name NAME` | The name shown on the dashboard (default: the host name) |
 | `--no-start` | Join, but do not install or start the service |
@@ -136,7 +143,7 @@ sudo loginctl enable-linger $USER
 | `do not join as root` | You ran it as root | Run it as the user the agent should run as |
 | `tmux is needed` | tmux could not be installed (no sudo) | `sudo apt install tmux` (or your distribution's equivalent), then rerun |
 | `install an agent CLI first` | No `claude` or `codex` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`) or Codex, then rerun |
-| `join failed` | The code was used, expired, or mistyped, or too many attempts | Get a new code from Add worker. After many failed attempts, wait 15 minutes |
+| `join failed` | The link was denied or expired (15 minutes); or the code was used, expired, or mistyped, or too many attempts | Run the command again. With a code, get a new one from Add worker. After many failed attempts, wait 15 minutes |
 | `the worker stopped` | It could not start or was refused | `journalctl --user -u ro-worker -n 50` |
 | The worker shows offline after a while | You logged out without lingering on, or the network dropped | `sudo loginctl enable-linger $USER`; it reconnects by itself |
 | The terminal shows the agent's login prompt | The agent is not signed in yet | Sign in there, or run `claude` on the machine |

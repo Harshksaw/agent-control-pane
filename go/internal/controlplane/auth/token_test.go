@@ -10,7 +10,7 @@ import (
 )
 
 func TestNewToken(t *testing.T) {
-	for _, prefix := range []string{LoginTokenPrefix, WorkerSecretPrefix} {
+	for _, prefix := range []string{LoginTokenPrefix, WorkerSecretPrefix, ConnectPollPrefix} {
 		tok, hash := NewToken(prefix)
 		if !strings.HasPrefix(tok, prefix) {
 			t.Fatalf("token %q lacks prefix %q", tok, prefix)

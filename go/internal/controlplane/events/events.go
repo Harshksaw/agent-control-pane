@@ -40,6 +40,11 @@ const (
 	// Worker joining (D-009). Payloads never carry a code or secret.
 	WorkerJoined            Type = "worker.joined"             // payload: account_id, join_code_id, worker_credential_id
 	WorkerCredentialRevoked Type = "worker.credential_revoked" // payload: account_id (the owner who revoked)
+	// WorkerConnectApproved: a signed-in person approved a connect request
+	// from a new machine (D-029). subject: the account; payload:
+	// join_code_id, worker_id (the machine the code is bound to),
+	// display_name, ip.
+	WorkerConnectApproved Type = "worker.connect_approved"
 
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control
