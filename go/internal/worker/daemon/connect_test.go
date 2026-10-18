@@ -16,15 +16,15 @@ import (
 )
 
 // connectServer plays the control plane's side of the browser flow. polls
-// answers each poll in turn (the last one repeats): a status, or "gone" for
-// a 404. An approved poll carries the join code AAAA-BBBB, which the join
-// route accepts.
+// answers each poll in turn (the last one repeats): a status, "gone" for a
+// 404, "flaky" for a 502, "garbled" for a 200 that is not JSON, or "other"
+// for an approval answered for another worker. An approved poll carries the
+// requesting worker's id and the secret rowk_from_browser.
 type connectServer struct {
 	*httptest.Server
 	mu     sync.Mutex
 	polls  []string
 	start  map[string]string
-	joined map[string]string
 	nPolls int
 }
 
@@ -54,14 +54,17 @@ func newConnectServer(t *testing.T, startStatus int, polls ...string) *connectSe
 				w.WriteHeader(http.StatusNotFound)
 			case "flaky":
 				w.WriteHeader(http.StatusBadGateway)
+			case "forbidden":
+				w.WriteHeader(http.StatusForbidden)
+			case "garbled":
+				_, _ = w.Write([]byte("<html>"))
 			case "approved":
-				_ = json.NewEncoder(w).Encode(map[string]string{"status": p, "code": "AAAA-BBBB"})
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": p, "worker_id": cs.start["worker_id"], "secret": "rowk_from_browser"})
+			case "other":
+				_ = json.NewEncoder(w).Encode(map[string]string{"status": "approved", "worker_id": "worker_someoneelse", "secret": "rowk_x"})
 			default:
 				_ = json.NewEncoder(w).Encode(map[string]string{"status": p})
 			}
-		case "/api/v1/workers/join":
-			cs.joined = body
-			_ = json.NewEncoder(w).Encode(map[string]string{"worker_id": body["worker_id"], "secret": "rowk_from_browser"})
 		default:
 			http.NotFound(w, r)
 		}
@@ -90,9 +93,6 @@ func TestConnectWaitsForApprovalThenJoins(t *testing.T) {
 	if cs.start["worker_id"] != id.WorkerID || cs.start["display_name"] != "laptop" || cs.start["os"] == "" {
 		t.Errorf("connect request = %v", cs.start)
 	}
-	if cs.joined["code"] != "AAAA-BBBB" || cs.joined["worker_id"] != id.WorkerID {
-		t.Errorf("join request = %v, want the approved code for this worker", cs.joined)
-	}
 	if c, err := identity.LoadCredential(cfg.StateDir); err != nil || c.Secret != "rowk_from_browser" || c.ServerURL != cs.URL {
 		t.Errorf("credential = %+v, %v", c, err)
 	}
@@ -110,6 +110,9 @@ func TestConnectEndsWithoutACredential(t *testing.T) {
 		"limited":    {http.StatusTooManyRequests, []string{"pending"}, "too many"},
 		"old server": {http.StatusNotFound, []string{"pending"}, "--code"},
 		"bad answer": {http.StatusInternalServerError, []string{"pending"}, "HTTP 500"},
+		"garbled":    {http.StatusCreated, []string{"pending", "garbled"}, "unexpected response"},
+		"other":      {http.StatusCreated, []string{"other"}, "worker_someoneelse"},
+		"elsewhere":  {http.StatusCreated, []string{"forbidden"}, "another account"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cs := newConnectServer(t, tc.start, tc.polls...)

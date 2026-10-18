@@ -128,7 +128,8 @@ func loopbackHost(host string) bool {
 
 // Connecting from the browser (D-029): without a code, the worker opens a
 // connect request, shows its link, and waits until a signed-in person
-// approves it; the approval hands over a join code, exchanged as above.
+// approves it. The control plane then joins this worker itself and the
+// poll that learns of the approval carries the worker's secret.
 
 // connectWait bounds the wait for approval. The server's request lives 15
 // minutes; this only guards against a server that never answers it.
@@ -208,20 +209,23 @@ func Connect(ctx context.Context, cfg Config, server string, allowHTTP bool, out
 		link, started.UserCode)
 	openBrowser(link)
 
-	code, err := waitForApproval(ctx, server, started)
+	secret, err := waitForApproval(ctx, server, workerID, started)
 	if err != nil {
 		return err
 	}
-	if err := exchange(ctx, cfg, server, workerID, code, log); err != nil {
-		return err
+	if err := identity.SaveCredential(cfg.StateDir, identity.Credential{ServerURL: server, Secret: secret}); err != nil {
+		return fmt.Errorf("save credential: %w", err)
 	}
+	log.Info("worker joined", slog.String(logging.WorkerID, workerID), slog.String("server", server),
+		slog.String("state_dir", cfg.StateDir))
 	fmt.Fprintln(out, "Approved.")
 	return nil
 }
 
-// waitForApproval polls until the request is decided and returns the join
-// code. Network trouble is retried until the wait runs out.
-func waitForApproval(ctx context.Context, server string, s connectStarted) (string, error) {
+// waitForApproval polls until the request is decided and returns the
+// worker's secret. Network trouble and 5xx answers are retried until the wait
+// runs out; anything else unexpected ends it at once.
+func waitForApproval(ctx context.Context, server, workerID string, s connectStarted) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, connectWait)
 	defer cancel()
 	every := pollEvery(s.Interval)
@@ -235,24 +239,31 @@ func waitForApproval(ctx context.Context, server string, s connectStarted) (stri
 		case <-time.After(every):
 		}
 		var p struct {
-			Status string `json:"status"`
-			Code   string `json:"code"`
+			Status   string `json:"status"`
+			WorkerID string `json:"worker_id"`
+			Secret   string `json:"secret"`
 		}
 		status, err := postJSON(ctx, server+"/api/v1/workers/connect/poll", map[string]string{"poll_token": s.PollToken}, &p)
 		switch {
+		case err != nil && status/100 == 2:
+			return "", fmt.Errorf("connect %s: %w", server, err)
 		case err != nil || status >= 500:
 			continue // try again at the next interval
 		case status == http.StatusNotFound:
 			return "", errConnectGone
+		case status == http.StatusForbidden:
+			return "", fmt.Errorf("worker %s belongs to another account", workerID)
+		case status == http.StatusTooManyRequests:
+			return "", fmt.Errorf("too many failed join attempts from this address; wait 15 minutes")
 		case status != http.StatusOK:
 			return "", fmt.Errorf("connect %s: HTTP %d while waiting", server, status)
 		}
 		switch p.Status {
 		case "approved":
-			if p.Code == "" {
-				return "", fmt.Errorf("connect %s: approved without a code", server)
+			if p.Secret == "" || p.WorkerID != workerID {
+				return "", fmt.Errorf("connect %s: approved, but the answer is for worker %q, not %s, or has no secret", server, p.WorkerID, workerID)
 			}
-			return p.Code, nil
+			return p.Secret, nil
 		case "denied":
 			return "", errors.New("the request was denied in the browser")
 		}
