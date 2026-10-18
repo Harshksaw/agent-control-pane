@@ -260,6 +260,43 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+    patch:
+      operationId: updateWorker
+      summary: Rename the worker or change its icon (D-032).
+      description: |
+        For the owner only. A field left out is unchanged; null clears it, so
+        the worker shows its host name, or the icon derived from its id.
+        Each change is recorded in the ledger (worker.renamed,
+        worker.icon_changed). A worker that joins gets a random name and
+        icon; the machine never overwrites either.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkerUpdate" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "200":
+          description: The worker as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Worker" }
+        "400":
+          description: A name that is blank, too long or has control characters, or an unknown glyph or colour
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No such worker, or another account's
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /api/v1/workers/{id}/sessions:
     get:
       operationId: listWorkerSessions
@@ -665,10 +702,24 @@ components:
     Worker:
       type: object
       required:
-        [id, display_name, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
+        [id, display_name, host_name, name, icon, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
       properties:
         id: { type: string, description: "Opaque, stable. Never a hostname." }
-        display_name: { type: string, description: "Descriptive only." }
+        display_name:
+          type: string
+          description: "The name to show: name when set, otherwise host_name. Descriptive only."
+        host_name:
+          type: string
+          description: "What the machine reports on every connect: its host name or RO_WORKER_DISPLAY_NAME."
+        name:
+          type: [string, "null"]
+          maxLength: 64
+          description: "The owner's name for the worker (D-032), or null."
+        icon:
+          oneOf:
+            - $ref: "#/components/schemas/WorkerIcon"
+            - type: "null"
+          description: "The owner's icon, or null: the dashboard then derives one from the id."
         status: { $ref: "#/components/schemas/WorkerStatus" }
         os: { type: string }
         architecture: { type: string }
@@ -686,6 +737,32 @@ components:
         session:
           oneOf:
             - $ref: "#/components/schemas/WorkerSession"
+            - type: "null"
+    WorkerIconGlyph:
+      type: string
+      description: A Lucide glyph. The Go list in domain/worker is checked against this enum.
+      enum: [server, laptop, monitor, cpu, hard-drive, cloud, bot, rocket, zap, flame, leaf, mountain, sun, moon, star, gem, anchor, compass, coffee, bird, cat, dog, fish, turtle]
+    WorkerIconColor:
+      type: string
+      enum: [red, orange, amber, emerald, teal, sky, violet, pink]
+    WorkerIcon:
+      type: object
+      required: [glyph, color]
+      properties:
+        glyph: { $ref: "#/components/schemas/WorkerIconGlyph" }
+        color: { $ref: "#/components/schemas/WorkerIconColor" }
+    WorkerUpdate:
+      type: object
+      description: A field left out is unchanged; null clears it.
+      properties:
+        name:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 64
+          description: "Trimmed; 1 to 64 characters, no control characters. null shows the host name."
+        icon:
+          oneOf:
+            - $ref: "#/components/schemas/WorkerIcon"
             - type: "null"
     WorkerSession:
       type: object

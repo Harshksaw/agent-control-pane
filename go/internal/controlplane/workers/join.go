@@ -128,8 +128,12 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 	cred := store.WorkerCredential{ID: ids.NewAt(ids.WorkerCredential, now), WorkerID: req.WorkerID, SecretHash: secretHash, CreatedAt: now}
 	var accountID string
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		// A new worker gets a random name and icon (D-032); the store
+		// applies them only when it creates the row, so a re-join keeps
+		// whatever the owner chose.
 		w := worker.Worker{
 			ID: req.WorkerID, DisplayName: req.DisplayName, OS: req.OS, Architecture: req.Architecture,
+			Name: worker.RandomName(), Icon: worker.RandomIcon().String(),
 			FirstSeenAt: now, LastConnectedAt: now,
 		}
 		created, err := tx.UpsertWorker(ctx, w)

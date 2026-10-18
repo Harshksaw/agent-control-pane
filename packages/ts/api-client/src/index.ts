@@ -5,6 +5,11 @@ import type { components } from "./schema.gen";
 export type SystemStatus = components["schemas"]["SystemStatus"];
 export type Worker = components["schemas"]["Worker"];
 export type WorkerStatus = components["schemas"]["WorkerStatus"];
+export type WorkerIcon = components["schemas"]["WorkerIcon"];
+export type WorkerIconGlyph = components["schemas"]["WorkerIconGlyph"];
+export type WorkerIconColor = components["schemas"]["WorkerIconColor"];
+/** A field left out is unchanged; null clears it (D-032). */
+export type WorkerUpdate = components["schemas"]["WorkerUpdate"];
 export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
@@ -55,6 +60,8 @@ export interface ApiClient {
   createJoinCode(init?: RequestInit): Promise<JoinCode>;
   /** Revokes the worker's credential and disconnects it; it must join again. */
   revokeWorker(id: string, init?: RequestInit): Promise<void>;
+  /** Renames the worker or changes its icon, and returns it as it is now. */
+  updateWorker(id: string, update: WorkerUpdate, init?: RequestInit): Promise<Worker>;
   /** Creates an account and signs in, when sign-up is open. Needs no session. */
   signup(req: SignupRequest, init?: RequestInit): Promise<Account>;
   /** A pending connect request by its user code. ApiError 404 when unknown, expired or decided. */
@@ -128,6 +135,10 @@ export function createApiClient({
     revokeWorker: async (id, init) => {
       await send("POST", `/api/v1/workers/${encodeURIComponent(id)}/revoke`, undefined, init);
     },
+    updateWorker: async (id, update, init) =>
+      (await (
+        await send("PATCH", `/api/v1/workers/${encodeURIComponent(id)}`, update, init)
+      ).json()) as Worker,
     signup: (req, init) => post<Account>("/api/v1/auth/signup", req, init),
     getConnectRequest: (code, init) =>
       get<ConnectRequest>(`/api/v1/connect-requests/${encodeURIComponent(code)}`, init),

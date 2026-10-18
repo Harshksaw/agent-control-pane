@@ -313,6 +313,72 @@ func (s *Service) Get(ctx context.Context, id, accountID string) (View, error) {
 	return s.view(r, s.clock.Now()), nil
 }
 
+// AppearanceUpdate is a change to the owner's name and icon for a worker. A
+// nil field is left as it is; a pointer to "" clears it.
+type AppearanceUpdate struct {
+	Name *string
+	Icon *worker.Icon // a pointer to the zero Icon clears it
+}
+
+// UpdateAppearance applies u for the worker's owner and returns the worker
+// as it is now. Any other account, or none, gets store.ErrNotFound. A name
+// or icon that fails validation is worker.ErrInvalidName or ErrInvalidIcon.
+// Each field that changes appends a ledger event; one set to the value it
+// already had appends nothing.
+func (s *Service) UpdateAppearance(ctx context.Context, workerID, accountID string, u AppearanceUpdate) (View, error) {
+	var name, icon string
+	if u.Name != nil && *u.Name != "" {
+		n, err := worker.NormalizeName(*u.Name)
+		if err != nil {
+			return View{}, err
+		}
+		name = n
+	}
+	if u.Icon != nil && *u.Icon != (worker.Icon{}) {
+		if err := u.Icon.Validate(); err != nil {
+			return View{}, err
+		}
+		icon = u.Icon.String()
+	}
+	if _, err := s.Get(ctx, workerID, accountID); err != nil {
+		return View{}, err
+	}
+	now := s.clock.Now()
+	err := s.store.InTx(ctx, func(tx store.Tx) error {
+		var evts []events.Event
+		if u.Name != nil {
+			prev, err := tx.SetWorkerName(ctx, workerID, name)
+			if err != nil {
+				return err
+			}
+			if prev != name {
+				evts = append(evts, events.New(events.WorkerRenamed, events.SubjectWorker, workerID, now, map[string]any{
+					"account_id": accountID, "name": name,
+				}))
+			}
+		}
+		if u.Icon != nil {
+			prev, err := tx.SetWorkerIcon(ctx, workerID, icon)
+			if err != nil {
+				return err
+			}
+			if prev != icon {
+				evts = append(evts, events.New(events.WorkerIconChanged, events.SubjectWorker, workerID, now, map[string]any{
+					"account_id": accountID, "icon": icon,
+				}))
+			}
+		}
+		if len(evts) == 0 {
+			return nil
+		}
+		return tx.AppendEvents(ctx, evts...)
+	})
+	if err != nil {
+		return View{}, fmt.Errorf("update worker %s: %w", workerID, err)
+	}
+	return s.Get(ctx, workerID, accountID)
+}
+
 func (s *Service) view(r store.WorkerRecord, now time.Time) View {
 	return View{Worker: r.Worker, Session: r.LatestSession, Status: worker.StatusAt(r.LatestSession, now, s.cfg.SessionTimeout)}
 }

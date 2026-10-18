@@ -178,7 +178,15 @@ export interface paths {
         delete?: never;
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Rename the worker or change its icon (D-032).
+         * @description For the owner only. A field left out is unchanged; null clears it, so
+         *     the worker shows its host name, or the icon derived from its id.
+         *     Each change is recorded in the ledger (worker.renamed,
+         *     worker.icon_changed). A worker that joins gets a random name and
+         *     icon; the machine never overwrites either.
+         */
+        patch: operations["updateWorker"];
         trace?: never;
     };
     "/api/v1/workers/{id}/sessions": {
@@ -495,8 +503,14 @@ export interface components {
         Worker: {
             /** @description Opaque, stable. Never a hostname. */
             id: string;
-            /** @description Descriptive only. */
+            /** @description The name to show: name when set, otherwise host_name. Descriptive only. */
             display_name: string;
+            /** @description What the machine reports on every connect: its host name or RO_WORKER_DISPLAY_NAME. */
+            host_name: string;
+            /** @description The owner's name for the worker (D-032), or null. */
+            name: string | null;
+            /** @description The owner's icon, or null: the dashboard then derives one from the id. */
+            icon: components["schemas"]["WorkerIcon"] | null;
             status: components["schemas"]["WorkerStatus"];
             os: string;
             architecture: string;
@@ -513,6 +527,23 @@ export interface components {
             /** Format: date-time */
             last_connected_at: string;
             session: components["schemas"]["WorkerSession"] | null;
+        };
+        /**
+         * @description A Lucide glyph. The Go list in domain/worker is checked against this enum.
+         * @enum {string}
+         */
+        WorkerIconGlyph: "server" | "laptop" | "monitor" | "cpu" | "hard-drive" | "cloud" | "bot" | "rocket" | "zap" | "flame" | "leaf" | "mountain" | "sun" | "moon" | "star" | "gem" | "anchor" | "compass" | "coffee" | "bird" | "cat" | "dog" | "fish" | "turtle";
+        /** @enum {string} */
+        WorkerIconColor: "red" | "orange" | "amber" | "emerald" | "teal" | "sky" | "violet" | "pink";
+        WorkerIcon: {
+            glyph: components["schemas"]["WorkerIconGlyph"];
+            color: components["schemas"]["WorkerIconColor"];
+        };
+        /** @description A field left out is unchanged; null clears it. */
+        WorkerUpdate: {
+            /** @description Trimmed; 1 to 64 characters, no control characters. null shows the host name. */
+            name?: string | null;
+            icon?: components["schemas"]["WorkerIcon"] | null;
         };
         WorkerSession: {
             id: string;
@@ -941,6 +972,52 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthorized"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    updateWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerUpdate"];
+            };
+        };
+        responses: {
+            /** @description The worker as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Worker"];
+                };
+            };
+            /** @description A name that is blank, too long or has control characters, or an unknown glyph or colour */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
             /** @description No such worker, or another account's */
             404: {
                 headers: {

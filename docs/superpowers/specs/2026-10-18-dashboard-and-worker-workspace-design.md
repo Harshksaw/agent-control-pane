@@ -597,13 +597,13 @@ show.
 ### 12.4 Tasks
 
 Backend (one PR):
-- [ ] R1 Migration `00005_worker_name_icon.sql`; `worker.Worker` gains
+- [x] R1 Migration `00005_worker_name_icon.sql`; `worker.Worker` gains
       `Name`, `Icon`; postgres and memory stores; `SetWorkerName` and
       `SetWorkerIcon` on `Tx`; store contract tests.
-- [ ] R2 Appearance lists, validation and random picks in
+- [x] R2 Appearance lists, validation and random picks in
       `domain/worker`; a random name and icon at join; a test that the Go
       lists equal the OpenAPI enums.
-- [ ] R3 `Service.UpdateAppearance` (owner only, events) and
+- [x] R3 `Service.UpdateAppearance` (owner only, events) and
       `PATCH /api/v1/workers/{id}`; OpenAPI; `@ro/api-client`
       `updateWorker`; handler and service tests.
 
