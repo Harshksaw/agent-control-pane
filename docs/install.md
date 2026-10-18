@@ -7,7 +7,7 @@ from your browser. The machine needs no open port and no domain of its own.
 
 ## The short version
 
-1. Run this on the new machine, as your normal user (not root):
+1. Run this on the new machine. As root on a fresh VPS is fine (see below):
 
    ```sh
    curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh
@@ -24,12 +24,38 @@ The link works for 15 minutes.
 it shows (`… | sh -s -- --code XXXX-XXXX`). That suits scripts. The code works
 once and expires after 15 minutes.
 
+## Running it as root
+
+The agent can run any command its user can, so it never runs as root. When you
+run the installer as root on Linux, it:
+
+1. creates `ro-agent`, an ordinary user without sudo (`RO_AGENT_USER=name`
+   picks another name);
+2. installs tmux while it still has root;
+3. turns on linger, so the worker keeps running after you log out;
+4. finishes the install as `ro-agent`: binaries in `~ro-agent/.local/bin`, the
+   worker's key and the agent's sign-in all belong to that user.
+
+The agent's CLI signs in as `ro-agent`, so a sign-in you made as root is not
+reused; the installer offers to sign in. From root afterwards:
+
+```sh
+journalctl _SYSTEMD_USER_UNIT=ro-worker.service -f   # logs
+systemctl --user -M ro-agent@ stop ro-worker          # stop
+su - ro-agent                                          # e.g. run `claude` to sign in
+```
+
+`RO_ALLOW_ROOT=1` installs for root instead. Not advised.
+
+Running the command again on a machine that already has a worker is fine: it
+stops the worker, joins again, and starts it.
+
 ## What you need
 
 | | |
 |---|---|
 | OS | Linux (any distribution with systemd) or macOS, amd64 or arm64 |
-| User | A normal user with a home directory. The installer refuses root, because the agent runs as this user |
+| User | Your normal user, or root. Run as root on Linux, the installer creates an ordinary user, `ro-agent` (no sudo), and runs the agent as that user, never as root |
 | Network | Outbound HTTPS to `cockpit.harshsaw.ca`. No inbound ports |
 | tmux | Installed for you if it is missing (asks for `sudo`) |
 | An agent | Claude Code or Codex, signed in. The installer offers to install Claude Code and to walk you through signing in |
@@ -140,7 +166,7 @@ sudo loginctl enable-linger $USER
 |---|---|---|
 | `download failed` | The download server is unreachable, or no release is published | Check `curl -I https://cockpit.harshsaw.ca/downloads/LATEST` |
 | `checksum mismatch` | The download was corrupted or altered | Run the command again; nothing was installed |
-| `do not join as root` | You ran it as root | Run it as the user the agent should run as |
+| `do not run this as root on macOS` | You ran it with `sudo` on a Mac | Run it as your own user |
 | `tmux is needed` | tmux could not be installed (no sudo) | `sudo apt install tmux` (or your distribution's equivalent), then rerun |
 | `install an agent CLI first` | No `claude` or `codex` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`) or Codex, then rerun |
 | `join failed` | The link was denied or expired (15 minutes); or the code was used, expired, or mistyped, or too many attempts | Run the command again. With a code, get a new one from Add worker. After many failed attempts, wait 15 minutes |
