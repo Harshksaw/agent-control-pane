@@ -183,10 +183,32 @@ type tx struct{ state state }
 func (t *tx) UpsertWorker(_ context.Context, w worker.Worker) (bool, error) {
 	existing, ok := t.state.workers[w.ID]
 	if ok {
-		w.FirstSeenAt = existing.FirstSeenAt
+		w.FirstSeenAt, w.Name, w.Icon = existing.FirstSeenAt, existing.Name, existing.Icon
 	}
 	t.state.workers[w.ID] = w
 	return !ok, nil
+}
+
+func (t *tx) SetWorkerName(_ context.Context, workerID, name string) (string, error) {
+	w, ok := t.state.workers[workerID]
+	if !ok {
+		return "", fmt.Errorf("set worker name %s: %w", workerID, store.ErrNotFound)
+	}
+	previous := w.Name
+	w.Name = name
+	t.state.workers[workerID] = w
+	return previous, nil
+}
+
+func (t *tx) SetWorkerIcon(_ context.Context, workerID, icon string) (string, error) {
+	w, ok := t.state.workers[workerID]
+	if !ok {
+		return "", fmt.Errorf("set worker icon %s: %w", workerID, store.ErrNotFound)
+	}
+	previous := w.Icon
+	w.Icon = icon
+	t.state.workers[workerID] = w
+	return previous, nil
 }
 
 func (t *tx) EndOpenSessions(_ context.Context, workerID string, reason worker.EndReason, at time.Time) ([]worker.Session, error) {

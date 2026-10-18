@@ -124,8 +124,8 @@ func (s *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
 const sessionCols = `id, worker_id, protocol_version, worker_version, started_at,
 	last_heartbeat_at, last_sequence, ended_at, end_reason`
 
-const workerCols = `w.id, w.display_name, w.os, w.architecture, w.worker_version,
-	w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id`
+const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.os,
+	w.architecture, w.worker_version, w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id`
 
 // latestSessionJoin attaches each worker's most recent session.
 const latestSessionJoin = `
@@ -246,7 +246,7 @@ func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 		ns      nullableSession
 	)
 	w := &r.Worker
-	err := row.Scan(&w.ID, &w.DisplayName, &w.OS, &w.Architecture, &w.WorkerVersion,
+	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.OS, &w.Architecture, &w.WorkerVersion,
 		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account,
 		&ns.ID, &ns.WorkerID, &ns.ProtocolVersion, &ns.WorkerVersion, &ns.StartedAt,
 		&ns.LastHeartbeatAt, &ns.LastSequence, &ns.EndedAt, &ns.EndReason)
@@ -322,10 +322,11 @@ func (t *tx) UpsertWorker(ctx context.Context, w worker.Worker) (bool, error) {
 	}
 	var created bool
 	// ON CONFLICT DO UPDATE row-locks the worker, serialising concurrent
-	// hellos from the same worker until this transaction ends.
+	// hellos from the same worker until this transaction ends. name and icon
+	// are written on insert only.
 	err = t.QueryRow(ctx, `
-		INSERT INTO workers (id, display_name, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO workers (id, display_name, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, name, icon)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), NULLIF($10, ''))
 		ON CONFLICT (id) DO UPDATE SET
 			display_name = EXCLUDED.display_name,
 			os = EXCLUDED.os,
@@ -334,12 +335,41 @@ func (t *tx) UpsertWorker(ctx context.Context, w worker.Worker) (bool, error) {
 			capabilities = EXCLUDED.capabilities,
 			last_connected_at = EXCLUDED.last_connected_at
 		RETURNING (xmax = 0)`,
-		w.ID, w.DisplayName, w.OS, w.Architecture, w.WorkerVersion, caps, w.FirstSeenAt, w.LastConnectedAt,
+		w.ID, w.DisplayName, w.OS, w.Architecture, w.WorkerVersion, caps, w.FirstSeenAt, w.LastConnectedAt, w.Name, w.Icon,
 	).Scan(&created)
 	if err != nil {
 		return false, fmt.Errorf("upsert worker: %w", err)
 	}
 	return created, nil
+}
+
+func (t *tx) SetWorkerName(ctx context.Context, workerID, name string) (string, error) {
+	var previous string
+	err := t.QueryRow(ctx, `SELECT coalesce(name, '') FROM workers WHERE id = $1 FOR UPDATE`, workerID).Scan(&previous)
+	if err == nil {
+		_, err = t.Exec(ctx, `UPDATE workers SET name = NULLIF($2, '') WHERE id = $1`, workerID, name)
+	}
+	return previous, setWorkerErr("name", workerID, err)
+}
+
+func (t *tx) SetWorkerIcon(ctx context.Context, workerID, icon string) (string, error) {
+	var previous string
+	err := t.QueryRow(ctx, `SELECT coalesce(icon, '') FROM workers WHERE id = $1 FOR UPDATE`, workerID).Scan(&previous)
+	if err == nil {
+		_, err = t.Exec(ctx, `UPDATE workers SET icon = NULLIF($2, '') WHERE id = $1`, workerID, icon)
+	}
+	return previous, setWorkerErr("icon", workerID, err)
+}
+
+func setWorkerErr(field, workerID string, err error) error {
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("set worker %s %s: %w", field, workerID, store.ErrNotFound)
+	default:
+		return fmt.Errorf("set worker %s %s: %w", field, workerID, err)
+	}
 }
 
 func (t *tx) EndOpenSessions(ctx context.Context, workerID string, reason worker.EndReason, at time.Time) ([]worker.Session, error) {

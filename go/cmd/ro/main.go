@@ -230,6 +230,7 @@ func cmdStatus(ctx context.Context, c *client, _ []string) error {
 type workerView struct {
 	ID          string `json:"id"`
 	DisplayName string `json:"display_name"`
+	HostName    string `json:"host_name"` // absent from a control plane before D-032
 	Status      string `json:"status"`
 	OS          string `json:"os"`
 	Arch        string `json:"architecture"`
@@ -266,6 +267,9 @@ func cmdWorkerStatus(ctx context.Context, c *client, _ []string) error {
 	tw := tabwriter.NewWriter(c.out, 0, 0, 2, ' ', 0)
 	fmt.Fprintf(tw, "worker\t%s\n", w.ID)
 	fmt.Fprintf(tw, "name\t%s\n", w.DisplayName)
+	if w.HostName != "" && w.HostName != w.DisplayName {
+		fmt.Fprintf(tw, "host name\t%s\n", w.HostName)
+	}
 	fmt.Fprintf(tw, "status\t%s\n", w.Status)
 	fmt.Fprintf(tw, "platform\t%s/%s\n", w.OS, w.Arch)
 	fmt.Fprintf(tw, "version\t%s\n", w.Version)

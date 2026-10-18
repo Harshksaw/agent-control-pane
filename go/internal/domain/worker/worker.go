@@ -21,8 +21,13 @@ const ProtocolV1 = "orchestrator.worker.v1"
 
 // Worker is a registered execution host.
 type Worker struct {
-	ID            string
-	DisplayName   string // descriptive only; never an identifier
+	ID          string
+	DisplayName string // what the machine reports on every connect; descriptive only, never an identifier
+	// Name and Icon belong to the owner (D-032): a hello never writes them,
+	// and an upsert sets them only when it creates the worker. Empty means
+	// not set.
+	Name          string
+	Icon          string // "glyph:colour"; see ParseIcon
 	OS            string
 	Architecture  string
 	WorkerVersion string

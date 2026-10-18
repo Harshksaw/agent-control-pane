@@ -31,6 +31,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
@@ -99,6 +100,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("GET /api/v1/system/status", need(h.systemStatus))
 	a.Handle("GET /api/v1/workers", need(h.listWorkers))
 	a.Handle("GET /api/v1/workers/{id}", need(h.getWorker))
+	a.Handle("PATCH /api/v1/workers/{id}", need(h.updateWorker))
 	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
 	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
 	a.Handle("GET /api/v1/connect-requests/{code}", need(h.getConnectRequest))
@@ -203,8 +205,12 @@ func (h *handlers) systemStatus(w http.ResponseWriter, r *http.Request) {
 // workerJSON is the public representation of a worker. It is a separate type
 // so API shape can evolve independently of the domain model.
 type workerJSON struct {
-	ID              string       `json:"id"`
+	ID string `json:"id"`
+	// DisplayName is the name to show: the owner's name, otherwise HostName.
 	DisplayName     string       `json:"display_name"`
+	HostName        string       `json:"host_name"`
+	Name            *string      `json:"name"`
+	Icon            *iconJSON    `json:"icon"`
 	Status          string       `json:"status"`
 	OS              string       `json:"os"`
 	Architecture    string       `json:"architecture"`
@@ -213,6 +219,11 @@ type workerJSON struct {
 	FirstSeenAt     time.Time    `json:"first_seen_at"`
 	LastConnectedAt time.Time    `json:"last_connected_at"`
 	Session         *sessionJSON `json:"session"`
+}
+
+type iconJSON struct {
+	Glyph string `json:"glyph"`
+	Color string `json:"color"`
 }
 
 type capsJSON struct {
@@ -234,10 +245,16 @@ type sessionJSON struct {
 func toJSON(v workers.View) workerJSON {
 	c := v.Worker.Capabilities
 	out := workerJSON{
-		ID: v.Worker.ID, DisplayName: v.Worker.DisplayName, Status: string(v.Status),
+		ID: v.Worker.ID, DisplayName: v.Worker.ShownName(), HostName: v.Worker.DisplayName, Status: string(v.Status),
 		OS: v.Worker.OS, Architecture: v.Worker.Architecture, WorkerVersion: v.Worker.WorkerVersion,
 		Capabilities: capsJSON{Agents: nonNil(c.Agents), Features: nonNil(c.Features), CPUCount: c.CPUCount, MemoryBytes: c.MemoryBytes},
 		FirstSeenAt:  v.Worker.FirstSeenAt, LastConnectedAt: v.Worker.LastConnectedAt,
+	}
+	if v.Worker.Name != "" {
+		out.Name = &v.Worker.Name
+	}
+	if icon, ok := worker.ParseIcon(v.Worker.Icon); ok {
+		out.Icon = &iconJSON{Glyph: icon.Glyph, Color: icon.Color}
 	}
 	if s := v.Session; s != nil {
 		out.Session = &sessionJSON{
@@ -276,6 +293,61 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, toJSON(v))
+}
+
+// updateWorkerRequest is a PATCH body: a field left out is unchanged, and
+// null clears it, so each is kept raw until it is known which it was.
+type updateWorkerRequest struct {
+	Name json.RawMessage `json:"name"`
+	Icon json.RawMessage `json:"icon"`
+}
+
+func (h *handlers) updateWorker(w http.ResponseWriter, r *http.Request) {
+	var req updateWorkerRequest
+	if !readJSON(w, r, &req) {
+		return
+	}
+	var u workers.AppearanceUpdate
+	if req.Name != nil {
+		var name *string
+		if err := json.Unmarshal(req.Name, &name); err != nil {
+			problem(w, http.StatusBadRequest, "Bad Request", "name must be a string or null")
+			return
+		}
+		if name == nil {
+			name = new(string)
+		} else if strings.TrimSpace(*name) == "" {
+			problem(w, http.StatusBadRequest, "Bad Request", "name must not be empty; send null to use the host name")
+			return
+		}
+		u.Name = name
+	}
+	if req.Icon != nil {
+		var icon *iconJSON
+		if err := json.Unmarshal(req.Icon, &icon); err != nil {
+			problem(w, http.StatusBadRequest, "Bad Request", "icon must be an object with glyph and color, or null")
+			return
+		}
+		u.Icon = &worker.Icon{}
+		if icon != nil {
+			*u.Icon = worker.Icon{Glyph: icon.Glyph, Color: icon.Color}
+			if *u.Icon == (worker.Icon{}) {
+				problem(w, http.StatusBadRequest, "Bad Request", worker.ErrInvalidIcon.Error())
+				return
+			}
+		}
+	}
+	v, err := h.Workers.UpdateAppearance(r.Context(), r.PathValue("id"), accountID(r), u)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
+	case errors.Is(err, worker.ErrInvalidName), errors.Is(err, worker.ErrInvalidIcon):
+		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
+	case err != nil:
+		h.internalError(w, "update worker", err)
+	default:
+		writeJSON(w, http.StatusOK, toJSON(v))
+	}
 }
 
 func notImplemented(w http.ResponseWriter, _ *http.Request) {

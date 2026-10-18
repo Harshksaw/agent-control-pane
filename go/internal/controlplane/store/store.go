@@ -164,10 +164,17 @@ func (r TerminalSessionRecord) Live() bool { return r.EndedAt == nil }
 // available inside a transaction.
 type Tx interface {
 	// UpsertWorker inserts the worker or updates its descriptive fields and
-	// LastConnectedAt. FirstSeenAt is never changed by an update. It reports
-	// whether the worker was newly created. Implementations must serialise
+	// LastConnectedAt. FirstSeenAt, Name and Icon are never changed by an
+	// update: Name and Icon belong to the owner (D-032). It reports whether
+	// the worker was newly created. Implementations must serialise
 	// concurrent calls for the same worker ID until the transaction ends.
 	UpsertWorker(ctx context.Context, w worker.Worker) (created bool, err error)
+	// SetWorkerName sets the owner's name for the worker, or clears it when
+	// name is empty, and returns the name it had. An unknown worker is
+	// ErrNotFound. The worker is locked until the transaction ends.
+	SetWorkerName(ctx context.Context, workerID, name string) (previous string, err error)
+	// SetWorkerIcon is SetWorkerName for the icon ("glyph:colour").
+	SetWorkerIcon(ctx context.Context, workerID, icon string) (previous string, err error)
 
 	// EndOpenSessions ends every open session of the worker and returns them
 	// (as they were before ending).

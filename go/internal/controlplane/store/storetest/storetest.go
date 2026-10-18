@@ -33,6 +33,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionNeedsAKnownWorker":             testTerminalSessionUnknownWorker,
 		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
 		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
+		"WorkerNameAndIconBelongToTheOwner":            testWorkerNameAndIcon,
+		"SetWorkerNameOrIconNeedsAKnownWorker":         testSetWorkerAppearanceUnknown,
 	}
 	maps.Copy(tests, authTests)
 	maps.Copy(tests, runTests)
@@ -99,6 +101,79 @@ func testUpsert(t *testing.T, s store.Store) {
 	}
 	if got.LatestSession != nil {
 		t.Errorf("expected no session, got %+v", got.LatestSession)
+	}
+}
+
+// The owner's name and icon are written when the worker is created, never by
+// a later upsert (a hello or a re-join), and only by their setters after
+// that (D-032).
+func testWorkerNameAndIcon(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	w.Name, w.Icon = "brave-otter", "rocket:violet"
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	again := w
+	again.Name, again.Icon = "other", "cat:red" // a later upsert must not apply these
+	again.DisplayName = "new-host"
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, again); return err })
+	got, err := s.GetWorker(ctx, w.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Worker.Name != "brave-otter" || got.Worker.Icon != "rocket:violet" || got.Worker.DisplayName != "new-host" {
+		t.Fatalf("after re-upsert: name %q icon %q display %q, want brave-otter, rocket:violet, new-host",
+			got.Worker.Name, got.Worker.Icon, got.Worker.DisplayName)
+	}
+
+	tx(t, s, func(tx store.Tx) error {
+		prev, err := tx.SetWorkerName(ctx, w.ID, "build-box")
+		if err == nil && prev != "brave-otter" {
+			t.Errorf("SetWorkerName previous = %q, want brave-otter", prev)
+		}
+		if err != nil {
+			return err
+		}
+		prev, err = tx.SetWorkerIcon(ctx, w.ID, "")
+		if err == nil && prev != "rocket:violet" {
+			t.Errorf("SetWorkerIcon previous = %q, want rocket:violet", prev)
+		}
+		return err
+	})
+	got, err = s.GetWorker(ctx, w.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Worker.Name != "build-box" || got.Worker.Icon != "" {
+		t.Errorf("after set: name %q icon %q, want build-box and none", got.Worker.Name, got.Worker.Icon)
+	}
+
+	tx(t, s, func(tx store.Tx) error {
+		prev, err := tx.SetWorkerName(ctx, w.ID, "")
+		if err == nil && prev != "build-box" {
+			t.Errorf("clearing: previous = %q, want build-box", prev)
+		}
+		return err
+	})
+	list, err := s.ListWorkers(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Worker.Name != "" || list[0].Worker.DisplayName != "new-host" {
+		t.Errorf("after clearing: %+v", list)
+	}
+}
+
+func testSetWorkerAppearanceUnknown(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	id := ids.New(ids.Worker)
+	err := s.InTx(ctx, func(tx store.Tx) error { _, err := tx.SetWorkerName(ctx, id, "x"); return err })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SetWorkerName on unknown worker: %v, want ErrNotFound", err)
+	}
+	err = s.InTx(ctx, func(tx store.Tx) error { _, err := tx.SetWorkerIcon(ctx, id, "cat:red"); return err })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SetWorkerIcon on unknown worker: %v, want ErrNotFound", err)
 	}
 }
 

@@ -46,6 +46,11 @@ const (
 	// display_name, ip.
 	WorkerConnectApproved Type = "worker.connect_approved"
 
+	// The owner's name and icon for a worker (D-032). payload: account_id,
+	// and name or icon, empty when cleared.
+	WorkerRenamed     Type = "worker.renamed"
+	WorkerIconChanged Type = "worker.icon_changed"
+
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control
 	// plane records. Tool output bodies and intermediate agent messages are

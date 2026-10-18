@@ -138,6 +138,28 @@ describe("api client", () => {
     expect(seen).toEqual([{ url: "/api/v1/workers/worker_a%2Fb/revoke", method: "POST" }]);
   });
 
+  it("patches a worker's name and icon, sending null to clear", async () => {
+    const seen: { url: string; method: string | undefined; body: unknown }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method, body: JSON.parse(String(init?.body)) });
+      return new Response(JSON.stringify({ id: "worker_x", display_name: "box" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(
+      client.updateWorker("worker_a/b", { name: null, icon: { glyph: "rocket", color: "violet" } }),
+    ).resolves.toMatchObject({ display_name: "box" });
+    expect(seen).toEqual([
+      {
+        url: "/api/v1/workers/worker_a%2Fb",
+        method: "PATCH",
+        body: { name: null, icon: { glyph: "rocket", color: "violet" } },
+      },
+    ]);
+  });
+
   it("reports 401 as ApiError so the UI can send the user to sign in", async () => {
     const problem = { type: "about:blank", title: "Unauthorized", status: 401 };
     const { f } = fakeFetch(401, problem, "application/problem+json");
