@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
+  approveConnect,
   AuthError,
   checkSetup,
   createJoinCode,
+  denyConnect,
+  getConnectRequest,
   getMe,
   login,
   logout,
@@ -230,5 +233,52 @@ describe("auth client (lib/auth.ts)", () => {
       const route = await resolveEntryRoute();
       expect(route).toBe("/login");
     });
+  });
+});
+
+describe("connect requests (lib/auth.ts)", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("reads a request by its code", async () => {
+    const info = { user_code: "K7QM-2XRA", display_name: "laptop", replaces: null };
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(respond(200, info));
+    await expect(getConnectRequest("K7QM-2XRA")).resolves.toEqual(info);
+    expect(globalThis.fetch).toHaveBeenCalledWith(
+      "/api/v1/connect-requests/K7QM-2XRA",
+      expect.objectContaining({ method: "GET" }),
+    );
+  });
+
+  it("turns a 404 into an AuthError carrying the server's detail", async () => {
+    const detail = "connect request is unknown, expired or already decided";
+    globalThis.fetch = vi.fn().mockResolvedValueOnce(respond(404, { title: "Not Found", detail }));
+    await expect(getConnectRequest("ZZZZ-ZZZZ")).rejects.toMatchObject({
+      name: "AuthError",
+      status: 404,
+      message: detail,
+    });
+  });
+
+  it("approves and denies with POSTs", async () => {
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    await approveConnect("K7QM-2XRA");
+    await denyConnect("K7QM-2XRA");
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      1,
+      "/api/v1/connect-requests/K7QM-2XRA/approve",
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(globalThis.fetch).toHaveBeenNthCalledWith(
+      2,
+      "/api/v1/connect-requests/K7QM-2XRA/deny",
+      expect.objectContaining({ method: "POST" }),
+    );
   });
 });

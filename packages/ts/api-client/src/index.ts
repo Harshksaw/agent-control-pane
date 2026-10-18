@@ -10,8 +10,12 @@ export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus
 export type Problem = components["schemas"]["Problem"];
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
-export type SetupState = { needed: boolean };
+/** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */
+export type SetupState = { needed: boolean; signup: boolean };
 export type LoginRequest = { email: string; password: string };
+export type SignupRequest = { email: string; password: string };
+/** A machine waiting for approval in the browser (D-029). */
+export type ConnectRequest = components["schemas"]["ConnectInfo"];
 export type SetupRequest = { setup_token: string; email: string; password: string };
 
 export class ApiError extends Error {
@@ -51,6 +55,14 @@ export interface ApiClient {
   createJoinCode(init?: RequestInit): Promise<JoinCode>;
   /** Revokes the worker's credential and disconnects it; it must join again. */
   revokeWorker(id: string, init?: RequestInit): Promise<void>;
+  /** Creates an account and signs in, when sign-up is open. Needs no session. */
+  signup(req: SignupRequest, init?: RequestInit): Promise<Account>;
+  /** A pending connect request by its user code. ApiError 404 when unknown, expired or decided. */
+  getConnectRequest(code: string, init?: RequestInit): Promise<ConnectRequest>;
+  /** Connects the request's machine to the signed-in account. */
+  approveConnect(code: string, init?: RequestInit): Promise<void>;
+  /** Refuses the request's machine. */
+  denyConnect(code: string, init?: RequestInit): Promise<void>;
 }
 
 export function createApiClient({
@@ -115,6 +127,25 @@ export function createApiClient({
     createJoinCode: (init) => post<JoinCode>("/api/v1/join-codes", undefined, init),
     revokeWorker: async (id, init) => {
       await send("POST", `/api/v1/workers/${encodeURIComponent(id)}/revoke`, undefined, init);
+    },
+    signup: (req, init) => post<Account>("/api/v1/auth/signup", req, init),
+    getConnectRequest: (code, init) =>
+      get<ConnectRequest>(`/api/v1/connect-requests/${encodeURIComponent(code)}`, init),
+    approveConnect: async (code, init) => {
+      await send(
+        "POST",
+        `/api/v1/connect-requests/${encodeURIComponent(code)}/approve`,
+        undefined,
+        init,
+      );
+    },
+    denyConnect: async (code, init) => {
+      await send(
+        "POST",
+        `/api/v1/connect-requests/${encodeURIComponent(code)}/deny`,
+        undefined,
+        init,
+      );
     },
   };
 }

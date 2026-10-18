@@ -148,3 +148,65 @@ describe("api client", () => {
     expect((err as ApiError).status).toBe(401);
   });
 });
+
+describe("sign-up and connect requests (D-029)", () => {
+  function recordingFetch(status: number, body?: unknown) {
+    const calls: { url: string; method: string; body: string | undefined }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? "GET",
+        body: init?.body as string | undefined,
+      });
+      return new Response(body === undefined ? null : JSON.stringify(body), {
+        status,
+        headers: {
+          "content-type": status >= 400 ? "application/problem+json" : "application/json",
+        },
+      });
+    };
+    return { f, calls };
+  }
+
+  it("signs up with a JSON POST", async () => {
+    const { f, calls } = recordingFetch(200, { id: "acct_1", email: "a@example.com" });
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(
+      client.signup({ email: "a@example.com", password: "long enough pw" }),
+    ).resolves.toEqual({
+      id: "acct_1",
+      email: "a@example.com",
+    });
+    expect(calls[0]).toMatchObject({ url: "/api/v1/auth/signup", method: "POST" });
+    expect(JSON.parse(calls[0]?.body ?? "null")).toEqual({
+      email: "a@example.com",
+      password: "long enough pw",
+    });
+  });
+
+  it("reads, approves and denies a connect request by its escaped code", async () => {
+    const info = { user_code: "K7QM-2XRA", display_name: "laptop", replaces: null };
+    let { f, calls } = recordingFetch(200, info);
+    let client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.getConnectRequest("K7QM 2XRA")).resolves.toEqual(info);
+    expect(calls[0]).toMatchObject({ url: "/api/v1/connect-requests/K7QM%202XRA", method: "GET" });
+
+    ({ f, calls } = recordingFetch(204));
+    client = createApiClient({ baseUrl: "", fetch: f });
+    await client.approveConnect("K7QM-2XRA");
+    await client.denyConnect("K7QM-2XRA");
+    expect(calls.map((c) => `${c.method} ${c.url}`)).toEqual([
+      "POST /api/v1/connect-requests/K7QM-2XRA/approve",
+      "POST /api/v1/connect-requests/K7QM-2XRA/deny",
+    ]);
+  });
+
+  it("reports an unknown or expired code as ApiError 404", async () => {
+    const { f } = recordingFetch(404, {
+      title: "Not Found",
+      detail: "connect request is unknown, expired or already decided",
+    });
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.getConnectRequest("ZZZZ-ZZZZ")).rejects.toMatchObject({ status: 404 });
+  });
+});

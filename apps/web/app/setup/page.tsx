@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { checkSetup, setup } from "@/lib/auth";
+import { nextFromLocation, withNext } from "@/lib/next-path";
 
 export default function SetupPage() {
   const router = useRouter();
@@ -26,7 +27,7 @@ export default function SetupPage() {
         if (!active) return;
         setSetupNeeded(status.needed);
         if (!status.needed) {
-          router.replace("/login");
+          router.replace(withNext("/login", nextFromLocation()));
         }
       })
       .catch(() => {
@@ -69,7 +70,7 @@ export default function SetupPage() {
         email: email.trim(),
         password,
       });
-      router.push("/");
+      router.push(nextFromLocation());
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Setup failed. Check token and try again.";
       setError(msg);

@@ -5,11 +5,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { checkSetup, getMe, login } from "@/lib/auth";
+import { nextFromLocation, withNext } from "@/lib/next-path";
 
 export default function LoginPage() {
   const router = useRouter();
   const [checking, setChecking] = useState(true);
   const [setupNeeded, setSetupNeeded] = useState(false);
+  // Where to go after signing in (?next=), e.g. back to /connect.
+  const [next, setNext] = useState("/");
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -22,10 +25,12 @@ export default function LoginPage() {
     Promise.all([getMe().catch(() => null), checkSetup().catch(() => ({ needed: false }))])
       .then(([me, setupStatus]) => {
         if (!active) return;
+        const target = nextFromLocation();
         if (me !== null) {
-          router.replace("/");
+          router.replace(target);
           return;
         }
+        setNext(target);
         if (setupStatus.needed) {
           setSetupNeeded(true);
         }
@@ -51,7 +56,7 @@ export default function LoginPage() {
     setSubmitting(true);
     try {
       await login({ email: email.trim(), password });
-      router.push("/");
+      router.push(next);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Invalid email or password.";
       setError(msg);
@@ -82,7 +87,7 @@ export default function LoginPage() {
             className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-200"
           >
             System is uninitialized.{" "}
-            <Link href="/setup" className="font-semibold underline">
+            <Link href={withNext("/setup", next)} className="font-semibold underline">
               Run initial setup
             </Link>{" "}
             to create the first account.
@@ -151,7 +156,10 @@ export default function LoginPage() {
         {setupNeeded && (
           <p className="mt-6 text-center text-xs text-zinc-500">
             First time?{" "}
-            <Link href="/setup" className="font-medium text-zinc-900 underline dark:text-zinc-100">
+            <Link
+              href={withNext("/setup", next)}
+              className="font-medium text-zinc-900 underline dark:text-zinc-100"
+            >
               Set up control plane
             </Link>
           </p>
