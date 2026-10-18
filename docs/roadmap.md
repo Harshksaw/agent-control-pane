@@ -44,7 +44,7 @@ flowchart LR
         t710["Tasks 7, 10 · session runtime,<br/>browser endpoint<br/>(PR #17, #18)"]
         t11["Task 11 · xterm.js<br/>browser terminal<br/>(PR #19)"]
         goal(["First test by hand<br/>on the VPS"])
-        t1213["Task 13 · end-to-end test<br/>(PR #34) · Task 12 activity<br/>dot: UI, to do"]
+        t1213["Task 13 · end-to-end test<br/>(PR #34) · Task 12 activity<br/>dot (PR #63, #64)"]
         t13 --> t45 --> t710 --> t11 --> goal --> t1213
     end
 
@@ -68,7 +68,7 @@ flowchart LR
     class t11,auth done
     class goal goalc
     class d0 done
-    class t1213 pr
+    class t1213 done
     class pub,prod later
 ```
 
