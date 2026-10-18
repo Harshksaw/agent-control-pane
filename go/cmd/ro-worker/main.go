@@ -5,11 +5,13 @@
 // Usage:
 //
 //	ro-worker                                          run (default)
-//	ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]
+//	ro-worker join --server https://<host> [--code XXXX-XXXX] [--allow-http]
 //	ro-worker version
 //
-// join exchanges a code from the dashboard's "Add worker" for this worker's
-// secret and stores it in credential.json; run needs it. When the control
+// join without --code prints a link to approve this machine in the browser
+// and waits for it (D-029). With --code it exchanges a code from the
+// dashboard's "Add worker". Either way it stores this worker's secret in
+// credential.json; run needs it. When the control
 // plane refuses the secret (revoked), or the hello as unauthorized, run
 // exits with status 3 so a service manager can stop restarting it.
 // --allow-http permits a plain http:// server on another machine.
@@ -50,7 +52,7 @@ func exitCode(err error) int {
 	return 1
 }
 
-const joinUsage = "usage: ro-worker join --server https://<host> --code XXXX-XXXX [--allow-http]"
+const joinUsage = "usage: ro-worker join --server https://<host> [--code XXXX-XXXX] [--allow-http]"
 
 func run(args []string) error {
 	if len(args) > 0 {
@@ -82,9 +84,9 @@ func join(args []string) error {
 	fl := flag.NewFlagSet("join", flag.ContinueOnError)
 	fl.SetOutput(io.Discard)
 	server := fl.String("server", "", "the control plane's URL, e.g. https://ro.example.com")
-	code := fl.String("code", "", "the join code shown on the dashboard")
+	code := fl.String("code", "", "the join code from Add worker; without it, approve this machine in the browser")
 	allowHTTP := fl.Bool("allow-http", false, "allow a plain http:// server on another machine")
-	if err := fl.Parse(args); err != nil || *server == "" || *code == "" || fl.NArg() > 0 {
+	if err := fl.Parse(args); err != nil || *server == "" || fl.NArg() > 0 {
 		return errors.New(joinUsage)
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
@@ -97,7 +99,12 @@ func join(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := daemon.Join(ctx, cfg, *server, *code, *allowHTTP, log); err != nil {
+	if *code == "" {
+		err = daemon.Connect(ctx, cfg, *server, *allowHTTP, os.Stdout, log)
+	} else {
+		err = daemon.Join(ctx, cfg, *server, *code, *allowHTTP, log)
+	}
+	if err != nil {
 		return err
 	}
 	fmt.Println("Joined. Start the worker with: ro-worker")

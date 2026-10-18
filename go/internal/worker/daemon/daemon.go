@@ -136,7 +136,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	defer release()
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("this worker has not joined an account (no %s in %s); on the dashboard choose Add worker, then run: ro-worker join --server https://<your domain> --code XXXX-XXXX",
+		return fmt.Errorf("this worker has not joined an account (no %s in %s); run: ro-worker join --server https://<your domain> (and approve it in the browser), or use the code from Add worker with --code XXXX-XXXX",
 			identity.CredentialFileName, cfg.StateDir)
 	}
 	if err != nil {

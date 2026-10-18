@@ -2,18 +2,20 @@
 # Install a Remote Orchestrator worker: one command sets the machine up,
 # joins it and starts it.
 #
+#   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh
 #   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh -s -- --code XXXX-XXXX
-#   curl -fsSL __RO_DOWNLOAD_URL__/install.sh | sh        # binaries only
 #
 # Steps: download ro and ro-worker (checked against SHA256SUMS); install
 # tmux if it is missing; check the agent's CLI (offer to install Claude Code)
-# and its sign-in; join with the code from the dashboard's "Add worker";
-# start a systemd user service; wait until the worker has registered.
+# and its sign-in; join, by approving this machine in the browser (it prints
+# a link) or with the code from the dashboard's "Add worker"; start a
+# systemd user service; wait until the worker has registered.
 # Questions are read from the terminal and skipped when there is none.
 #
 # Options (after `sh -s --`):
-#   --code XXXX-XXXX  the code from "Add worker": join and start the worker.
-#                     Without it, only the binaries are installed.
+#   --code XXXX-XXXX  the code from "Add worker". Without it, the installer
+#                     prints a link to approve this machine in the browser.
+#   --no-join         install the binaries only
 #   --agent NAME      claude-code or codex (default: whichever is installed,
 #                     claude-code first)
 #   --name NAME       the worker's display name (default: the host name)
@@ -44,7 +46,7 @@ fail() { printf 'install: %s\n' "$*" >&2; exit 1; }
 need() { command -v "$1" >/dev/null 2>&1 || fail "needs $1"; }
 has() { command -v "$1" >/dev/null 2>&1; }
 
-code= agent= name= start=1 yes=
+code= agent= name= start=1 yes= join=1
 while [ $# -gt 0 ]; do
 	case $1 in
 	--code) [ $# -ge 2 ] || fail "--code needs a value"; code=$2; shift 2 ;;
@@ -54,12 +56,16 @@ while [ $# -gt 0 ]; do
 	--name) [ $# -ge 2 ] || fail "--name needs a value"; name=$2; shift 2 ;;
 	--name=*) name=${1#*=}; shift ;;
 	--no-start) start=; shift ;;
+	--no-join) join=; shift ;;
 	--yes | -y) yes=1; shift ;;
 	*) fail "unknown option $1 (see the top of install.sh)" ;;
 	esac
 done
 case $agent in "" | claude-code | codex) ;; *) fail "--agent must be claude-code or codex, got $agent" ;; esac
-if [ -n "$code" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
+if [ -n "$code" ] && [ -z "$join" ]; then
+	fail "--code and --no-join do not go together"
+fi
+if [ -n "$join" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
 	# The agent runs as the worker's user: as root, a prompt could do anything.
 	fail "do not join as root; run this as the user the agent should run as (RO_ALLOW_ROOT=1 overrides)"
 fi
@@ -135,10 +141,10 @@ done
 ok "$version ($os/$arch) in $dir"
 case ":$PATH:" in *":$dir:"*) ;; *) warn "$dir is not on your PATH; add it to use ro and ro-worker directly" ;; esac
 
-if [ -z "$code" ]; then
+if [ -z "$join" ]; then
 	say
-	say "Next: sign in on the dashboard, open Add worker, and run the command it shows:"
-	say "  curl -fsSL $base/install.sh | sh -s -- --code XXXX-XXXX"
+	say "Next: run this again without --no-join to connect this machine:"
+	say "  curl -fsSL $base/install.sh | sh"
 	exit 0
 fi
 
@@ -258,8 +264,15 @@ umask 077
 } >"$env_file"
 umask 022
 
-(set -a && . "$env_file" && set +a && RO_LOG_LEVEL=warn "$dir/ro-worker" join --server "$server" --code "$code" >/dev/null) ||
-	fail "join failed (a code works once and expires after 15 minutes; get a new one from Add worker)"
+if [ -n "$code" ]; then
+	(set -a && . "$env_file" && set +a && RO_LOG_LEVEL=warn "$dir/ro-worker" join --server "$server" --code "$code" >/dev/null) ||
+		fail "join failed (a code works once and expires after 15 minutes; get a new one from Add worker)"
+else
+	# ro-worker prints the approval link and waits until it is approved in
+	# the browser, denied, or expired (15 minutes).
+	(set -a && . "$env_file" && set +a && RO_LOG_LEVEL=warn "$dir/ro-worker" join --server "$server") ||
+		fail "join failed (see above); run this command again, or use a code from Add worker with --code"
+fi
 ok "joined as a $agent worker (key in $cfg/worker, mode 0600)"
 
 # ---- 4. start ------------------------------------------------------------------

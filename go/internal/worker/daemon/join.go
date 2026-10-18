@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
@@ -35,13 +38,9 @@ var joinClient = &http.Client{
 // refused for a server that is not on this machine, since the code and then
 // the secret would cross the network in clear, unless allowHTTP.
 func Join(ctx context.Context, cfg Config, server, code string, allowHTTP bool, log *slog.Logger) error {
-	server = strings.TrimRight(server, "/")
-	u, err := url.Parse(server)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
-		return fmt.Errorf("--server must be the control plane's URL, e.g. https://ro.example.com (got %q)", server)
-	}
-	if u.Scheme == "http" && !allowHTTP && !loopbackHost(u.Hostname()) {
-		return fmt.Errorf("--server %s is plain http to another machine, which would send the secret in clear; use https, or pass --allow-http on a network you trust", server)
+	server, err := checkServer(server, allowHTTP)
+	if err != nil {
+		return err
 	}
 	release, err := identity.LockStateDir(cfg.StateDir)
 	if err != nil {
@@ -52,7 +51,26 @@ func Join(ctx context.Context, cfg Config, server, code string, allowHTTP bool, 
 	if err != nil {
 		return err
 	}
+	return exchange(ctx, cfg, server, workerID, code, log)
+}
 
+// checkServer returns the server URL without a trailing slash, or why it
+// cannot be used.
+func checkServer(server string, allowHTTP bool) (string, error) {
+	server = strings.TrimRight(server, "/")
+	u, err := url.Parse(server)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return "", fmt.Errorf("--server must be the control plane's URL, e.g. https://ro.example.com (got %q)", server)
+	}
+	if u.Scheme == "http" && !allowHTTP && !loopbackHost(u.Hostname()) {
+		return "", fmt.Errorf("--server %s is plain http to another machine, which would send the secret in clear; use https, or pass --allow-http on a network you trust", server)
+	}
+	return server, nil
+}
+
+// exchange trades a join code for the worker's secret and saves it. The
+// caller holds the state dir's lock.
+func exchange(ctx context.Context, cfg Config, server, workerID, code string, log *slog.Logger) error {
 	body, _ := json.Marshal(map[string]string{
 		"code": code, "worker_id": workerID, "display_name": cfg.DisplayName,
 		"os": runtime.GOOS, "architecture": runtime.GOARCH,
@@ -106,4 +124,161 @@ func loopbackHost(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// Connecting from the browser (D-029): without a code, the worker opens a
+// connect request, shows its link, and waits until a signed-in person
+// approves it; the approval hands over a join code, exchanged as above.
+
+// connectWait bounds the wait for approval. The server's request lives 15
+// minutes; this only guards against a server that never answers it.
+const connectWait = 20 * time.Minute
+
+// pollEvery turns the server's interval into the wait between polls. Tests
+// shorten it.
+var pollEvery = func(seconds int) time.Duration {
+	if seconds < 1 {
+		seconds = 3
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// openBrowser tries to open link in a browser on this machine, if it has
+// one. Failure is silent: the link is printed anyway. Tests replace it.
+var openBrowser = func(link string) {
+	var cmd *exec.Cmd
+	switch {
+	case runtime.GOOS == "darwin":
+		cmd = exec.Command("open", link)
+	case runtime.GOOS == "linux" && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != ""):
+		cmd = exec.Command("xdg-open", link)
+	default:
+		return
+	}
+	if cmd.Start() == nil {
+		go func() { _ = cmd.Wait() }()
+	}
+}
+
+type connectStarted struct {
+	UserCode  string `json:"user_code"`
+	PollToken string `json:"poll_token"`
+	Interval  int    `json:"interval"`
+}
+
+// errConnectGone means the server no longer knows the request.
+var errConnectGone = errors.New("the request expired, or the server restarted; run the command again")
+
+// Connect joins this worker by browser approval. It prints the approval link
+// and the code to out, opens the link if it can, and waits. A denied or
+// expired request, or ctx ending, returns an error and writes nothing.
+func Connect(ctx context.Context, cfg Config, server string, allowHTTP bool, out io.Writer, log *slog.Logger) error {
+	server, err := checkServer(server, allowHTTP)
+	if err != nil {
+		return err
+	}
+	release, err := identity.LockStateDir(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	workerID, err := ResolveWorkerID(cfg, log)
+	if err != nil {
+		return err
+	}
+
+	var started connectStarted
+	status, err := postJSON(ctx, server+"/api/v1/workers/connect", map[string]string{
+		"worker_id": workerID, "display_name": cfg.DisplayName, "os": runtime.GOOS, "architecture": runtime.GOARCH,
+	}, &started)
+	switch {
+	case err != nil:
+		return fmt.Errorf("connect %s: %w", server, err)
+	case status == http.StatusTooManyRequests:
+		return fmt.Errorf("too many connect requests from this address; wait 15 minutes, or use a code from Add worker")
+	case status == http.StatusNotFound:
+		return fmt.Errorf("%s does not support connecting from the browser; use a code from Add worker (--code)", server)
+	case status != http.StatusCreated || started.UserCode == "" || started.PollToken == "":
+		return fmt.Errorf("connect %s: HTTP %d", server, status)
+	}
+
+	link := server + "/connect?code=" + started.UserCode
+	fmt.Fprintf(out, "\nTo connect this machine, open this link and sign in:\n\n    %s\n\n"+
+		"Check that the page shows the code %s, then approve. Waiting (the link works for 15 minutes)...\n",
+		link, started.UserCode)
+	openBrowser(link)
+
+	code, err := waitForApproval(ctx, server, started)
+	if err != nil {
+		return err
+	}
+	if err := exchange(ctx, cfg, server, workerID, code, log); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Approved.")
+	return nil
+}
+
+// waitForApproval polls until the request is decided and returns the join
+// code. Network trouble is retried until the wait runs out.
+func waitForApproval(ctx context.Context, server string, s connectStarted) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, connectWait)
+	defer cancel()
+	every := pollEvery(s.Interval)
+	for {
+		select {
+		case <-ctx.Done():
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return "", errConnectGone
+			}
+			return "", ctx.Err()
+		case <-time.After(every):
+		}
+		var p struct {
+			Status string `json:"status"`
+			Code   string `json:"code"`
+		}
+		status, err := postJSON(ctx, server+"/api/v1/workers/connect/poll", map[string]string{"poll_token": s.PollToken}, &p)
+		switch {
+		case err != nil || status >= 500:
+			continue // try again at the next interval
+		case status == http.StatusNotFound:
+			return "", errConnectGone
+		case status != http.StatusOK:
+			return "", fmt.Errorf("connect %s: HTTP %d while waiting", server, status)
+		}
+		switch p.Status {
+		case "approved":
+			if p.Code == "" {
+				return "", fmt.Errorf("connect %s: approved without a code", server)
+			}
+			return p.Code, nil
+		case "denied":
+			return "", errors.New("the request was denied in the browser")
+		}
+	}
+}
+
+// postJSON sends body and decodes a 2xx answer into into. It returns the
+// status; a non-2xx body is discarded. Each request gets its own timeout.
+func postJSON(ctx context.Context, endpoint string, body, into any) (int, error) {
+	b, _ := json.Marshal(body)
+	ctx, cancel := context.WithTimeout(ctx, joinTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := joinClient.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 == 2 {
+		if err := json.NewDecoder(io.LimitReader(resp.Body, 64<<10)).Decode(into); err != nil {
+			return resp.StatusCode, fmt.Errorf("unexpected response: %w", err)
+		}
+	}
+	return resp.StatusCode, nil
 }

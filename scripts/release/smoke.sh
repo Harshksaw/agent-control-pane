@@ -20,7 +20,7 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >/dev/nu
 pid=$!
 for _ in $(seq 50); do curl -fs "http://127.0.0.1:$port/LATEST" >/dev/null && break; sleep 0.1; done
 
-RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin sh "$out/install.sh" >"$work/install.log"
+RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin sh "$out/install.sh" --no-join >"$work/install.log"
 for b in ro ro-worker; do
 	got=$("$work/bin/$b" version)
 	case $got in *"$version"*) echo "ok: $b version -> $got" ;; *) echo "FAIL: $b version -> $got, want $version" >&2; exit 1 ;; esac
@@ -29,7 +29,7 @@ done
 # A tampered tarball must be refused.
 tgz=$(ls "$work/www/$version/"*linux_"$(go env GOARCH)".tar.gz)
 printf 'x' >>"$tgz"
-if RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin2 sh "$out/install.sh" >"$work/bad.log" 2>&1; then
+if RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin2 sh "$out/install.sh" --no-join >"$work/bad.log" 2>&1; then
 	echo "FAIL: install.sh accepted a tampered tarball" >&2
 	exit 1
 fi
