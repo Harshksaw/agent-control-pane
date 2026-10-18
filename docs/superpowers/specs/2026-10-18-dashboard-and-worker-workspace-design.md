@@ -249,17 +249,17 @@ then `task generate` for the client.
 **Phase 1: UI only, against today's API (Gemini or Codex).** Branch
 `ui/fleet-and-workspace`, base `main`.
 
-- [ ] U1 App shell: top bar, worker switcher, account menu with service
+- [x] U1 App shell: top bar, worker switcher, account menu with service
       status. The signed-in `/` uses it.
-- [ ] U2 `lib/agents.ts` label map (§6.4) and `lib/status.ts` helpers:
+- [x] U2 `lib/agents.ts` label map (§6.4) and `lib/status.ts` helpers:
       activity state (§6.2) and end reasons (§6.3), with unit tests.
-- [ ] U3 Fleet dashboard: summary line, filter, cards, empty state with the
+- [x] U3 Fleet dashboard: summary line, filter, cards, empty state with the
       install command, 5 s visible-only polling.
-- [ ] U4 `/workers/[id]`: header, tabs via `?tab=`, Terminal tab reusing
+- [x] U4 `/workers/[id]`: header, tabs via `?tab=`, Terminal tab reusing
       `TerminalView`, offline panel, 404 page.
-- [ ] U5 Sessions and Details tabs, Revoke with a confirmation dialog.
-- [ ] U6 Right rail at ≥1024 px.
-- [ ] U7 Playwright: two workers render as two cards; a card opens its
+- [x] U5 Sessions and Details tabs, Revoke with a confirmation dialog.
+- [x] U6 Right rail at ≥1024 px.
+- [x] U7 Playwright: two workers render as two cards; a card opens its
       workspace; an offline worker shows its end reason; revoke asks first.
 
 **Phase 2: API (Claude Code), then UI wiring (Gemini or Codex).**
