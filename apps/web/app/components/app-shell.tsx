@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { Worker } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
@@ -11,6 +11,9 @@ import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
 import { AddWorkerModal } from "../add-worker";
 import { SystemStatusPanel } from "../system-status";
+
+const AddWorkerContext = createContext<() => void>(() => {});
+export const useAddWorker = () => useContext(AddWorkerContext);
 
 interface AppShellProps {
   account: Account;
@@ -273,8 +276,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               onClick={() => setShowAddWorker(true)}
               className="gap-1.5 text-xs"
             >
-              <span>+</span>
-              <span>Add worker</span>
+              + Add Worker
             </Button>
 
             {/* Account Menu Popover */}
@@ -353,12 +355,25 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                 </div>
               )}
             </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleSignOut}
+              disabled={signingOut}
+              className="text-xs text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
+            >
+              {signingOut ? "Signing out…" : "Sign out"}
+            </Button>
           </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">{children}</main>
+      <AddWorkerContext.Provider value={() => setShowAddWorker(true)}>
+        <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">{children}</main>
+      </AddWorkerContext.Provider>
 
       {/* Add Worker Modal */}
       <AddWorkerModal

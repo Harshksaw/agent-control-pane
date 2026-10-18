@@ -5,6 +5,7 @@ import type { TerminalSession, Worker } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { useAddWorker } from "./components/app-shell";
 import { WorkerCard } from "./components/worker-card";
 
 interface FleetDashboardProps {
@@ -14,6 +15,7 @@ interface FleetDashboardProps {
 type FilterOption = "all" | "online" | "offline";
 
 export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
+  const openAddWorker = useAddWorker();
   const [workers, setWorkers] = useState<Worker[]>([]);
   const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
   const [loading, setLoading] = useState(true);
@@ -154,7 +156,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
             <button
               type="button"
               data-testid="terminal-add-worker-button"
-              onClick={onAddWorker}
+              onClick={onAddWorker || openAddWorker}
               className="font-medium text-zinc-800 dark:text-zinc-200 underline hover:text-zinc-600 dark:hover:text-zinc-400 transition-colors"
             >
               Or use a one-time code →
