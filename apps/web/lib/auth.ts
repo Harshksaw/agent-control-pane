@@ -4,11 +4,11 @@
  * The session lives in the HttpOnly ro_session cookie, which the browser
  * sends on its own for same-origin requests; this code never sees it.
  */
-import { type Account, ApiError, type SetupState } from "@ro/api-client";
+import { type Account, ApiError, type ConnectRequest, type SetupState } from "@ro/api-client";
 
 import { api } from "./api";
 
-export type { Account };
+export type { Account, ConnectRequest };
 export type SetupStatus = SetupState;
 
 export interface JoinCodeResponse {
@@ -120,4 +120,22 @@ export async function resolveEntryRoute(): Promise<"/setup" | "/login" | "/"> {
   if (me !== null) return "/";
   const s = await checkSetup().catch(() => ({ needed: false }));
   return s.needed ? "/setup" : "/login";
+}
+
+/**
+ * A machine waiting to be connected (D-029), by the code its terminal shows.
+ * A 404 means the code is unknown, expired (15 minutes) or already decided.
+ */
+export function getConnectRequest(code: string, init?: RequestInit): Promise<ConnectRequest> {
+  return call(api.getConnectRequest(code, init));
+}
+
+/** Connects the waiting machine to the signed-in account. */
+export function approveConnect(code: string, init?: RequestInit): Promise<void> {
+  return call(api.approveConnect(code, init));
+}
+
+/** Refuses the waiting machine; its install command stops. */
+export function denyConnect(code: string, init?: RequestInit): Promise<void> {
+  return call(api.denyConnect(code, init));
 }
