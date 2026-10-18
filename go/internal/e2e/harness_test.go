@@ -42,13 +42,17 @@ type controlPlane struct {
 }
 
 // startControlPlane serves the real control plane on the memory store.
-func startControlPlane(t *testing.T) *controlPlane {
+func startControlPlane(t *testing.T, opts ...func(*app.Config)) *controlPlane {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	st, err := app.NewStack(ctx, memory.New(), app.Config{
+	cfg := app.Config{
 		HeartbeatInterval: time.Second, SessionTimeout: 5 * time.Second, SessionTTL: time.Hour,
 		ContextEngineURL: "http://127.0.0.1:1",
-	}, quiet)
+	}
+	for _, o := range opts {
+		o(&cfg)
+	}
+	st, err := app.NewStack(ctx, memory.New(), cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
