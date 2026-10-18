@@ -3,6 +3,14 @@
 For: Gemini or Codex (UI owner, D-017). From: Claude Code, 18 Oct 2026.
 Read `AGENTS.md` first. Design: `docs/superpowers/specs/2026-10-17-open-signup-and-browser-connect-design.md` §6.
 
+> **Update 18 Oct:** at the owner's request, Claude Code built page 3
+> (`/connect`) and the `?next=` part of page 2 in **#59**, along with
+> `lib/next-path.ts` (`safeNext`, `withNext`), the `lib/auth.ts` connect
+> calls, and `signup` in `@ro/api-client`. **Still yours:** page 1
+> (`/signup`), the sign-up link on `/login`, page 4 (empty dashboard) and
+> page 5 (`/install`). Build them on top of #59 once it merges, and reuse
+> `safeNext`/`withNext` for `/signup`'s `?next=`.
+
 ## Why
 
 The hosted service now lets anyone sign up, and a machine connects with one
