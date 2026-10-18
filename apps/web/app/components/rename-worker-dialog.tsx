@@ -15,13 +15,7 @@ import {
   cn,
 } from "@ro/ui";
 
-import {
-  ICON_COLORS,
-  ICON_GLYPHS,
-  iconOf,
-  nameProblem,
-  randomName,
-} from "@/lib/worker-appearance";
+import { ICON_COLORS, ICON_GLYPHS, iconOf, nameProblem, randomName } from "@/lib/worker-appearance";
 import { COLOR_CLASSES, GLYPHS, WorkerAvatar } from "./worker-avatar";
 
 interface RenameWorkerDialogProps {
