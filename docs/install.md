@@ -1,7 +1,7 @@
 # Add a machine (install a worker)
 
 A **worker** is a machine your coding agent runs on: a VPS, a server, a
-laptop. `ro-worker` runs the agent (Claude Code or Codex) inside tmux and
+laptop. `ro-worker` runs the agent (Claude Code, Codex or OpenCode) inside tmux and
 connects out to the dashboard over a secure WebSocket. You type into the agent
 from your browser. The machine needs no open port and no domain of its own.
 
@@ -58,7 +58,7 @@ stops the worker, joins again, and starts it.
 | User | Your normal user, or root. Run as root on Linux, the installer creates an ordinary user, `ro-agent` (no sudo), and runs the agent as that user, never as root |
 | Network | Outbound HTTPS to `cockpit.harshsaw.ca`. No inbound ports |
 | tmux | Installed for you if it is missing (asks for `sudo`) |
-| An agent | Claude Code or Codex, signed in. The installer offers to install Claude Code and to walk you through signing in |
+| An agent | Claude Code, Codex or OpenCode, signed in. The installer lets you choose one, installs it if it is missing, and walks you through signing in |
 
 ## What the command does
 
@@ -69,6 +69,10 @@ You see each step as it runs:
     ok: v0.1.0 (linux/amd64) in /home/you/.local/bin
 ==> Checking what the worker needs
     ok: tmux 3.4
+┃ Which agent should this worker run?
+┃ > Claude Code  installed, signed in
+┃   Codex        not installed (needs npm)
+┃   OpenCode     not installed: installs now
     ok: agent: claude-code (/home/you/.local/bin/claude)
     ok: claude is signed in
 ==> Joining https://cockpit.harshsaw.ca
@@ -86,8 +90,13 @@ Remote Orchestrator worker is ready.
    `~/.local/bin`.
 2. **Set up the machine.**
    - It installs `tmux` if it is missing.
-   - It finds `claude` or `codex`. If neither is there, it offers to install
-     Claude Code with Anthropic's installer.
+   - It asks which agent to run, in a menu that shows which ones are
+     installed and signed in (arrow keys and Enter; Ctrl-C cancels). The
+     first installed one is preselected. Choosing one that is missing
+     installs it: Claude Code with Anthropic's installer, OpenCode with
+     OpenCode's, Codex with `npm` into `~/.local`. With no terminal (or
+     `--yes`) there is no menu: it takes `--agent`, or the first one
+     installed (Claude Code, then Codex, then OpenCode).
    - It checks the agent is signed in. If not, it offers to sign in now.
 3. **Join.** Once you approve the machine in the browser (or with
    `--code`), it trades a one-time code for this worker's own key.
@@ -114,7 +123,7 @@ Remote Orchestrator worker is ready.
 | What | Where | When |
 |---|---|---|
 | **You** sign in to the dashboard | Your browser, at https://cockpit.harshsaw.ca | Each time your session ends |
-| **The agent** signs in to Anthropic or OpenAI | Once, on the worker machine | When the installer asks, or later |
+| **The agent** signs in to its provider (Anthropic, OpenAI, or OpenCode's providers) | Once, on the worker machine | When the installer asks, or later |
 
 The worker itself never needs a browser. It proves who it is with the key
 it got from the code.
@@ -124,8 +133,11 @@ it got from the code.
   subscription or an API key), open the link it prints in any browser, paste
   the code back if it asks, then type `/exit`.
 - **Codex** runs `codex login` the same way.
+- **OpenCode** runs `opencode auth login`: pick a provider and follow its
+  prompts. OpenCode also runs without one, on its free models.
 
-If you skip it, run `claude` (or `codex login`) on the machine later. Or open
+If you skip it, run `claude` (or `codex login`, or `opencode auth login`) on
+the machine later. Or open
 the worker's terminal in the dashboard: it shows the agent's login prompt
 there, and you can finish signing in from the browser.
 
@@ -137,10 +149,10 @@ Pass options after `sh -s --`:
 |---|---|
 | `--code XXXX-XXXX` | The code from Add worker. Without it, the installer prints a link to approve the machine in the browser |
 | `--no-join` | Install the binaries only |
-| `--agent claude-code` or `--agent codex` | Which agent to run (default: whichever is installed, Claude Code first) |
+| `--agent claude-code`, `codex` or `opencode` | Which agent to run, without the menu. If it is missing, the installer offers to install it |
 | `--name NAME` | The name shown on the dashboard (default: the host name) |
 | `--no-start` | Join, but do not install or start the service |
-| `--yes` | Answer yes to the install questions (tmux, Claude Code), for unattended installs. It does not run the agent's sign-in: sign in later on the machine or from the dashboard terminal |
+| `--yes` | Answer yes to the install questions (tmux, the agent's CLI; Claude Code when none is installed or named), for unattended installs. It does not run the agent's sign-in: sign in later on the machine or from the dashboard terminal |
 
 ## Everyday commands
 
@@ -168,7 +180,7 @@ sudo loginctl enable-linger $USER
 | `checksum mismatch` | The download was corrupted or altered | Run the command again; nothing was installed |
 | `do not run this as root on macOS` | You ran it with `sudo` on a Mac | Run it as your own user |
 | `tmux is needed` | tmux could not be installed (no sudo) | `sudo apt install tmux` (or your distribution's equivalent), then rerun |
-| `install an agent CLI first` | No `claude` or `codex` | Install Claude Code (`curl -fsSL https://claude.ai/install.sh \| bash`) or Codex, then rerun |
+| `install an agent CLI first` | No `claude`, `codex` or `opencode`, and no terminal to choose one on | Rerun on a terminal, or pass `--agent NAME --yes` to install one |
 | `join failed` | The link was denied or expired (15 minutes); or the code was used, expired, or mistyped, or too many attempts | Run the command again. With a code, get a new one from Add worker. After many failed attempts, wait 15 minutes |
 | `the worker stopped` | It could not start or was refused | `journalctl --user -u ro-worker -n 50` |
 | The worker shows offline after a while | You logged out without lingering on, or the network dropped | `sudo loginctl enable-linger $USER`; it reconnects by itself |

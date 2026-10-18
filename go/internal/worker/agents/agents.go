@@ -25,6 +25,7 @@ type Adapter interface {
 var registry = map[string]Adapter{
 	claudeCode{}.Name(): claudeCode{},
 	codex{}.Name():      codex{},
+	openCode{}.Name():   openCode{},
 }
 
 // Get returns the adapter registered under name.
