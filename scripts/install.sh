@@ -24,11 +24,18 @@
 #                     for unattended installs; the agent's sign-in is not
 #                     run and may still be needed later
 #
+# Run as root on Linux, the installer sets up an ordinary user for the agent
+# (RO_AGENT_USER, default ro-agent, no sudo), installs tmux, keeps that user's
+# services running after logout, and finishes the install as that user: the
+# agent never runs as root. RO_ALLOW_ROOT=1 installs for root instead.
+#
 # Settings (environment):
 #   RO_VERSION      a version such as v0.1.0 (default: the server's LATEST)
 #   RO_INSTALL_DIR  where the binaries go (default: /usr/local/bin as root,
 #                   ~/.local/bin otherwise)
 #   RO_SERVER       the dashboard URL to join (default: this server)
+#   RO_AGENT_USER   the user to set up when run as root (default: ro-agent)
+#   RO_ALLOW_ROOT   set to 1 to run the agent as root anyway (not advised)
 #
 # The tarball is checked against the release's SHA256SUMS before anything is
 # installed. Both come from the same server, so this catches a broken or
@@ -65,10 +72,6 @@ case $agent in "" | claude-code | codex) ;; *) fail "--agent must be claude-code
 if [ -n "$code" ] && [ -z "$join" ]; then
 	fail "--code and --no-join do not go together"
 fi
-if [ -n "$join" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
-	# The agent runs as the worker's user: as root, a prompt could do anything.
-	fail "do not join as root; run this as the user the agent should run as (RO_ALLOW_ROOT=1 overrides)"
-fi
 
 # The script itself arrives on stdin (curl | sh), so questions go to the
 # terminal. With no terminal, the default answer is taken.
@@ -98,6 +101,105 @@ x86_64 | amd64) arch=amd64 ;;
 aarch64 | arm64) arch=arm64 ;;
 *) fail "unsupported CPU $(uname -m); amd64 and arm64 are supported" ;;
 esac
+
+# pkg_install NAME: install a system package with whatever this machine has.
+pkg_install() {
+	# Homebrew installs as the current user and refuses to run as root.
+	if has brew && ! has apt-get && ! has dnf && ! has yum; then
+		brew install "$1"
+		return
+	fi
+	sudo=
+	if [ "$(id -u)" != 0 ]; then
+		if ! has sudo; then return 1; fi
+		# sudo asks for a password on the terminal; without one it must not.
+		if [ -z "$tty" ] && ! sudo -n true 2>/dev/null; then return 1; fi
+		sudo=sudo
+	fi
+	if has apt-get; then
+		$sudo apt-get update -qq && $sudo apt-get install -y -qq "$1"
+	elif has dnf; then
+		$sudo dnf install -y -q "$1"
+	elif has yum; then
+		$sudo yum install -y -q "$1"
+	elif has apk; then
+		$sudo apk add -q "$1"
+	elif has pacman; then
+		$sudo pacman -S --noconfirm --needed "$1"
+	elif has zypper; then
+		$sudo zypper -n -q install "$1"
+	else
+		return 1
+	fi
+}
+
+# ---- 0. as root: hand over to an ordinary user ---------------------------------
+
+# The agent runs as the worker's user, so that user must not be root: one bad
+# command, or an instruction hidden in a repository, would own the machine.
+# Run as root (on Linux), the installer creates an ordinary user without sudo,
+# installs tmux while it still can, keeps the user's services running after
+# logout (linger), and runs itself again as that user, with the same options
+# and the same terminal.
+if [ -n "$join" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
+	[ "$os" = linux ] || fail "do not run this as root on macOS; run it as your own user (RO_ALLOW_ROOT=1 overrides)"
+	user=${RO_AGENT_USER:-ro-agent}
+	case $user in root | "" | -* | *[!a-z0-9_-]*) fail "RO_AGENT_USER must be a plain user name such as ro-agent, got '$user'" ;; esac
+	step "Running as root: setting up the user '$user' for the agent"
+	if id "$user" >/dev/null 2>&1; then
+		[ "$(id -u "$user")" != 0 ] || fail "$user is root; choose another RO_AGENT_USER"
+		ok "user $user exists"
+	else
+		useradd --create-home --shell /bin/bash "$user" >/dev/null 2>&1 || fail "could not create the user $user"
+		ok "created $user (no sudo): the agent runs as this user, not root"
+	fi
+	if ! has tmux; then
+		{ pkg_install tmux >/dev/null 2>&1 && has tmux; } || fail "tmux is needed: install it (e.g. apt install tmux) and run this command again"
+	fi
+	ok "tmux $(tmux -V 2>/dev/null | awk '{print $2}')"
+	home=$(getent passwd "$user" | cut -d: -f6)
+	uid=$(id -u "$user")
+	if has loginctl && loginctl enable-linger "$user" >/dev/null 2>&1; then
+		# Linger starts the user's service manager; wait for its bus.
+		i=0
+		while [ ! -S "/run/user/$uid/bus" ] && [ $i -lt 20 ]; do
+			sleep 0.5
+			i=$((i + 1))
+		done
+		ok "$user's worker keeps running after you log out"
+	fi
+	script=$home/.ro-install.sh
+	curl -fsSL -o "$script" "$base/install.sh" || fail "cannot download $base/install.sh"
+	chown "$user" "$script"
+	chmod 0700 "$script"
+	set --
+	if [ -n "$code" ]; then set -- "$@" --code "$code"; fi
+	if [ -n "$agent" ]; then set -- "$@" --agent "$agent"; fi
+	if [ -n "$name" ]; then set -- "$@" --name "$name"; fi
+	if [ -z "$start" ]; then set -- "$@" --no-start; fi
+	if [ -n "$yes" ]; then set -- "$@" --yes; fi
+	say "    continuing as $user"
+	rc=0
+	cd "$home"
+	# A clean environment for the user: its own home and service bus, and only
+	# the settings this run was given. Root's PATH, keys and agent sign-in
+	# stay with root.
+	env -i HOME="$home" USER="$user" LOGNAME="$user" SHELL=/bin/bash TERM="${TERM:-dumb}" \
+		PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$uid" \
+		DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+		${RO_DOWNLOAD_URL:+RO_DOWNLOAD_URL="$RO_DOWNLOAD_URL"} ${RO_SERVER:+RO_SERVER="$RO_SERVER"} \
+		${RO_VERSION:+RO_VERSION="$RO_VERSION"} \
+		setpriv --reuid="$uid" --regid="$(id -g "$user")" --init-groups -- sh "$script" "$@" || rc=$?
+	rm -f "$script"
+	if [ $rc = 0 ] && [ -n "$start" ]; then
+		say
+		say "The agent runs as $user, not root. From root:"
+		say "  Logs:     journalctl _SYSTEMD_USER_UNIT=ro-worker.service -f"
+		say "  Stop:     systemctl --user -M $user@ stop ro-worker"
+		say "  Be $user: su - $user   (e.g. to sign in to the agent's CLI)"
+	fi
+	exit $rc
+fi
 
 # ---- 1. binaries -------------------------------------------------------------
 
@@ -149,37 +251,6 @@ if [ -z "$join" ]; then
 fi
 
 # ---- 2. what the machine needs -------------------------------------------------
-
-# pkg_install NAME: install a system package with whatever this machine has.
-pkg_install() {
-	# Homebrew installs as the current user and refuses to run as root.
-	if has brew && ! has apt-get && ! has dnf && ! has yum; then
-		brew install "$1"
-		return
-	fi
-	sudo=
-	if [ "$(id -u)" != 0 ]; then
-		if ! has sudo; then return 1; fi
-		# sudo asks for a password on the terminal; without one it must not.
-		if [ -z "$tty" ] && ! sudo -n true 2>/dev/null; then return 1; fi
-		sudo=sudo
-	fi
-	if has apt-get; then
-		$sudo apt-get update -qq && $sudo apt-get install -y -qq "$1"
-	elif has dnf; then
-		$sudo dnf install -y -q "$1"
-	elif has yum; then
-		$sudo yum install -y -q "$1"
-	elif has apk; then
-		$sudo apk add -q "$1"
-	elif has pacman; then
-		$sudo pacman -S --noconfirm --needed "$1"
-	elif has zypper; then
-		$sudo zypper -n -q install "$1"
-	else
-		return 1
-	fi
-}
 
 step "Checking what the worker needs"
 if has tmux; then
@@ -247,6 +318,13 @@ fi
 # ---- 3. join -------------------------------------------------------------------
 
 step "Joining $server"
+# A worker that is already running holds the state directory, and joining
+# needs it: stop the service first. It is started again below (or, with
+# --no-start, by whoever runs it).
+if has systemctl && systemctl --user is-active --quiet ro-worker.service 2>/dev/null; then
+	systemctl --user stop ro-worker.service
+	ok "stopped the running worker to join again"
+fi
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}/remote-orchestrator
 env_file=$cfg/worker.env
 mkdir -p "$cfg" "$HOME/ro-workspace"
