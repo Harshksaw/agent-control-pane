@@ -97,7 +97,7 @@ export function pickSession(
   if (current?.status === "running") return current;
   const newest = sessions
     .filter((s) => s.status === "running")
-    .sort((a, b) => Date.parse(b.started_at) - Date.parse(a.started_at))[0];
+    .sort((a, b) => Date.parse(b.started_at ?? "") - Date.parse(a.started_at ?? ""))[0];
   return newest ?? current ?? null;
 }
 

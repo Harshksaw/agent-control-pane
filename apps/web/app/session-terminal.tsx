@@ -18,11 +18,16 @@ import { decodeServer, encodeInput, encodeResize, type SessionStatus } from "@/l
 
 const DISCOVERY_MS = 5000;
 const FIT_DEBOUNCE_MS = 150;
+// Full jitter: each backoff step picks random(0, step) so a fleet of tabs
+// doesn't burst-reconnect in lockstep after a control-plane restart.
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
 const RESYNC_NOTICE = "\r\n[output truncated — resyncing]\r\n";
 // ESC c, the terminal's full reset. Written in-band so it runs after any
 // output xterm.js has queued but not yet parsed; term.reset() would run first.
 const FULL_RESET = "\x1bc";
+// WebSocket close code 1008 means "policy violation" — the control plane uses
+// it to signal that the session cookie expired. Redirect to /login.
+const WS_POLICY_VIOLATION = 1008;
 
 const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   offline: "Worker offline. Reconnecting…",
@@ -77,7 +82,12 @@ function useSession(): Discovery {
               ? prev
               : { kind: "found", session },
         );
-      } catch {
+      } catch (err: unknown) {
+        // A 401 means we've been signed out — bounce to login
+        if (err && typeof err === "object" && "status" in err && (err as { status: number }).status === 401) {
+          window.location.href = "/login";
+          return;
+        }
         // Keep a session on screen through a blip; its socket reconnects.
         if (!signal.aborted)
           setFound((prev) => (prev.kind === "found" ? prev : { kind: "unreachable" }));
@@ -94,6 +104,25 @@ function useSession(): Discovery {
   }, []);
 
   return found;
+}
+
+/** Pulsing activity dot shown when the agent is running and producing output */
+function ActivityDot({ status }: { status: SessionStatus | null }) {
+  const isRunning = status?.state === "STATE_RUNNING";
+  const recentMs = status?.lastOutputUnixMs ?? 0;
+  // Active (pulsing) when output was seen in the last 3 seconds
+  const isActive = isRunning && recentMs > 0 && Date.now() - recentMs < 3000;
+
+  if (!isRunning) return null;
+
+  return (
+    <span className="relative flex h-2 w-2 shrink-0" aria-label={isActive ? "Agent active" : "Agent running"}>
+      {isActive && (
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+      )}
+      <span className={`relative inline-flex h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-emerald-400"}`} />
+    </span>
+  );
 }
 
 export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = {}) {
@@ -142,8 +171,18 @@ export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = 
 
 function TerminalView({ sessionId }: { sessionId: string }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  // notice is kept in the DOM via aria-live even when null, so screen readers
+  // hear the update without a hard page change.
   const [notice, setNotice] = useState<Notice>(null);
   const [status, setStatus] = useState<SessionStatus | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  // Track recent output for the activity dot — re-render every 3s
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((n) => n + 1), 3000);
+    return () => clearInterval(t);
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -242,10 +281,18 @@ function TerminalView({ sessionId }: { sessionId: string }) {
               console.warn("terminal: unreadable frame", err);
             }
           };
-          sock.onclose = () => {
+          sock.onclose = (ev: CloseEvent) => {
             if (ws !== sock || disposed) return;
+            // 1008 Policy Violation = signed out; send the user to /login.
+            if (ev.code === WS_POLICY_VIOLATION) {
+              window.location.href = "/login";
+              return;
+            }
             setNotice((n) => (n === "exited" ? n : "reconnecting"));
-            retry = setTimeout(connect, BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)]);
+            // Full jitter within the backoff step
+            const base = BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)] ?? 8000;
+            const delay = Math.floor(Math.random() * base) + 1;
+            retry = setTimeout(connect, delay);
           };
         };
         const reopen = () => {
@@ -293,24 +340,69 @@ function TerminalView({ sessionId }: { sessionId: string }) {
     };
   }, [sessionId]);
 
+  const toggleFullscreen = () => {
+    if (!document.fullscreenElement) {
+      hostRef.current?.parentElement?.requestFullscreen().catch(() => {});
+      setIsFullscreen(true);
+    } else {
+      document.exitFullscreen().catch(() => {});
+      setIsFullscreen(false);
+    }
+  };
+
+  useEffect(() => {
+    const handler = () => setIsFullscreen(!!document.fullscreenElement);
+    document.addEventListener("fullscreenchange", handler);
+    return () => document.removeEventListener("fullscreenchange", handler);
+  }, []);
+
   return (
     <div className="mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-950 dark:border-zinc-800">
-      {notice !== null && (
-        <p
-          role="status"
-          className="border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          {NOTICE_TEXT[notice]}
-        </p>
-      )}
-      <div ref={hostRef} className="h-[70vh] min-h-80 w-full p-2" />
+      {/* aria-live region: always in the DOM, so assistive tech hears updates */}
+      <p
+        role="status"
+        aria-live="polite"
+        className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
+          notice !== null ? "block" : "hidden"
+        }`}
+      >
+        {notice !== null ? NOTICE_TEXT[notice] : ""}
+      </p>
+
+      <div ref={hostRef} className={`${isFullscreen ? "h-screen" : "h-[70vh] min-h-80"} w-full p-2`} />
+
       {status !== null && (
-        <p className="border-t border-zinc-800 px-3 py-1 font-mono text-xs text-zinc-400">
-          {status.state.replace(/^STATE_/, "").toLowerCase()}
-          {status.lastOutputUnixMs === 0
-            ? " · no output yet"
-            : ` · last output ${new Date(status.lastOutputUnixMs).toLocaleTimeString()}`}
-        </p>
+        <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-1">
+          <div className="flex items-center gap-2">
+            <ActivityDot status={status} />
+            <p className="font-mono text-xs text-zinc-400">
+              {status.state.replace(/^STATE_/, "").toLowerCase()}
+              {status.lastOutputUnixMs === 0
+                ? " · no output yet"
+                : ` · last output ${new Date(status.lastOutputUnixMs).toLocaleTimeString()}`}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={toggleFullscreen}
+            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1"
+          >
+            {isFullscreen ? (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="8 3 3 3 3 8" /><line x1="3" y1="3" x2="10" y2="10" />
+                <polyline points="16 3 21 3 21 8" /><line x1="21" y1="3" x2="14" y2="10" />
+                <polyline points="8 21 3 21 3 16" /><line x1="3" y1="21" x2="10" y2="14" />
+                <polyline points="16 21 21 21 21 16" /><line x1="21" y1="21" x2="14" y2="14" />
+              </svg>
+            ) : (
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <polyline points="15 3 21 3 21 9" /><line x1="21" y1="3" x2="14" y2="10" />
+                <polyline points="9 21 3 21 3 15" /><line x1="3" y1="21" x2="10" y2="14" />
+              </svg>
+            )}
+          </button>
+        </div>
       )}
     </div>
   );

@@ -3,6 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
+import { Badge, Button } from "@ro/ui";
+
 import { type Account, checkSetup, getMe, logout } from "@/lib/auth";
 
 import { AddWorkerModal } from "./add-worker";
@@ -57,7 +59,10 @@ export default function HomePage() {
   if (checking) {
     return (
       <main className="mx-auto flex min-h-screen max-w-6xl items-center justify-center px-4">
-        <p className="text-sm text-zinc-500">Loading control plane…</p>
+        <div className="flex items-center gap-2 text-sm text-zinc-500">
+          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          Loading control plane…
+        </div>
       </main>
     );
   }
@@ -75,30 +80,32 @@ export default function HomePage() {
         </div>
 
         <div className="flex items-center gap-3">
-          <button
+          <Button
             type="button"
+            variant="secondary"
+            size="sm"
             data-testid="header-add-worker-button"
             onClick={() => setShowAddWorker(true)}
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-2xs transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
             + Add Worker
-          </button>
+          </Button>
 
           {account && (
-            <div className="flex items-center gap-2 rounded-lg bg-zinc-100 px-3 py-1.5 text-xs text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+            <Badge variant="secondary" className="font-mono text-xs px-3 py-1.5 gap-2">
               <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              <span className="font-mono">{account.email}</span>
-            </div>
+              {account.email}
+            </Badge>
           )}
 
-          <button
+          <Button
             type="button"
+            variant="ghost"
+            size="sm"
             onClick={handleSignOut}
             disabled={signingOut}
-            className="rounded-lg px-3 py-1.5 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
           >
             {signingOut ? "Signing out…" : "Sign out"}
-          </button>
+          </Button>
         </div>
       </header>
 
