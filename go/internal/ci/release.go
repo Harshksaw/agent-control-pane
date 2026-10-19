@@ -29,7 +29,7 @@ type Releaser struct {
 	// release-retry) and <tag>.done (released: published and, for a final
 	// release, deployed).
 	LogDir string
-	Log       *slog.Logger
+	Log    *slog.Logger
 }
 
 // Tag is a release tag and the commit it names.
