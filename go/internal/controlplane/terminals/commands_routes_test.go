@@ -96,3 +96,12 @@ func TestCommandRoutes(t *testing.T) {
 		t.Fatalf("refusal not shown: %+v", wt.Requests)
 	}
 }
+
+// A worker that sends no limit shows null, not 0, which would read as full.
+func TestNoLimitShowsNull(t *testing.T) {
+	f := newParallelFixture(t, 0, true)
+	_, e := serveCommands(t, f, pOwner)
+	if wt := e.WorkerTerminals(f.workerID); wt.MaxTerminalSessions != nil {
+		t.Fatalf("max_terminal_sessions = %d, want null", *wt.MaxTerminalSessions)
+	}
+}

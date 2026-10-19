@@ -881,7 +881,7 @@ components:
           description: |
             Only on GET /api/v1/workers/{id}. How many agents the worker runs
             at most, the main one included, while it is online with parallel
-            terminals; null otherwise. A worker without parallel terminals
+            terminals and sent a limit; null otherwise. A worker without parallel terminals
             does not list parallel_terminals in capabilities.features.
     WorkerIconGlyph:
       type: string
@@ -973,7 +973,9 @@ components:
         id: { type: string, pattern: "^treq_[0-9a-z]{26}$" }
         kind: { type: string, enum: [start, restart, end] }
         agent_type: { type: string, description: "Empty for end." }
-        directory: { type: string, description: "As asked; empty when the folder is kept." }
+        directory:
+          type: string
+          description: "As asked; empty when a live session's folder is kept. Starting an ended session again names its stored folder."
         session_id: { type: string, description: "The session restarted or ended; empty for start." }
         tmux_name: { type: string, description: "The tab; empty for a new one." }
         state: { type: string, enum: [pending, refused] }
