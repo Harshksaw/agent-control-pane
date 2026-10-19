@@ -124,7 +124,7 @@ func (s *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
 const sessionCols = `id, worker_id, protocol_version, worker_version, started_at,
 	last_heartbeat_at, last_sequence, ended_at, end_reason`
 
-const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.os,
+const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.tags, coalesce(w.notes, ''), w.os,
 	w.architecture, w.worker_version, w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id`
 
 // latestSessionJoin attaches each worker's most recent session.
@@ -246,7 +246,7 @@ func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 		ns      nullableSession
 	)
 	w := &r.Worker
-	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.OS, &w.Architecture, &w.WorkerVersion,
+	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.Tags, &w.Notes, &w.OS, &w.Architecture, &w.WorkerVersion,
 		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account,
 		&ns.ID, &ns.WorkerID, &ns.ProtocolVersion, &ns.WorkerVersion, &ns.StartedAt,
 		&ns.LastHeartbeatAt, &ns.LastSequence, &ns.EndedAt, &ns.EndReason)
@@ -359,6 +359,30 @@ func (t *tx) SetWorkerIcon(ctx context.Context, workerID, icon string) (string, 
 		_, err = t.Exec(ctx, `UPDATE workers SET icon = NULLIF($2, '') WHERE id = $1`, workerID, icon)
 	}
 	return previous, setWorkerErr("icon", workerID, err)
+}
+
+func (t *tx) SetWorkerTags(ctx context.Context, workerID string, tags []string) ([]string, error) {
+	var previous []string
+	err := t.QueryRow(ctx, `SELECT tags FROM workers WHERE id = $1 FOR UPDATE`, workerID).Scan(&previous)
+	if err == nil {
+		if tags == nil {
+			tags = []string{} // NOT NULL: no tags is the empty array
+		}
+		_, err = t.Exec(ctx, `UPDATE workers SET tags = $2 WHERE id = $1`, workerID, tags)
+	}
+	if previous == nil {
+		previous = []string{}
+	}
+	return previous, setWorkerErr("tags", workerID, err)
+}
+
+func (t *tx) SetWorkerNotes(ctx context.Context, workerID, notes string) (string, error) {
+	var previous string
+	err := t.QueryRow(ctx, `SELECT coalesce(notes, '') FROM workers WHERE id = $1 FOR UPDATE`, workerID).Scan(&previous)
+	if err == nil {
+		_, err = t.Exec(ctx, `UPDATE workers SET notes = NULLIF($2, '') WHERE id = $1`, workerID, notes)
+	}
+	return previous, setWorkerErr("notes", workerID, err)
 }
 
 func setWorkerErr(field, workerID string, err error) error {
