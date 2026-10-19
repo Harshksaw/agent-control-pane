@@ -90,16 +90,13 @@ func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.Sess
 	b.announcing[workerID]++
 	b.mu.Unlock()
 
-	reply := b.svc.Announce(ctx, workerID, a)
+	reply, replaced := b.svc.announce(ctx, workerID, a)
 
-	// A session that this one replaced has ended, whether or not its own
-	// exit report arrives: its viewers are told now.
-	replaced := ""
+	// A session that this announce ended has ended, whether or not its own
+	// exit report arrives: its viewers are told now. Only the service knows
+	// which one it ended; the announce's claim alone decides nothing.
 	if reply.GetSessionId() != "" {
 		b.commands.announced(workerID, a.GetStartRequestId())
-		if r := a.GetReplacesSessionId(); r != "" && b.holds(workerID, r) {
-			replaced = r
-		}
 	}
 
 	b.mu.Lock()
