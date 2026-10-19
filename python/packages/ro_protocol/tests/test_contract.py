@@ -162,3 +162,29 @@ def test_decodes_reconnect_exchange() -> None:
         execution_pb2.HeldExecutionsReply.ACTION_UNKNOWN,
     ]
     assert reply.answers[0].last_contiguous_seq == 12
+
+
+def test_decodes_parallel_terminals_messages() -> None:
+    hello = _worker("worker_message_hello_parallel.binpb").hello
+    assert "parallel_terminals" in hello.capabilities.features
+    assert hello.capabilities.max_terminal_sessions == 4
+    announce = _worker("worker_message_session_announce_replaces.binpb").session_announce
+    assert (announce.tmux_name, announce.agent_type) == ("ro-k3f9", "codex")
+    assert announce.replaces_session_id == "tsess_01j00000000000000000000000"
+    assert announce.start_request_id == "treq_01j00000000000000000000000"
+    assigned = _control_plane("control_plane_message_session_assigned_slot.binpb").session_assigned
+    assert assigned.tmux_name == "ro-k3f9"
+    start = _control_plane("control_plane_message_session_start.binpb").session_start
+    assert (start.agent_type, start.directory) == ("codex", "~/projects/website")
+    assert start.replaces_session_id == "tsess_01j00000000000000000000000"
+    end = _control_plane("control_plane_message_session_end.binpb").session_end
+    assert end.session_id == "tsess_01j00000000000000000000000"
+    refused = _worker("worker_message_session_command_refused.binpb").session_command_refused
+    assert refused.reason == worker_pb2.SessionCommandRefused.REASON_FOLDER_IN_USE
+    report = _worker("worker_message_projects_report.binpb").projects_report
+    assert report.root == "/home/ro-agent"
+    assert [(p.path, p.git) for p in report.projects] == [
+        ("/home/ro-agent/projects/website", True),
+        ("/home/ro-agent/notes", False),
+    ]
+    assert report.truncated

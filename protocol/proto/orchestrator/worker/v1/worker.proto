@@ -31,6 +31,10 @@ message WorkerMessage {
     orchestrator.execution.v1.ApprovalAsked approval_asked = 10;
     orchestrator.execution.v1.ExecutionEnded execution_ended = 11;
     orchestrator.execution.v1.HeldExecutions held_executions = 12;
+    // Parallel terminals. Sent only on a connection where the hello and the
+    // welcome both listed "parallel_terminals".
+    SessionCommandRefused session_command_refused = 13;
+    ProjectsReport projects_report = 14;
   }
 }
 
@@ -51,6 +55,10 @@ message ControlPlaneMessage {
     orchestrator.execution.v1.ApprovalDecision approval_decision = 10;
     orchestrator.execution.v1.ExecutionCancel execution_cancel = 11;
     orchestrator.execution.v1.HeldExecutionsReply held_executions_reply = 12;
+    // Parallel terminals. Sent only on a connection where the hello and the
+    // welcome both listed "parallel_terminals".
+    SessionStart session_start = 13;
+    SessionEnd session_end = 14;
   }
 }
 
@@ -91,6 +99,10 @@ message WorkerCapabilities {
   // control plane sends execution messages only to a worker listing it.
   repeated string features = 2;
   WorkerResources resources = 3;
+  // Terminal sessions this worker runs at most, the main one included
+  // (RO_MAX_TERMINALS). Zero from a worker without "parallel_terminals",
+  // which runs one.
+  uint32 max_terminal_sessions = 4;
 }
 
 message WorkerResources {
@@ -156,8 +168,16 @@ message WorkerHeartbeatAck {
 message SessionAnnounce {
   string tmux_name = 1;
   string workspace_dir = 2;
-  // Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+  // Adapter name, e.g. "claude-code": the agent the tmux session runs, which
+  // is RO_AGENT unless the session records another (D-035).
   string agent_type = 3;
+  // The session this one replaces, when a SessionStart ended it. The control
+  // plane ends that session and creates this one together, so the order in
+  // which the old session's EXITED status arrives does not matter. Kept on
+  // every announce until a SessionAssigned confirms it.
+  string replaces_session_id = 4;
+  // The SessionStart that started this session, if any.
+  string start_request_id = 5;
 }
 
 // Reply to SessionAnnounce. Either session_id is set, or refusal says why the
@@ -166,6 +186,10 @@ message SessionAssigned {
   string session_id = 1;
   Refusal refusal = 2;
   string detail = 3;
+  // The tmux_name of the announce this answers, so a worker with several
+  // announces in flight can match the reply. Empty from control planes
+  // without "parallel_terminals": the reply is then for the only session.
+  string tmux_name = 4;
 
   enum Refusal {
     REFUSAL_UNSPECIFIED = 0;
@@ -229,4 +253,76 @@ message SessionResize {
   string session_id = 1;
   uint32 cols = 2;
   uint32 rows = 3;
+}
+
+// Starts an agent in a terminal slot (D-035). Several slots run at once,
+// each a tmux session with one agent in one folder.
+message SessionStart {
+  // Opaque, chosen by the control plane. Echoed in a refusal and in the
+  // announce of the session it starts.
+  string request_id = 1;
+  // Adapter name, e.g. "codex".
+  string agent_type = 2;
+  // Empty: a new slot, named by the worker. Otherwise an existing slot's
+  // tmux name: its live session, if any, ends and this one starts there.
+  string tmux_name = 3;
+  // The session the requester saw live in that slot, or empty if none. The
+  // worker refuses with REASON_STALE when it is not the slot's current
+  // session.
+  string replaces_session_id = 4;
+  // The folder: absolute, or starting "~/". Empty keeps the slot's folder,
+  // and is invalid for a new slot.
+  string directory = 5;
+}
+
+// Ends a slot's live session. Files are not touched.
+message SessionEnd {
+  string request_id = 1;
+  string session_id = 2;
+}
+
+// The worker did not carry out a SessionStart or SessionEnd. Nothing was
+// changed, except with REASON_FAILED after the old session had ended.
+message SessionCommandRefused {
+  string request_id = 1;
+  Reason reason = 2;
+  string detail = 3;
+
+  enum Reason {
+    REASON_UNSPECIFIED = 0;
+    // Not an adapter this worker knows.
+    REASON_UNKNOWN_AGENT = 1;
+    // The adapter's program is not on the worker's PATH.
+    REASON_NOT_INSTALLED = 2;
+    // The session named is not the slot's current one.
+    REASON_STALE = 3;
+    // The slot is already starting or ending.
+    REASON_BUSY = 4;
+    // max_terminal_sessions are already running.
+    REASON_LIMIT = 5;
+    // Missing, not a directory, or outside the projects root.
+    REASON_BAD_DIRECTORY = 6;
+    // Another live slot's folder equals, contains or is inside it.
+    REASON_FOLDER_IN_USE = 7;
+    // tmux could not start the session; detail says how.
+    REASON_FAILED = 8;
+  }
+}
+
+// The folders a requester may offer for SessionStart. Sent after each
+// welcome that lists "parallel_terminals", and again when the list changes.
+// A listing, not a permission: the worker checks every SessionStart folder.
+message ProjectsReport {
+  // The projects root, resolved (RO_PROJECTS_DIR).
+  string root = 1;
+  repeated Project projects = 2;
+  // More folders were found than were listed.
+  bool truncated = 3;
+
+  message Project {
+    // Absolute and resolved.
+    string path = 1;
+    // The folder is a git repository.
+    bool git = 2;
+  }
 }

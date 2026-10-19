@@ -204,6 +204,72 @@ func goldenHeldExecutionsReply() *workerv1.ControlPlaneMessage {
 	}}}
 }
 
+// The parallel terminals messages (D-035).
+
+const goldenSessionID = "tsess_01j00000000000000000000000"
+
+func goldenHelloParallel() *workerv1.WorkerMessage {
+	m := goldenHelloWithInstance()
+	c := m.GetHello().Capabilities
+	c.Agents = []string{"claude-code", "codex", "opencode"}
+	c.Features = append(c.Features, workerws.FeatureParallelTerminals)
+	c.MaxTerminalSessions = 4
+	return m
+}
+
+func goldenSessionAnnounceReplaces() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{SessionAnnounce: &workerv1.SessionAnnounce{
+		TmuxName:          "ro-k3f9",
+		WorkspaceDir:      "/home/ro-agent/projects/website",
+		AgentType:         "codex",
+		ReplacesSessionId: goldenSessionID,
+		StartRequestId:    "treq_01j00000000000000000000000",
+	}}}
+}
+
+func goldenSessionAssignedSlot() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionAssigned{SessionAssigned: &workerv1.SessionAssigned{
+		SessionId: "tsess_01j00000000000000000000001",
+		TmuxName:  "ro-k3f9",
+	}}}
+}
+
+func goldenSessionStart() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: &workerv1.SessionStart{
+		RequestId:         "treq_01j00000000000000000000000",
+		AgentType:         "codex",
+		TmuxName:          "ro-k3f9",
+		ReplacesSessionId: goldenSessionID,
+		Directory:         "~/projects/website",
+	}}}
+}
+
+func goldenSessionEnd() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionEnd{SessionEnd: &workerv1.SessionEnd{
+		RequestId: "treq_01j00000000000000000000001",
+		SessionId: goldenSessionID,
+	}}}
+}
+
+func goldenSessionCommandRefused() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{SessionCommandRefused: &workerv1.SessionCommandRefused{
+		RequestId: "treq_01j00000000000000000000000",
+		Reason:    workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE,
+		Detail:    "claude-code is already running in /home/ro-agent/projects/website",
+	}}}
+}
+
+func goldenProjectsReport() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ProjectsReport{ProjectsReport: &workerv1.ProjectsReport{
+		Root: "/home/ro-agent",
+		Projects: []*workerv1.ProjectsReport_Project{
+			{Path: "/home/ro-agent/projects/website", Git: true},
+			{Path: "/home/ro-agent/notes"},
+		},
+		Truncated: true,
+	}}}
+}
+
 func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
@@ -274,6 +340,24 @@ func TestGoldenExecutionMessages(t *testing.T) {
 		"worker_message_approval_asked.binpb":            goldenApprovalAsked,
 		"worker_message_execution_ended.binpb":           goldenExecutionEnded,
 		"worker_message_held_executions.binpb":           goldenHeldExecutions,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+func TestGoldenParallelTerminalsMessages(t *testing.T) {
+	for name, golden := range map[string]func() *workerv1.ControlPlaneMessage{
+		"control_plane_message_session_assigned_slot.binpb": goldenSessionAssignedSlot,
+		"control_plane_message_session_start.binpb":         goldenSessionStart,
+		"control_plane_message_session_end.binpb":           goldenSessionEnd,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+	for name, golden := range map[string]func() *workerv1.WorkerMessage{
+		"worker_message_hello_parallel.binpb":            goldenHelloParallel,
+		"worker_message_session_announce_replaces.binpb": goldenSessionAnnounceReplaces,
+		"worker_message_session_command_refused.binpb":   goldenSessionCommandRefused,
+		"worker_message_projects_report.binpb":           goldenProjectsReport,
 	} {
 		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
 	}
