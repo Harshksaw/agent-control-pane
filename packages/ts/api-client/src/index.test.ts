@@ -37,7 +37,9 @@ describe("api client", () => {
     const session = {
       id: "tsess_00000000000000000000000000",
       tmux_name: "ro-main",
+      slot: "main",
       agent_type: "claude-code",
+      workspace_dir: "/home/u/project",
       status: "running",
       started_at: "2026-10-11T12:00:00Z",
       ended_at: null,
@@ -46,6 +48,61 @@ describe("api client", () => {
     const client = createApiClient({ baseUrl: "", fetch: f });
     await expect(client.listWorkerSessions("worker_a/b")).resolves.toEqual([session]);
     expect(calls).toEqual(["/api/v1/workers/worker_a%2Fb/sessions"]);
+  });
+
+  it("starts, restarts and ends agents, returning the request", async () => {
+    const request = {
+      id: "treq_00000000000000000000000000",
+      kind: "start",
+      agent_type: "codex",
+      directory: "~/projects/web",
+      session_id: "",
+      tmux_name: "",
+      state: "pending",
+      reason: "",
+      detail: "",
+      at: "2026-10-18T21:00:00Z",
+    };
+    const seen: { url: string; method: string | undefined; body: unknown }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method,
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      });
+      return new Response(JSON.stringify({ request }), {
+        status: 202,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(
+      client.startTerminal("worker_a/b", { agent_type: "codex", directory: "~/projects/web" }),
+    ).resolves.toEqual(request);
+    await client.restartTerminal("tsess_x", { agent_type: "claude-code" });
+    await client.endTerminal("tsess_x");
+    expect(seen).toEqual([
+      {
+        url: "/api/v1/workers/worker_a%2Fb/terminals",
+        method: "POST",
+        body: { agent_type: "codex", directory: "~/projects/web" },
+      },
+      {
+        url: "/api/v1/sessions/tsess_x/restart",
+        method: "POST",
+        body: { agent_type: "claude-code" },
+      },
+      { url: "/api/v1/sessions/tsess_x/end", method: "POST", body: undefined },
+    ]);
+  });
+
+  it("exposes the problem code of a refused start", async () => {
+    const problem = { type: "about:blank", title: "Conflict", status: 409, code: "folder_in_use" };
+    const { f } = fakeFetch(409, problem, "application/problem+json");
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .startTerminal("worker_x", { agent_type: "codex", directory: "/srv" })
+      .catch((e: unknown) => e);
+    expect((err as ApiError).problem?.code).toBe("folder_in_use");
   });
 
   it("raises ApiError with problem details", async () => {

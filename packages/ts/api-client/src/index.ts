@@ -13,6 +13,14 @@ export type WorkerUpdate = components["schemas"]["WorkerUpdate"];
 export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
+/** A request to start or end an agent: pending, or refused by the worker (D-035). */
+export type TerminalRequest = components["schemas"]["TerminalRequest"];
+/** A new agent in a new tab: which agent, in which folder. */
+export type TerminalStart = components["schemas"]["TerminalStart"];
+/** Change, restart or start again a tab's agent; directory omitted keeps the folder. */
+export type TerminalRestart = components["schemas"]["TerminalRestart"];
+/** The folders a worker offers for new agents. */
+export type Projects = components["schemas"]["Projects"];
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
 /** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */
@@ -70,6 +78,22 @@ export interface ApiClient {
   approveConnect(code: string, init?: RequestInit): Promise<void>;
   /** Refuses the request's machine. */
   denyConnect(code: string, init?: RequestInit): Promise<void>;
+  /**
+   * Starts another agent on the worker in a new tab. Resolves once the worker
+   * has been asked, not once it has started: the session appears in
+   * listWorkerSessions, or a refusal in the worker's terminal_requests.
+   * ApiError 409/422 carry problem.code (worker_offline, not_supported, busy,
+   * limit_reached, folder_in_use, agent_not_installed, invalid_directory).
+   */
+  startTerminal(workerId: string, req: TerminalStart, init?: RequestInit): Promise<TerminalRequest>;
+  /** Changes, restarts or starts again a tab's agent; the conversation ends, the files stay. */
+  restartTerminal(
+    sessionId: string,
+    req: TerminalRestart,
+    init?: RequestInit,
+  ): Promise<TerminalRequest>;
+  /** Ends a live agent. Its files stay. */
+  endTerminal(sessionId: string, init?: RequestInit): Promise<TerminalRequest>;
 }
 
 export function createApiClient({
@@ -158,5 +182,29 @@ export function createApiClient({
         init,
       );
     },
+    startTerminal: async (workerId, req, init) =>
+      (
+        await post<{ request: TerminalRequest }>(
+          `/api/v1/workers/${encodeURIComponent(workerId)}/terminals`,
+          req,
+          init,
+        )
+      ).request,
+    restartTerminal: async (sessionId, req, init) =>
+      (
+        await post<{ request: TerminalRequest }>(
+          `/api/v1/sessions/${encodeURIComponent(sessionId)}/restart`,
+          req,
+          init,
+        )
+      ).request,
+    endTerminal: async (sessionId, init) =>
+      (
+        await post<{ request: TerminalRequest }>(
+          `/api/v1/sessions/${encodeURIComponent(sessionId)}/end`,
+          undefined,
+          init,
+        )
+      ).request,
   };
 }

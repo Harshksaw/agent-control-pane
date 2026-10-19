@@ -215,6 +215,79 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/terminals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start another agent on the worker, in a folder, in a new tab (D-035).
+         * @description Sends SessionStart to the worker and answers 202 at once: the request
+         *     is sent, not done. The new session appears in
+         *     `GET /api/v1/workers/{id}/sessions` once the worker has started it;
+         *     a refusal from the worker appears in the worker's
+         *     terminal_requests. One agent per folder: a folder equal to, inside
+         *     or around a live agent's is refused. Recorded in the ledger
+         *     (terminal_session.start_requested, with the account).
+         */
+        post: operations["startTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change the agent or folder of a tab, restart it, or start an ended one again (D-035).
+         * @description Ends the session if it is live and starts agent_type in the same tab,
+         *     in directory, or in the same folder when directory is omitted. The
+         *     same agent and folder restart it: the conversation and terminal
+         *     history end, the files stay. An ended session can be started again
+         *     only if it is the latest in its tab (else 409 not_live). Answers
+         *     202 at once; the new session replaces this one in the sessions list.
+         */
+        post: operations["restartTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{id}/end": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End a live agent (D-035). Its files are not touched.
+         * @description Sends SessionEnd and answers 202 at once; the session shows exited
+         *     once the worker has ended it. Recorded in the ledger
+         *     (terminal_session.end_requested, with the account).
+         */
+        post: operations["endTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/join-codes": {
         parameters: {
             query?: never;
@@ -527,6 +600,27 @@ export interface components {
             /** Format: date-time */
             last_connected_at: string;
             session: components["schemas"]["WorkerSession"] | null;
+            /**
+             * @description Only on GET /api/v1/workers/{id}. Requests to start or end agents
+             *     still pending (30 s at most), and the worker's refusals of the
+             *     last 5 minutes. Held in memory; a control plane restart clears
+             *     them.
+             */
+            terminal_requests?: components["schemas"]["TerminalRequest"][];
+            /**
+             * @description Only on GET /api/v1/workers/{id}. The folders the worker offers
+             *     for new agents, while it is online with parallel terminals, else
+             *     null. A listing, not a permission: the worker checks every
+             *     folder it is asked to use.
+             */
+            projects?: components["schemas"]["Projects"] | null;
+            /**
+             * @description Only on GET /api/v1/workers/{id}. How many agents the worker runs
+             *     at most, the main one included, while it is online with parallel
+             *     terminals; null otherwise. A worker without parallel terminals
+             *     does not list parallel_terminals in capabilities.features.
+             */
+            max_terminal_sessions?: number | null;
         };
         /**
          * @description A Lucide glyph. The Go list in domain/worker is checked against this enum.
@@ -565,21 +659,81 @@ export interface components {
         TerminalSessionStatus: "running" | "exited";
         TerminalSession: {
             id: string;
-            /** @description The tmux session on the worker. */
+            /** @description The tmux session on the worker: the tab it runs in. */
             tmux_name: string;
-            /** @description Adapter name, the same value as RO_AGENT: claude-code, codex, shell. */
+            /**
+             * @description main: the agent the worker starts by itself (RO_TMUX_SESSION).
+             *     extra: one started from the dashboard (D-035).
+             * @enum {string}
+             */
+            slot: "main" | "extra";
+            /** @description Adapter name: claude-code, codex, opencode. */
             agent_type: string;
+            /** @description The folder the agent runs in, as the worker resolved it. */
+            workspace_dir: string;
             status: components["schemas"]["TerminalSessionStatus"];
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
             ended_at: string | null;
         };
+        TerminalStart: {
+            /** @description One of the worker's capabilities.agents. */
+            agent_type: string;
+            /** @description Absolute, or starting ~/ (the worker user's home). Must be under the worker's RO_PROJECTS_DIR, or be its RO_WORKSPACE_DIR. */
+            directory: string;
+        };
+        TerminalRestart: {
+            /** @description One of the worker's capabilities.agents. The session's own agent restarts it. */
+            agent_type: string;
+            /** @description A new folder, as in TerminalStart. Omitted or empty: the session's folder. */
+            directory?: string;
+        };
+        TerminalRequest: {
+            id: string;
+            /** @enum {string} */
+            kind: "start" | "restart" | "end";
+            /** @description Empty for end. */
+            agent_type: string;
+            /** @description As asked; empty when the folder is kept. */
+            directory: string;
+            /** @description The session restarted or ended; empty for start. */
+            session_id: string;
+            /** @description The tab; empty for a new one. */
+            tmux_name: string;
+            /** @enum {string} */
+            state: "pending" | "refused";
+            /**
+             * @description Set when refused: unknown_agent, not_installed, stale, busy, limit,
+             *     bad_directory, folder_in_use or failed.
+             */
+            reason: string;
+            /** @description The worker's explanation, when refused. */
+            detail: string;
+            /**
+             * Format: date-time
+             * @description When it was sent, or refused.
+             */
+            at: string;
+        };
+        Projects: {
+            /** @description The worker's RO_PROJECTS_DIR, resolved. */
+            root: string;
+            /** @description Its workspace first, then folders two levels down, git repositories first. */
+            items: {
+                path: string;
+                git: boolean;
+            }[];
+            /** @description More than 200 folders were found. */
+            truncated: boolean;
+        };
         Problem: {
             type: string;
             title: string;
             status: number;
             detail?: string;
+            /** @description A machine-readable reason, on routes that document one. */
+            code?: string;
         };
     };
     responses: {
@@ -614,6 +768,38 @@ export interface components {
         ConnectLookupLimited: {
             headers: {
                 "Retry-After"?: number;
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Sent to the worker; not yet done */
+        TerminalAccepted: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": {
+                    request: components["schemas"]["TerminalRequest"];
+                };
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live. */
+        TerminalConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /**
+         * @description code is agent_not_installed (not in the worker's capabilities.agents)
+         *     or invalid_directory (not absolute and not starting with ~/).
+         */
+        TerminalUnprocessable: {
+            headers: {
                 [name: string]: unknown;
             };
             content: {
@@ -1061,6 +1247,112 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    startTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalStart"];
+            };
+        };
+        responses: {
+            202: components["responses"]["TerminalAccepted"];
+            /** @description The body is not a JSON object with the documented fields (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
+            422: components["responses"]["TerminalUnprocessable"];
+        };
+    };
+    restartTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalRestart"];
+            };
+        };
+        responses: {
+            202: components["responses"]["TerminalAccepted"];
+            /** @description The body is not a JSON object with the documented fields (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such session, or one on another account's worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
+            422: components["responses"]["TerminalUnprocessable"];
+        };
+    };
+    endTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["TerminalAccepted"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such session, or one on another account's worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
         };
     };
     createJoinCode: {
