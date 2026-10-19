@@ -607,3 +607,42 @@ large empty bands while the terminal and cards were cramped.
 the owner's choice); a tag registry with colours or permissions; Markdown
 or rich text in notes; storing secrets in notes; a fixed breakpoint list
 for the fleet grid.
+
+## D-035 · 2026-10-18 · The agent is changed or restarted from the browser; the tmux session records its agent
+
+From an audit of OpenCode (D-030): changing the agent needs SSH and an
+exact exit → edit `RO_AGENT` → restart sequence, and an agent that exits
+cannot be started again without restarting `ro-worker`. Design:
+`docs/superpowers/specs/2026-10-18-change-agent-design.md`.
+
+- **One command restarts or switches.** `SessionRestart{agent_type}` ends
+  the live tmux session (`kill-session`, so the agent gets SIGHUP) and
+  starts a new one in the same tmux name and workspace. The same agent
+  means "restart". The browser calls
+  `POST /api/v1/workers/{id}/terminal/restart`; the worker and the welcome
+  advertise feature `session_restart`.
+- **The tmux session records its agent** in the user option `@ro_agent`, and
+  the worker announces what tmux runs, not what `RO_AGENT` says. A changed
+  `RO_AGENT` or an installer re-run then applies to the next session instead
+  of producing a refused announce.
+- **The browser's choice is kept on the worker** in `agent.json` in the
+  state directory, with the `RO_AGENT` value it overrode. The newest
+  explicit choice wins: a later `worker.env` edit replaces it.
+- **The new announce names the session it replaces**, and the control plane
+  ends that row and creates the new one in one transaction, because the
+  worker's status and announce frames travel on different queues.
+- **`capabilities.agents` lists only adapters found on `PATH`**, as the
+  proto already documents, plus the running one.
+- **Who changed it** is the `terminal_session.restart_requested` event
+  (subject worker, payload `account_id`). No table or column is added.
+- Backend SW1–SW7 by Claude Code; UI SW8 by Gemini or Codex (D-017).
+
+**Why:** the files are shared through `RO_WORKSPACE_DIR`, so switching
+agents is cheap for the owner except for the SSH steps. The mismatch that
+makes those steps fragile comes from the worker announcing its
+configuration instead of what is running.
+**Rules out:** carrying the conversation between agents; several
+sessions or agents at once per worker; restarting an exited agent
+automatically; queuing a change for an offline worker; typing `/exit` or
+anything else into the agent to end it; the installer ending a live session
+without the dashboard's confirmation.

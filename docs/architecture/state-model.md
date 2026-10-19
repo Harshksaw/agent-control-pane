@@ -66,7 +66,11 @@ Code, Codex or a plain shell. Which one is recorded in `agent_type`, the
 adapter name the worker runs (the same value as `RO_AGENT`: `claude-code`,
 `codex`, `shell`), fixed when the row is created. Finding a live session
 whose `agent_type` differs from the worker's configured agent is an error,
-never a silent reuse.
+never a silent reuse. Since D-035 the tmux session records its agent in the
+user option `@ro_agent`, and the worker announces that, so the configured
+agent applies to the next session. Changing or restarting the agent ends
+the row and creates a new one; the new announce names the row it replaces,
+and both happen in one transaction.
 
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
