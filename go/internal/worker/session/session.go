@@ -31,6 +31,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/slots"
 )
 
 // ErrAgentMismatch is logged when the control plane refuses the announce
@@ -87,6 +88,11 @@ type Config struct {
 	SnapshotLines int
 	// Cols and Rows are the terminal size until a viewer sets one.
 	Cols, Rows uint16
+	// Record sets the agent and folder on the tmux session as user options
+	// (slots.OptionAgent, slots.OptionDir), so a later worker announces what
+	// runs (D-035). Off only for a running session that recorded nothing,
+	// whose agent the worker cannot know.
+	Record bool
 }
 
 // Terminal is one client attached to the session: in production a pty whose
@@ -197,6 +203,12 @@ func New(cfg Config, log *slog.Logger) (*Runtime, error) {
 		Tmux: pty.Tmux{Session: cfg.TmuxSession, HistoryLimit: cfg.HistoryLimit},
 		Dir:  cfg.WorkspaceDir, Prog: prog, Args: args, Log: log,
 	}
+	if cfg.Record {
+		b.Options = []pty.UserOption{
+			{Name: slots.OptionAgent, Value: cfg.Agent},
+			{Name: slots.OptionDir, Value: cfg.WorkspaceDir},
+		}
+	}
 	return NewWithBackend(cfg, log, b), nil
 }
 
@@ -224,7 +236,9 @@ type TmuxBackend struct {
 	Dir  string
 	Prog string
 	Args []string
-	Log  *slog.Logger
+	// Options are set on the session each time a client starts.
+	Options []pty.UserOption
+	Log     *slog.Logger
 }
 
 // Start checks for tmux, then attaches a pty client with new-session -A and
@@ -239,7 +253,7 @@ func (b *TmuxBackend) Start(ctx context.Context, cols, rows uint16) (Terminal, e
 		b.Log.Info("joining the existing tmux session; it keeps the history limit it was created with",
 			slog.String("tmux_session", b.Tmux.Session), slog.Int("history_limit", b.Tmux.HistoryLimit))
 	}
-	prog, args := b.Tmux.NewSessionArgs(b.Dir, b.Prog, b.Args)
+	prog, args := b.Tmux.NewSessionArgs(b.Dir, b.Prog, b.Args, b.Options...)
 	// Not bound to ctx: exec would SIGKILL the client when ctx ends. The
 	// runtime hangs it up instead, which lets tmux detach it cleanly.
 	s, err := pty.Start(context.Background(), pty.Spec{Prog: prog, Args: args, Dir: b.Dir, Cols: cols, Rows: rows})

@@ -122,3 +122,13 @@ func (r *Runtime) ChildPID(t *testing.T) int {
 
 // SetKillAfterForTest shortens how long Close waits after SIGHUP.
 func SetKillAfterForTest(r *Runtime, d time.Duration) { r.killAfter = d }
+
+// BackendOptionsForTest returns the tmux options New's backend sets.
+func BackendOptionsForTest(t *testing.T, cfg Config) []pty.UserOption {
+	t.Helper()
+	r, err := New(cfg, testLog())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r.backend.(*TmuxBackend).Options
+}

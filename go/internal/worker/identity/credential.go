@@ -36,5 +36,5 @@ func LoadCredential(dir string) (Credential, error) {
 
 // SaveCredential replaces the credential in dir.
 func SaveCredential(dir string, c Credential) error {
-	return writeJSON(dir, CredentialFileName, c)
+	return WriteJSON(dir, CredentialFileName, c)
 }

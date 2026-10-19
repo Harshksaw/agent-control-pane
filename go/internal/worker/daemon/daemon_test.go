@@ -247,8 +247,15 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	})
 
 	hello := <-cp.hellos
-	if got := hello.GetCapabilities().GetAgents(); !slices.Equal(got, agents.Names()) {
-		t.Fatalf("capabilities.agents = %v, want %v", got, agents.Names())
+	// The installed adapters, and always the running one.
+	got := hello.GetCapabilities().GetAgents()
+	if !slices.Contains(got, "claude-code") || !slices.IsSorted(got) {
+		t.Fatalf("capabilities.agents = %v, want a sorted list with claude-code", got)
+	}
+	for _, a := range got {
+		if !slices.Contains(agents.Names(), a) {
+			t.Fatalf("capabilities.agents = %v: %q is not an adapter", got, a)
+		}
 	}
 	if got := hello.GetCapabilities().GetFeatures(); !slices.Contains(got, "pty") || !slices.Contains(got, "tmux") {
 		t.Fatalf("capabilities.features = %v, want pty and tmux", got)
