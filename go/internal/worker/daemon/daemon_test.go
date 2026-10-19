@@ -247,8 +247,15 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	})
 
 	hello := <-cp.hellos
-	if got := hello.GetCapabilities().GetAgents(); !slices.Equal(got, agents.Names()) {
-		t.Fatalf("capabilities.agents = %v, want %v", got, agents.Names())
+	// The installed adapters, and always the running one.
+	got := hello.GetCapabilities().GetAgents()
+	if !slices.Contains(got, "claude-code") || !slices.IsSorted(got) {
+		t.Fatalf("capabilities.agents = %v, want a sorted list with claude-code", got)
+	}
+	for _, a := range got {
+		if !slices.Contains(agents.Names(), a) {
+			t.Fatalf("capabilities.agents = %v: %q is not an adapter", got, a)
+		}
 	}
 	if got := hello.GetCapabilities().GetFeatures(); !slices.Contains(got, "pty") || !slices.Contains(got, "tmux") {
 		t.Fatalf("capabilities.features = %v, want pty and tmux", got)
@@ -542,5 +549,18 @@ func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
 	}
 	if without.GetInstanceId() == "" || without.GetInstanceId() == with.GetInstanceId() {
 		t.Fatalf("instance ids %q and %q, want a new one per process start", without.GetInstanceId(), with.GetInstanceId())
+	}
+}
+
+// Without RO_PROJECTS_DIR or a home directory, only the workspace may be
+// chosen: never "/", which would allow every folder.
+func TestProjectsRootNeverFallsBackToTheFilesystemRoot(t *testing.T) {
+	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // os.UserHomeDir reads it on Windows
+	if got := daemon.ProjectsDirForTest("", "/srv/ws"); got != "/srv/ws" {
+		t.Fatalf("projects root without a home = %q, want the workspace", got)
+	}
+	if got := daemon.ProjectsDirForTest("/srv/projects", "/srv/ws"); got != "/srv/projects" {
+		t.Fatalf("projects root = %q, want RO_PROJECTS_DIR", got)
 	}
 }

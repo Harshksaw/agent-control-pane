@@ -436,7 +436,7 @@ Backend, Claude Code, one PR each:
 - [x] P1 Protocol: the messages and fields in §4.6, the
       `parallel_terminals` feature constant; `task generate`; `buf
       breaking` clean.
-- [ ] P2 Worker, tmux registry and folders: `@ro_agent`/`@ro_dir` on
+- [x] P2 Worker, tmux registry and folders: `@ro_agent`/`@ro_dir` on
       creation, listing and re-attaching `ro-*` sessions, announcing what
       tmux records; `main-slot.json`; installed agents by `LookPath`;
       folder checking and the project walk (§4.2). Tests on a private tmux

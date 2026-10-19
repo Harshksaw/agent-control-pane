@@ -66,14 +66,15 @@ func LoadOrCreate(dir string, now time.Time) (Identity, bool, error) {
 		return Identity{}, false, err
 	}
 	id = Identity{WorkerID: ids.NewAt(ids.Worker, now), CreatedAt: now.UTC()}
-	if err := writeJSON(dir, FileName, id); err != nil {
+	if err := WriteJSON(dir, FileName, id); err != nil {
 		return Identity{}, false, err
 	}
 	return id, true, nil
 }
 
-// writeJSON writes v to name in dir, readable by the owner only.
-func writeJSON(dir, name string, v any) error {
+// WriteJSON writes v to name in dir, readable by the owner only, by write
+// and rename, so a crash never leaves a half-written file.
+func WriteJSON(dir, name string, v any) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create state dir: %w", err)
 	}

@@ -15,7 +15,9 @@ import (
 	"io/fs"
 	"log/slog"
 	"os"
+	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +31,10 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/slots"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/update"
 )
 
@@ -47,7 +52,12 @@ type Config struct {
 	DisplayName string
 	// Session configures the terminal session the worker runs. Run refuses
 	// to start when it is invalid (unknown RO_AGENT, no RO_WORKSPACE_DIR).
+	// Its agent and folder are what the main slot starts when tmux runs
+	// nothing; a running session announces what it records (D-035).
 	Session session.Config
+	// ProjectsDir is the root the browser may choose agent folders under
+	// (RO_PROJECTS_DIR); empty means the home directory.
+	ProjectsDir string
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
@@ -84,6 +94,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		DisplayName:     e.String("RO_WORKER_DISPLAY_NAME", ""),
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
+		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
 	}
 	c.Session = session.Config{
 		Agent:       e.String("RO_AGENT", "claude-code"),
@@ -142,22 +153,27 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	if cfg.Version == "" {
 		cfg.Version = version.Version
 	}
-	// The session is checked first: a worker that cannot run its agent
-	// should not register as one that can.
+	// The state directory is locked before anything reads or changes it:
+	// deciding the main slot may remove main-slot.json, which a second copy
+	// of this worker must not do to the running one.
+	release, err := identity.LockStateDir(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// The session is checked before registering: a worker that cannot run
+	// its agent should not register as one that can.
 	var rt *session.Runtime
 	if b == nil {
-		var err error
+		if cfg.Session.WorkspaceDir != "" {
+			cfg.Session = decideMain(ctx, cfg, log)
+		}
 		if rt, err = session.New(cfg.Session, log); err != nil {
 			return err
 		}
 	} else {
 		rt = session.NewWithBackend(cfg.Session, log, b)
 	}
-	release, err := identity.LockStateDir(cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	defer release()
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this worker has not joined an account (no %s in %s); run: ro-worker join --server https://<your domain> (and approve it in the browser), or use the code from Add worker with --code XXXX-XXXX",
@@ -198,7 +214,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		DisplayName:               cfg.DisplayName,
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
-			Agents:    agents.Names(),
+			Agents:    reportedAgents(cfg.Session.Agent),
 			Features:  helloFeatures(cfg.Executions != nil),
 			Resources: &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
 		},
@@ -286,4 +302,58 @@ func helloFeatures(managedRuns bool) []string {
 		features = append(features, workerws.FeatureManagedRuns)
 	}
 	return features
+}
+
+// decideMain settles what the main slot runs: what its running tmux session
+// records, else the browser's last choice, else RO_AGENT in RO_WORKSPACE_DIR
+// (slots.DecideMain).
+func decideMain(ctx context.Context, cfg Config, log *slog.Logger) session.Config {
+	sc := cfg.Session
+	roots, err := projects.New(projectsDir(cfg.ProjectsDir, sc.WorkspaceDir), sc.WorkspaceDir)
+	if err != nil {
+		log.Warn("RO_PROJECTS_DIR is unusable; agents can be started only in RO_WORKSPACE_DIR", slog.Any("error", err))
+		if roots, err = projects.New(sc.WorkspaceDir, sc.WorkspaceDir); err != nil {
+			return sc // session.New reports the bad workspace
+		}
+	}
+	known := func(agent string) bool { _, err := agents.Get(agent); return err == nil }
+	d := slots.DecideMain(ctx, pty.Tmux{Session: sc.TmuxSession}, cfg.StateDir,
+		slots.Slot{Agent: sc.Agent, Dir: sc.WorkspaceDir}, known, roots.Resolve)
+	attrs := []any{slog.String("source", string(d.Source)), slog.String("agent_type", d.Agent), slog.String("workspace_dir", d.Dir)}
+	if d.Note != "" {
+		attrs = append(attrs, slog.String("note", d.Note))
+	}
+	switch {
+	case d.Source == slots.FromTmux && (d.Agent != sc.Agent || d.Dir != sc.WorkspaceDir):
+		log.Info("the running main session keeps its agent and folder; RO_AGENT and RO_WORKSPACE_DIR apply to the next one", attrs...)
+	case d.Source == slots.FromUnrecorded:
+		log.Info("the running main session records no agent (started by an older worker); assuming RO_AGENT", attrs...)
+	default:
+		log.Info("main terminal slot", attrs...)
+	}
+	sc.Agent, sc.WorkspaceDir, sc.Record = d.Agent, d.Dir, d.Record
+	return sc
+}
+
+// projectsDir is RO_PROJECTS_DIR, else the home directory. Without either it
+// is the workspace alone: never "/", which would allow every folder.
+func projectsDir(dir, workspace string) string {
+	if dir != "" {
+		return dir
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return home
+	}
+	return workspace
+}
+
+// reportedAgents is capabilities.agents: the adapters whose program is on
+// PATH, and the running one even if it is not, since it runs.
+func reportedAgents(running string) []string {
+	list := agents.Installed(exec.LookPath)
+	if !slices.Contains(list, running) {
+		list = append(list, running)
+		slices.Sort(list)
+	}
+	return list
 }

@@ -10,3 +10,6 @@ func FastConnect(opened func(string)) (restore func()) {
 	openBrowser = opened
 	return func() { pollEvery, openBrowser = every, open }
 }
+
+// ProjectsDirForTest exposes projectsDir.
+func ProjectsDirForTest(dir, workspace string) string { return projectsDir(dir, workspace) }
