@@ -608,54 +608,56 @@ the owner's choice); a tag registry with colours or permissions; Markdown
 or rich text in notes; storing secrets in notes; a fixed breakpoint list
 for the fleet grid.
 
-## D-035 · 2026-10-18 · Several agents run in parallel on a worker, each in its own git worktree
+## D-035 · 2026-10-18 · Several agents run in parallel on a worker, each in a folder chosen in the browser
 
 Asked for by the owner, after an audit of OpenCode: switch between agents
 "all working in parallel", towards orchestrating several agents to get a
-goal done. The first version of this entry (one agent at a time, switched
-in place) was revised the same day at the owner's request. The owner chose
-a git worktree per parallel agent. Design:
+goal done, reached step by step. For this version the owner asked for two
+things: choose the folder an agent runs in, so it has the project's
+context, and run other agents at the same time. Revised twice the same day
+(first one agent switched in place, then a worktree per agent). Design:
 `docs/superpowers/specs/2026-10-18-parallel-agents-design.md`.
 
-- **Slots.** The main slot is `ro-main` in `RO_WORKSPACE_DIR`, as today.
-  Parallel slots are tmux sessions `ro-<4 chars>`, each in its own worktree
-  under `RO_WORKTREES_DIR` on branch `ro/<4 chars>`, from the workspace's
-  `HEAD`. `RO_MAX_TERMINALS` (default 4) bounds them. Parallel slots need a
-  git workspace.
+- **Slots.** `ro-main` starts with the worker as today; extra slots
+  (`ro-<4 chars>`) start from the browser. `RO_MAX_TERMINALS` (default 4)
+  bounds them.
+- **Folders under one root (owner's choice).** The browser chooses any
+  folder under `RO_PROJECTS_DIR` (default the worker user's home), plus
+  `RO_WORKSPACE_DIR`; the worker resolves symlinks and checks. It reports a
+  project list (depth 2, git repositories marked), held in memory by the
+  control plane, never stored. A typed path is allowed.
+- **One agent per folder (owner's choice).** A folder equal to, inside or
+  around another live agent's is refused. Two agents on one project through
+  git worktrees is the next step (spec §6).
 - **tmux is the registry.** Each session records `@ro_agent` and `@ro_dir`;
   the worker re-attaches every `ro-*` session on start and announces what
-  tmux records, not `RO_AGENT`. An `RO_AGENT` edit applies to the next main
-  session.
-- **Commands:** `SessionStart` (new slot, or restart/change the agent in a
-  slot) and `SessionEnd`; the worker refuses with `SessionCommandRefused`.
-  Feature `parallel_terminals` on both sides; without it, one slot as today.
-  The new announce names the session it replaces, ended in the same
+  tmux records, not `RO_AGENT`. The main slot's browser choice survives
+  reboots in `main-slot.json`; a later `worker.env` edit wins.
+- **Commands:** `SessionStart` (new slot, or change agent or folder, or
+  restart) and `SessionEnd`; refusals in `SessionCommandRefused`. Feature
+  `parallel_terminals` on both sides; without it, one slot as today. The
+  new announce names the session it replaces, ended in the same
   transaction, because status and announce frames travel on different
   queues. `SessionAssigned` echoes `tmux_name`.
 - **API:** `POST /api/v1/workers/{id}/terminals`,
   `POST /api/v1/terminal-sessions/{id}/restart`, `.../end`; 202 means sent.
-- **Ending keeps the work:** an ended or replaced agent's worktree and
-  branch stay.
-- **The main slot's browser choice** survives reboots in
-  `main-agent.json`; a later `RO_AGENT` edit wins.
 - **`capabilities.agents`** lists adapters found on `PATH`, plus running
   ones.
-- **No table or column.** Who started, changed or ended an agent is in the
-  ledger (`terminal_session.start_requested`, `end_requested`,
-  `command_refused`). `slot` and `branch` in the API are derived from the
-  tmux name.
+- **No table or column.** Who started, changed or ended an agent, and
+  where, is in the ledger (`terminal_session.start_requested`,
+  `end_requested`, `command_refused`).
 - Backend P1–P7 by Claude Code; UI P8 by Gemini or Codex (D-017).
 
-**Why:** the owner's goal is several agents working towards one goal;
-separate worktrees stop parallel agents overwriting each other, and a
-branch per piece of work is the shape supervised runs and later Objectives
-and WorkUnits already use. The worker announcing what tmux runs removes the
-mismatch that made changing agents need SSH.
-**Rules out:** parallel agents sharing one directory; carrying a
-conversation between agents; removing worktrees, merging branches or diff
-views from the dashboard in this step; slot labels or first prompts (need
-their own design and a column); restarting agents automatically; queuing
-commands for an offline worker; typing into an agent to end it.
+**Why:** an agent started in the right project folder has that project's
+instructions and history; several agents in different projects at once is
+the first, smallest step of orchestration. Announcing what tmux runs
+removes the mismatch that made changing agents need SSH.
+**Rules out, for this version:** two agents in one folder (worktrees come
+next); folders outside `RO_PROJECTS_DIR` other than `RO_WORKSPACE_DIR`;
+creating or cloning folders from the dashboard; carrying a conversation
+between agents; tab labels or first prompts; restarting agents
+automatically; queuing commands for an offline worker; typing into an
+agent to end it.
 
 ## D-036 · 2026-10-18 · CI, releases and deploys run on the VPS; GitHub Actions is retired
 

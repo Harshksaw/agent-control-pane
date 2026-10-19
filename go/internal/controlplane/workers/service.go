@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
@@ -313,20 +315,25 @@ func (s *Service) Get(ctx context.Context, id, accountID string) (View, error) {
 	return s.view(r, s.clock.Now()), nil
 }
 
-// AppearanceUpdate is a change to the owner's name and icon for a worker. A
-// nil field is left as it is; a pointer to "" clears it.
-type AppearanceUpdate struct {
-	Name *string
-	Icon *worker.Icon // a pointer to the zero Icon clears it
+// Update is a change to what the owner keeps on a worker: its name and
+// icon (D-032), tags and notes (D-034). A nil field is left as it is; a
+// pointer to the zero value ("", the zero Icon, an empty slice) clears it.
+type Update struct {
+	Name  *string
+	Icon  *worker.Icon
+	Tags  *[]string
+	Notes *string
 }
 
-// UpdateAppearance applies u for the worker's owner and returns the worker
-// as it is now. Any other account, or none, gets store.ErrNotFound. A name
-// or icon that fails validation is worker.ErrInvalidName or ErrInvalidIcon.
-// Each field that changes appends a ledger event; one set to the value it
-// already had appends nothing.
-func (s *Service) UpdateAppearance(ctx context.Context, workerID, accountID string, u AppearanceUpdate) (View, error) {
-	var name, icon string
+// Update applies u for the worker's owner and returns the worker as it is
+// now. Any other account, or none, gets store.ErrNotFound. A field that
+// fails validation is the domain's error for it (worker.ErrInvalidName,
+// ErrInvalidIcon, ErrInvalidTag, ErrTooManyTags or ErrInvalidNotes), and
+// nothing is changed. Each field that changes appends a ledger event; one
+// set to the value it already had appends nothing.
+func (s *Service) Update(ctx context.Context, workerID, accountID string, u Update) (View, error) {
+	var name, icon, notes string
+	var tags []string
 	if u.Name != nil && *u.Name != "" {
 		n, err := worker.NormalizeName(*u.Name)
 		if err != nil {
@@ -339,6 +346,20 @@ func (s *Service) UpdateAppearance(ctx context.Context, workerID, accountID stri
 			return View{}, err
 		}
 		icon = u.Icon.String()
+	}
+	if u.Tags != nil {
+		t, err := worker.NormalizeTags(*u.Tags)
+		if err != nil {
+			return View{}, err
+		}
+		tags = t
+	}
+	if u.Notes != nil {
+		n, err := worker.NormalizeNotes(*u.Notes)
+		if err != nil {
+			return View{}, err
+		}
+		notes = n
 	}
 	if _, err := s.Get(ctx, workerID, accountID); err != nil {
 		return View{}, err
@@ -365,6 +386,29 @@ func (s *Service) UpdateAppearance(ctx context.Context, workerID, accountID stri
 			if prev != icon {
 				evts = append(evts, events.New(events.WorkerIconChanged, events.SubjectWorker, workerID, now, map[string]any{
 					"account_id": accountID, "icon": icon,
+				}))
+			}
+		}
+		if u.Tags != nil {
+			prev, err := tx.SetWorkerTags(ctx, workerID, tags)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(prev, tags) {
+				evts = append(evts, events.New(events.WorkerTagsChanged, events.SubjectWorker, workerID, now, map[string]any{
+					"account_id": accountID, "tags": tags,
+				}))
+			}
+		}
+		if u.Notes != nil {
+			prev, err := tx.SetWorkerNotes(ctx, workerID, notes)
+			if err != nil {
+				return err
+			}
+			// The text stays out of the ledger; its length says enough.
+			if prev != notes {
+				evts = append(evts, events.New(events.WorkerNotesChanged, events.SubjectWorker, workerID, now, map[string]any{
+					"account_id": accountID, "length": utf8.RuneCountInString(notes),
 				}))
 			}
 		}

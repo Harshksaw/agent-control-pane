@@ -697,7 +697,7 @@ rules (left out is unchanged; null clears):
 There is no tag filter on `GET /api/v1/workers`: a fleet is a few dozen
 workers at most, and the dashboard filters what it has.
 
-`ro worker` prints the tags and the first line of the notes.
+`ro worker status` prints the tags and the first line of the notes.
 
 ### 13.3 UI (Gemini or Codex)
 
@@ -723,13 +723,13 @@ workers at most, and the dashboard filters what it has.
 ### 13.4 Tasks
 
 Backend (one PR, Claude Code):
-- [ ] N1 Migration `00006_worker_tags_notes.sql`; `worker.Worker` gains
+- [x] N1 Migration `00006_worker_tags_notes.sql`; `worker.Worker` gains
       `Tags`, `Notes`; normalising in `domain/worker`; postgres and
       memory stores; `SetWorkerTags`, `SetWorkerNotes` on `Tx`; store
       contract tests.
-- [ ] N2 `Service.Update` (was `UpdateAppearance`) takes tags and notes,
+- [x] N2 `Service.Update` (was `UpdateAppearance`) takes tags and notes,
       with events; `PATCH` and `Worker` in OpenAPI and the handler;
-      `@ro/api-client` types; `ro worker`; handler and service tests.
+      `@ro/api-client` types; `ro worker status`; handler and service tests.
 
 UI (one PR after N2, Gemini or Codex):
 - [ ] N3 Card subtitle and chips; the fleet tag filter with `?tag=`; the

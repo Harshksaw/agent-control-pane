@@ -36,6 +36,15 @@ const FeatureTerminalSessions = "terminal_sessions"
 // handles them. Execution messages flow only on a connection where both did.
 const FeatureManagedRuns = "managed_runs"
 
+// FeatureParallelTerminals names parallel terminal sessions (D-035): several
+// agents at once, each in its own tmux session and folder, started and
+// ended by SessionStart and SessionEnd. A worker lists it in
+// WorkerCapabilities.features with max_terminal_sessions; a control plane
+// lists it in WorkerWelcome.features. SessionStart, SessionEnd,
+// SessionCommandRefused and ProjectsReport flow only on a connection where
+// both did.
+const FeatureParallelTerminals = "parallel_terminals"
+
 // executionPackage is the protobuf package of the supervised-runs messages.
 const executionPackage protoreflect.FullName = "orchestrator.execution.v1"
 

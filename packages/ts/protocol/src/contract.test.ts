@@ -199,3 +199,67 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
     expect(reply.value.answers[0]?.lastContiguousSeq).toBe(12n);
   });
 });
+
+describe("parallel terminals contract (D-035)", () => {
+  const sessionId = "tsess_01j00000000000000000000000";
+
+  function worker(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  function controlPlane(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  it("decodes a hello with parallel_terminals", () => {
+    const body = worker("worker_message_hello_parallel.binpb");
+    if (body.case !== "hello") throw new Error(`body ${body.case}`);
+    expect(body.value.capabilities?.features).toContain("parallel_terminals");
+    expect(body.value.capabilities?.maxTerminalSessions).toBe(4);
+  });
+
+  it("decodes an announce that replaces a session, and its assignment", () => {
+    const announce = worker("worker_message_session_announce_replaces.binpb");
+    if (announce.case !== "sessionAnnounce") throw new Error(`body ${announce.case}`);
+    expect(announce.value.tmuxName).toBe("ro-k3f9");
+    expect(announce.value.replacesSessionId).toBe(sessionId);
+    expect(announce.value.startRequestId).toBe("treq_01j00000000000000000000000");
+
+    const assigned = controlPlane("control_plane_message_session_assigned_slot.binpb");
+    if (assigned.case !== "sessionAssigned") throw new Error(`body ${assigned.case}`);
+    expect(assigned.value.tmuxName).toBe("ro-k3f9");
+  });
+
+  it("decodes SessionStart and SessionEnd", () => {
+    const start = controlPlane("control_plane_message_session_start.binpb");
+    if (start.case !== "sessionStart") throw new Error(`body ${start.case}`);
+    expect(start.value.agentType).toBe("codex");
+    expect(start.value.directory).toBe("~/projects/website");
+    expect(start.value.replacesSessionId).toBe(sessionId);
+
+    const end = controlPlane("control_plane_message_session_end.binpb");
+    if (end.case !== "sessionEnd") throw new Error(`body ${end.case}`);
+    expect(end.value.sessionId).toBe(sessionId);
+  });
+
+  it("decodes SessionCommandRefused and ProjectsReport", () => {
+    const refused = worker("worker_message_session_command_refused.binpb");
+    if (refused.case !== "sessionCommandRefused") throw new Error(`body ${refused.case}`);
+    expect(refused.value.reason).toBe(workerV1.SessionCommandRefused_Reason.FOLDER_IN_USE);
+
+    const report = worker("worker_message_projects_report.binpb");
+    if (report.case !== "projectsReport") throw new Error(`body ${report.case}`);
+    expect(report.value.root).toBe("/home/ro-agent");
+    expect(report.value.projects.map((p) => [p.path, p.git])).toEqual([
+      ["/home/ro-agent/projects/website", true],
+      ["/home/ro-agent/notes", false],
+    ]);
+    expect(report.value.truncated).toBe(true);
+  });
+});

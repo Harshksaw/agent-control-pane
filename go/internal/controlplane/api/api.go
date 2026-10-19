@@ -211,6 +211,8 @@ type workerJSON struct {
 	HostName        string       `json:"host_name"`
 	Name            *string      `json:"name"`
 	Icon            *iconJSON    `json:"icon"`
+	Tags            []string     `json:"tags"`
+	Notes           *string      `json:"notes"`
 	Status          string       `json:"status"`
 	OS              string       `json:"os"`
 	Architecture    string       `json:"architecture"`
@@ -256,6 +258,10 @@ func toJSON(v workers.View) workerJSON {
 	if icon, ok := worker.ParseIcon(v.Worker.Icon); ok {
 		out.Icon = &iconJSON{Glyph: icon.Glyph, Color: icon.Color}
 	}
+	out.Tags = nonNil(v.Worker.Tags)
+	if v.Worker.Notes != "" {
+		out.Notes = &v.Worker.Notes
+	}
 	if s := v.Session; s != nil {
 		out.Session = &sessionJSON{
 			ID: s.ID, ProtocolVersion: s.ProtocolVersion, StartedAt: s.StartedAt,
@@ -298,16 +304,22 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 // updateWorkerRequest is a PATCH body: a field left out is unchanged, and
 // null clears it, so each is kept raw until it is known which it was.
 type updateWorkerRequest struct {
-	Name json.RawMessage `json:"name"`
-	Icon json.RawMessage `json:"icon"`
+	Name  json.RawMessage `json:"name"`
+	Icon  json.RawMessage `json:"icon"`
+	Tags  json.RawMessage `json:"tags"`
+	Notes json.RawMessage `json:"notes"`
 }
+
+// maxUpdateWorkerBody leaves room for 4000 characters of notes even if
+// every one is sent as a \uXXXX surrogate pair.
+const maxUpdateWorkerBody = 64 << 10
 
 func (h *handlers) updateWorker(w http.ResponseWriter, r *http.Request) {
 	var req updateWorkerRequest
-	if !readJSON(w, r, &req) {
+	if !readJSONMax(w, r, &req, maxUpdateWorkerBody) {
 		return
 	}
-	var u workers.AppearanceUpdate
+	var u workers.Update
 	if req.Name != nil {
 		var name *string
 		if err := json.Unmarshal(req.Name, &name); err != nil {
@@ -337,11 +349,33 @@ func (h *handlers) updateWorker(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	v, err := h.Workers.UpdateAppearance(r.Context(), r.PathValue("id"), accountID(r), u)
+	if req.Tags != nil {
+		// null clears the tags, like [].
+		var tags []string
+		if err := json.Unmarshal(req.Tags, &tags); err != nil {
+			problem(w, http.StatusBadRequest, "Bad Request", "tags must be an array of strings, or null")
+			return
+		}
+		u.Tags = &tags
+	}
+	if req.Notes != nil {
+		// null clears the notes, like "".
+		var notes *string
+		if err := json.Unmarshal(req.Notes, &notes); err != nil {
+			problem(w, http.StatusBadRequest, "Bad Request", "notes must be a string or null")
+			return
+		}
+		if notes == nil {
+			notes = new(string)
+		}
+		u.Notes = notes
+	}
+	v, err := h.Workers.Update(r.Context(), r.PathValue("id"), accountID(r), u)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
-	case errors.Is(err, worker.ErrInvalidName), errors.Is(err, worker.ErrInvalidIcon):
+	case errors.Is(err, worker.ErrInvalidName), errors.Is(err, worker.ErrInvalidIcon),
+		errors.Is(err, worker.ErrInvalidTag), errors.Is(err, worker.ErrTooManyTags), errors.Is(err, worker.ErrInvalidNotes):
 		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
 	case err != nil:
 		h.internalError(w, "update worker", err)
