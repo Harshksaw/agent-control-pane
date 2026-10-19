@@ -1,0 +1,175 @@
+# CI, releases and deploys on the VPS, without GitHub Actions
+
+Status: approved by the owner, 18 Oct (D-036). Replaces the CI workflow
+(`.github/workflows/ci.yml`), the release workflow (`release.yml`) and
+D-033's deploy over SSH. Workers updating themselves (the rest of D-033)
+is unchanged.
+
+## 1. Why
+
+The repository is private, so GitHub Actions runs on the plan's monthly
+minutes. On 18 Oct the owner said Actions "is done": "move away from
+GitHub Actions … do all in house on the VPS". Both workflows were disabled on
+18 Oct (`gh workflow disable`). GitHub stays the git host, the place for
+pull requests and branch protection; nothing else runs there.
+
+## 2. What runs where
+
+```
+GitHub (git, PRs, branch protection)
+   ▲ commit statuses "Go", "TypeScript", "Python", "Protocol", "Generated code"
+   │ fetch, list PRs and tags (one fine-grained token, polled every 30 s)
+   │
+VPS ──────────────────────────────────────────────────────────────────────
+ ro-ci.service       (user ro-ci: token, no sudo but one rule)
+   │ picks the next commit, posts statuses, keeps logs
+   └─ sudo -u ro-ci-run ro-ci-check <check> <sha>
+        (user ro-ci-run: no token, no secrets; runs the commit's code)
+        └─ CI Postgres: container ro-ci-postgres, 127.0.0.1:5434, tmpfs
+ ro-release.service  (user ro-release: signing key; owns /var/www/ro-downloads)
+   │ a new v* tag on main, its five checks green →
+   │ build, smoke test, sign, publish
+   └─ sudo ro-deploy <tag>   (final releases only; D-033's wrapper, now local)
+```
+
+### 2.1 Checks (`ro-ci`)
+
+- **What is checked:** the head of `main`, and the head of every open pull
+  request into `main`, once per commit. Newest `main` first, then pull
+  requests by last update. One commit at a time: the VPS has 4 cores and
+  also runs production.
+- **The five checks** are the jobs of the old `ci.yml`, by the same names,
+  calling the same Task targets, so branch protection and the Taskfile stay
+  the definition:
+
+  | Status | Runs |
+  |---|---|
+  | Go | `task lint:go`, `task test:go` (with `RO_TEST_DATABASE_URL` on the CI Postgres) |
+  | TypeScript | `pnpm install --frozen-lockfile`, `task lint:web`, `task test:web` |
+  | Python | `uv sync --locked`, `task lint:python`, `task test:python` |
+  | Protocol | `task proto:lint`; for a pull request also `task proto:breaking` against `main` |
+  | Generated code | `task generate`, then `git diff --exit-code` |
+
+- **Statuses:** each check posts `pending`, then `success` or `failure`,
+  with a description: "passed in 1m38s" or the first failing line (140
+  characters). `error` with "superseded by <sha>" when a pull request gets
+  a newer head mid-run (the run stops), or "timed out" after 20 minutes.
+- **Logs** stay on the VPS: `/var/lib/ro-ci/logs/<sha>/<check>.log`, kept
+  14 days. They are not served on the web (test output can carry paths and
+  environment). `ro-ci logs <sha> [check]` prints them; `journalctl -u
+  ro-ci` has the summary.
+- **Rerun:** `ro-ci run <sha>` checks a commit again (a flaky test).
+- **Separation:** `ro-ci` holds the GitHub token, which can write commit
+  statuses. The commit's own code (tests, Taskfile, scripts) runs as
+  `ro-ci-run`, which cannot read the token, so a pull request cannot mark
+  another commit green. `ro-ci`'s one sudo rule is to run
+  `/opt/ro-ci/bin/ro-ci-check` as `ro-ci-run`. Neither user is in `sudo`,
+  `docker` or `adm` (review F-01).
+- **Workspace:** a bare mirror at `/var/lib/ro-ci-run/repo.git`, fetched
+  per run; a fresh worktree per check, removed afterwards. Go, pnpm and uv
+  caches persist under `/var/lib/ro-ci-run/cache`.
+- **Database:** `ro-ci-postgres`, its own container with data on tmpfs,
+  started by a root systemd unit. Never the container that hosts `ro_prod`
+  (review F-20). The test database is created by the same
+  `01-test-database.sql` compose uses.
+- **Toolchains** are root-owned and read-only under `/opt/ro-ci/toolchain`:
+  Go (the version in `go/go.mod`), Node 22 with pnpm (corepack), uv, buf,
+  Task, golangci-lint v2.14.0 (pinned, as in `ci.yml`). Not under
+  `/home/ubuntu`, so the units can use `ProtectHome=yes`.
+- **Production comes first:** both CI units run with `Nice=10`,
+  `CPUWeight=20`, `IOWeight=20`, `MemoryMax=8G`, `TasksMax=2048`,
+  `ProtectSystem=strict` (writable: their own `/var/lib` directory),
+  `ProtectHome=yes` and `PrivateTmp=yes`.
+
+### 2.2 Releases (`ro-release`)
+
+Cutting a release does not change: `git tag v1.2.3 && git push origin
+v1.2.3` on a commit in `main`.
+
+- `ro-release` polls tags every 30 s. A tag `vX.Y.Z` or `vX.Y.Z-rc1` that is
+  on `main`, has all five statuses `success`, and is not yet under
+  `/var/www/ro-downloads/` is released. A tag whose checks are still
+  running waits; one with a failed check is skipped and logged.
+- Steps, as the old `release.yml`: `scripts/release/build.sh`,
+  `scripts/release/smoke.sh`, sign `SHA256SUMS` with
+  `/etc/ro-release/signing.key` (`ro-release`, 0600) through
+  `ro-release-sign`, verify it against the keys built into the code, then
+  publish into `/var/www/ro-downloads/<tag>/` without overwriting anything.
+  A final release then replaces `install.sh` and, last, `LATEST`.
+- A final release is then deployed: `sudo -n /usr/local/sbin/ro-deploy
+  <tag>`, `ro-release`'s only sudo rule. `ro-deploy` keeps its checks (a
+  final tag, on `main`, equal to `LATEST`), backup and rollback.
+- Logs: `/var/lib/ro-release/logs/<tag>.log` and `journalctl -u
+  ro-release`.
+
+### 2.3 The signing key
+
+The GitHub secret `RELEASE_SIGNING_KEY` cannot be read back, so the VPS
+gets a **new key**. `go/internal/worker/update/keys.go` swaps the GitHub
+key's public half for the new one. No worker trusts the old key yet (it
+first ships in v0.4.0, which is not cut), so nothing is lost. The owner
+copies the private key off the VPS once and keeps it offline: if the VPS
+is lost, a new key means every worker needs one manual re-run.
+
+### 2.4 GitHub's side
+
+- **One fine-grained token,** owned by the owner, for this repository
+  only: Commit statuses read and write, Contents read, Pull requests read,
+  Metadata read; one year. At `/etc/ro-ci/github-token`, `root:ro-gh`,
+  0640, with `ro-ci` and `ro-release` in `ro-gh`.
+- **Branch protection:** the five required checks are bound to the GitHub
+  Actions app today (`app_id` 15368), which statuses from a token do not
+  satisfy. At cut-over they become "any source" (the `contexts` list),
+  keeping the same names and `strict`.
+- **Removed at cut-over:** both workflow files; the secrets
+  `RELEASE_SSH_KEY`, `RELEASE_SSH_KNOWN_HOSTS`, `RELEASE_SIGNING_KEY`; the
+  variables `RELEASE_DOWNLOAD_URL`, `RELEASE_SSH_HOST`; the `downloads`
+  environment; `ro-release`'s SSH key for CI. D-033's SSH deploy path
+  (`ro-deploy` user, forced key, `deploy-access` stage) was never set up,
+  so it is deleted, not migrated.
+
+## 3. Until it is live
+
+PRs cannot pass branch protection while nothing reports the five checks.
+Until cut-over (task C5), whoever opens a PR runs the same checks on the
+VPS (`task lint`, `task test` with `RO_TEST_DATABASE_URL`, `task generate`
+then `git diff --exit-code`) and says so in the PR; the owner merges with
+an admin override. No release is cut until C5.
+
+## 4. Tasks (Claude Code; one PR each, C5 by the owner and Claude Code)
+
+- [ ] C1 `go/cmd/ro-ci` and `go/internal/ci`: the GitHub client (open PRs
+      into `main`, the `main` head, tags, statuses), the scheduler (order,
+      once per commit, supersede, rerun), the runner that calls
+      `ro-ci-check` through sudo, statuses and log retention, `ro-ci run`
+      and `ro-ci logs`. Tests against a fake GitHub (`httptest`) and a
+      fake runner.
+- [ ] C2 `infra/ci/ro-ci-check`: mirror fetch, worktree at the commit,
+      the environment (CI Postgres URL, caches, toolchain `PATH`), one
+      check with a 20-minute limit, clean-up. pytest tests in the style of
+      `infra/deploy/tests`.
+- [ ] C3 `ro-ci release` (run as `ro-release`): the tag gate, build,
+      smoke test, sign, verify, publish without overwriting, `LATEST` last,
+      deploy for finals. Tests with fakes for each step.
+- [ ] C4 `install.sh ci` stage (root): the three users and `ro-gh`, the
+      toolchains, `ro-ci-postgres`, the units with their limits, the two
+      sudo rules (checked with `visudo -c`), the token read from stdin, a
+      new signing key (prints the public half). Installer tests.
+- [ ] C5 Cut-over: the owner makes the token and runs `install.sh ci`;
+      `keys.go` gets the new public key; protection moves to any source;
+      a no-op PR shows five green statuses; the workflow files, secrets,
+      variables and the `downloads` environment are removed; v0.4.0 is the
+      first release cut on the VPS. `AGENTS.md`, `infra/deploy/README.md`
+      and `docs/install.md` updated.
+
+## 5. Ruled out
+
+- **A self-hosted GitHub runner:** free, and the least work, but still
+  GitHub Actions; the owner chose to leave it.
+- **Another hosted CI** (GitLab, Buildkite, Drone cloud): the same minutes
+  problem elsewhere.
+- **A webhook into the VPS:** a public endpoint to secure for a 30-second
+  saving; polling needs nothing inbound.
+- **Running the commit's code as the user that holds the token,** or as
+  `ubuntu`.
+- **The `ro_prod` Postgres container for tests.**

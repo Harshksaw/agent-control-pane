@@ -656,3 +656,40 @@ conversation between agents; removing worktrees, merging branches or diff
 views from the dashboard in this step; slot labels or first prompts (need
 their own design and a column); restarting agents automatically; queuing
 commands for an offline worker; typing into an agent to end it.
+
+## D-036 · 2026-10-18 · CI, releases and deploys run on the VPS; GitHub Actions is retired
+
+Asked for by the owner: "move away from GitHub Actions … do all in house on
+the VPS". The owner chose a fully in-house setup over a self-hosted GitHub
+runner, and to disable the workflows at once. Design:
+`docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
+
+- **Both workflows were disabled on 18 Oct** and are deleted at cut-over.
+  GitHub stays the git host and keeps pull requests and branch protection.
+- **`ro-ci` on the VPS** polls GitHub every 30 s and runs the five checks
+  of the old `ci.yml` (same names, same Task targets) on `main` and every
+  open PR into `main`, one commit at a time, and posts them as commit
+  statuses. Branch protection's checks move from the GitHub Actions app
+  to any source.
+- **The commit's code runs as `ro-ci-run`,** which has no token and no
+  secrets; `ro-ci` holds the token and may only run `ro-ci-check` as
+  `ro-ci-run`. Tests use their own Postgres container on tmpfs, never the
+  one that hosts `ro_prod`. The CI units run at low CPU, IO and memory
+  priority, so production comes first.
+- **`ro-release` on the VPS** builds, smoke-tests, signs and publishes a
+  `v*` tag on `main` once its five checks are green, then runs
+  `ro-deploy` locally for a final release. D-033's deploy over SSH is
+  dropped before it was ever set up.
+- **A new signing key,** made on the VPS; `keys.go` swaps the GitHub one
+  out before v0.4.0, the first release to carry any key.
+- Until cut-over, PR authors run the checks on the VPS by hand and the
+  owner merges with an admin override; no release is cut.
+
+**Why:** the owner no longer wants GitHub Actions (a private repository
+runs on the plan's monthly minutes). The VPS already builds and serves
+the releases and hosts production, so it can check, release and deploy
+too.
+**Rules out:** a self-hosted GitHub runner; another hosted CI; an inbound
+webhook (polling needs nothing exposed); running a commit's code as a user
+that can write statuses or as `ubuntu`; testing against the production
+Postgres container; D-033's `ro-deploy` SSH user and forced key.
