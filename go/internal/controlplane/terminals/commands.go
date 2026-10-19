@@ -163,7 +163,14 @@ func (c *Commands) Restart(ctx context.Context, accountID, sessionID, agentType,
 	if err := folderFree(live, dir, rec.ID); err != nil {
 		return Request{}, err
 	}
-	r := &Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: directory,
+	// An ended tab may no longer exist on the worker (an extra tab is
+	// removed when its agent ends, and none survives a reboot), so starting
+	// it again names its folder rather than leaving it to the worker.
+	sendDir := directory
+	if sendDir == "" && !rec.Live() {
+		sendDir = rec.WorkspaceDir
+	}
+	r := &Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: sendDir,
 		SessionID: rec.ID, TmuxName: rec.TmuxName, creates: !rec.Live()}
 	replaces := ""
 	if rec.Live() {
