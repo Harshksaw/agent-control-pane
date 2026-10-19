@@ -469,6 +469,14 @@ if has systemctl && systemctl --user is-active --quiet ro-worker.service 2>/dev/
 	systemctl --user stop ro-worker.service
 	ok "stopped the running worker to join again"
 fi
+# An agent already running in ro-main keeps running (D-035): tmux records
+# which agent it is, and the worker announces that. The agent chosen here
+# applies the next time ro-main starts.
+running_agent=
+if has tmux && tmux has-session -t '=ro-main' 2>/dev/null; then
+	running_agent=$(tmux show-options -t '=ro-main:' -qv @ro_agent 2>/dev/null || true)
+	[ -n "$running_agent" ] || running_agent="the agent it was started with"
+fi
 cfg=${XDG_CONFIG_HOME:-$HOME/.config}/remote-orchestrator
 env_file=$cfg/worker.env
 mkdir -p "$cfg" "$HOME/ro-workspace"
@@ -483,6 +491,10 @@ umask 077
 	echo "RO_AGENT=$agent"
 	echo "RO_TMUX_SESSION=ro-main"
 	echo "RO_WORKSPACE_DIR=$HOME/ro-workspace"
+	# More agents can be started from the dashboard, each in a folder under
+	# this root, one agent per folder (D-035).
+	echo "# RO_PROJECTS_DIR=$HOME"
+	echo "# RO_MAX_TERMINALS=4"
 	[ -n "$name" ] && echo "RO_WORKER_DISPLAY_NAME=$name"
 	case ":$PATH:" in *":$dir:"*) echo "PATH=$PATH" ;; *) echo "PATH=$dir:$PATH" ;; esac
 } >"$env_file"
@@ -578,7 +590,12 @@ else
 	say "  Check the dashboard in a minute, or: journalctl --user -u ro-worker -n 30"
 fi
 say "  Worker:     ${name:-$(hostname)} ($agent, $os/$arch, $version)"
+if [ -n "$running_agent" ] && [ "$running_agent" != "$agent" ]; then
+	say "  Agent:      the running terminal keeps $running_agent; $agent starts next time."
+	say "              To switch now: dashboard -> the worker -> its tab's menu -> Change agent"
+fi
 say "  Dashboard:  $server  -> sign in -> Workers -> open its terminal"
+say "  More:       start more agents from the worker's page (+ Agent), each in its own folder"
 say "  Logs:       journalctl --user -u ro-worker -f"
 say "  Stop:       systemctl --user stop ro-worker"
 if [ "$linger" != yes ]; then

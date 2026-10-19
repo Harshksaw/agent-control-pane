@@ -162,7 +162,8 @@ On Linux with systemd:
 journalctl --user -u ro-worker -f        # follow the worker's log
 systemctl --user restart ro-worker       # restart (the agent's tmux session stays)
 systemctl --user stop ro-worker          # stop
-tmux attach -t ro-main                   # look at the agent's session locally
+tmux attach -t ro-main                   # look at the main agent's session locally
+tmux ls                                  # every agent's session (ro-main, ro-xxxx)
 ```
 
 **Keep it running after you log out.** systemd stops user services at logout
@@ -170,6 +171,49 @@ unless lingering is on. The installer reminds you when it is off:
 
 ```sh
 sudo loginctl enable-linger $USER
+```
+
+## Running several agents
+
+A worker can run several agents at once, each in its own folder and its own
+tab on the worker's page (D-035). The agent the installer set up runs in
+`~/ro-workspace` as the main tab; start more with **+ Agent**: choose the
+agent and the project folder. Running it in the project's folder gives it
+that project's `AGENTS.md` or `CLAUDE.md`, files and git history.
+
+- **One agent per folder.** A folder where an agent runs, or a folder inside
+  or around it, is refused. Two agents on one project (each on its own git
+  branch) is a later step.
+- **Which folders.** Any folder under `RO_PROJECTS_DIR`, by default the home
+  directory of the user running the worker, and `RO_WORKSPACE_DIR`. The
+  page lists folders two levels down, git repositories first; you can also
+  type a path such as `~/projects/shop-api`.
+- **How many.** `RO_MAX_TERMINALS`, 4 by default, the main tab included.
+  Every agent uses memory and its provider's quota.
+- **Change or restart an agent** from its tab's menu. The agent's
+  conversation and terminal history end; the files stay, uncommitted
+  changes too. To carry context over, ask the agent to write a handoff note
+  first. **End** stops it and leaves its folder as it was.
+- **Restarts.** Restarting `ro-worker` (or an automatic update) reconnects
+  to every running agent. After a reboot only the main tab starts again,
+  with the agent and folder last chosen for it in the dashboard.
+- **Changing `RO_AGENT` by hand** applies to the next start of the main tab;
+  the agent running now keeps running. Re-running the installer with
+  another `--agent` is safe for the same reason. To switch at once, use the
+  tab's menu.
+
+Each agent runs in its own tmux session: `tmux ls` shows `ro-main` and
+`ro-xxxx` sessions, and `tmux attach -t ro-xxxx` looks at one locally. These
+need a worker and control plane that support it (feature
+`parallel_terminals`); an older worker shows "Update this worker to run
+agents in parallel".
+
+To set the options, add them to `~/.config/remote-orchestrator/worker.env`
+and restart the worker:
+
+```sh
+RO_PROJECTS_DIR=/home/ro-agent/projects
+RO_MAX_TERMINALS=3
 ```
 
 ## When something fails

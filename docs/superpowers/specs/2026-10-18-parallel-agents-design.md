@@ -461,7 +461,7 @@ Backend, Claude Code, one PR each:
       change one agent's folder while the other streams; a refused second
       agent in a busy folder; end one; a disconnect between kill and
       announce; worker restart re-attaching both.
-- [ ] P7 Installer (§4.11); `docs/install.md` "Running several agents".
+- [x] P7 Installer (§4.11); `docs/install.md` "Running several agents".
 
 UI, Gemini or Codex, after P5:
 
