@@ -45,6 +45,23 @@ func saveCredential(t *testing.T, dir, serverURL string) {
 
 func quietLog() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard, nil)) }
 
+// Every slot's announce must fit the control queue on connect.
+func TestLoadConfigBoundsMaxTerminals(t *testing.T) {
+	for v, ok := range map[string]bool{"": true, "1": true, "12": true, "0": false, "13": false, "-1": false} {
+		env := map[string]string{"RO_WORKER_STATE_DIR": t.TempDir()}
+		if v != "" {
+			env["RO_MAX_TERMINALS"] = v
+		}
+		cfg, err := daemon.LoadConfig(config.FromMap(env))
+		if (err == nil) != ok {
+			t.Errorf("RO_MAX_TERMINALS=%q: err %v, want ok %v", v, err, ok)
+		}
+		if v == "" && cfg.MaxTerminals != 4 {
+			t.Errorf("default RO_MAX_TERMINALS = %d, want 4", cfg.MaxTerminals)
+		}
+	}
+}
+
 func TestLoadConfigReadsTheSessionSettings(t *testing.T) {
 	cfg, err := daemon.LoadConfig(config.FromMap(map[string]string{
 		"RO_WORKER_STATE_DIR": t.TempDir(),
