@@ -457,7 +457,7 @@ Backend, Claude Code, one PR each:
       events.
 - [x] P5 API: the three routes, `terminal_requests`, `projects`, `slot`,
       OpenAPI, `@ro/api-client`; handler tests.
-- [ ] P6 End-to-end: two agents in two folders with a viewer on each;
+- [x] P6 End-to-end: two agents in two folders with a viewer on each;
       change one agent's folder while the other streams; a refused second
       agent in a busy folder; end one; a disconnect between kill and
       announce; worker restart re-attaching both.
