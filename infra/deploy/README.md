@@ -62,6 +62,7 @@ sudo -E bash infra/deploy/install.sh app          # build, database, services, b
 sudo -E bash infra/deploy/install.sh tls          # once DNS points here: certificate, nginx site, port 3000 closed
 sudo -E bash infra/deploy/install.sh worker CODE  # after /setup and Add worker
 sudo -E bash infra/deploy/install.sh update       # later: pull main, rebuild, migrate, restart
+sudo -E bash infra/deploy/install.sh deploy-access 'ssh-ed25519 AAAA… ci-deploy'   # once: CI deploys releases
 ```
 
 `app` creates its own database role and database (`ro_prod`) with a
@@ -72,6 +73,36 @@ If nginx rejects the new site, `tls` restores the previous configuration
 and stops before changing firewall rules. Worker startup and restart
 failures also fail their stage; an inactive worker stays stopped during
 an update.
+
+The build stamps its version: the release tag when `RO_DEPLOY_REF` is one
+(`RO_DEPLOY_REF=v1.2.3`), otherwise `0.0.0-dev+<commit>`. A healthy deploy
+of a release writes it to `/opt/remote-orchestrator/DEPLOYED`.
+
+## Deploys from CI (D-033)
+
+After a final release is published, the release workflow's `deploy` job
+runs `ssh ro-deploy@<host> v1.2.3`. `ro-deploy` has no password and is not
+in `sudo`, `docker` or `adm`; its one key is forced to
+`sudo -n /usr/local/sbin/ro-deploy "$SSH_ORIGINAL_COMMAND"`, and sudoers
+lets it run that and nothing else. `ro-deploy` (root-owned, from this
+directory) deploys only a version that is `vX.Y.Z`, equals
+`/var/www/ro-downloads/LATEST`, is on `main`, and is not already in
+`DEPLOYED`. It takes a backup, runs that release's own `install.sh update`,
+and if that fails, deploys the version in `DEPLOYED` again. It never
+restores the database. It logs to the CI job and the journal
+(`journalctl -t ro-deploy`).
+
+Set up once:
+
+```sh
+ssh-keygen -t ed25519 -N '' -C ci-deploy -f deploy-key
+sudo RO_HOST=cockpit.harshsaw.ca bash infra/deploy/install.sh deploy-access "$(cat deploy-key.pub)"
+gh secret set DEPLOY_SSH_KEY --env production < deploy-key && shred -u deploy-key
+```
+
+Until `DEPLOY_SSH_KEY` is set, the deploy job is skipped with a warning.
+A deploy by hand is `sudo /usr/local/sbin/ro-deploy v1.2.3` (the same
+checks), or `install.sh update` as before.
 
 ## Release downloads (D-020)
 
