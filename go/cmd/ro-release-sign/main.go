@@ -1,14 +1,15 @@
 // Command ro-release-sign signs a release's SHA256SUMS for ro-worker's
-// self-update (D-033). CI runs it in the publish job; it is not shipped in
-// the release packages.
+// self-update (D-033). ro-release-build runs it on the VPS (D-036); it is
+// not shipped in the release packages.
 //
 //	ro-release-sign keygen                          print a new key pair
 //	ro-release-sign sign VERSION SHA256SUMS         write SHA256SUMS.sig next to it
 //	ro-release-sign verify VERSION SHA256SUMS [PUBLIC_KEY]
 //
 // sign reads the private key (a base64 seed, from keygen) from
-// RO_RELEASE_SIGNING_KEY. verify checks against PUBLIC_KEY, or against the
-// keys built into ro-worker when it is left out.
+// RO_RELEASE_SIGNING_KEY, which ro-release-build fills from
+// /etc/ro-release/signing.key. verify checks against PUBLIC_KEY, or against
+// the keys built into ro-worker when it is left out.
 package main
 
 import (
@@ -44,7 +45,7 @@ func run(args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "private (secret RELEASE_SIGNING_KEY): %s\npublic  (go/internal/worker/update/keys.go): %s\n", priv, pub)
+		_, err = fmt.Fprintf(out, "private (/etc/ro-release/signing.key): %s\npublic  (go/internal/worker/update/keys.go): %s\n", priv, pub)
 		return err
 	case args[0] == "sign" && len(args) == 3:
 		key, err := release.ParsePrivateKey(os.Getenv("RO_RELEASE_SIGNING_KEY"))

@@ -155,52 +155,6 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(["systemctl", "restart", "ro-worker"], self.commands())
 
-    # install copies files into out/ under their final names, so the test
-    # can read what deploy-access would install.
-    COPYING_INSTALL = r'''
-install() {
-    local src="${@: -2:1}" dst="${@: -1}"
-    [ -f "$src" ] && cp "$src" "$TEST_OUT/$(basename "$dst")"
-    return 0
-}
-'''
-
-    def test_deploy_access_writes_a_forced_command_key_and_narrow_sudoers(self):
-        out = self.root / "out"
-        out.mkdir()
-        (self.root / "etc/remote-orchestrator").mkdir(parents=True)  # install -d is stubbed
-        key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl ci-deploy"
-        result = self.run_stage(
-            "deploy-access", key, extra=self.COPYING_INSTALL, TEST_OUT=str(out),
-        )
-        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-        authorized = (out / "authorized_keys").read_text()
-        self.assertEqual(
-            authorized,
-            'restrict,command="sudo -n /usr/local/sbin/ro-deploy \\"$SSH_ORIGINAL_COMMAND\\"" ' + key + "\n",
-        )
-        check = subprocess.run(
-            ["ssh-keygen", "-l", "-f", str(out / "authorized_keys")],
-            capture_output=True, text=True,
-        )
-        self.assertEqual(check.returncode, 0, check.stderr)
-        self.assertEqual(
-            (out / "ro-deploy").read_text(),
-            "ro-deploy ALL=(root) NOPASSWD: /usr/local/sbin/ro-deploy\n",
-        )
-        self.assertIn(["passwd", "-l", "ro-deploy"], self.commands())
-        self.assertEqual(
-            (self.root / "etc/remote-orchestrator/deploy.env").read_text(),
-            "RO_HOST=app.review.invalid\n",
-        )
-
-    def test_deploy_access_refuses_anything_but_one_ed25519_key(self):
-        for key in ("ssh-rsa AAAAB3Nza x", 'ssh-ed25519 AAAAC3 x" ,command="id', "ssh-ed25519 AAAAC3 a\\b"):
-            with self.subTest(key=key):
-                result = self.run_stage("deploy-access", key)
-                self.assertNotEqual(result.returncode, 0)
-        self.assertFalse(any(c[0] in ("useradd", "passwd", "visudo") for c in self.commands()))
-
 
 if __name__ == "__main__":
     unittest.main()

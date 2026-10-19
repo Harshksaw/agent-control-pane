@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Deploy one published release to this host (D-033). CI's deploy job
-# reaches it over SSH as ro-deploy, whose only key is forced to run
-#   sudo /usr/local/sbin/ro-deploy "$SSH_ORIGINAL_COMMAND"
-# so the one thing GitHub can ask for is a version. It is deployed only if
-# it is a final release (vX.Y.Z), is the published LATEST, and is on main.
+# Deploy one published release to this host (D-033, D-036). ro-release asks
+# for it once a release is published: ro-deploy-request.path runs
+# ro-deploy-request as root, which passes on only a final tag. It is
+# deployed only if it is a final release (vX.Y.Z), is the published
+# LATEST, and is on main.
 #
-# Installed root-owned by install.sh's app, update and deploy-access stages.
-# By hand:  sudo /usr/local/sbin/ro-deploy v1.2.3
+# Installed root-owned by infra/ci/install.sh and by infra/deploy/install.sh's
+# app and update stages. By hand:  sudo /usr/local/sbin/ro-deploy v1.2.3
 #
 # Steps: lock, skip if already deployed, back up the database, run the
 # release's own `install.sh update`, record it in DEPLOYED. If the update
@@ -35,7 +35,7 @@ tag=${1:-}
 # The forced command passes SSH's requested command as one word; anything
 # else (spaces, options, shell syntax) fails this check.
 [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "refusing '$tag': only a final release like v1.2.3 is deployed"
-[ -r "$ENV_FILE" ] || fail "$ENV_FILE is missing (run install.sh deploy-access)"
+[ -r "$ENV_FILE" ] || fail "$ENV_FILE is missing (run infra/ci/install.sh)"
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 : "${RO_HOST:?RO_HOST is not set in $ENV_FILE}"

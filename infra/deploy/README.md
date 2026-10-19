@@ -62,7 +62,6 @@ sudo -E bash infra/deploy/install.sh app          # build, database, services, b
 sudo -E bash infra/deploy/install.sh tls          # once DNS points here: certificate, nginx site, port 3000 closed
 sudo -E bash infra/deploy/install.sh worker CODE  # after /setup and Add worker
 sudo -E bash infra/deploy/install.sh update       # later: pull main, rebuild, migrate, restart
-sudo -E bash infra/deploy/install.sh deploy-access 'ssh-ed25519 AAAA… ci-deploy'   # once: CI deploys releases
 ```
 
 `app` creates its own database role and database (`ro_prod`) with a
@@ -78,65 +77,25 @@ The build stamps its version: the release tag when `RO_DEPLOY_REF` is one
 (`RO_DEPLOY_REF=v1.2.3`), otherwise `0.0.0-dev+<commit>`. A healthy deploy
 of a release writes it to `/opt/remote-orchestrator/DEPLOYED`.
 
-## Deploys from CI (D-033)
+## Releases and deploys (D-036)
 
-After a final release is published, the release workflow's `deploy` job
-runs `ssh ro-deploy@<host> v1.2.3`. `ro-deploy` has no password and is not
-in `sudo`, `docker` or `adm`; its one key is forced to
-`sudo -n /usr/local/sbin/ro-deploy "$SSH_ORIGINAL_COMMAND"`, and sudoers
-lets it run that and nothing else. `ro-deploy` (root-owned, from this
-directory) deploys only a version that is `vX.Y.Z`, equals
-`/var/www/ro-downloads/LATEST`, is on `main`, and is not already in
-`DEPLOYED`. It takes a backup, runs that release's own `install.sh update`,
-and if that fails, deploys the version in `DEPLOYED` again. It never
-restores the database. It logs to the CI job and the journal
-(`journalctl -t ro-deploy`).
+Releases are built, signed, published and deployed on this host; GitHub
+Actions is not used. `infra/ci/install.sh` sets it up and
+`infra/ci/README.md` describes it. In short: push a tag `vX.Y.Z` on a
+commit in `main`. Once that commit's five checks are green, `ro-release`
+builds and smoke-tests it, signs `SHA256SUMS`, publishes it under
+`/var/www/ro-downloads/` (nginx serves it at `/downloads/`), moves
+`install.sh` and then `LATEST`, and asks for the deploy. A root path unit
+runs `ro-deploy` with the tag.
 
-Set up once:
-
-```sh
-ssh-keygen -t ed25519 -N '' -C ci-deploy -f deploy-key
-sudo RO_HOST=cockpit.harshsaw.ca bash infra/deploy/install.sh deploy-access "$(cat deploy-key.pub)"
-gh secret set DEPLOY_SSH_KEY --env production < deploy-key && shred -u deploy-key
-```
-
-Until `DEPLOY_SSH_KEY` is set, the deploy job is skipped with a warning.
-A deploy by hand is `sudo /usr/local/sbin/ro-deploy v1.2.3` (the same
-checks), or `install.sh update` as before.
-
-## Release downloads (D-020)
-
-CI publishes release packages to `/downloads/` on this host
-(`.github/workflows/release.yml`). nginx serves `/var/www/ro-downloads/`.
-CI uploads as the `ro-release` account, whose only SSH key is forced to
-`rrsync -wo -no-del /var/www/ro-downloads`: the key can write new files
-there and do nothing else (no shell, no reads, no deletes, no `..`).
-Checked on this host, 15 Oct.
-
-```sh
-sudo apt-get install -y rsync
-sudo useradd --system --create-home --home-dir /var/lib/ro-release --shell /bin/sh ro-release
-sudo install -d -o ro-release -g ro-release -m 0755 /var/www/ro-downloads
-ssh-keygen -t ed25519 -N '' -f release-key       # private half → GitHub secret RELEASE_SSH_KEY
-# /var/lib/ro-release/.ssh/authorized_keys (0600, owner ro-release):
-command="/usr/bin/rrsync -wo -no-del /var/www/ro-downloads",restrict ssh-ed25519 AAAA… github-actions release upload
-```
-
-`RELEASE_SSH_KNOWN_HOSTS` is `<host> ` followed by the first two fields of
-`/etc/ssh/ssh_host_ed25519_key.pub` (`ssh-keyscan` returned nothing here).
-
-### Publishing a release by hand
-
-Until the CI workflow can be pushed (it needs a token with `workflow`
-scope), a release is built and published from this host:
-
-```sh
-scripts/release/build.sh v0.1.0 https://ro.example.com/downloads dist
-scripts/release/smoke.sh v0.1.0 dist          # installs from a local server; checks a tampered tarball is refused
-sudo -u ro-release cp -r dist/v0.1.0 /var/www/ro-downloads/
-sudo -u ro-release cp dist/install.sh /var/www/ro-downloads/install.sh
-echo v0.1.0 | sudo -u ro-release tee /var/www/ro-downloads/LATEST
-```
+`ro-deploy` (root-owned, from this directory) deploys only a version that
+is `vX.Y.Z`, equals `/var/www/ro-downloads/LATEST`, is on `main`, and is
+not already in `DEPLOYED`. It takes a backup, runs that release's own
+`install.sh update`, and if that fails, deploys the version in `DEPLOYED`
+again. It never restores the database. It logs to the journal
+(`journalctl -t ro-deploy`). A deploy by hand is
+`sudo /usr/local/sbin/ro-deploy v1.2.3` (the same checks), or
+`install.sh update` as before.
 
 A published version is never overwritten: bump the version instead.
 
