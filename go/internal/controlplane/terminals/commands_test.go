@@ -253,6 +253,43 @@ func TestAnnounceIgnoresAReplacementInAnotherSlot(t *testing.T) {
 	if main, _ := f.svc.Get(ctx, f.mainID); !main.Live() {
 		t.Fatal("an announce in another slot ended the main session")
 	}
+	// Nor does the bridge treat it as ended: input still reaches it.
+	if err := f.bridge.Input(ctx, f.workerID, f.mainID, []byte("x")); err != nil {
+		t.Fatalf("input to the main session after a bogus replacement: %v", err)
+	}
+}
+
+// A replacement announced after the worker reconnected still ends the old
+// session for its viewers, though the bridge no longer holds it.
+func TestAReplacementAfterAReconnectEndsTheOldSessionForViewers(t *testing.T) {
+	ctx := context.Background()
+	f := newParallelFixture(t, 4, true)
+	f.bridge.WorkerGone(ctx, f.workerID)
+	f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: "codex", WorkspaceDir: "/home/u/api",
+		ReplacesSessionId: f.mainID})
+	if err := f.bridge.Input(ctx, f.workerID, f.mainID, []byte("x")); !errors.Is(err, terminals.ErrSessionEnded) {
+		t.Fatalf("input to the replaced session: %v, want ErrSessionEnded", err)
+	}
+}
+
+// Every pending request that adds a session counts against the limit: a
+// start, and a restart of an ended session in another tab.
+func TestPendingRestartsOfEndedSessionsCountAgainstTheLimit(t *testing.T) {
+	ctx := context.Background()
+	f := newParallelFixture(t, 2, true)
+	ended := f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-abcd", AgentType: "codex", WorkspaceDir: "/home/u/api"})
+	f.bridge.FromWorker(ctx, f.workerID, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionStatus{
+		SessionStatus: &workerv1.SessionStatus{SessionId: ended, State: workerv1.SessionStatus_STATE_EXITED},
+	}})
+	if _, err := f.cmd.StartNew(ctx, pOwner, f.workerID, "codex", "/home/u/web"); err != nil {
+		t.Fatal(err)
+	}
+	f.sent(t)
+	// One live (main) and one pending start: a restart of the ended tab
+	// would make three.
+	if _, err := f.cmd.Restart(ctx, pOwner, ended, "codex", ""); !errors.Is(err, terminals.ErrLimitReached) {
+		t.Fatalf("restart of an ended session at the limit: %v, want ErrLimitReached", err)
+	}
 }
 
 func TestEndAndRefusals(t *testing.T) {
