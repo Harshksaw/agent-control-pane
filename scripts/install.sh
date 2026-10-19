@@ -478,6 +478,8 @@ umask 077
 {
 	echo "# Written by install.sh. The worker service reads this file."
 	echo "RO_WORKER_STATE_DIR=$cfg/worker"
+	# The worker updates itself from here (D-033); RO_AUTO_UPDATE=off stops it.
+	echo "RO_DOWNLOAD_URL=$base"
 	echo "RO_AGENT=$agent"
 	echo "RO_TMUX_SESSION=ro-main"
 	echo "RO_WORKSPACE_DIR=$HOME/ro-workspace"
@@ -485,6 +487,9 @@ umask 077
 	case ":$PATH:" in *":$dir:"*) echo "PATH=$PATH" ;; *) echo "PATH=$dir:$PATH" ;; esac
 } >"$env_file"
 umask 022
+# Installing by hand is a fresh start: versions that failed to start before
+# may be tried again.
+rm -f "$cfg/worker/update.json"
 
 if [ -n "$code" ]; then
 	(set -a && . "$env_file" && set +a && RO_LOG_LEVEL=warn "$dir/ro-worker" join --server "$server" --code "$code" >/dev/null) ||

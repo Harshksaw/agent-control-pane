@@ -115,7 +115,8 @@ so this adds no new class of access.
 
 - A release signing key: **ed25519**, from Go's standard library (no new
   dependency).
-- `scripts/release/sign` (a small Go program run with `go run`):
+- `go/cmd/ro-release-sign` (run with `go run`; not in the release
+  packages):
   - `keygen` prints a new private key (base64 seed) and its public key.
   - `sign <version> <SHA256SUMS>` writes `SHA256SUMS.sig`: the base64
     signature over `"ro-release-v1\n" + version + "\n" + <SHA256SUMS bytes>`.
@@ -175,8 +176,8 @@ New package `go/internal/worker/update`:
    file (`pending`), then `rename(.ro-worker.new, ro-worker)` and the same
    for `ro`. Linux and macOS both allow replacing a running executable
    this way.
-6. **Restart:** close the connection with a normal close frame
-   ("worker updating to vX"), then `syscall.Exec` the binary path with the
+6. **Restart:** close the connection with a normal close frame (as on any
+   clean stop), then `syscall.Exec` the binary path with the
    same arguments and environment. The PID stays the same, so systemd, a
    `nohup` shell or a terminal all keep tracking it. tmux and the agent
    are untouched (`KillMode=process`, and the worker never kills its tmux
@@ -212,16 +213,15 @@ swap.
 
 ### 5.4 Where the binary lives
 
-- A user install already puts the binaries in `~/.local/bin`, which the
-  worker can write. Those workers update with no change.
-- **A root install (D-029/#61) puts them in `/usr/local/bin`, owned by
-  root, while the worker runs as `ro-agent`.** It cannot update itself, and
-  must not: a root-owned binary that `ro-agent` could replace would be a
-  way for the agent to become root. From this release, `install.sh` run as
-  root installs the binaries into the agent user's `~/.local/bin`, owned by
-  that user, and writes that path into the unit and the env file. Nothing
-  root runs points at them. Re-running the installer on an existing root
-  install moves it and removes the old `/usr/local/bin/ro-worker`.
+- A user install puts the binaries in `~/.local/bin`, which the worker can
+  write. Those workers update with no change.
+- **A root install (#61) already does the same:** run as root, `install.sh`
+  creates `ro-agent` and runs itself again as that user *before* installing
+  anything, so the binaries land in `~ro-agent/.local/bin`, owned by
+  `ro-agent`. Nothing root runs points at them. (Checked while building
+  this; an earlier draft of this section said otherwise.)
+- With `RO_ALLOW_ROOT=1` the worker runs as root from `/usr/local/bin` and
+  can replace its own binary.
 - A worker whose directory is not writable logs once per connection
   `auto-update unavailable: <dir> is not writable; re-run install.sh` and
   keeps running. The dashboard's "out of date" marker (U17) shows it.
@@ -269,30 +269,32 @@ group.
       environment).
 
 **Signing (PR 2)**
-- [ ] S1 `scripts/release/sign` (keygen, sign, verify) with tests; the
-      `publish` job signs `SHA256SUMS`; the smoke step verifies the
-      signature.
-- [ ] S2 Generate the key, store `RELEASE_SIGNING_KEY`, commit the public
-      key in `keys.go`.
+- [x] S1 `go/cmd/ro-release-sign` (keygen, sign, verify) with tests; the
+      `publish` job signs `SHA256SUMS` and verifies it against the built-in
+      key; the served `.sig` is checked after upload.
+- [x] S2 Generate the key, store `RELEASE_SIGNING_KEY` (environment
+      `downloads`), commit the public key in `keys.go`.
 
 **Worker (PR 3)**
-- [ ] W1 `internal/worker/update`: semver compare, download, verify,
+- [x] W1 `internal/worker/update`: semver compare, download, verify,
       stage, pre-flight, swap, state file, rollback. Tests against an
       `httptest` server with a test key: good update, bad signature, bad
       checksum, wrong version from pre-flight, downgrade refused, dev build
       refused, unwritable directory, rollback after three attempts.
-- [ ] W2 Daemon wiring: `OnWelcome` starts a check; defer while an
+- [x] W2 Daemon wiring: `OnWelcome` starts a check; defer while an
       execution is active; `daemon.Run` returns `ErrRestartForUpdate`;
       `main` re-execs. `RO_AUTO_UPDATE`, `RO_DOWNLOAD_URL`;
       `ro-worker rollback`.
-- [ ] W3 `install.sh`: root installs into the agent user's
-      `~/.local/bin`; `RO_DOWNLOAD_URL` in `worker.env`; a re-run clears
-      `failed` and removes the old `/usr/local/bin` copies.
+- [x] W3 `install.sh`: `RO_DOWNLOAD_URL` in `worker.env`; a re-run
+      clears `update.json` (and so `failed`). Root installs needed no
+      change (§5.4).
 - [ ] W4 Control plane: `worker.version_changed` event on connect;
-      `naming.md` lists it.
-- [ ] W5 E2E: a worker built as `v0.0.1` connects to a control plane
-      announcing `v0.0.2`, updates from a locally served signed release,
-      and reconnects as `v0.0.2` with its tmux session intact.
+      `naming.md` lists it. (Its own PR: `UpsertWorker` must return the
+      previous version in both stores.)
+- [x] W5 E2E (`internal/e2e/update_test.go`, in one process): a `v0.0.1`
+      worker connects to a control plane announcing `v0.0.2`, updates from
+      a locally served signed release, and reconnects as `v0.0.2` with the
+      same terminal session. The `syscall.Exec` itself is not covered.
 
 **UI (Gemini or Codex)**
 - U17 (spec 2026-10-18 dashboard §11) already shows workers out of date.

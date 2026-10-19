@@ -9,12 +9,14 @@ package daemon
 
 import (
 	"context"
+	"crypto/ed25519"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -28,6 +30,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/update"
 )
 
 // Config is ro-worker's configuration. See .env.example.
@@ -52,7 +55,23 @@ type Config struct {
 	// lists managed_runs in its hello. Nil until the executor exists
 	// (supervised-runs plan, A6), so no worker advertises managed runs yet.
 	Executions connection.Hooks
+	// AutoUpdate turns self-update on (RO_AUTO_UPDATE, default on; D-033).
+	AutoUpdate bool
+	// DownloadURL is where releases are fetched from (RO_DOWNLOAD_URL);
+	// empty means the server URL plus /downloads.
+	DownloadURL string
+	// Binary is the running ro-worker's resolved path, set by main; empty
+	// turns self-update off.
+	Binary string
+	// Version overrides version.Version, and ReleaseKeys the built-in
+	// release keys. For tests that run a control plane in the same process.
+	Version     string
+	ReleaseKeys []ed25519.PublicKey
 }
+
+// ErrRestartForUpdate is returned by Run when a new binary has been put in
+// place (or the previous one restored): the caller re-execs Config.Binary.
+var ErrRestartForUpdate = errors.New("restart into the updated ro-worker")
 
 // LoadConfig reads configuration from env.
 func LoadConfig(e *config.Env) (Config, error) {
@@ -63,6 +82,8 @@ func LoadConfig(e *config.Env) (Config, error) {
 		WorkerID:        e.String("RO_WORKER_ID", ""),
 		StateDir:        e.String("RO_WORKER_STATE_DIR", ""),
 		DisplayName:     e.String("RO_WORKER_DISPLAY_NAME", ""),
+		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
+		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 	}
 	c.Session = session.Config{
 		Agent:       e.String("RO_AGENT", "claude-code"),
@@ -118,6 +139,9 @@ func RunWithBackend(ctx context.Context, cfg Config, log *slog.Logger, b session
 }
 
 func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) error {
+	if cfg.Version == "" {
+		cfg.Version = version.Version
+	}
 	// The session is checked first: a worker that cannot run its agent
 	// should not register as one that can.
 	var rt *session.Runtime
@@ -150,13 +174,24 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	if err != nil {
 		return err
 	}
+	if cfg.Binary != "" {
+		rolledBack, err := update.Startup(cfg.StateDir, cfg.Binary, cfg.Version)
+		if err != nil {
+			log.Warn("reading the update state", slog.Any("error", err))
+		}
+		if rolledBack {
+			log.Error("this version failed to start three times; restored the previous ro-worker",
+				slog.String("version", cfg.Version))
+			return ErrRestartForUpdate
+		}
+	}
 	// A new instance id for every process start: the control plane tells a
 	// reconnect of this process from a second copy of the worker by it.
 	instanceID := identity.NewInstanceID()
 	log = log.With(slog.String(logging.WorkerID, workerID), slog.String("instance_id", instanceID))
 	hello := &workerv1.WorkerHello{
 		WorkerId:                  workerID,
-		WorkerVersion:             version.Version,
+		WorkerVersion:             cfg.Version,
 		SupportedProtocolVersions: []string{worker.ProtocolV1},
 		Os:                        runtime.GOOS,
 		Architecture:              runtime.GOARCH,
@@ -168,7 +203,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 			Resources: &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
 		},
 	}
-	log.Info("ro-worker starting", slog.String("version", version.Version),
+	log.Info("ro-worker starting", slog.String("version", cfg.Version),
 		slog.String("os", runtime.GOOS), slog.String("architecture", runtime.GOARCH),
 		slog.String("control_plane_url", serverURL),
 		slog.String("agent_type", cfg.Session.Agent), slog.String("tmux_session", cfg.Session.TmuxSession),
@@ -181,11 +216,18 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	}
 	defer func() { _ = rt.Close() }()
 
+	ctx, restart := context.WithCancelCause(ctx)
+	defer restart(nil)
+	onWelcome := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
+
 	err = connection.Run(ctx, connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
-		Session: rt, Executions: cfg.Executions,
+		Session: rt, Executions: cfg.Executions, OnWelcome: onWelcome,
 	})
+	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
+		return ErrRestartForUpdate
+	}
 	switch {
 	case err == nil:
 		log.Info("ro-worker stopped")
@@ -193,6 +235,46 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		log.Error("worker credential refused; run ro-worker join again")
 	}
 	return err
+}
+
+// selfUpdate returns the welcome hook that records a finished update and
+// offers the control plane's version to the updater (D-033).
+func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) func(*workerv1.WorkerWelcome) {
+	if cfg.Binary == "" {
+		return nil
+	}
+	var u *update.Updater
+	keys := cfg.ReleaseKeys
+	if keys == nil {
+		keys = update.ReleaseKeys()
+	}
+	if cfg.AutoUpdate && len(keys) > 0 {
+		base := cfg.DownloadURL
+		if base == "" {
+			base = strings.TrimRight(serverURL, "/") + "/downloads"
+		}
+		var busy func() bool
+		if b, ok := cfg.Executions.(interface{ Busy() bool }); ok {
+			busy = b.Busy
+		}
+		u = update.New(ctx, update.Config{
+			Binary: cfg.Binary, StateDir: cfg.StateDir, DownloadBase: base,
+			Current: cfg.Version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+			Keys: keys, Busy: busy, Log: log,
+		}, func(string) { restart() })
+	} else if !cfg.AutoUpdate {
+		log.Info("auto-update is off (RO_AUTO_UPDATE=off)")
+	}
+	return func(w *workerv1.WorkerWelcome) {
+		if from, err := update.Registered(cfg.StateDir, cfg.Version); err != nil {
+			log.Warn("recording the update", slog.Any("error", err))
+		} else if from != "" {
+			log.Info("updated", slog.String("from", from), slog.String("to", cfg.Version))
+		}
+		if u != nil {
+			u.Offer(w.GetServerVersion())
+		}
+	}
 }
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
