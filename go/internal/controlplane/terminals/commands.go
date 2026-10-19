@@ -67,6 +67,11 @@ type Request struct {
 	Reason string
 	Detail string
 	At     time.Time
+
+	// creates says that carrying it out adds a live session: a start, or a
+	// restart of an ended session. Such requests count against the limit
+	// while pending.
+	creates bool
 }
 
 // Projects is a worker's latest project list (ProjectsReport).
@@ -117,9 +122,9 @@ func (c *Commands) StartNew(ctx context.Context, accountID, workerID, agentType,
 	if err := folderFree(live, directory, ""); err != nil {
 		return Request{}, err
 	}
-	r := &Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory}
+	r := &Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory, creates: true}
 	return c.send(ctx, accountID, r, "", func() error {
-		if max > 0 && len(live)+c.pendingNewLocked(workerID) >= int(max) {
+		if max > 0 && len(live)+c.pendingCreatesLocked(workerID) >= int(max) {
 			return ErrLimitReached
 		}
 		return nil
@@ -159,13 +164,13 @@ func (c *Commands) Restart(ctx context.Context, accountID, sessionID, agentType,
 		return Request{}, err
 	}
 	r := &Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: directory,
-		SessionID: rec.ID, TmuxName: rec.TmuxName}
+		SessionID: rec.ID, TmuxName: rec.TmuxName, creates: !rec.Live()}
 	replaces := ""
 	if rec.Live() {
 		replaces = rec.ID
 	}
 	return c.send(ctx, accountID, r, replaces, func() error {
-		if !rec.Live() && max > 0 && len(live)+c.pendingNewLocked(rec.WorkerID) >= int(max) {
+		if r.creates && max > 0 && len(live)+c.pendingCreatesLocked(rec.WorkerID) >= int(max) {
 			return ErrLimitReached
 		}
 		return nil
@@ -338,10 +343,11 @@ func (c *Commands) busyLocked(workerID, tmuxName string) bool {
 	return false
 }
 
-func (c *Commands) pendingNewLocked(workerID string) int {
+// pendingCreatesLocked counts pending requests that will add a live session.
+func (c *Commands) pendingCreatesLocked(workerID string) int {
 	n := 0
 	for _, r := range c.requests[workerID] {
-		if r.State == StatePending && r.Kind == KindStart {
+		if r.State == StatePending && r.creates {
 			n++
 		}
 	}
