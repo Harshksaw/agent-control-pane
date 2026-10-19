@@ -58,6 +58,9 @@ type Config struct {
 	// ProjectsDir is the root the browser may choose agent folders under
 	// (RO_PROJECTS_DIR); empty means the home directory.
 	ProjectsDir string
+	// MaxTerminals is how many agents may run at once, the main one
+	// included (RO_MAX_TERMINALS, default 4).
+	MaxTerminals int
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
@@ -95,6 +98,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
+		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
 	}
 	c.Session = session.Config{
 		Agent:       e.String("RO_AGENT", "claude-code"),
@@ -155,18 +159,26 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	}
 	// The session is checked first: a worker that cannot run its agent
 	// should not register as one that can.
-	var rt *session.Runtime
+	env := slots.Slot{Agent: cfg.Session.Agent, Dir: cfg.Session.WorkspaceDir}
+	mcfg := session.ManagerConfig{
+		Main: cfg.Session, EnvMain: env, StateDir: cfg.StateDir,
+		Max: cfg.MaxTerminals, LookPath: exec.LookPath,
+	}
 	if b == nil {
 		if cfg.Session.WorkspaceDir != "" {
-			cfg.Session = decideMain(ctx, cfg, log)
+			roots := projectRoots(cfg, log)
+			mcfg.Main, mcfg.Roots = decideMain(ctx, cfg, roots, log), roots
 		}
-		var err error
-		if rt, err = session.New(cfg.Session, log); err != nil {
+		if err := mcfg.Main.Validate(); err != nil {
 			return err
 		}
+		mcfg.List = func(ctx context.Context) ([]pty.SessionInfo, error) {
+			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir)
+		}
 	} else {
-		rt = session.NewWithBackend(cfg.Session, log, b)
+		mcfg.NewBackend = func(session.Config) session.Backend { return b }
 	}
+	slotsRunner := session.NewManager(mcfg, log)
 	release, err := identity.LockStateDir(cfg.StateDir)
 	if err != nil {
 		return err
@@ -212,23 +224,25 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		DisplayName:               cfg.DisplayName,
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
-			Agents:    reportedAgents(cfg.Session.Agent),
-			Features:  helloFeatures(cfg.Executions != nil),
-			Resources: &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
+			Agents:   reportedAgents(mcfg.Main.Agent),
+			Features: helloFeatures(cfg.Executions != nil),
+			// Every slot counts, the main one included.
+			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
+			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
 		},
 	}
 	log.Info("ro-worker starting", slog.String("version", cfg.Version),
 		slog.String("os", runtime.GOOS), slog.String("architecture", runtime.GOARCH),
 		slog.String("control_plane_url", serverURL),
-		slog.String("agent_type", cfg.Session.Agent), slog.String("tmux_session", cfg.Session.TmuxSession),
-		slog.String("workspace_dir", cfg.Session.WorkspaceDir))
+		slog.String("agent_type", mcfg.Main.Agent), slog.String("tmux_session", mcfg.Main.TmuxSession),
+		slog.String("workspace_dir", mcfg.Main.WorkspaceDir), slog.Int("max_terminals", cfg.MaxTerminals))
 
-	// The runtime is created once and outlives every connection: a
-	// reconnect must not restart the agent's terminal.
-	if err := rt.Start(ctx); err != nil {
+	// The slots are created once and outlive every connection: a reconnect
+	// must not restart an agent's terminal.
+	if err := slotsRunner.Start(ctx); err != nil {
 		return fmt.Errorf("start terminal session: %w", err)
 	}
-	defer func() { _ = rt.Close() }()
+	defer func() { _ = slotsRunner.Close() }()
 
 	ctx, restart := context.WithCancelCause(ctx)
 	defer restart(nil)
@@ -237,7 +251,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	err = connection.Run(ctx, connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
-		Session: rt, Executions: cfg.Executions, OnWelcome: onWelcome,
+		Session: slotsRunner, Executions: cfg.Executions, OnWelcome: onWelcome,
 	})
 	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
 		return ErrRestartForUpdate
@@ -295,7 +309,7 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 // with an executor, so a control plane never sends runs to a worker that
 // cannot run them.
 func helloFeatures(managedRuns bool) []string {
-	features := []string{"pty", "tmux"}
+	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
 	}
@@ -305,18 +319,15 @@ func helloFeatures(managedRuns bool) []string {
 // decideMain settles what the main slot runs: what its running tmux session
 // records, else the browser's last choice, else RO_AGENT in RO_WORKSPACE_DIR
 // (slots.DecideMain).
-func decideMain(ctx context.Context, cfg Config, log *slog.Logger) session.Config {
+func decideMain(ctx context.Context, cfg Config, roots *projects.Roots, log *slog.Logger) session.Config {
 	sc := cfg.Session
-	roots, err := projects.New(projectsDir(cfg.ProjectsDir), sc.WorkspaceDir)
-	if err != nil {
-		log.Warn("RO_PROJECTS_DIR is unusable; agents can be started only in RO_WORKSPACE_DIR", slog.Any("error", err))
-		if roots, err = projects.New(sc.WorkspaceDir, sc.WorkspaceDir); err != nil {
-			return sc // session.New reports the bad workspace
-		}
+	resolve := func(string) (string, error) { return "", errors.New("RO_WORKSPACE_DIR is not a directory") }
+	if roots != nil {
+		resolve = roots.Resolve
 	}
 	known := func(agent string) bool { _, err := agents.Get(agent); return err == nil }
 	d := slots.DecideMain(ctx, pty.Tmux{Session: sc.TmuxSession}, cfg.StateDir,
-		slots.Slot{Agent: sc.Agent, Dir: sc.WorkspaceDir}, known, roots.Resolve)
+		slots.Slot{Agent: sc.Agent, Dir: sc.WorkspaceDir}, known, resolve)
 	attrs := []any{slog.String("source", string(d.Source)), slog.String("agent_type", d.Agent), slog.String("workspace_dir", d.Dir)}
 	if d.Note != "" {
 		attrs = append(attrs, slog.String("note", d.Note))
@@ -331,6 +342,21 @@ func decideMain(ctx context.Context, cfg Config, log *slog.Logger) session.Confi
 	}
 	sc.Agent, sc.WorkspaceDir, sc.Record = d.Agent, d.Dir, d.Record
 	return sc
+}
+
+// projectRoots are the folders the browser may start agents in: under
+// RO_PROJECTS_DIR, and RO_WORKSPACE_DIR. Nil if even the workspace is
+// unusable, which Validate then reports.
+func projectRoots(cfg Config, log *slog.Logger) *projects.Roots {
+	ws := cfg.Session.WorkspaceDir
+	roots, err := projects.New(projectsDir(cfg.ProjectsDir), ws)
+	if err != nil {
+		log.Warn("RO_PROJECTS_DIR is unusable; agents can be started only in RO_WORKSPACE_DIR", slog.Any("error", err))
+		if roots, err = projects.New(ws, ws); err != nil {
+			return nil
+		}
+	}
+	return &roots
 }
 
 func projectsDir(dir string) string {

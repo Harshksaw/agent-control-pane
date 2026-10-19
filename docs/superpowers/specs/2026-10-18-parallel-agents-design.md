@@ -441,7 +441,7 @@ Backend, Claude Code, one PR each:
       tmux records; `main-slot.json`; installed agents by `LookPath`;
       folder checking and the project walk (§4.2). Tests on a private tmux
       socket and temp trees with symlinks, under race.
-- [ ] P3 Worker, `session.Manager`: several runtimes, routing by tmux name
+- [x] P3 Worker, `session.Manager`: several runtimes, routing by tmux name
       and session id, start/restart/end, one agent per folder,
       `RO_MAX_TERMINALS`, refusals, unconfirmed `replaces_session_id`,
       `ProjectsReport`; the hello lists the feature and

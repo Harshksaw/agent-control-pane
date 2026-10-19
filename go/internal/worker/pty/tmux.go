@@ -132,6 +132,18 @@ func (t Tmux) ListSessions(ctx context.Context, options ...string) ([]SessionInf
 	return list, nil
 }
 
+// Kill ends the session and every process in it: tmux closes the pane, and
+// the program running there gets SIGHUP, as when a terminal window closes.
+// A session that is already gone is not an error.
+func (t Tmux) Kill(ctx context.Context) error {
+	args := append(t.base(), "kill-session", "-t", "="+t.Session)
+	out, err := exec.CommandContext(ctx, "tmux", args...).CombinedOutput()
+	if err != nil && t.Exists(ctx) {
+		return fmt.Errorf("tmux kill-session %q: %w: %s", t.Session, err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
 // Exists reports whether the session is running. "=" makes the name match
 // exactly; tmux otherwise accepts a prefix of another session's name.
 func (t Tmux) Exists(ctx context.Context) bool {

@@ -82,6 +82,7 @@ func (b execBackend) Start(ctx context.Context, cols, rows uint16) (Terminal, er
 }
 func (execBackend) Capture(context.Context, int) ([]byte, error) { return nil, nil }
 func (execBackend) Alive(context.Context) bool                   { return false }
+func (execBackend) Kill(context.Context) error                   { return nil }
 
 // NewPTYForTest returns an unstarted runtime that runs prog on a real pty
 // without tmux.
