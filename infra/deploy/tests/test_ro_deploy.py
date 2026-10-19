@@ -184,7 +184,7 @@ class RoDeployTests(unittest.TestCase):
         (self.etc / "deploy.env").unlink()
         result = self.run_deploy("v1.1.0", latest="v1.1.0")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("deploy-access", result.stderr)
+        self.assertIn("infra/ci/install.sh", result.stderr)
         self.assertEqual(self.backups(), [])
 
 

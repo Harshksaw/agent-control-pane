@@ -5,7 +5,7 @@
 #   SHA256SUMS                                         sha256 of every tarball
 #
 # and <out>/install.sh, the installer with its download URL filled in.
-# Runs the same in CI (.github/workflows/release.yml) and on a laptop.
+# Runs the same on the VPS (infra/ci/ro-release-build, D-036) and on a laptop.
 #
 #   scripts/release/build.sh v0.1.0 https://cockpit.harshsaw.ca/downloads dist
 set -euo pipefail

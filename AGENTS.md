@@ -71,13 +71,25 @@ Defined in `Taskfile.yml`:
 task setup        install toolchains and dependencies
 task infra:up     start Postgres (compose.yaml)
 task dev          run control plane, worker, context engine and web
-task test         all tests (test:go, test:web, test:python)
+task test         all tests (test:go, test:web, test:python, test:infra)
 task lint         all linters
 task generate     protobuf + API codegen
 task db:migrate   apply migrations
 ```
 
 Go only: `cd go && go test -race ./...`
+
+## CI
+
+CI runs on the VPS, not on GitHub Actions (D-036; `infra/ci/README.md`).
+`ro-ci` checks every commit on `main` and the head of every open pull
+request into `main`, and posts five statuses (Go, TypeScript, Python,
+Protocol, Generated code), which branch protection requires. The checks
+are the Task targets above, run by `infra/ci/ro-ci-check`. A red check's
+first failing line is its status description; the full log is
+`sudo -u ro-ci /opt/ro-ci/bin/ro-ci logs <sha> [check]` on the VPS. Don't
+add GitHub workflows. A release is a pushed tag `vX.Y.Z` on `main`; the
+VPS builds, signs, publishes and deploys it.
 
 ## Git
 

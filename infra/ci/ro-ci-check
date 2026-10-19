@@ -81,6 +81,11 @@ case $check in
 go)
 	say "task lint:go"
 	task lint:go
+	# Retired names (docs/architecture/naming.md); GitHub Actions never ran it.
+	if grep -q '^  lint:names:' Taskfile.yml; then
+		say "task lint:names"
+		task lint:names
+	fi
 	say "task test:go"
 	task test:go
 	;;

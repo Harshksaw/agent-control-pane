@@ -1,5 +1,12 @@
 # Automatic updates: production deploy and worker self-update
 
+> **Superseded in part by D-036 (18 Oct):** GitHub Actions is retired. Releases are
+> built, signed, published and deployed on the VPS (`infra/ci/`, spec
+> `2026-10-18-in-house-ci-design.md`) with a signing key made there. The deploy
+> over SSH below (`ro-deploy` user, forced key, `deploy-access`) was never set
+> up and is removed; `ro-deploy` itself stays. Workers updating themselves is
+> unchanged.
+
 **Status:** Approved by the owner (D-033)
 **Date:** 2026-10-18
 
