@@ -61,6 +61,8 @@ type Config struct {
 	// MaxTerminals is how many agents may run at once, the main one
 	// included (RO_MAX_TERMINALS, default 4).
 	MaxTerminals int
+	// LookPath finds an agent's program; nil means exec.LookPath. For tests.
+	LookPath func(string) (string, error)
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
@@ -159,10 +161,16 @@ func Run(ctx context.Context, cfg Config, log *slog.Logger) error {
 // RunWithBackend is Run with the terminal session on b instead of tmux. For
 // tests that drive a whole worker with a fake terminal.
 func RunWithBackend(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) error {
-	return run(ctx, cfg, log, b)
+	return run(ctx, cfg, log, func(session.Config) session.Backend { return b })
 }
 
-func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) error {
+// RunWithBackends is Run with each terminal slot on the backend newBackend
+// returns for it, instead of tmux. For tests that run several agents.
+func RunWithBackends(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(session.Config) session.Backend) error {
+	return run(ctx, cfg, log, newBackend)
+}
+
+func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(session.Config) session.Backend) error {
 	if cfg.Version == "" {
 		cfg.Version = version.Version
 	}
@@ -179,9 +187,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	env := slots.Slot{Agent: cfg.Session.Agent, Dir: cfg.Session.WorkspaceDir}
 	mcfg := session.ManagerConfig{
 		Main: cfg.Session, EnvMain: env, StateDir: cfg.StateDir,
-		Max: cfg.MaxTerminals, LookPath: exec.LookPath,
+		Max: cfg.MaxTerminals, LookPath: cfg.lookPath(),
 	}
-	if b == nil {
+	if newBackend == nil {
 		if cfg.Session.WorkspaceDir != "" {
 			roots := projectRoots(cfg, log)
 			mcfg.Main, mcfg.Roots = decideMain(ctx, cfg, roots, log), roots
@@ -193,7 +201,10 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir)
 		}
 	} else {
-		mcfg.NewBackend = func(session.Config) session.Backend { return b }
+		mcfg.NewBackend = newBackend
+		if fi, err := os.Stat(cfg.Session.WorkspaceDir); err == nil && fi.IsDir() {
+			mcfg.Roots = projectRoots(cfg, log)
+		}
 	}
 	slotsRunner := session.NewManager(mcfg, log)
 	cred, err := identity.LoadCredential(cfg.StateDir)
@@ -236,7 +247,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 		DisplayName:               cfg.DisplayName,
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
-			Agents:   reportedAgents(mcfg.Main.Agent),
+			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
 			Features: helloFeatures(cfg.Executions != nil),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
@@ -385,11 +396,18 @@ func projectsDir(dir, workspace string) string {
 
 // reportedAgents is capabilities.agents: the adapters whose program is on
 // PATH, and the running one even if it is not, since it runs.
-func reportedAgents(running string) []string {
-	list := agents.Installed(exec.LookPath)
+func reportedAgents(lookPath func(string) (string, error), running string) []string {
+	list := agents.Installed(lookPath)
 	if !slices.Contains(list, running) {
 		list = append(list, running)
 		slices.Sort(list)
 	}
 	return list
+}
+
+func (c Config) lookPath() func(string) (string, error) {
+	if c.LookPath != nil {
+		return c.LookPath
+	}
+	return exec.LookPath
 }
