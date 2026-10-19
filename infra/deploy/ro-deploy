@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# Deploy one published release to this host (D-033). CI's deploy job
+# reaches it over SSH as ro-deploy, whose only key is forced to run
+#   sudo /usr/local/sbin/ro-deploy "$SSH_ORIGINAL_COMMAND"
+# so the one thing GitHub can ask for is a version. It is deployed only if
+# it is a final release (vX.Y.Z), is the published LATEST, and is on main.
+#
+# Installed root-owned by install.sh's app, update and deploy-access stages.
+# By hand:  sudo /usr/local/sbin/ro-deploy v1.2.3
+#
+# Steps: lock, skip if already deployed, back up the database, run the
+# release's own `install.sh update`, record it in DEPLOYED. If the update
+# fails, the version in DEPLOYED is deployed again and this exits non-zero.
+# The database is never restored here: migrations are additive, so the
+# previous code runs on the new schema. Restoring a backup stays manual.
+set -euo pipefail
+
+U=ubuntu
+ROOT=/opt/remote-orchestrator
+SRC=$ROOT/src
+DEPLOYED=$ROOT/DEPLOYED
+LATEST=/var/www/ro-downloads/LATEST
+ENV_FILE=/etc/remote-orchestrator/deploy.env
+LOCK=/run/ro-deploy.lock
+
+log() { printf 'ro-deploy: %s\n' "$*"; }
+fail() { log "$*" >&2; exit 1; }
+
+# Everything also goes to the journal, as ro-deploy.
+if command -v systemd-cat >/dev/null 2>&1; then
+	exec > >(tee >(systemd-cat -t ro-deploy)) 2>&1
+fi
+
+tag=${1:-}
+# The forced command passes SSH's requested command as one word; anything
+# else (spaces, options, shell syntax) fails this check.
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "refusing '$tag': only a final release like v1.2.3 is deployed"
+[ -r "$ENV_FILE" ] || fail "$ENV_FILE is missing (run install.sh deploy-access)"
+# shellcheck disable=SC1090
+. "$ENV_FILE"
+: "${RO_HOST:?RO_HOST is not set in $ENV_FILE}"
+
+latest=$(cat "$LATEST" 2>/dev/null || true)
+[ "$tag" = "$latest" ] || fail "refusing $tag: the published LATEST is '${latest:-nothing}'"
+
+exec 9>"$LOCK"
+flock -w 600 9 || fail "another deploy is still running"
+
+current=$(cat "$DEPLOYED" 2>/dev/null || true)
+if [ "$current" = "$tag" ]; then
+	log "$tag is already deployed"
+	exit 0
+fi
+
+as_u() { runuser -u "$U" -- env HOME=/home/$U "$@"; }
+as_u git -C "$SRC" fetch -q --tags origin
+as_u git -C "$SRC" merge-base --is-ancestor "$tag" origin/main || fail "refusing $tag: not on main"
+
+# deploy REF: run REF's own install.sh, so changes to it take effect now.
+# Called as an `if` condition, where set -e does not apply, so every step
+# checks its own status.
+deploy() {
+	local ref=$1 script rc=0
+	script=$(mktemp) || return 1
+	if ! as_u git -C "$SRC" show "$ref:infra/deploy/install.sh" >"$script" || [ ! -s "$script" ]; then
+		rm -f "$script"
+		log "cannot read infra/deploy/install.sh at $ref"
+		return 1
+	fi
+	RO_HOST=$RO_HOST RO_DEPLOY_REF=$ref bash "$script" update || rc=$?
+	rm -f "$script"
+	return $rc
+}
+
+log "deploying $tag (now: ${current:-unknown})"
+log "backup first"
+systemctl start ro-backup.service || fail "the backup failed; nothing was deployed"
+
+if deploy "$tag"; then
+	echo "$tag" >"$DEPLOYED"
+	log "deployed $tag"
+	exit 0
+fi
+
+log "deploying $tag failed"
+if [ -n "$current" ]; then
+	log "deploying $current again"
+	if deploy "$current"; then
+		log "back on $current; the database keeps $tag's migrations (restore the backup by hand if needed)"
+	else
+		log "redeploying $current failed too; the site needs attention"
+	fi
+fi
+exit 1

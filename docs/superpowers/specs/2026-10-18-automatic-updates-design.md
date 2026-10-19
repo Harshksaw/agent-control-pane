@@ -53,14 +53,16 @@ git push origin v1.2.3
 - Its one SSH key is restricted in `~ro-deploy/.ssh/authorized_keys`:
   `restrict,command="sudo /usr/local/sbin/ro-deploy" ssh-ed25519 …`.
   Whatever command the client asks for, this runs; the requested tag
-  arrives in `SSH_ORIGINAL_COMMAND`.
+  arrives in `SSH_ORIGINAL_COMMAND`, which the forced command passes as
+  `ro-deploy`'s one argument (`sudo` would drop it from the environment):
+  `command="sudo -n /usr/local/sbin/ro-deploy \"$SSH_ORIGINAL_COMMAND\""`.
 - `/etc/sudoers.d/ro-deploy`:
   `ro-deploy ALL=(root) NOPASSWD: /usr/local/sbin/ro-deploy` and nothing
   else.
 - **`/usr/local/sbin/ro-deploy`** (root-owned, 0755, installed by the
   deploy script's `update` and `app` stages from `infra/deploy/ro-deploy`):
-  1. Reads the tag from `SSH_ORIGINAL_COMMAND`. Refuses anything that is
-     not `vMAJOR.MINOR.PATCH` (no pre-release suffix).
+  1. Reads the tag from its argument. Refuses anything that is not
+     `vMAJOR.MINOR.PATCH` (no pre-release suffix).
   2. Refuses unless the tag equals `/var/www/ro-downloads/LATEST`: only a
      published final release can be deployed, and never an older one.
   3. Refuses unless `git merge-base --is-ancestor <tag> origin/main` in
@@ -256,16 +258,16 @@ Claude Code does all of these except U17 (Gemini or Codex). One PR per
 group.
 
 **Deploy (PR 1)**
-- [ ] D1 The deploy build stamps the version from the tag (F-31).
-- [ ] D2 `infra/deploy/ro-deploy`: tag checks, lock, idempotence, backup,
+- [x] D1 The deploy build stamps the version from the tag (F-31).
+- [x] D2 `infra/deploy/ro-deploy`: tag checks, lock, idempotence, backup,
       update, health, redeploy of `DEPLOYED` on failure; installed by the
       `app` and `update` stages. Tests for the tag checks with a fake
       `git` and `install.sh`.
-- [ ] D3 A `deploy-access` stage that creates `ro-deploy`, its sudoers
+- [x] D3 A `deploy-access` stage that creates `ro-deploy`, its sudoers
       file and a forced-command `authorized_keys` from a public key given
       on the command line. The owner runs it once and puts the private key
       in the `production` environment.
-- [ ] D4 `release.yml` `deploy` job (final tags only, `production`
+- [x] D4 `release.yml` `deploy` job (final tags only, `production`
       environment).
 
 **Signing (PR 2)**

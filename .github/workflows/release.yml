@@ -8,8 +8,13 @@
 # version but changes neither LATEST nor the public install.sh.
 #
 # Cutting a release:  git tag v1.2.3 && git push origin v1.2.3
-# The control plane and dashboard are not deployed by this workflow; that
-# stays infra/deploy/install.sh update on the server, which backs up first.
+# A final release (no "-rc1") pushed as a tag is then deployed to
+# production (D-033): the deploy job connects as ro-deploy, whose one key
+# runs only /usr/local/sbin/ro-deploy with the version. That backs up the
+# database, runs the release's own infra/deploy/install.sh update, and
+# redeploys the previous version if the health checks fail. The restarted
+# control plane announces the new version, and workers update to it. A
+# manual run never deploys.
 #
 # Settings (repository → Settings → Secrets and variables → Actions):
 #   variable RELEASE_DOWNLOAD_URL   https://cockpit.harshsaw.ca/downloads
@@ -24,6 +29,10 @@
 #                                   (go/internal/worker/update/keys.go, D-033)
 # The publish job runs in the "downloads" environment, where required
 # reviewers can be added.
+#   secret   DEPLOY_SSH_KEY         (environment "production") private half of
+#                                   the key given to install.sh deploy-access;
+#                                   until it is set, the deploy job is skipped
+#                                   with a warning
 name: Release
 
 on:
@@ -142,3 +151,37 @@ jobs:
           curl -fsS "$DOWNLOAD_URL/$VERSION/SHA256SUMS.sig"
           curl -fsS -o /dev/null "$DOWNLOAD_URL/install.sh"
           echo "LATEST: $(curl -fsS "$DOWNLOAD_URL/LATEST")"
+
+  deploy:
+    name: Deploy
+    needs: publish
+    # Only a final release pushed as a tag; never a manual run or a pre-release.
+    if: github.event_name == 'push' && !contains(github.ref_name, '-')
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy to production
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.RELEASE_SSH_KNOWN_HOSTS }}
+          HOST: ${{ vars.RELEASE_SSH_HOST }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SSH_KEY" ]; then
+            echo "::warning::DEPLOY_SSH_KEY is not set in the production environment; deploy $VERSION by hand"
+            exit 0
+          fi
+          install -d -m 0700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" >~/.ssh/deploy && chmod 0600 ~/.ssh/deploy
+          printf '%s\n' "$KNOWN_HOSTS" >~/.ssh/known_hosts
+          # The server's forced command takes the version and nothing else.
+          ssh -i ~/.ssh/deploy -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            "ro-deploy@$HOST" "$VERSION"
+          rm -f ~/.ssh/deploy
+      - name: Check the live site
+        env:
+          HOST: ${{ vars.RELEASE_SSH_HOST }}
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' "https://$HOST/login")
+          echo "https://$HOST/login -> $code"
+          test "$code" = 200

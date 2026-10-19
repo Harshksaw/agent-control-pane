@@ -9,6 +9,8 @@
 #   tls        after DNS resolves: certificate, nginx site, close port 3000
 #   worker CODE  after /setup and "Add worker": join this VPS and start it
 #   update     pull main, rebuild, restart (later deploys)
+#   deploy-access 'ssh-ed25519 AAAA…'
+#              once: let CI deploy releases over SSH as ro-deploy (D-033)
 set -euo pipefail
 
 HOST=${RO_HOST:?set RO_HOST to the dashboard host name, e.g. cockpit.harshsaw.ca}
@@ -67,11 +69,30 @@ fetch_and_build() {
 	rm -rf $DEP && install -d -o $U -g $U $DEP
 	as_u sh -c "git -C $SRC archive $DEPLOY_REF infra/deploy | tar -x -C $DEP --strip-components=2"
 
-	say "build (Go binaries, then the dashboard)"
-	as_u bash -c "cd $SRC/go && go build -o $ROOT/bin/ ./cmd/..."
+	# The version the binaries report, and the control plane announces to
+	# workers (which update to it, D-033): the release tag when the ref is
+	# one, otherwise a dev version workers never follow.
+	local commit
+	commit=$(as_u git -C $SRC rev-parse --short=12 HEAD)
+	DEPLOY_VERSION=$(as_u git -C $SRC describe --tags --exact-match HEAD 2>/dev/null || true)
+	case $DEPLOY_VERSION in v[0-9]*.[0-9]*.[0-9]*) ;; *) DEPLOY_VERSION=0.0.0-dev+$commit ;; esac
+	local vpkg=github.com/Harshksaw/agent-control-pane/go/internal/platform/version
+	say "build $DEPLOY_VERSION (Go binaries, then the dashboard)"
+	as_u bash -c "cd $SRC/go && go build -ldflags '-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit' -o $ROOT/bin/ ./cmd/..."
 	as_u bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
 	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
+	# Root-owned: ro-deploy may run it through sudo (deploy-access).
+	install -m 0755 -o root -g root $DEP/ro-deploy /usr/local/sbin/ro-deploy
 	ls -l $ROOT/bin
+}
+
+# record_deployed: after a healthy deploy of a release, note its version;
+# ro-deploy redeploys it if the next one fails.
+record_deployed() {
+	case ${DEPLOY_VERSION:-} in
+	v[0-9]*.[0-9]*.[0-9]*-*) ;;
+	v[0-9]*.[0-9]*.[0-9]*) echo "$DEPLOY_VERSION" >$ROOT/DEPLOYED ;;
+	esac
 }
 
 migrate() {
@@ -125,6 +146,7 @@ EOF
 	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
 	expect http://127.0.0.1:8180/api/v1/workers 401
 	expect http://127.0.0.1:3000/login 200
+	record_deployed
 
 	say "first backup"
 	systemctl start ro-backup.service # a failed or tiny dump fails the unit, and so this stage
@@ -225,6 +247,40 @@ stage_update() {
 	systemctl --no-pager --lines=0 status ro-control-plane ro-web | grep -E "●|Active:" || true
 	expect http://127.0.0.1:8180/api/v1/workers 401
 	expect http://127.0.0.1:3000/login 200
+	record_deployed
+}
+
+# deploy-access KEY: the ro-deploy account for CI's deploy job (D-033). Its
+# one key runs only ro-deploy, through sudo, with the version CI asked for.
+stage_deploy_access() {
+	local key=${1:?usage: deploy-access 'ssh-ed25519 AAAA... comment'} home=/var/lib/ro-deploy tmp
+	case $key in ssh-ed25519\ AAAA*) ;; *) echo "give the public half of an ssh-ed25519 key" >&2; exit 1 ;; esac
+	case $key in *[\"\\]* | *$'\n'*) echo "the key must not contain quotes, backslashes or newlines" >&2; exit 1 ;; esac
+	[ -x /usr/local/sbin/ro-deploy ] || install -m 0755 -o root -g root $DEP/ro-deploy /usr/local/sbin/ro-deploy
+
+	say "user ro-deploy (no password, not in sudo/docker/adm)"
+	id ro-deploy >/dev/null 2>&1 || useradd --system --create-home --home-dir $home --shell /bin/sh ro-deploy
+	passwd -l ro-deploy >/dev/null
+	install -d -m 0700 -o ro-deploy -g ro-deploy $home/.ssh
+	tmp=$(mktemp)
+	printf 'restrict,command="sudo -n /usr/local/sbin/ro-deploy \\"$SSH_ORIGINAL_COMMAND\\"" %s\n' "$key" >"$tmp"
+	install -m 0600 -o ro-deploy -g ro-deploy "$tmp" $home/.ssh/authorized_keys
+
+	say "sudo: ro-deploy may run /usr/local/sbin/ro-deploy and nothing else"
+	printf 'ro-deploy ALL=(root) NOPASSWD: /usr/local/sbin/ro-deploy\n' >"$tmp"
+	visudo -cqf "$tmp"
+	install -m 0440 -o root -g root "$tmp" /etc/sudoers.d/ro-deploy
+	rm -f "$tmp"
+
+	install -d -m 0750 -o root -g $U $ETC
+	printf 'RO_HOST=%s\n' "$HOST" >$ETC/deploy.env
+	chmod 0644 $ETC/deploy.env
+	if [ ! -s $ROOT/DEPLOYED ]; then
+		DEPLOY_VERSION=$(as_u git -C $SRC describe --tags --exact-match HEAD 2>/dev/null || true)
+		record_deployed
+	fi
+	say "done. Deployed now: $(cat $ROOT/DEPLOYED 2>/dev/null || echo 'not recorded (the first CI deploy has no version to fall back to)')"
+	say "In GitHub, environment 'production': secret DEPLOY_SSH_KEY = the private half of this key."
 }
 
 case "${1:-}" in
@@ -232,5 +288,6 @@ app) stage_app ;;
 tls) stage_tls ;;
 worker) shift; stage_worker "$@" ;;
 update) stage_update ;;
+deploy-access) shift; stage_deploy_access "$@" ;;
 *) sed -n '2,12p' "$0"; exit 1 ;;
 esac
