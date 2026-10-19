@@ -52,7 +52,7 @@ cache=$home/cache
 export HOME=$home PATH=$toolchain:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CI=true
 export GOPATH=$cache/go GOMODCACHE=$cache/go/mod GOCACHE=$cache/go-build GOTOOLCHAIN=local
 export GOLANGCI_LINT_CACHE=$cache/golangci-lint
-export npm_config_store_dir=$cache/pnpm-store COREPACK_HOME=$cache/corepack
+export npm_config_store_dir=$cache/pnpm-store COREPACK_HOME=$cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
 export UV_CACHE_DIR=$cache/uv XDG_CACHE_HOME=$cache
 mkdir -p "$cache" "$home/work"
 

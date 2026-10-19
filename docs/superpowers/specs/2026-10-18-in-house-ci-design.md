@@ -85,8 +85,10 @@ VPS ─────────────────────────�
   `/home/ubuntu`, so the units can use `ProtectHome=yes`.
 - **Production comes first:** both CI units run with `Nice=10`,
   `CPUWeight=20`, `IOWeight=20`, `MemoryMax=8G`, `TasksMax=2048`,
-  `ProtectSystem=strict` (writable: their own `/var/lib` directory),
-  `ProtectHome=yes` and `PrivateTmp=yes`.
+  `ProtectSystem=full` (not `strict`: sudo writes under `/run` and
+  `/var`), `ProtectHome=yes` and `PrivateTmp=yes`. The checks run inside
+  `ro-ci.service`'s cgroup and mount namespace (sudo does not leave
+  them), so the limits and `ProtectHome` cover a commit's code too.
 
 ### 2.2 Releases (`ro-release`)
 
@@ -158,10 +160,13 @@ an admin override. No release is cut until C5.
 - [ ] C3 `ro-ci release` (run as `ro-release`): the tag gate, build,
       smoke test, sign, verify, publish without overwriting, `LATEST` last,
       deploy for finals. Tests with fakes for each step.
-- [ ] C4 `install.sh ci` stage (root): the three users and `ro-gh`, the
-      toolchains, `ro-ci-postgres`, the units with their limits, the two
-      sudo rules (checked with `visudo -c`), the token read from stdin, a
-      new signing key (prints the public half). Installer tests.
+- [x] C4 `infra/ci/install.sh` (root; its own script, not a stage of
+      the deploy installer, which needs `RO_HOST` and builds the app):
+      `ro-ci`, `ro-ci-run` and `ro-gh`, the pinned toolchains with their
+      published checksums, `ro-ci-postgres`, `ro-ci.service`, the sudo
+      rule (checked with `visudo -c`), the token read from stdin, and
+      checks of the separation. `ro-release`'s part (its sudo rule, the
+      signing key, its unit) comes with C3. Installer tests.
 - [ ] C5 Cut-over: the owner makes the token and runs `install.sh ci`;
       `keys.go` gets the new public key; protection moves to any source;
       a no-op PR shows five green statuses; the workflow files, secrets,
