@@ -401,9 +401,25 @@ fears:
 | Settings (account, later API tokens) | sidebar | when there is a setting | — |
 | Worker update available | top bar | from v0.3.0 (U17) | — |
 
-The page area drops its `max-w-*` container on workspace pages and uses
-the full width with a 16 px gutter (24 px from 1024 px). The fleet page
-may keep a max width for the card grid.
+**Full width, every signed-in page** (revised 18 Oct at the owner's
+request: "utilize more side space, width flexible, responsive"; D-034).
+The top bar and the page area drop their `max-w-*` containers
+(`max-w-7xl` in `app-shell.tsx` today) and use the full width with a
+16 px gutter (24 px from 1024 px). Nothing about the layout assumes a
+width:
+
+- **Fleet grid:** `grid-template-columns: repeat(auto-fill, minmax(300px,
+  1fr))`, so it is one column at 390 px, about four at 1440 px and more on
+  a wide monitor, with no breakpoint list to keep up. Cards stretch to
+  their column; their contents truncate, never overflow.
+- **Workspace right rail:** `clamp(280px, 24vw, 420px)` wide when open, so
+  it grows on a wide screen instead of leaving dead space beside the
+  terminal, which takes the rest.
+- **Reading widths stay narrow on purpose:** the empty fleet state, the
+  login, sign-up and connect cards, and the landing and `/install` text
+  keep their `max-w-*`, because long lines are hard to read.
+- Checked at 390, 768, 1024, 1440 and 1920 px: no horizontal scroll, no
+  empty band wider than the gutter on either side of a signed-in page.
 
 ### 11.2 Worker workspace: the terminal gets the screen
 
@@ -515,6 +531,12 @@ Rules:
       `worker_version` as semver, link to the update command on
       `/install`. Hidden when the file is missing (self-hosted, dev) or
       every worker is current.
+- [ ] U18 Full width (§11.1, revised 18 Oct): drop `max-w-7xl` from the
+      top bar and page area, the auto-fill fleet grid, the clamped rail
+      width; keep reading widths narrow. Playwright at 390, 1440 and
+      1920 px: no horizontal scroll, and at 1920 px the fleet grid spans
+      the page (its right edge within 24 px of the viewport's). Can land
+      before U12–U14; it touches only widths.
 
 ## 12. Rename, icons and random names (D-032)
 
@@ -614,3 +636,104 @@ UI (one PR, after R3):
       header; the rename dialog; host name in Details; the two timeline
       lines; Playwright coverage for rename, reroll, icon and reset.
 
+
+## 13. Tags and notes (D-034)
+
+Asked for by the owner on 18 Oct: "apart from a name, a place for notes and
+description or tags on the side, to remember, like the project". The owner
+chose tags plus notes, on workers only. Backend by Claude Code; UI by
+Gemini or Codex (D-017).
+
+### 13.1 Data
+
+| Column | Written by | Meaning |
+|---|---|---|
+| `workers.tags` (new, `text[] NOT NULL DEFAULT '{}'`) | the owner | short labels such as `acme-api`, `gpu`, `client/acme` |
+| `workers.notes` (new, nullable `text`) | the owner | free text: what the machine is for, where things are |
+
+Both belong to the owner, like `name` and `icon` (D-032): a hello or a
+re-join never writes them, and a new worker starts with none.
+
+**Tags** are normalised by the server: trimmed, lower-cased, each run of
+spaces made one `-`. A tag is then 1 to 32 characters from `a-z`, `0-9`,
+`-`, `_`, `.` and `/`, starting with a letter or digit. At most 12 per
+worker; duplicates are dropped and the order given is kept (the first
+tags are the ones a card shows). There is no tag table and no list of
+allowed tags: the set in use is whatever the account's workers carry.
+
+**Notes** are plain text, up to 4000 characters. `\r\n` becomes `\n`;
+the whole is trimmed; any other control character than `\n` and `\t` is
+refused. Notes are never rendered as Markdown or HTML. The first line
+doubles as a short description on the card, so there is no separate
+description field.
+
+Notes are not a secret store. They are visible to anyone signed in to the
+account and are not encrypted beyond the database, so the editor says
+"Don't paste secrets here".
+
+### 13.2 API (additive)
+
+`Worker` gains:
+
+- `tags`: `string[]`, always present, `[]` when none.
+- `notes`: `string` or null.
+
+`PATCH /api/v1/workers/{id}` (§12.2) takes two more fields, with the same
+rules (left out is unchanged; null clears):
+
+```json
+{ "tags": ["acme-api", "gpu"], "notes": "Runs the Acme API agent.\nRepo in ~/src/acme." }
+```
+
+- `tags`: replaces the whole set; `[]` or null clears it. 400 when a tag
+  is invalid after normalising, or there are more than 12.
+- `notes`: empty after trimming, or null, clears them. 400 when longer
+  than 4000 characters or holding a refused control character.
+- Ledger events: `worker.tags_changed` (payload: `account_id`, `tags`)
+  and `worker.notes_changed` (payload: `account_id`, `length`; the text
+  itself stays out of the ledger). Setting a field to the value it has
+  appends nothing.
+
+There is no tag filter on `GET /api/v1/workers`: a fleet is a few dozen
+workers at most, and the dashboard filters what it has.
+
+`ro worker` prints the tags and the first line of the notes.
+
+### 13.3 UI (Gemini or Codex)
+
+- **Card:** the first line of the notes as a muted one-line subtitle under
+  the name (truncated), and up to 3 tag chips plus "+N". Clicking a chip
+  filters the fleet by it.
+- **Fleet filter:** a row of the tags in use (from the loaded workers,
+  sorted, with counts) beside the status filter; one tag at a time,
+  combined with the status filter, kept in the URL (`/?tag=acme-api`) so
+  a filtered view can be bookmarked. Hidden when no worker has tags.
+- **Workspace, right rail (§11.2):** a **Notes** section at the top, open
+  by default. Read view: the tags as chips and the notes as plain text
+  (`white-space: pre-wrap`, links not auto-made), or "Add notes and tags"
+  when empty. **Edit** switches to a tag input (Enter or comma adds,
+  Backspace on an empty input removes the last, suggestions from tags
+  already in use) and a textarea with a character count, Save (also
+  `⌘Enter`) and Cancel. The textarea has focus while editing, so its keys
+  never reach the terminal. Server errors show inline.
+- **Below 1024 px** (no rail): the same section at the top of Details.
+- **Activity:** "Tags changed: acme-api, gpu" and "Notes edited".
+- The Phase 1.5 sidebar (§11.1) shows no tags for now: rows stay one line.
+
+### 13.4 Tasks
+
+Backend (one PR, Claude Code):
+- [ ] N1 Migration `00006_worker_tags_notes.sql`; `worker.Worker` gains
+      `Tags`, `Notes`; normalising in `domain/worker`; postgres and
+      memory stores; `SetWorkerTags`, `SetWorkerNotes` on `Tx`; store
+      contract tests.
+- [ ] N2 `Service.Update` (was `UpdateAppearance`) takes tags and notes,
+      with events; `PATCH` and `Worker` in OpenAPI and the handler;
+      `@ro/api-client` types; `ro worker`; handler and service tests.
+
+UI (one PR after N2, Gemini or Codex):
+- [ ] N3 Card subtitle and chips; the fleet tag filter with `?tag=`; the
+      rail's Notes section and its Details copy below 1024 px; the two
+      Activity lines. Playwright: add tags and notes, see them on the
+      card, filter by a chip, clear both, a 400 shown inline, and at
+      390 px no horizontal scroll.

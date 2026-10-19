@@ -573,3 +573,37 @@ means a worker is never newer than the server it talks to.
 unsigned self-updates; asking before each worker update (the dashboard
 button); workers following `LATEST` directly instead of the control
 plane; any root-run path that executes a file the agent user can write.
+
+## D-034 · 2026-10-18 · Workers get tags and notes; signed-in pages use the full width
+
+Asked for by the owner: "apart from a name, a place for notes and
+description or tags on the side, to remember, like the project", and "in
+the UI, utilize more side space; width flexible, responsive". The owner
+chose tags plus notes, on workers only. Design:
+`docs/superpowers/specs/2026-10-18-dashboard-and-worker-workspace-design.md`
+§13, and §11.1 revised.
+
+- **Two owner columns on `workers`:** `tags` (`text[]`, normalised
+  lower-case labels, at most 12) and `notes` (plain text, at most 4000
+  characters). The machine never writes them. `PATCH /api/v1/workers/{id}`
+  sets them; changes are ledger events, and the notes' text stays out of
+  the ledger (only its length).
+- **No description field:** the first line of the notes is the card's
+  subtitle.
+- **No tag table and no server-side tag filter:** the dashboard filters
+  the workers it has loaded.
+- **The notes are plain text,** never rendered as Markdown or HTML.
+- **Full width:** the top bar and page area drop `max-w-7xl`; the fleet
+  grid auto-fills columns of at least 300 px; the workspace rail is
+  `clamp(280px, 24vw, 420px)`. Reading widths (auth cards, landing,
+  `/install`, the empty fleet) stay narrow.
+- Backend by Claude Code; UI by Gemini or Codex (D-017).
+
+**Why:** a name and an icon say which machine it is, not what it is for;
+with several projects across machines the owner needs to see that on the
+card and the workspace. On a wide monitor the 1280 px container left
+large empty bands while the terminal and cards were cramped.
+**Rules out:** tags or notes on terminal sessions for now (workers only,
+the owner's choice); a tag registry with colours or permissions; Markdown
+or rich text in notes; storing secrets in notes; a fixed breakpoint list
+for the fleet grid.
