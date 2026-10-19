@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sync"
@@ -98,8 +99,10 @@ type Manager struct {
 type slot struct {
 	name  string
 	agent string
-	dir   string
-	rt    *Runtime
+	// dir is absolute with symlinks resolved, as projects.Roots.Resolve
+	// returns, so overlaps compare like with like.
+	dir string
+	rt  *Runtime
 	// busy is set while a start or end runs on this slot.
 	busy bool
 }
@@ -131,7 +134,7 @@ func (m *Manager) Start(ctx context.Context) error {
 	}
 	main := m.cfg.Main
 	m.mu.Lock()
-	m.slots[main.TmuxSession] = &slot{name: main.TmuxSession, agent: main.Agent, dir: main.WorkspaceDir, rt: rt}
+	m.slots[main.TmuxSession] = &slot{name: main.TmuxSession, agent: main.Agent, dir: canonicalDir(main.WorkspaceDir), rt: rt}
 	m.mu.Unlock()
 	m.adopt(ctx)
 	if m.cfg.Roots != nil {
@@ -171,7 +174,7 @@ func (m *Manager) adopt(ctx context.Context) {
 			continue
 		}
 		m.mu.Lock()
-		m.slots[in.Name] = &slot{name: in.Name, agent: agent, dir: dir, rt: rt}
+		m.slots[in.Name] = &slot{name: in.Name, agent: agent, dir: canonicalDir(dir), rt: rt}
 		m.mu.Unlock()
 		m.log.Info("adopted a running agent", slog.String("tmux_session", in.Name),
 			slog.String("agent_type", agent), slog.String("workspace_dir", dir))
@@ -582,6 +585,19 @@ func (m *Manager) newRuntime(c Config) (*Runtime, error) {
 		return NewWithBackend(c, m.log, m.cfg.NewBackend(c)), nil
 	}
 	return New(c, m.log)
+}
+
+// canonicalDir is dir made absolute with its symlinks resolved, or as far
+// as that succeeds.
+func canonicalDir(dir string) string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return dir
+	}
+	if r, err := filepath.EvalSymlinks(abs); err == nil {
+		return r
+	}
+	return abs
 }
 
 func isDir(dir string) bool {

@@ -551,3 +551,15 @@ func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
 		t.Fatalf("instance ids %q and %q, want a new one per process start", without.GetInstanceId(), with.GetInstanceId())
 	}
 }
+
+// Without RO_PROJECTS_DIR or a home directory, only the workspace may be
+// chosen: never "/", which would allow every folder.
+func TestProjectsRootNeverFallsBackToTheFilesystemRoot(t *testing.T) {
+	t.Setenv("HOME", "")
+	if got := daemon.ProjectsDirForTest("", "/srv/ws"); got != "/srv/ws" {
+		t.Fatalf("projects root without a home = %q, want the workspace", got)
+	}
+	if got := daemon.ProjectsDirForTest("/srv/projects", "/srv/ws"); got != "/srv/projects" {
+		t.Fatalf("projects root = %q, want RO_PROJECTS_DIR", got)
+	}
+}
