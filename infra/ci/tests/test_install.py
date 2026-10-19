@@ -223,6 +223,18 @@ class InstallTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ro-ci-run can read the token", result.stderr)
 
+    def test_leaves_the_shared_deploy_folder_as_it_is(self):
+        shared = self.root / "etc/remote-orchestrator"
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertIn(["install", "-d", "-m", "0750", "-o", "root", "-g", "ubuntu", str(shared)], self.commands())
+
+        (shared / "deploy.env").write_text("RO_HOST=kept.invalid\n")
+        self.calls.unlink()
+        self.assertEqual(self.run_install(stdin="").returncode, 0)
+        self.assertFalse(any(c[0] == "install" and str(shared) in c for c in self.commands()),
+                         "an existing shared folder was re-owned")
+        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\n")
+
     def test_needs_the_host(self):
         result = self.run_install(RO_HOST="")
         self.assertNotEqual(result.returncode, 0)

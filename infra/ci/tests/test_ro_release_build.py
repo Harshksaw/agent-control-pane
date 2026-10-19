@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -16,8 +17,9 @@ BUILD = """#!/bin/sh
 set -e
 mkdir -p "$3/$1"
 echo "tarball for $1" >"$3/$1/remote-orchestrator_$1_linux_arm64.tar.gz"
-echo "sum  remote-orchestrator_$1_linux_arm64.tar.gz" >"$3/$1/SHA256SUMS"
+(cd "$3/$1" && sha256sum remote-orchestrator_$1_linux_arm64.tar.gz >SHA256SUMS)
 echo "installer for $2" >"$3/install.sh"
+echo "$1" >>"$HOME/builds"
 """
 SMOKE = """#!/bin/sh
 [ ! -e "$HOME/smoke-fails" ]
@@ -106,7 +108,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.home = self.root / "home"
         self.result = self.root / "deploy-result"
 
-    def run_build(self, tag, sha=None, wait="2"):
+    def run_build(self, tag, sha=None, wait="3", answer=None):
+        """Runs ro-release-build; answer ("ok" or "failed") plays
+        ro-deploy-request, writing the result once the request comes."""
         env = {
             "PATH": os.environ["PATH"], "TEST_DOWNLOADS": str(self.downloads),
             "RO_RELEASE_HOME": str(self.home), "RO_RELEASE_MIRROR": str(self.mirror),
@@ -114,18 +118,33 @@ class ReleaseBuildTests(unittest.TestCase):
             "RO_RELEASE_ETC": str(self.etc), "RO_DEPLOY_RESULT": str(self.result),
             "RO_RELEASE_DEPLOY_WAIT": wait,
         }
-        return subprocess.run(
+        request = self.home / "deploy-request"
+        before = request.stat().st_mtime_ns if request.exists() else 0
+        proc = subprocess.Popen(
             [str(CI / "ro-release-build"), tag, sha or self.sha],
-            env=env, capture_output=True, text=True, timeout=60,
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
+        if answer:
+            deadline = time.time() + 30
+            while proc.poll() is None and time.time() < deadline:
+                if request.exists() and request.stat().st_mtime_ns > before:
+                    time.sleep(0.05)
+                    self.result.write_text(f"{answer} {tag}\n")
+                    break
+                time.sleep(0.02)
+        out, err = proc.communicate(timeout=60)
+        return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
+
+    def builds(self):
+        path = self.home / "builds"
+        return path.read_text().split() if path.exists() else []
 
     def request(self):
         path = self.home / "deploy-request"
         return path.read_text() if path.exists() else None
 
     def test_a_final_release_is_published_then_deployed(self):
-        self.result.write_text("ok v0.4.0\n")  # what ro-deploy-request will write
-        result = self.run_build("v0.4.0")
+        result = self.run_build("v0.4.0", answer="ok")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         published = self.downloads / "v0.4.0"
         self.assertEqual(sorted(p.name for p in published.iterdir()),
@@ -137,12 +156,27 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertFalse(list(self.downloads.glob(".*")), "temporary files left in the downloads")
         self.assertEqual(list((self.home / "work").iterdir()), [])
 
-    def test_a_failed_deploy_fails_the_release(self):
-        self.result.write_text("failed v0.4.0\n")
-        result = self.run_build("v0.4.0")
+    def test_a_failed_deploy_fails_the_release_and_a_retry_carries_on(self):
+        result = self.run_build("v0.4.0", answer="failed")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("the previous release was put back", result.stderr)
         self.assertEqual((self.downloads / "LATEST").read_text(), "v0.4.0\n")
+        published = {p.name: p.read_bytes() for p in (self.downloads / "v0.4.0").iterdir()}
+
+        # The retry checks what is published, keeps it as it is, and asks
+        # for the deploy again; the earlier "failed" result does not count.
+        result = self.run_build("v0.4.0", answer="ok")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("already published", result.stdout)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.downloads / "v0.4.0").iterdir()}, published)
+        self.assertEqual(self.result.read_text(), "ok v0.4.0\n")
+
+    def test_a_stale_result_is_not_taken_for_this_deploy(self):
+        self.result.write_text("ok v0.4.0\n")
+        time.sleep(0.02)
+        result = self.run_build("v0.4.0", wait="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("did not finish", result.stderr)
 
     def test_a_deploy_that_never_answers_times_out(self):
         result = self.run_build("v0.4.0", wait="1")
@@ -164,12 +198,18 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual((self.downloads / "LATEST").read_text(), "v0.3.0\n")
         self.assertIsNone(self.request())
 
-    def test_a_published_version_is_never_replaced(self):
-        (self.downloads / "v0.4.0").mkdir()
-        result = self.run_build("v0.4.0")
+    def test_a_published_version_that_does_not_check_out_is_left_alone(self):
+        self.assertEqual(self.run_build("v0.4.0-rc1").returncode, 0)
+        tarball = self.downloads / "v0.4.0-rc1/remote-orchestrator_v0.4.0-rc1_linux_arm64.tar.gz"
+        tarball.write_text("tampered\n")
+        result = self.run_build("v0.4.0-rc1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("already published", result.stderr)
-        self.assertEqual(list((self.downloads / "v0.4.0").iterdir()), [])
+        self.assertEqual(tarball.read_text(), "tampered\n")
+        self.assertEqual(self.builds(), ["v0.4.0-rc1"], "a published version was rebuilt")
+
+        (self.tools / "verify-fails").touch()
+        tarball.unlink()
+        self.assertNotEqual(self.run_build("v0.4.0-rc1").returncode, 0)
 
     def test_nothing_is_published_when_a_step_fails(self):
         for name, setup in (

@@ -8,10 +8,15 @@
 #
 # Build and smoke-test with the tag's own scripts, sign SHA256SUMS and
 # check the signature against the keys built into the tag's code, publish
-# without overwriting anything, then, for a final release that is newer
-# than LATEST: install.sh, LATEST last, and ask for the deploy. The deploy
-# itself runs as root outside this user's sandbox (ro-deploy-request.path
-# watches the request file); this waits for its result.
+# without overwriting anything, then, for a final release that is not
+# older than LATEST: install.sh, LATEST last, and ask for the deploy. The
+# deploy itself runs as root outside this user's sandbox
+# (ro-deploy-request.path watches the request file); this waits for its
+# result.
+#
+# A release that stopped after publishing (a failed deploy, a stop) is
+# picked up where it was: the published files are checked against their
+# signature and sums, never rebuilt or replaced, and the rest runs again.
 #
 # Settings, for tests: RO_RELEASE_HOME (/var/lib/ro-release),
 # RO_RELEASE_MIRROR ($RO_RELEASE_HOME/repo.git), RO_CI_TOOLCHAIN
@@ -49,34 +54,42 @@ mkdir -p "$cache" "$home/work"
 work=$(mktemp -d "$home/work/$tag-XXXXXX")
 trap 'rm -rf "$work"' EXIT
 
-[ ! -e "$downloads/$tag" ] || fail "$tag is already published; a published version is never replaced"
-
 say "$tag at $sha"
 git -c safe.directory="$mirror" clone -q --no-checkout "$mirror" "$work/src"
 cd "$work/src"
 [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" ] || fail "$tag does not point at $sha"
 git -c advice.detachedHead=false checkout -q --detach "$sha"
 
-say "build"
-scripts/release/build.sh "$tag" "$url" "$work/dist"
-say "smoke test"
-scripts/release/smoke.sh "$tag" "$work/dist"
+if [ -e "$downloads/$tag" ]; then
+	# Published by an earlier try: check it, never rebuild or replace it.
+	say "$tag is already published: checking it, then carrying on"
+	(cd go && go run ./cmd/ro-release-sign verify "$tag" "$downloads/$tag/SHA256SUMS")
+	(cd "$downloads/$tag" && sha256sum --quiet -c SHA256SUMS)
+	# install.sh comes from the same build; a published version's is rebuilt
+	# only to be put in place below, never to change the version's files.
+	scripts/release/build.sh "$tag" "$url" "$work/dist" >/dev/null
+else
+	say "build"
+	scripts/release/build.sh "$tag" "$url" "$work/dist"
+	say "smoke test"
+	scripts/release/smoke.sh "$tag" "$work/dist"
 
-say "sign SHA256SUMS"
-sums=$work/dist/$tag/SHA256SUMS
-# The key goes to ro-release-sign in its environment, as in the old
-# workflow; it is never written anywhere else.
-(cd go && RO_RELEASE_SIGNING_KEY=$(cat "$etc/signing.key") go run ./cmd/ro-release-sign sign "$tag" "$sums")
-# Workers trust only the keys built into them: check this one is.
-(cd go && go run ./cmd/ro-release-sign verify "$tag" "$sums")
+	say "sign SHA256SUMS"
+	sums=$work/dist/$tag/SHA256SUMS
+	# The key goes to ro-release-sign in its environment, as in the old
+	# workflow; it is never written anywhere else.
+	(cd go && RO_RELEASE_SIGNING_KEY=$(cat "$etc/signing.key") go run ./cmd/ro-release-sign sign "$tag" "$sums")
+	# Workers trust only the keys built into them: check this one is.
+	(cd go && go run ./cmd/ro-release-sign verify "$tag" "$sums")
 
-say "publish $downloads/$tag"
-partial=$downloads/.$tag.partial
-rm -rf "$partial"
-cp -r "$work/dist/$tag" "$partial"
-chmod 0755 "$partial"
-chmod 0644 "$partial"/*
-mv -T "$partial" "$downloads/$tag"
+	say "publish $downloads/$tag"
+	partial=$downloads/.$tag.partial
+	rm -rf "$partial"
+	cp -r "$work/dist/$tag" "$partial"
+	chmod 0755 "$partial"
+	chmod 0644 "$partial"/*
+	mv -T "$partial" "$downloads/$tag"
+fi
 
 case $tag in
 *-*)
@@ -85,16 +98,18 @@ case $tag in
 	;;
 esac
 latest=$(cat "$downloads/LATEST" 2>/dev/null || echo v0.0.0)
-if [ "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n1)" != "$tag" ] || [ "$latest" = "$tag" ]; then
-	say "$tag is not newer than LATEST ($latest): install.sh and LATEST unchanged, no deploy"
+if [ "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n1)" != "$tag" ]; then
+	say "$tag is older than LATEST ($latest): install.sh and LATEST unchanged, no deploy"
 	exit 0
 fi
-install -m 0644 "$work/dist/install.sh" "$downloads/.install.sh.new"
-mv -f "$downloads/.install.sh.new" "$downloads/install.sh"
-# LATEST last: new machines and workers move only once everything is there.
-printf '%s\n' "$tag" >"$downloads/.LATEST.new"
-chmod 0644 "$downloads/.LATEST.new"
-mv -f "$downloads/.LATEST.new" "$downloads/LATEST"
+if [ "$latest" != "$tag" ]; then
+	install -m 0644 "$work/dist/install.sh" "$downloads/.install.sh.new"
+	mv -f "$downloads/.install.sh.new" "$downloads/install.sh"
+	# LATEST last: new machines and workers move only once everything is there.
+	printf '%s\n' "$tag" >"$downloads/.LATEST.new"
+	chmod 0644 "$downloads/.LATEST.new"
+	mv -f "$downloads/.LATEST.new" "$downloads/LATEST"
+fi
 say "LATEST is $tag"
 
 say "check what is served"
@@ -107,6 +122,11 @@ served=$(curl -fsS "$url/LATEST")
 say "deploy $tag"
 printf '%s\n' "$tag" >"$home/deploy-request"
 for _ in $(seq "$deploy_wait"); do
+	# Only a result written after this request counts, not an earlier try's.
+	if [ ! "$result" -nt "$home/deploy-request" ]; then
+		sleep 1
+		continue
+	fi
 	case $(cat "$result" 2>/dev/null) in
 	"ok $tag")
 		say "deployed $tag"

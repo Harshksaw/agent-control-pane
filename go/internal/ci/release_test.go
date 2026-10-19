@@ -96,9 +96,6 @@ func TestReleaserTakesTagsInOrderOnceTheirChecksPass(t *testing.T) {
 	if err := f.r.Release(ctx, tag); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(f.r.Downloads, "v0.2.0"), 0o755); err != nil { // what the command publishes
-		t.Fatal(err)
-	}
 
 	// The annotated tag resolves to its commit, not the tag object.
 	tag, ok, err = f.r.Next(ctx)
@@ -148,6 +145,34 @@ func TestReleaserPassesOverTagsThatMayNeverBeReleased(t *testing.T) {
 	}
 	if b, err := os.ReadFile(filepath.Join(f.r.LogDir, "v9.9.9.failed")); err != nil || !strings.Contains(string(b), "not on main") {
 		t.Errorf("v9.9.9 marker = %q %v", b, err)
+	}
+}
+
+// A release that published its files and then failed (the deploy, say)
+// is picked up again: its folder alone does not make it done.
+func TestAReleaseThatStoppedAfterPublishingIsPickedUp(t *testing.T) {
+	f, shas := newReleaseFixture(t)
+	ctx := context.Background()
+	f.g.setAll(shas["v0.2.0"], ci.StateSuccess)
+	if err := os.MkdirAll(filepath.Join(f.r.Downloads, "v0.2.0"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(f.r.LogDir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.r.LogDir, "v0.2.0.log"), []byte("deploy timed out\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	tag, ok, err := f.r.Next(ctx)
+	if err != nil || !ok || tag.Name != "v0.2.0" {
+		t.Fatalf("Next = %v %v %v, want v0.2.0 again", tag, ok, err)
+	}
+	if err := f.r.Release(ctx, tag); err != nil {
+		t.Fatal(err)
+	}
+	f.g.setAll(shas["v0.3.0-rc1"], ci.StateSuccess)
+	if tag, ok, _ := f.r.Next(ctx); !ok || tag.Name != "v0.3.0-rc1" {
+		t.Errorf("after the release finished, Next = %v %v, want v0.3.0-rc1", tag, ok)
 	}
 }
 

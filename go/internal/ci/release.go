@@ -25,7 +25,10 @@ type Releaser struct {
 	Mirror    Mirror // ro-release's own
 	Downloads string // /var/www/ro-downloads: a tag published there is done
 	Command   []string
-	LogDir    string // <LogDir>/<tag>.log; <tag>.failed marks a tag not to try again
+	// LogDir holds <tag>.log, <tag>.failed (do not try again until
+	// release-retry) and <tag>.done (released: published and, for a final
+	// release, deployed).
+	LogDir string
 	Log       *slog.Logger
 }
 
@@ -91,8 +94,20 @@ func (r *Releaser) gate(ctx context.Context, t Tag) error {
 	return nil
 }
 
-func (r *Releaser) published(name string) bool {
-	_, err := os.Stat(filepath.Join(r.Downloads, name))
+// done says whether name needs nothing more: released here (its .done
+// marker), or published before this host released anything (a folder in
+// Downloads and no log here, as v0.1.0 to v0.3.0 were by GitHub Actions).
+// A folder with a log but no marker is a release that stopped after
+// publishing, for example in the deploy: ro-release-build picks it up.
+func (r *Releaser) done(name string) bool {
+	if exists(filepath.Join(r.LogDir, name+".done")) {
+		return true
+	}
+	return exists(filepath.Join(r.Downloads, name)) && !exists(filepath.Join(r.LogDir, name+".log"))
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
 	return err == nil
 }
 
@@ -123,7 +138,7 @@ func (r *Releaser) Next(ctx context.Context) (Tag, bool, error) {
 		return Tag{}, false, err
 	}
 	for _, t := range tags {
-		if r.published(t.Name) || r.failed(t.Name) {
+		if r.done(t.Name) || r.failed(t.Name) {
 			continue
 		}
 		switch err := r.gate(ctx, t); {
@@ -166,7 +181,7 @@ func (r *Releaser) Release(ctx context.Context, t Tag) error {
 		}
 		return errors.New(why)
 	}
-	return nil
+	return os.WriteFile(filepath.Join(r.LogDir, t.Name+".done"), nil, 0o640)
 }
 
 // Retry clears a tag's failed marker, so the next look releases it again.
