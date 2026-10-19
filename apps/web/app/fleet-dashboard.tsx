@@ -212,7 +212,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
             {totalCount} {totalCount === 1 ? "worker" : "workers"}
           </span>
           <span className="text-zinc-300 dark:text-zinc-700">·</span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
             <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
             {onlineCount} online
           </span>
@@ -242,7 +242,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
                 data-testid={`filter-${opt}`}
                 className={`rounded-md px-2.5 py-1 capitalize transition-all ${
                   filter === opt
-                    ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-500 dark:text-white"
+                    ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-600 dark:text-white"
                     : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                 }`}
               >
