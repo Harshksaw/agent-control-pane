@@ -31,6 +31,12 @@ dashboard, which wins over `display_name` when shown; and `icon`, a
 `glyph:colour` pair from the dashboard's fixed lists. A worker gets a
 random `name` and `icon` when it joins; null means "not set".
 
+Two more owner columns, also never written by the worker (approved 18 Oct,
+D-034): `tags`, a `text[]` of short normalised labels (at most 12, empty
+by default), and `notes`, nullable plain text up to 4000 characters. There
+is no tag table: the tags in use are the union of an account's workers'
+tags.
+
 ### WorkerSession
 
 One connection from a worker, `wsess_...`. A worker has at most one open
