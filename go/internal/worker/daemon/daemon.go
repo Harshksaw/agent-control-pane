@@ -153,25 +153,27 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, b session.Backend) e
 	if cfg.Version == "" {
 		cfg.Version = version.Version
 	}
-	// The session is checked first: a worker that cannot run its agent
-	// should not register as one that can.
+	// The state directory is locked before anything reads or changes it:
+	// deciding the main slot may remove main-slot.json, which a second copy
+	// of this worker must not do to the running one.
+	release, err := identity.LockStateDir(cfg.StateDir)
+	if err != nil {
+		return err
+	}
+	defer release()
+	// The session is checked before registering: a worker that cannot run
+	// its agent should not register as one that can.
 	var rt *session.Runtime
 	if b == nil {
 		if cfg.Session.WorkspaceDir != "" {
 			cfg.Session = decideMain(ctx, cfg, log)
 		}
-		var err error
 		if rt, err = session.New(cfg.Session, log); err != nil {
 			return err
 		}
 	} else {
 		rt = session.NewWithBackend(cfg.Session, log, b)
 	}
-	release, err := identity.LockStateDir(cfg.StateDir)
-	if err != nil {
-		return err
-	}
-	defer release()
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this worker has not joined an account (no %s in %s); run: ro-worker join --server https://<your domain> (and approve it in the browser), or use the code from Add worker with --code XXXX-XXXX",
@@ -307,7 +309,7 @@ func helloFeatures(managedRuns bool) []string {
 // (slots.DecideMain).
 func decideMain(ctx context.Context, cfg Config, log *slog.Logger) session.Config {
 	sc := cfg.Session
-	roots, err := projects.New(projectsDir(cfg.ProjectsDir), sc.WorkspaceDir)
+	roots, err := projects.New(projectsDir(cfg.ProjectsDir, sc.WorkspaceDir), sc.WorkspaceDir)
 	if err != nil {
 		log.Warn("RO_PROJECTS_DIR is unusable; agents can be started only in RO_WORKSPACE_DIR", slog.Any("error", err))
 		if roots, err = projects.New(sc.WorkspaceDir, sc.WorkspaceDir); err != nil {
@@ -333,14 +335,16 @@ func decideMain(ctx context.Context, cfg Config, log *slog.Logger) session.Confi
 	return sc
 }
 
-func projectsDir(dir string) string {
+// projectsDir is RO_PROJECTS_DIR, else the home directory. Without either it
+// is the workspace alone: never "/", which would allow every folder.
+func projectsDir(dir, workspace string) string {
 	if dir != "" {
 		return dir
 	}
 	if home, err := os.UserHomeDir(); err == nil {
 		return home
 	}
-	return "/"
+	return workspace
 }
 
 // reportedAgents is capabilities.agents: the adapters whose program is on
