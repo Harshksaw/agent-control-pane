@@ -433,7 +433,7 @@ Each a design of its own, in this order unless the owner reorders:
 
 Backend, Claude Code, one PR each:
 
-- [ ] P1 Protocol: the messages and fields in §4.6, the
+- [x] P1 Protocol: the messages and fields in §4.6, the
       `parallel_terminals` feature constant; `task generate`; `buf
       breaking` clean.
 - [ ] P2 Worker, tmux registry and folders: `@ro_agent`/`@ro_dir` on

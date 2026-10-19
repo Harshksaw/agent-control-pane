@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orchestrator/worker/v1/worker.proto.
  */
 export const file_orchestrator_worker_v1_worker: GenFile = /*@__PURE__*/
-  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSLDBgoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIABJKChJleGVjdXRpb25fYWNjZXB0ZWQYByABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkFjY2VwdGVkSAASSAoRZXhlY3V0aW9uX3JlZnVzZWQYCCABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvblJlZnVzZWRIABJECg9leGVjdXRpb25fZXZlbnQYCSABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50SAASQgoOYXBwcm92YWxfYXNrZWQYCiABKAsyKC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsQXNrZWRIABJECg9leGVjdXRpb25fZW5kZWQYCyABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkVuZGVkSAASRAoPaGVsZF9leGVjdXRpb25zGAwgASgLMikub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc0gAQgYKBGJvZHki3AYKE0NvbnRyb2xQbGFuZU1lc3NhZ2USOAoHd2VsY29tZRgBIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyV2VsY29tZUgAEjoKCHJlamVjdGVkGAIgASgLMiYub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZEgAEkMKDWhlYXJ0YmVhdF9hY2sYAyABKAsyKi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEFja0gAEj8KDnNlc3Npb25fYXR0YWNoGAQgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXR0YWNoSAASPQoNc2Vzc2lvbl9pbnB1dBgFIAEoCzIkLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbklucHV0SAASPwoOc2Vzc2lvbl9yZXNpemUYBiABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25SZXNpemVIABJDChBzZXNzaW9uX2Fzc2lnbmVkGAcgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXNzaWduZWRIABJKChJleGVjdXRpb25fZGlzcGF0Y2gYCCABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkRpc3BhdGNoSAASTQoUZXhlY3V0aW9uX2V2ZW50c19hY2sYCSABKAsyLS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50c0Fja0gAEkgKEWFwcHJvdmFsX2RlY2lzaW9uGAogASgLMisub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5BcHByb3ZhbERlY2lzaW9uSAASRgoQZXhlY3V0aW9uX2NhbmNlbBgLIAEoCzIqLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uQ2FuY2VsSAASTwoVaGVsZF9leGVjdXRpb25zX3JlcGx5GAwgASgLMi4ub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc1JlcGx5SABCBgoEYm9keSLsAQoLV29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEhYKDndvcmtlcl92ZXJzaW9uGAIgASgJEiMKG3N1cHBvcnRlZF9wcm90b2NvbF92ZXJzaW9ucxgDIAMoCRIKCgJvcxgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSQAoMY2FwYWJpbGl0aWVzGAYgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJDYXBhYmlsaXRpZXMSFAoMZGlzcGxheV9uYW1lGAcgASgJEhMKC2luc3RhbmNlX2lkGAggASgJInIKEldvcmtlckNhcGFiaWxpdGllcxIOCgZhZ2VudHMYASADKAkSEAoIZmVhdHVyZXMYAiADKAkSOgoJcmVzb3VyY2VzGAMgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZXNvdXJjZXMiOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQimwEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCSKFAgoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJIqMBCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASJwojUkVBU09OX1VOU1VQUE9SVEVEX1BST1RPQ09MX1ZFUlNJT04QARIYChRSRUFTT05fSU5WQUxJRF9IRUxMTxACEhcKE1JFQVNPTl9VTkFVVEhPUklaRUQQAxIlCiFSRUFTT05fQU5PVEhFUl9JTlNUQU5DRV9DT05ORUNURUQQBCI+Cg9Xb3JrZXJIZWFydGJlYXQSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSEAoIc2VxdWVuY2UYAiABKAQiJgoSV29ya2VySGVhcnRiZWF0QWNrEhAKCHNlcXVlbmNlGAEgASgEIk8KD1Nlc3Npb25Bbm5vdW5jZRIRCgl0bXV4X25hbWUYASABKAkSFQoNd29ya3NwYWNlX2RpchgCIAEoCRISCgphZ2VudF90eXBlGAMgASgJIswBCg9TZXNzaW9uQXNzaWduZWQSEgoKc2Vzc2lvbl9pZBgBIAEoCRJACgdyZWZ1c2FsGAIgASgOMi8ub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQXNzaWduZWQuUmVmdXNhbBIOCgZkZXRhaWwYAyABKAkiUwoHUmVmdXNhbBIXChNSRUZVU0FMX1VOU1BFQ0lGSUVEEAASGgoWUkVGVVNBTF9BR0VOVF9NSVNNQVRDSBABEhMKD1JFRlVTQUxfSU5WQUxJRBACIj4KDVNlc3Npb25PdXRwdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRILCgNzZXEYAiABKAQSDAoEZGF0YRgDIAEoDCJiCg9TZXNzaW9uU25hcHNob3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIRCgl2aWV3ZXJfaWQYAiABKAkSCwoDc2VxGAMgASgEEgwKBGRhdGEYBCABKAwSDQoFZmluYWwYBSABKAgi1QEKDVNlc3Npb25TdGF0dXMSEgoKc2Vzc2lvbl9pZBgBIAEoCRI6CgVzdGF0ZRgCIAEoDjIrLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblN0YXR1cy5TdGF0ZRIbChNsYXN0X291dHB1dF91bml4X21zGAMgASgDIlcKBVN0YXRlEhUKEVNUQVRFX1VOU1BFQ0lGSUVEEAASEgoOU1RBVEVfU1RBUlRJTkcQARIRCg1TVEFURV9SVU5OSU5HEAISEAoMU1RBVEVfRVhJVEVEEAMiUgoNU2Vzc2lvbkF0dGFjaBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRIMCgRjb2xzGAMgASgNEgwKBHJvd3MYBCABKA0iMAoMU2Vzc2lvbklucHV0EhIKCnNlc3Npb25faWQYASABKAkSDAoEZGF0YRgCIAEoDCI/Cg1TZXNzaW9uUmVzaXplEhIKCnNlc3Npb25faWQYASABKAkSDAoEY29scxgCIAEoDRIMCgRyb3dzGAMgASgNQvMBChpjb20ub3JjaGVzdHJhdG9yLndvcmtlci52MUILV29ya2VyUHJvdG9QAVpOZ2l0aHViLmNvbS9IYXJzaGtzYXcvYWdlbnQtY29udHJvbC1wYW5lL2dvL2dlbi9vcmNoZXN0cmF0b3Ivd29ya2VyL3YxO3dvcmtlcnYxogIDT1dYqgIWT3JjaGVzdHJhdG9yLldvcmtlci5WMcoCFk9yY2hlc3RyYXRvclxXb3JrZXJcVjHiAiJPcmNoZXN0cmF0b3JcV29ya2VyXFYxXEdQQk1ldGFkYXRh6gIYT3JjaGVzdHJhdG9yOjpXb3JrZXI6OlYxYgZwcm90bzM", [file_orchestrator_execution_v1_execution]);
+  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSLYBwoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIABJKChJleGVjdXRpb25fYWNjZXB0ZWQYByABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkFjY2VwdGVkSAASSAoRZXhlY3V0aW9uX3JlZnVzZWQYCCABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvblJlZnVzZWRIABJECg9leGVjdXRpb25fZXZlbnQYCSABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50SAASQgoOYXBwcm92YWxfYXNrZWQYCiABKAsyKC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsQXNrZWRIABJECg9leGVjdXRpb25fZW5kZWQYCyABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkVuZGVkSAASRAoPaGVsZF9leGVjdXRpb25zGAwgASgLMikub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc0gAElAKF3Nlc3Npb25fY29tbWFuZF9yZWZ1c2VkGA0gASgLMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQ29tbWFuZFJlZnVzZWRIABJBCg9wcm9qZWN0c19yZXBvcnQYDiABKAsyJi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlByb2plY3RzUmVwb3J0SABCBgoEYm9keSLWBwoTQ29udHJvbFBsYW5lTWVzc2FnZRI4Cgd3ZWxjb21lGAEgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJXZWxjb21lSAASOgoIcmVqZWN0ZWQYAiABKAsyJi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlclJlamVjdGVkSAASQwoNaGVhcnRiZWF0X2FjaxgDIAEoCzIqLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVhcnRiZWF0QWNrSAASPwoOc2Vzc2lvbl9hdHRhY2gYBCABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25BdHRhY2hIABI9Cg1zZXNzaW9uX2lucHV0GAUgASgLMiQub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uSW5wdXRIABI/Cg5zZXNzaW9uX3Jlc2l6ZRgGIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblJlc2l6ZUgAEkMKEHNlc3Npb25fYXNzaWduZWQYByABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Bc3NpZ25lZEgAEkoKEmV4ZWN1dGlvbl9kaXNwYXRjaBgIIAEoCzIsLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uRGlzcGF0Y2hIABJNChRleGVjdXRpb25fZXZlbnRzX2FjaxgJIAEoCzItLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uRXZlbnRzQWNrSAASSAoRYXBwcm92YWxfZGVjaXNpb24YCiABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsRGVjaXNpb25IABJGChBleGVjdXRpb25fY2FuY2VsGAsgASgLMioub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5FeGVjdXRpb25DYW5jZWxIABJPChVoZWxkX2V4ZWN1dGlvbnNfcmVwbHkYDCABKAsyLi5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkhlbGRFeGVjdXRpb25zUmVwbHlIABI9Cg1zZXNzaW9uX3N0YXJ0GA0gASgLMiQub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uU3RhcnRIABI5CgtzZXNzaW9uX2VuZBgOIAEoCzIiLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkVuZEgAQgYKBGJvZHki7AEKC1dvcmtlckhlbGxvEhEKCXdvcmtlcl9pZBgBIAEoCRIWCg53b3JrZXJfdmVyc2lvbhgCIAEoCRIjChtzdXBwb3J0ZWRfcHJvdG9jb2xfdmVyc2lvbnMYAyADKAkSCgoCb3MYBCABKAkSFAoMYXJjaGl0ZWN0dXJlGAUgASgJEkAKDGNhcGFiaWxpdGllcxgGIAEoCzIqLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyQ2FwYWJpbGl0aWVzEhQKDGRpc3BsYXlfbmFtZRgHIAEoCRITCgtpbnN0YW5jZV9pZBgIIAEoCSKRAQoSV29ya2VyQ2FwYWJpbGl0aWVzEg4KBmFnZW50cxgBIAMoCRIQCghmZWF0dXJlcxgCIAMoCRI6CglyZXNvdXJjZXMYAyABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlclJlc291cmNlcxIdChVtYXhfdGVybWluYWxfc2Vzc2lvbnMYBCABKA0iOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQimwEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCSKFAgoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJIqMBCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASJwojUkVBU09OX1VOU1VQUE9SVEVEX1BST1RPQ09MX1ZFUlNJT04QARIYChRSRUFTT05fSU5WQUxJRF9IRUxMTxACEhcKE1JFQVNPTl9VTkFVVEhPUklaRUQQAxIlCiFSRUFTT05fQU5PVEhFUl9JTlNUQU5DRV9DT05ORUNURUQQBCI+Cg9Xb3JrZXJIZWFydGJlYXQSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSEAoIc2VxdWVuY2UYAiABKAQiJgoSV29ya2VySGVhcnRiZWF0QWNrEhAKCHNlcXVlbmNlGAEgASgEIoYBCg9TZXNzaW9uQW5ub3VuY2USEQoJdG11eF9uYW1lGAEgASgJEhUKDXdvcmtzcGFjZV9kaXIYAiABKAkSEgoKYWdlbnRfdHlwZRgDIAEoCRIbChNyZXBsYWNlc19zZXNzaW9uX2lkGAQgASgJEhgKEHN0YXJ0X3JlcXVlc3RfaWQYBSABKAki3wEKD1Nlc3Npb25Bc3NpZ25lZBISCgpzZXNzaW9uX2lkGAEgASgJEkAKB3JlZnVzYWwYAiABKA4yLy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Bc3NpZ25lZC5SZWZ1c2FsEg4KBmRldGFpbBgDIAEoCRIRCgl0bXV4X25hbWUYBCABKAkiUwoHUmVmdXNhbBIXChNSRUZVU0FMX1VOU1BFQ0lGSUVEEAASGgoWUkVGVVNBTF9BR0VOVF9NSVNNQVRDSBABEhMKD1JFRlVTQUxfSU5WQUxJRBACIj4KDVNlc3Npb25PdXRwdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRILCgNzZXEYAiABKAQSDAoEZGF0YRgDIAEoDCJiCg9TZXNzaW9uU25hcHNob3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIRCgl2aWV3ZXJfaWQYAiABKAkSCwoDc2VxGAMgASgEEgwKBGRhdGEYBCABKAwSDQoFZmluYWwYBSABKAgi1QEKDVNlc3Npb25TdGF0dXMSEgoKc2Vzc2lvbl9pZBgBIAEoCRI6CgVzdGF0ZRgCIAEoDjIrLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblN0YXR1cy5TdGF0ZRIbChNsYXN0X291dHB1dF91bml4X21zGAMgASgDIlcKBVN0YXRlEhUKEVNUQVRFX1VOU1BFQ0lGSUVEEAASEgoOU1RBVEVfU1RBUlRJTkcQARIRCg1TVEFURV9SVU5OSU5HEAISEAoMU1RBVEVfRVhJVEVEEAMiUgoNU2Vzc2lvbkF0dGFjaBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRIMCgRjb2xzGAMgASgNEgwKBHJvd3MYBCABKA0iMAoMU2Vzc2lvbklucHV0EhIKCnNlc3Npb25faWQYASABKAkSDAoEZGF0YRgCIAEoDCI/Cg1TZXNzaW9uUmVzaXplEhIKCnNlc3Npb25faWQYASABKAkSDAoEY29scxgCIAEoDRIMCgRyb3dzGAMgASgNInkKDFNlc3Npb25TdGFydBISCgpyZXF1ZXN0X2lkGAEgASgJEhIKCmFnZW50X3R5cGUYAiABKAkSEQoJdG11eF9uYW1lGAMgASgJEhsKE3JlcGxhY2VzX3Nlc3Npb25faWQYBCABKAkSEQoJZGlyZWN0b3J5GAUgASgJIjQKClNlc3Npb25FbmQSEgoKcmVxdWVzdF9pZBgBIAEoCRISCgpzZXNzaW9uX2lkGAIgASgJItQCChVTZXNzaW9uQ29tbWFuZFJlZnVzZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRJECgZyZWFzb24YAiABKA4yNC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Db21tYW5kUmVmdXNlZC5SZWFzb24SDgoGZGV0YWlsGAMgASgJItABCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASGAoUUkVBU09OX1VOS05PV05fQUdFTlQQARIYChRSRUFTT05fTk9UX0lOU1RBTExFRBACEhAKDFJFQVNPTl9TVEFMRRADEg8KC1JFQVNPTl9CVVNZEAQSEAoMUkVBU09OX0xJTUlUEAUSGAoUUkVBU09OX0JBRF9ESVJFQ1RPUlkQBhIYChRSRUFTT05fRk9MREVSX0lOX1VTRRAHEhEKDVJFQVNPTl9GQUlMRUQQCCKZAQoOUHJvamVjdHNSZXBvcnQSDAoEcm9vdBgBIAEoCRJACghwcm9qZWN0cxgCIAMoCzIuLm9yY2hlc3RyYXRvci53b3JrZXIudjEuUHJvamVjdHNSZXBvcnQuUHJvamVjdBIRCgl0cnVuY2F0ZWQYAyABKAgaJAoHUHJvamVjdBIMCgRwYXRoGAEgASgJEgsKA2dpdBgCIAEoCELzAQoaY29tLm9yY2hlc3RyYXRvci53b3JrZXIudjFCC1dvcmtlclByb3RvUAFaTmdpdGh1Yi5jb20vSGFyc2hrc2F3L2FnZW50LWNvbnRyb2wtcGFuZS9nby9nZW4vb3JjaGVzdHJhdG9yL3dvcmtlci92MTt3b3JrZXJ2MaICA09XWKoCFk9yY2hlc3RyYXRvci5Xb3JrZXIuVjHKAhZPcmNoZXN0cmF0b3JcV29ya2VyXFYx4gIiT3JjaGVzdHJhdG9yXFdvcmtlclxWMVxHUEJNZXRhZGF0YeoCGE9yY2hlc3RyYXRvcjo6V29ya2VyOjpWMWIGcHJvdG8z", [file_orchestrator_execution_v1_execution]);
 
 /**
  * Every frame a worker sends.
@@ -109,6 +109,21 @@ export type WorkerMessage = Message<"orchestrator.worker.v1.WorkerMessage"> & {
      */
     value: HeldExecutions;
     case: "heldExecutions";
+  } | {
+    /**
+     * Parallel terminals. Sent only on a connection where the hello and the
+     * welcome both listed "parallel_terminals".
+     *
+     * @generated from field: orchestrator.worker.v1.SessionCommandRefused session_command_refused = 13;
+     */
+    value: SessionCommandRefused;
+    case: "sessionCommandRefused";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.ProjectsReport projects_report = 14;
+     */
+    value: ProjectsReport;
+    case: "projectsReport";
   } | { case: undefined; value?: undefined };
 };
 
@@ -203,6 +218,21 @@ export type ControlPlaneMessage = Message<"orchestrator.worker.v1.ControlPlaneMe
      */
     value: HeldExecutionsReply;
     case: "heldExecutionsReply";
+  } | {
+    /**
+     * Parallel terminals. Sent only on a connection where the hello and the
+     * welcome both listed "parallel_terminals".
+     *
+     * @generated from field: orchestrator.worker.v1.SessionStart session_start = 13;
+     */
+    value: SessionStart;
+    case: "sessionStart";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.SessionEnd session_end = 14;
+     */
+    value: SessionEnd;
+    case: "sessionEnd";
   } | { case: undefined; value?: undefined };
 };
 
@@ -316,6 +346,15 @@ export type WorkerCapabilities = Message<"orchestrator.worker.v1.WorkerCapabilit
    * @generated from field: orchestrator.worker.v1.WorkerResources resources = 3;
    */
   resources?: WorkerResources;
+
+  /**
+   * Terminal sessions this worker runs at most, the main one included
+   * (RO_MAX_TERMINALS). Zero from a worker without "parallel_terminals",
+   * which runs one.
+   *
+   * @generated from field: uint32 max_terminal_sessions = 4;
+   */
+  maxTerminalSessions: number;
 };
 
 /**
@@ -531,11 +570,29 @@ export type SessionAnnounce = Message<"orchestrator.worker.v1.SessionAnnounce"> 
   workspaceDir: string;
 
   /**
-   * Adapter name, the same value as RO_AGENT, e.g. "claude-code".
+   * Adapter name, e.g. "claude-code": the agent the tmux session runs, which
+   * is RO_AGENT unless the session records another (D-035).
    *
    * @generated from field: string agent_type = 3;
    */
   agentType: string;
+
+  /**
+   * The session this one replaces, when a SessionStart ended it. The control
+   * plane ends that session and creates this one together, so the order in
+   * which the old session's EXITED status arrives does not matter. Kept on
+   * every announce until a SessionAssigned confirms it.
+   *
+   * @generated from field: string replaces_session_id = 4;
+   */
+  replacesSessionId: string;
+
+  /**
+   * The SessionStart that started this session, if any.
+   *
+   * @generated from field: string start_request_id = 5;
+   */
+  startRequestId: string;
 };
 
 /**
@@ -566,6 +623,15 @@ export type SessionAssigned = Message<"orchestrator.worker.v1.SessionAssigned"> 
    * @generated from field: string detail = 3;
    */
   detail: string;
+
+  /**
+   * The tmux_name of the announce this answers, so a worker with several
+   * announces in flight can match the reply. Empty from control planes
+   * without "parallel_terminals": the reply is then for the only session.
+   *
+   * @generated from field: string tmux_name = 4;
+   */
+  tmuxName: string;
 };
 
 /**
@@ -822,4 +888,246 @@ export type SessionResize = Message<"orchestrator.worker.v1.SessionResize"> & {
  */
 export const SessionResizeSchema: GenMessage<SessionResize> = /*@__PURE__*/
   messageDesc(file_orchestrator_worker_v1_worker, 16);
+
+/**
+ * Starts an agent in a terminal slot (D-035). Several slots run at once,
+ * each a tmux session with one agent in one folder.
+ *
+ * @generated from message orchestrator.worker.v1.SessionStart
+ */
+export type SessionStart = Message<"orchestrator.worker.v1.SessionStart"> & {
+  /**
+   * Opaque, chosen by the control plane. Echoed in a refusal and in the
+   * announce of the session it starts.
+   *
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * Adapter name, e.g. "codex".
+   *
+   * @generated from field: string agent_type = 2;
+   */
+  agentType: string;
+
+  /**
+   * Empty: a new slot, named by the worker. Otherwise an existing slot's
+   * tmux name: its live session, if any, ends and this one starts there.
+   *
+   * @generated from field: string tmux_name = 3;
+   */
+  tmuxName: string;
+
+  /**
+   * The session the requester saw live in that slot, or empty if none. The
+   * worker refuses with REASON_STALE when it is not the slot's current
+   * session.
+   *
+   * @generated from field: string replaces_session_id = 4;
+   */
+  replacesSessionId: string;
+
+  /**
+   * The folder: absolute, or starting "~/". Empty keeps the slot's folder,
+   * and is invalid for a new slot.
+   *
+   * @generated from field: string directory = 5;
+   */
+  directory: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionStart.
+ * Use `create(SessionStartSchema)` to create a new message.
+ */
+export const SessionStartSchema: GenMessage<SessionStart> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 17);
+
+/**
+ * Ends a slot's live session. Files are not touched.
+ *
+ * @generated from message orchestrator.worker.v1.SessionEnd
+ */
+export type SessionEnd = Message<"orchestrator.worker.v1.SessionEnd"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: string session_id = 2;
+   */
+  sessionId: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionEnd.
+ * Use `create(SessionEndSchema)` to create a new message.
+ */
+export const SessionEndSchema: GenMessage<SessionEnd> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 18);
+
+/**
+ * The worker did not carry out a SessionStart or SessionEnd. Nothing was
+ * changed, except with REASON_FAILED after the old session had ended.
+ *
+ * @generated from message orchestrator.worker.v1.SessionCommandRefused
+ */
+export type SessionCommandRefused = Message<"orchestrator.worker.v1.SessionCommandRefused"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: orchestrator.worker.v1.SessionCommandRefused.Reason reason = 2;
+   */
+  reason: SessionCommandRefused_Reason;
+
+  /**
+   * @generated from field: string detail = 3;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.SessionCommandRefused.
+ * Use `create(SessionCommandRefusedSchema)` to create a new message.
+ */
+export const SessionCommandRefusedSchema: GenMessage<SessionCommandRefused> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 19);
+
+/**
+ * @generated from enum orchestrator.worker.v1.SessionCommandRefused.Reason
+ */
+export enum SessionCommandRefused_Reason {
+  /**
+   * @generated from enum value: REASON_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Not an adapter this worker knows.
+   *
+   * @generated from enum value: REASON_UNKNOWN_AGENT = 1;
+   */
+  UNKNOWN_AGENT = 1,
+
+  /**
+   * The adapter's program is not on the worker's PATH.
+   *
+   * @generated from enum value: REASON_NOT_INSTALLED = 2;
+   */
+  NOT_INSTALLED = 2,
+
+  /**
+   * The session named is not the slot's current one.
+   *
+   * @generated from enum value: REASON_STALE = 3;
+   */
+  STALE = 3,
+
+  /**
+   * The slot is already starting or ending.
+   *
+   * @generated from enum value: REASON_BUSY = 4;
+   */
+  BUSY = 4,
+
+  /**
+   * max_terminal_sessions are already running.
+   *
+   * @generated from enum value: REASON_LIMIT = 5;
+   */
+  LIMIT = 5,
+
+  /**
+   * Missing, not a directory, or outside the projects root.
+   *
+   * @generated from enum value: REASON_BAD_DIRECTORY = 6;
+   */
+  BAD_DIRECTORY = 6,
+
+  /**
+   * Another live slot's folder equals, contains or is inside it.
+   *
+   * @generated from enum value: REASON_FOLDER_IN_USE = 7;
+   */
+  FOLDER_IN_USE = 7,
+
+  /**
+   * tmux could not start the session; detail says how.
+   *
+   * @generated from enum value: REASON_FAILED = 8;
+   */
+  FAILED = 8,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.SessionCommandRefused.Reason.
+ */
+export const SessionCommandRefused_ReasonSchema: GenEnum<SessionCommandRefused_Reason> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 19, 0);
+
+/**
+ * The folders a requester may offer for SessionStart. Sent after each
+ * welcome that lists "parallel_terminals", and again when the list changes.
+ * A listing, not a permission: the worker checks every SessionStart folder.
+ *
+ * @generated from message orchestrator.worker.v1.ProjectsReport
+ */
+export type ProjectsReport = Message<"orchestrator.worker.v1.ProjectsReport"> & {
+  /**
+   * The projects root, resolved (RO_PROJECTS_DIR).
+   *
+   * @generated from field: string root = 1;
+   */
+  root: string;
+
+  /**
+   * @generated from field: repeated orchestrator.worker.v1.ProjectsReport.Project projects = 2;
+   */
+  projects: ProjectsReport_Project[];
+
+  /**
+   * More folders were found than were listed.
+   *
+   * @generated from field: bool truncated = 3;
+   */
+  truncated: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.ProjectsReport.
+ * Use `create(ProjectsReportSchema)` to create a new message.
+ */
+export const ProjectsReportSchema: GenMessage<ProjectsReport> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 20);
+
+/**
+ * @generated from message orchestrator.worker.v1.ProjectsReport.Project
+ */
+export type ProjectsReport_Project = Message<"orchestrator.worker.v1.ProjectsReport.Project"> & {
+  /**
+   * Absolute and resolved.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * The folder is a git repository.
+   *
+   * @generated from field: bool git = 2;
+   */
+  git: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.ProjectsReport.Project.
+ * Use `create(ProjectsReport_ProjectSchema)` to create a new message.
+ */
+export const ProjectsReport_ProjectSchema: GenMessage<ProjectsReport_Project> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 20, 0);
 
