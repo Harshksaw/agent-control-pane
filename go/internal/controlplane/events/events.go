@@ -29,6 +29,11 @@ const (
 	TerminalSessionStarted   Type = "terminal_session.started"
 	TerminalSessionExited    Type = "terminal_session.exited"
 	TerminalSessionInputSent Type = "terminal_session.input_sent" // payload: byte count only, never the bytes
+	// Parallel terminals (D-035). Who started, changed or ended an agent,
+	// and where; the worker's refusals.
+	TerminalSessionStartRequested Type = "terminal_session.start_requested" // subject: the worker; payload: account_id, request_id, agent_type, directory, tmux_name, replaces_session_id
+	TerminalSessionEndRequested   Type = "terminal_session.end_requested"   // payload: account_id, request_id
+	TerminalSessionCommandRefused Type = "terminal_session.command_refused" // subject: the worker; payload: request_id, reason
 
 	// Accounts (D-009). Payloads never carry a password, token or hash.
 	AccountCreated        Type = "account.created"         // payload: via ("setup" or "admin")

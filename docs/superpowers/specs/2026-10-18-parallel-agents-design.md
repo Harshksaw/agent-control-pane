@@ -313,7 +313,7 @@ result in the 5 s sessions poll. Errors:
 | 409 | `limit_reached` | Live sessions ≥ `max_terminal_sessions` (new slot only) |
 | 409 | `folder_in_use` | A live session's `workspace_dir` equals, contains or is inside `directory` (checked on the stored paths; the worker checks again after resolving) |
 | 409 | `not_live` | `end` on an ended session; `restart` on an ended session that is not its slot's latest |
-| 422 | `unknown_agent` / `agent_not_installed` | Against the adapter list and `capabilities.agents` |
+| 422 | `agent_not_installed` | Not in the worker's `capabilities.agents`. The control plane does not import the worker's adapter list, so an unknown name is also "not installed"; the worker refuses an unknown adapter with `REASON_UNKNOWN_AGENT` |
 | 422 | `invalid_directory` | Empty, or neither absolute nor `~/` |
 
 The worker's refusals are kept with the pending request and shown on
@@ -447,7 +447,7 @@ Backend, Claude Code, one PR each:
       `ProjectsReport`; the hello lists the feature and
       `max_terminal_sessions`. Race-clean tests with the fake backend and
       with tmux.
-- [ ] P4 Control plane: `Ensure` with `replaces_session_id`; `tmux_name` in
+- [x] P4 Control plane: `Ensure` with `replaces_session_id`; `tmux_name` in
       `SessionAssigned`; gateway routing of the commands, refusals and
       project reports; pending requests; the welcome lists the feature;
       events.

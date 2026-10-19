@@ -265,8 +265,9 @@ func TestWelcomeListsTerminalSessionsOnlyWithAHandler(t *testing.T) {
 	t.Run("with handler", func(t *testing.T) {
 		url, _ := startGateway(t, newFakeSessions(nil))
 		w := dialWorker(t, url, ids.New(ids.Worker))
-		if f := w.welcome.GetFeatures(); !slices.Contains(f, workerws.FeatureTerminalSessions) {
-			t.Fatalf("features = %v, want %q", f, workerws.FeatureTerminalSessions)
+		if f := w.welcome.GetFeatures(); !slices.Contains(f, workerws.FeatureTerminalSessions) ||
+			!slices.Contains(f, workerws.FeatureParallelTerminals) {
+			t.Fatalf("features = %v, want %q and %q", f, workerws.FeatureTerminalSessions, workerws.FeatureParallelTerminals)
 		}
 	})
 }

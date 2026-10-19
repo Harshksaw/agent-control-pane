@@ -33,6 +33,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionNeedsAKnownWorker":             testTerminalSessionUnknownWorker,
 		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
 		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
+		"TerminalSessionReplacedInOneTransaction":      testTerminalSessionReplaced,
 		"WorkerNameAndIconBelongToTheOwner":            testWorkerNameAndIcon,
 		"SetWorkerNameOrIconNeedsAKnownWorker":         testSetWorkerAppearanceUnknown,
 	}
@@ -331,6 +332,36 @@ func newTerminalSession(workerID string, at time.Time) store.TerminalSessionReco
 	return store.TerminalSessionRecord{
 		ID: ids.New(ids.TerminalSession), WorkerID: workerID, TmuxName: "ro-main",
 		AgentType: "claude-code", WorkspaceDir: "/srv/project", Status: "running", StartedAt: at,
+	}
+}
+
+// A session replaced under the same tmux name (D-035) ends and its
+// successor is created in one transaction: the one-live-per-name rule holds
+// at every statement, not only at commit.
+func testTerminalSessionReplaced(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+	old := newTerminalSession(w.ID, t0)
+	tx(t, s, func(tx store.Tx) error { _, _, err := tx.EnsureTerminalSession(ctx, old); return err })
+
+	next := newTerminalSession(w.ID, t0.Add(time.Minute))
+	next.AgentType = "codex"
+	tx(t, s, func(tx store.Tx) error {
+		if err := tx.EndTerminalSession(ctx, old.ID, t0.Add(time.Minute)); err != nil {
+			return err
+		}
+		got, created, err := tx.EnsureTerminalSession(ctx, next)
+		if err == nil && (!created || got.ID != next.ID) {
+			t.Errorf("ensure after ending the live row = %+v, created %v; want the new row", got, created)
+		}
+		return err
+	})
+	if got, err := s.GetTerminalSession(ctx, old.ID); err != nil || got.Live() {
+		t.Fatalf("replaced row = %+v, %v; want ended", got, err)
+	}
+	if got, err := s.GetTerminalSession(ctx, next.ID); err != nil || !got.Live() || got.AgentType != "codex" {
+		t.Fatalf("new row = %+v, %v; want live codex", got, err)
 	}
 }
 

@@ -260,3 +260,41 @@ func TestSendHoldsBackExecutionMessagesWithoutManagedRuns(t *testing.T) {
 		t.Fatalf("dispatch to a worker with managed_runs: %v, queued %d", err, runs.Len())
 	}
 }
+
+func TestSendHoldsBackTerminalCommandsWithoutParallelTerminals(t *testing.T) {
+	start := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{
+		SessionStart: &workerv1.SessionStart{RequestId: "treq_x", AgentType: "codex", Directory: "/srv"},
+	}}
+	end := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionEnd{
+		SessionEnd: &workerv1.SessionEnd{RequestId: "treq_y", SessionId: "tsess_x"},
+	}}
+
+	reg := gateway.NewRegistry()
+	if connected, _, _ := reg.Terminals("worker_old"); connected {
+		t.Fatal("an unregistered worker is connected")
+	}
+	old, _ := gateway.NewTestOutbound(4)
+	reg.Register("worker_old", old)
+	for _, m := range []*workerv1.ControlPlaneMessage{start, end} {
+		if err := reg.Send("worker_old", m); !errors.Is(err, gateway.ErrFeatureNotNegotiated) {
+			t.Fatalf("%T to a worker without parallel terminals: %v, want ErrFeatureNotNegotiated", m.GetBody(), err)
+		}
+	}
+	if connected, parallel, _ := reg.Terminals("worker_old"); !connected || parallel {
+		t.Fatalf("Terminals = %v, %v; want connected without parallel", connected, parallel)
+	}
+
+	par, ch := gateway.NewTestParallelOutbound(4, 3)
+	reg.Register("worker_new", par)
+	for _, m := range []*workerv1.ControlPlaneMessage{start, end} {
+		if err := reg.Send("worker_new", m); err != nil {
+			t.Fatalf("%T to a parallel worker: %v", m.GetBody(), err)
+		}
+	}
+	if len(ch) != 2 {
+		t.Fatalf("queued %d, want 2", len(ch))
+	}
+	if connected, parallel, max := reg.Terminals("worker_new"); !connected || !parallel || max != 3 {
+		t.Fatalf("Terminals = %v, %v, %d; want connected, parallel, 3", connected, parallel, max)
+	}
+}
