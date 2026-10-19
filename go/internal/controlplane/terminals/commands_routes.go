@@ -169,7 +169,8 @@ func (e *Endpoints) WorkerTerminals(workerID string) WorkerTerminals {
 		}
 		out.Projects = pj
 	}
-	if connected, parallel, max := c.reg.Terminals(workerID); connected && parallel {
+	// Zero means the worker sent no limit, which the API shows as null.
+	if connected, parallel, max := c.reg.Terminals(workerID); connected && parallel && max > 0 {
 		out.MaxTerminalSessions = &max
 	}
 	return out
