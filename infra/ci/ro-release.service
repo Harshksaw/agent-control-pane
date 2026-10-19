@@ -1,0 +1,31 @@
+# Releases tags on this host (D-036 §2.2): build, smoke test, sign,
+# publish, and ask for the deploy. Installed by infra/ci/install.sh.
+[Unit]
+Description=Remote Orchestrator releases (ro-release)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=ro-release
+Group=ro-release
+Environment=RO_CI_LOG_DIR=/var/lib/ro-release/logs RO_CI_MIRROR=/var/lib/ro-release/repo.git
+ExecStart=/opt/ro-ci/bin/ro-ci release
+Restart=always
+RestartSec=15
+TimeoutStopSec=60
+
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=8G
+TasksMax=2048
+
+# The tag's own scripts run in here. The deploy does not: it needs root
+# and /home, and runs in ro-deploy-request.service.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

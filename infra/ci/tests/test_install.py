@@ -15,8 +15,10 @@ INSTALL = Path(__file__).resolve().parents[1] / "install.sh"
 
 # Logs every call. curl serves files from TEST_FILES by the URL's last part;
 # install and chown drop owners (the test is not root); runuser pretends to
-# be the user: ro-ci may read the token and run ro-ci-check (exit 2, its
-# usage), ro-ci-run may not read the token unless TEST_RUN_READS is set.
+# be the user: ro-ci and ro-release may read the token, only ro-release the
+# signing key, ro-ci may run ro-ci-check (exit 2, its usage); TEST_RUN_READS
+# lets ro-ci-run read both. go "builds" a script; ro-release-sign's prints a
+# key pair.
 FAKE = r'''#!/usr/bin/python3
 import json
 import os
@@ -58,12 +60,19 @@ if name == "docker":
 if name == "runuser":
     user, rest = args[1], args[args.index("--") + 1:]
     if rest[:2] == ["test", "-r"]:
-        sys.exit(0 if user == "ro-ci" or os.environ.get("TEST_RUN_READS") else 1)
+        readers = {"github-token": ("ro-ci", "ro-release"), "signing.key": ("ro-release",)}
+        allowed = readers[Path(rest[2]).name]
+        sys.exit(0 if user in allowed or (user == "ro-ci-run" and os.environ.get("TEST_RUN_READS")) else 1)
     if rest[0] == "sudo":
         sys.exit(2)
 if name == "go":
-    out = args[args.index("-o") + 1]
-    Path(out).write_text("#!/bin/sh\n")
+    out = Path(args[args.index("-o") + 1])
+    if out.name == "ro-release-sign":
+        out.write_text("#!/bin/sh\necho 'private (secret RELEASE_SIGNING_KEY): PRIVKEY'\n"
+                       "echo 'public  (go/internal/worker/update/keys.go): PUBKEY'\n")
+    else:
+        out.write_text("#!/bin/sh\n")
+    out.chmod(0o755)
 '''
 
 
@@ -89,7 +98,7 @@ class InstallTests(unittest.TestCase):
         stub.chmod(0o755)
         for command in (
             "id", "getent", "groupadd", "useradd", "usermod", "passwd", "curl", "install",
-            "chown", "docker", "visudo", "systemctl", "runuser",
+            "chown", "docker", "visudo", "systemctl", "runuser", "chmod",
         ):
             (self.bin / command).symlink_to(stub)
         self.calls = self.root / "calls.jsonl"
@@ -118,9 +127,13 @@ class InstallTests(unittest.TestCase):
             RO_CI_ETC=str(self.root / "etc/ro-ci"), RO_CI_OPT=str(self.opt),
             RO_CI_STATE=str(self.root / "var/ro-ci"), RO_CI_RUN_HOME=str(self.root / "var/ro-ci-run"),
             RO_CI_UNIT_DIR=str(self.root / "systemd"), RO_CI_SUDOERS=str(self.root / "sudoers-ro-ci"),
-            **env,
+            RO_RELEASE_STATE=str(self.root / "var/ro-release"), RO_RELEASE_ETC=str(self.root / "etc/ro-release"),
+            RO_RELEASE_DOWNLOADS=str(self.root / "www"), RO_DEPLOY_STATE=str(self.root / "var/ro-deploy"),
+            RO_DEPLOY_ETC=str(self.root / "etc/remote-orchestrator"), RO_CI_SBIN=str(self.root / "sbin"),
+            **{"RO_HOST": "ci.review.invalid", **env},
         )
         (self.root / "systemd").mkdir(exist_ok=True)
+        (self.root / "sbin").mkdir(exist_ok=True)
         return subprocess.run(
             ["bash", str(INSTALL)], input=stdin, text=True, capture_output=True, env=environment, timeout=60,
         )
@@ -162,8 +175,25 @@ class InstallTests(unittest.TestCase):
         for want in ("User=ro-ci", "ExecStart=/opt/ro-ci/bin/ro-ci watch", "ProtectHome=yes", "MemoryMax=8G"):
             self.assertIn(want, unit)
         for want in (["systemctl", "daemon-reload"], ["systemctl", "enable", "--quiet", "ro-ci"],
-                     ["systemctl", "restart", "ro-ci"]):
+                     ["systemctl", "restart", "ro-ci"],
+                     ["systemctl", "enable", "--quiet", "ro-release", "ro-deploy-request.path"]):
             self.assertIn(want, calls)
+
+        # Releases.
+        self.assertIn(["usermod", "-a", "-G", "ro-gh", "ro-release"], calls)
+        etc = self.root / "etc/ro-release"
+        self.assertEqual((etc / "signing.key").read_text(), "PRIVKEY\n")
+        self.assertEqual((etc / "signing.pub").read_text(), "PUBKEY\n")
+        self.assertIn(["chown", "root:ro-release", str(etc / "signing.key")], calls)
+        self.assertIn(["chmod", "0640", str(etc / "signing.key")], calls)
+        self.assertIn("PUBKEY", result.stdout)
+        self.assertEqual((etc / "release.env").read_text(), "RO_RELEASE_DOWNLOAD_URL=https://ci.review.invalid/downloads\n")
+        self.assertEqual((self.root / "etc/remote-orchestrator/deploy.env").read_text(), "RO_HOST=ci.review.invalid\n")
+        for program in ("ro-deploy", "ro-deploy-request"):
+            self.assertTrue((self.root / "sbin" / program).exists(), program)
+        self.assertTrue((self.opt / "bin/ro-release-build").exists())
+        for unit in ("ro-release.service", "ro-deploy-request.path", "ro-deploy-request.service"):
+            self.assertTrue((self.root / "systemd" / unit).exists(), unit)
 
     def test_a_second_run_keeps_the_token_and_reuses_the_toolchain(self):
         self.assertEqual(self.run_install().returncode, 0)
@@ -171,6 +201,7 @@ class InstallTests(unittest.TestCase):
         result = self.run_install(stdin="")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "etc/ro-ci/github-token").read_text(), "ghp_test\n")
+        self.assertEqual((self.root / "etc/ro-release/signing.key").read_text(), "PRIVKEY\n")
         self.assertFalse(any(c[0] == "curl" for c in self.commands()), "the toolchain was downloaded again")
 
     def test_no_token_fails(self):
@@ -191,6 +222,23 @@ class InstallTests(unittest.TestCase):
         result = self.run_install(TEST_RUN_READS="1")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("ro-ci-run can read the token", result.stderr)
+
+    def test_leaves_the_shared_deploy_folder_as_it_is(self):
+        shared = self.root / "etc/remote-orchestrator"
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertIn(["install", "-d", "-m", "0750", "-o", "root", "-g", "ubuntu", str(shared)], self.commands())
+
+        (shared / "deploy.env").write_text("RO_HOST=kept.invalid\n")
+        self.calls.unlink()
+        self.assertEqual(self.run_install(stdin="").returncode, 0)
+        self.assertFalse(any(c[0] == "install" and str(shared) in c for c in self.commands()),
+                         "an existing shared folder was re-owned")
+        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\n")
+
+    def test_needs_the_host(self):
+        result = self.run_install(RO_HOST="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("RO_HOST", result.stderr)
 
 
 if __name__ == "__main__":
