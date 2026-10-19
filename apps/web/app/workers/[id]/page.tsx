@@ -278,7 +278,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
           <div className="flex flex-wrap items-center gap-3">
             <Link
               href="/"
-              className="text-xs font-medium text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 transition-colors"
+              className="text-xs font-semibold text-zinc-600 hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400 transition-colors"
             >
               ← Fleet
             </Link>
@@ -289,7 +289,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               <WorkerAvatar icon={iconOf(worker)} size="md" />
               <h1
                 data-testid="workspace-worker-name"
-                className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100"
+                className="text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50"
                 title={
                   worker.host_name !== worker.display_name
                     ? `Host name: ${worker.host_name}`
@@ -310,13 +310,12 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               </button>
             </div>
 
-            <Badge
-              variant={isOnline ? "secondary" : "outline"}
-              className="font-mono text-xs gap-1.5"
-            >
+            <Badge variant={isOnline ? "success" : "outline"} className="font-mono text-xs gap-1.5">
               <span
                 className={`h-2 w-2 rounded-full ${
-                  isOnline ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600"
+                  isOnline
+                    ? "bg-emerald-500 shadow-xs shadow-emerald-500/50"
+                    : "bg-zinc-400 dark:bg-zinc-600"
                 }`}
               />
               <span>{isOnline ? "online" : "offline"}</span>
@@ -326,7 +325,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
 
             {/* Agent label and activity state (§5.1, §6.2) */}
             <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
+              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 {agentLabel}
               </span>
               <ActivityDot
@@ -357,8 +356,8 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               onClick={() => setTab(tab.id)}
               className={`border-b-2 px-4 py-2.5 transition-colors ${
                 activeTab === tab.id
-                  ? "border-zinc-900 font-semibold text-zinc-900 dark:border-zinc-100 dark:text-zinc-100"
-                  : "border-transparent text-zinc-500 hover:border-zinc-300 hover:text-zinc-700 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
+                  ? "border-blue-600 font-bold text-blue-600 dark:border-blue-400 dark:text-blue-400"
+                  : "border-transparent text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
               }`}
             >
               {tab.label}
@@ -517,7 +516,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                                   <button
                                     type="button"
                                     onClick={() => setTab("terminal")}
-                                    className="font-medium text-emerald-600 hover:text-emerald-700 dark:text-emerald-400 dark:hover:text-emerald-300"
+                                    className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
                                   >
                                     Open →
                                   </button>
@@ -719,26 +718,32 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 </h4>
                 <div className="mt-3 space-y-2 font-mono">
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Platform</span>
+                    <span className="text-zinc-500 dark:text-zinc-400">Platform</span>
                     <span className="text-zinc-900 dark:text-zinc-100 font-medium">
                       {worker.os}/{worker.architecture}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">CPU</span>
+                    <span className="text-zinc-500 dark:text-zinc-400">CPU</span>
                     <span className="text-zinc-900 dark:text-zinc-100">
                       {worker.capabilities.cpu_count} CPU
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Worker</span>
+                    <span className="text-zinc-500 dark:text-zinc-400">Worker</span>
                     <span className="text-zinc-900 dark:text-zinc-100">
                       {worker.worker_version}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-zinc-400">Uptime</span>
-                    <span className="text-zinc-900 dark:text-zinc-100">
+                    <span className="text-zinc-500 dark:text-zinc-400">Uptime</span>
+                    <span
+                      className={
+                        isOnline && worker.session?.started_at
+                          ? "text-blue-600 dark:text-blue-400 font-semibold"
+                          : "text-zinc-500 dark:text-zinc-400"
+                      }
+                    >
                       {isOnline && worker.session?.started_at
                         ? `connected ${formatDuration(new Date(worker.session.started_at).getTime())}`
                         : "offline"}
@@ -750,13 +755,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               {/* Recent Activity Card (§5.3) */}
               <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 text-xs">
                 <div className="flex items-center justify-between pb-2 border-b border-zinc-100 dark:border-zinc-800">
-                  <h4 className="font-semibold uppercase tracking-wider text-zinc-400 font-mono text-[11px]">
+                  <h4 className="font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400 font-mono text-[11px]">
                     Recent Activity
                   </h4>
                   <button
                     type="button"
                     onClick={() => setTab("activity")}
-                    className="text-xs text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200 font-medium"
+                    className="text-xs text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-semibold transition-colors"
                   >
                     All activity →
                   </button>

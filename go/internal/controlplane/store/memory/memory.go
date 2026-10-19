@@ -184,6 +184,9 @@ func (t *tx) UpsertWorker(_ context.Context, w worker.Worker) (bool, error) {
 	existing, ok := t.state.workers[w.ID]
 	if ok {
 		w.FirstSeenAt, w.Name, w.Icon = existing.FirstSeenAt, existing.Name, existing.Icon
+		w.Tags, w.Notes = existing.Tags, existing.Notes
+	} else {
+		w.Tags, w.Notes = []string{}, "" // as the database's defaults: an insert writes neither
 	}
 	t.state.workers[w.ID] = w
 	return !ok, nil
@@ -207,6 +210,30 @@ func (t *tx) SetWorkerIcon(_ context.Context, workerID, icon string) (string, er
 	}
 	previous := w.Icon
 	w.Icon = icon
+	t.state.workers[workerID] = w
+	return previous, nil
+}
+
+func (t *tx) SetWorkerTags(_ context.Context, workerID string, tags []string) ([]string, error) {
+	w, ok := t.state.workers[workerID]
+	if !ok {
+		return nil, fmt.Errorf("set worker tags %s: %w", workerID, store.ErrNotFound)
+	}
+	previous := w.Tags
+	// A copy: the state is cloned shallowly per transaction, so a slice
+	// shared with the caller or a rolled-back state must never be written.
+	w.Tags = append([]string{}, tags...)
+	t.state.workers[workerID] = w
+	return previous, nil
+}
+
+func (t *tx) SetWorkerNotes(_ context.Context, workerID, notes string) (string, error) {
+	w, ok := t.state.workers[workerID]
+	if !ok {
+		return "", fmt.Errorf("set worker notes %s: %w", workerID, store.ErrNotFound)
+	}
+	previous := w.Notes
+	w.Notes = notes
 	t.state.workers[workerID] = w
 	return previous, nil
 }

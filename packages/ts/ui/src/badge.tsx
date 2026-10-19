@@ -3,7 +3,7 @@ import * as React from "react";
 import { cn } from "./utils";
 
 export interface BadgeProps extends React.HTMLAttributes<HTMLDivElement> {
-  variant?: "default" | "secondary" | "outline" | "success" | "warning" | "destructive";
+  variant?: "default" | "secondary" | "outline" | "success" | "warning" | "destructive" | "info";
 }
 
 const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
@@ -18,6 +18,7 @@ const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
     "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/50 dark:text-amber-300",
   destructive:
     "border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300",
+  info: "border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-900/50 dark:bg-blue-950/50 dark:text-blue-300",
 };
 
 export function Badge({ className, variant = "default", ...props }: BadgeProps) {

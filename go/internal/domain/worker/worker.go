@@ -26,8 +26,12 @@ type Worker struct {
 	// Name and Icon belong to the owner (D-032): a hello never writes them,
 	// and an upsert sets them only when it creates the worker. Empty means
 	// not set.
-	Name          string
-	Icon          string // "glyph:colour"; see ParseIcon
+	Name string
+	Icon string // "glyph:colour"; see ParseIcon
+	// Tags and Notes belong to the owner too (D-034), and a new worker has
+	// none. See NormalizeTags and NormalizeNotes.
+	Tags          []string
+	Notes         string
 	OS            string
 	Architecture  string
 	WorkerVersion string
