@@ -297,7 +297,9 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 			case *workerv1.ControlPlaneMessage_SessionAssigned,
 				*workerv1.ControlPlaneMessage_SessionAttach,
 				*workerv1.ControlPlaneMessage_SessionInput,
-				*workerv1.ControlPlaneMessage_SessionResize:
+				*workerv1.ControlPlaneMessage_SessionResize,
+				*workerv1.ControlPlaneMessage_SessionStart,
+				*workerv1.ControlPlaneMessage_SessionEnd:
 				// Not an ack: only HeartbeatAck proves the control plane is
 				// reading what this worker writes, so session traffic leaves
 				// the watchdog alone.

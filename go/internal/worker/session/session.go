@@ -122,6 +122,9 @@ type Backend interface {
 	// Alive reports whether the session still exists after a client ended.
 	// True means the client was detached and the agent is still running.
 	Alive(ctx context.Context) bool
+	// Kill ends the session and its agent (tmux kill-session: the agent gets
+	// SIGHUP). A session that is already gone is not an error.
+	Kill(ctx context.Context) error
 }
 
 // Runtime runs one terminal session. Create it with New, then Start it once,
@@ -159,6 +162,13 @@ type Runtime struct {
 	state        workerv1.SessionStatus_State
 	exitReported bool
 	toldNoFeat   bool
+	// ending is set by End: the next client exit is the agent's, even if a
+	// new session with the same tmux name already exists.
+	ending bool
+	// replaces and startRequest go in every announce until an assignment
+	// confirms them (D-035).
+	replaces     string
+	startRequest string
 	// attaching counts attaches in progress. While it is above zero, live
 	// output is held so it follows the snapshot instead of racing it.
 	attaching int
@@ -182,22 +192,10 @@ type Runtime struct {
 // configured agent inside tmux. An unknown adapter name is an error, so the
 // worker refuses to start rather than announce an agent it cannot run.
 func New(cfg Config, log *slog.Logger) (*Runtime, error) {
-	adapter, err := agents.Get(cfg.Agent)
-	if err != nil {
-		return nil, fmt.Errorf("RO_AGENT: %w", err)
+	if err := cfg.Validate(); err != nil {
+		return nil, err
 	}
-	if cfg.TmuxSession == "" {
-		return nil, errors.New("RO_TMUX_SESSION must not be empty")
-	}
-	if cfg.WorkspaceDir == "" {
-		return nil, errors.New("RO_WORKSPACE_DIR is required: the directory the agent runs in")
-	}
-	if fi, err := os.Stat(cfg.WorkspaceDir); err != nil || !fi.IsDir() {
-		return nil, fmt.Errorf("RO_WORKSPACE_DIR %q is not a directory", cfg.WorkspaceDir)
-	}
-	if cfg.HistoryLimit < 0 || cfg.SnapshotLines < 0 {
-		return nil, errors.New("RO_TMUX_HISTORY_LIMIT and RO_SNAPSHOT_LINES must not be negative")
-	}
+	adapter, _ := agents.Get(cfg.Agent)
 	prog, args := adapter.AgentCommand()
 	b := &TmuxBackend{
 		Tmux: pty.Tmux{Session: cfg.TmuxSession, HistoryLimit: cfg.HistoryLimit},
@@ -210,6 +208,27 @@ func New(cfg Config, log *slog.Logger) (*Runtime, error) {
 		}
 	}
 	return NewWithBackend(cfg, log, b), nil
+}
+
+// Validate reports a configuration New would refuse: an unknown adapter, no
+// tmux name, a missing workspace, or negative sizes.
+func (cfg Config) Validate() error {
+	if _, err := agents.Get(cfg.Agent); err != nil {
+		return fmt.Errorf("RO_AGENT: %w", err)
+	}
+	if cfg.TmuxSession == "" {
+		return errors.New("RO_TMUX_SESSION must not be empty")
+	}
+	if cfg.WorkspaceDir == "" {
+		return errors.New("RO_WORKSPACE_DIR is required: the directory the agent runs in")
+	}
+	if fi, err := os.Stat(cfg.WorkspaceDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("RO_WORKSPACE_DIR %q is not a directory", cfg.WorkspaceDir)
+	}
+	if cfg.HistoryLimit < 0 || cfg.SnapshotLines < 0 {
+		return errors.New("RO_TMUX_HISTORY_LIMIT and RO_SNAPSHOT_LINES must not be negative")
+	}
+	return nil
 }
 
 // NewWithBackend returns a runtime on any backend. cfg is used as given: the
@@ -275,6 +294,9 @@ func (b *TmuxBackend) Capture(ctx context.Context, lines int) ([]byte, error) {
 // Alive reports whether the tmux session still exists.
 func (b *TmuxBackend) Alive(ctx context.Context) bool { return b.Tmux.Exists(ctx) }
 
+// Kill ends the tmux session.
+func (b *TmuxBackend) Kill(ctx context.Context) error { return b.Tmux.Kill(ctx) }
+
 // Start attaches to the session (creating it if needed) and starts
 // streaming. Call it once, before connection.Run. ctx bounds startup only;
 // the session runs until Close.
@@ -334,7 +356,7 @@ func (r *Runtime) run(t Terminal) {
 		if r.ctx.Err() != nil {
 			return
 		}
-		if !r.backend.Alive(r.ctx) {
+		if r.isEnding() || !r.backend.Alive(r.ctx) {
 			r.exited(waitErr)
 			return
 		}
@@ -345,7 +367,7 @@ func (r *Runtime) run(t Terminal) {
 				return
 			case <-time.After(reattachDelay):
 			}
-			if !r.backend.Alive(r.ctx) {
+			if r.isEnding() || !r.backend.Alive(r.ctx) {
 				if r.ctx.Err() == nil {
 					r.exited(waitErr)
 				}
@@ -438,6 +460,67 @@ func (r *Runtime) exited(waitErr error) {
 	r.log.Info("agent exited", slog.String(logging.TerminalSessionID, id), slog.Any("client_exit", waitErr))
 }
 
+// End kills the session, so the agent exits, and waits until the runtime has
+// recorded the exit, or ctx ends. The exit is reported to the control plane
+// like any other. Call Close afterwards. Ending a runtime whose agent has
+// already exited only makes sure its tmux session is gone.
+func (r *Runtime) End(ctx context.Context) error {
+	r.mu.Lock()
+	r.ending = true
+	started := r.started
+	r.mu.Unlock()
+	if err := r.backend.Kill(ctx); err != nil {
+		r.mu.Lock()
+		r.ending = false
+		r.mu.Unlock()
+		return err
+	}
+	if !started {
+		return nil
+	}
+	select {
+	case <-r.runDone:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for the agent to exit: %w", ctx.Err())
+	}
+}
+
+func (r *Runtime) isEnding() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.ending
+}
+
+// SessionID is the id the control plane assigned, or "" before assignment
+// and while offline.
+func (r *Runtime) SessionID() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sessionID
+}
+
+// Live reports whether the agent is running: started, and its exit not yet
+// seen.
+func (r *Runtime) Live() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started && r.state != workerv1.SessionStatus_STATE_EXITED
+}
+
+// Slot is the agent and folder this runtime runs.
+func (r *Runtime) Slot() slots.Slot {
+	return slots.Slot{Agent: r.cfg.Agent, Dir: r.cfg.WorkspaceDir}
+}
+
+// setOrigin records the session this one replaces and the request that
+// started it, for the announce.
+func (r *Runtime) setOrigin(replaces, startRequest string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.replaces, r.startRequest = replaces, startRequest
+}
+
 // Close detaches from the tmux session and reaps the client. The tmux server,
 // and with it the agent and its scrollback, keeps running. Close is safe to
 // call more than once and before Start.
@@ -497,6 +580,7 @@ func (r *Runtime) Connected(features []string, send func(*workerv1.WorkerMessage
 	}
 	if !send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{SessionAnnounce: &workerv1.SessionAnnounce{
 		TmuxName: r.cfg.TmuxSession, WorkspaceDir: r.cfg.WorkspaceDir, AgentType: r.cfg.Agent,
+		ReplacesSessionId: r.replaces, StartRequestId: r.startRequest,
 	}}}) {
 		r.log.Warn("control queue full; session announce not sent")
 	}
@@ -553,6 +637,7 @@ func (r *Runtime) OnAssigned(m *workerv1.SessionAssigned) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sessionID = m.GetSessionId()
+	r.replaces, r.startRequest = "", ""
 	r.log.Info("terminal session assigned", slog.String(logging.TerminalSessionID, r.sessionID))
 	// Tell the control plane the current state now, not at the next tick.
 	r.needReport = true

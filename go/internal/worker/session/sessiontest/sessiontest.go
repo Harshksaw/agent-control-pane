@@ -183,6 +183,12 @@ func (b *Backend) Exit() {
 	}
 }
 
+// Kill implements session.Backend: the agent exits, as Exit.
+func (b *Backend) Kill(context.Context) error {
+	b.Exit()
+	return nil
+}
+
 // Detach ends the current client while the session keeps running, as
 // "tmux attach -d" from elsewhere would.
 func (b *Backend) Detach() {
