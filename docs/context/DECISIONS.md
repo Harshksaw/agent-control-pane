@@ -608,41 +608,51 @@ the owner's choice); a tag registry with colours or permissions; Markdown
 or rich text in notes; storing secrets in notes; a fixed breakpoint list
 for the fleet grid.
 
-## D-035 · 2026-10-18 · The agent is changed or restarted from the browser; the tmux session records its agent
+## D-035 · 2026-10-18 · Several agents run in parallel on a worker, each in its own git worktree
 
-From an audit of OpenCode (D-030): changing the agent needs SSH and an
-exact exit → edit `RO_AGENT` → restart sequence, and an agent that exits
-cannot be started again without restarting `ro-worker`. Design:
-`docs/superpowers/specs/2026-10-18-change-agent-design.md`.
+Asked for by the owner, after an audit of OpenCode: switch between agents
+"all working in parallel", towards orchestrating several agents to get a
+goal done. The first version of this entry (one agent at a time, switched
+in place) was revised the same day at the owner's request. The owner chose
+a git worktree per parallel agent. Design:
+`docs/superpowers/specs/2026-10-18-parallel-agents-design.md`.
 
-- **One command restarts or switches.** `SessionRestart{agent_type}` ends
-  the live tmux session (`kill-session`, so the agent gets SIGHUP) and
-  starts a new one in the same tmux name and workspace. The same agent
-  means "restart". The browser calls
-  `POST /api/v1/workers/{id}/terminal/restart`; the worker and the welcome
-  advertise feature `session_restart`.
-- **The tmux session records its agent** in the user option `@ro_agent`, and
-  the worker announces what tmux runs, not what `RO_AGENT` says. A changed
-  `RO_AGENT` or an installer re-run then applies to the next session instead
-  of producing a refused announce.
-- **The browser's choice is kept on the worker** in `agent.json` in the
-  state directory, with the `RO_AGENT` value it overrode. The newest
-  explicit choice wins: a later `worker.env` edit replaces it.
-- **The new announce names the session it replaces**, and the control plane
-  ends that row and creates the new one in one transaction, because the
-  worker's status and announce frames travel on different queues.
-- **`capabilities.agents` lists only adapters found on `PATH`**, as the
-  proto already documents, plus the running one.
-- **Who changed it** is the `terminal_session.restart_requested` event
-  (subject worker, payload `account_id`). No table or column is added.
-- Backend SW1–SW7 by Claude Code; UI SW8 by Gemini or Codex (D-017).
+- **Slots.** The main slot is `ro-main` in `RO_WORKSPACE_DIR`, as today.
+  Parallel slots are tmux sessions `ro-<4 chars>`, each in its own worktree
+  under `RO_WORKTREES_DIR` on branch `ro/<4 chars>`, from the workspace's
+  `HEAD`. `RO_MAX_TERMINALS` (default 4) bounds them. Parallel slots need a
+  git workspace.
+- **tmux is the registry.** Each session records `@ro_agent` and `@ro_dir`;
+  the worker re-attaches every `ro-*` session on start and announces what
+  tmux records, not `RO_AGENT`. An `RO_AGENT` edit applies to the next main
+  session.
+- **Commands:** `SessionStart` (new slot, or restart/change the agent in a
+  slot) and `SessionEnd`; the worker refuses with `SessionCommandRefused`.
+  Feature `parallel_terminals` on both sides; without it, one slot as today.
+  The new announce names the session it replaces, ended in the same
+  transaction, because status and announce frames travel on different
+  queues. `SessionAssigned` echoes `tmux_name`.
+- **API:** `POST /api/v1/workers/{id}/terminals`,
+  `POST /api/v1/terminal-sessions/{id}/restart`, `.../end`; 202 means sent.
+- **Ending keeps the work:** an ended or replaced agent's worktree and
+  branch stay.
+- **The main slot's browser choice** survives reboots in
+  `main-agent.json`; a later `RO_AGENT` edit wins.
+- **`capabilities.agents`** lists adapters found on `PATH`, plus running
+  ones.
+- **No table or column.** Who started, changed or ended an agent is in the
+  ledger (`terminal_session.start_requested`, `end_requested`,
+  `command_refused`). `slot` and `branch` in the API are derived from the
+  tmux name.
+- Backend P1–P7 by Claude Code; UI P8 by Gemini or Codex (D-017).
 
-**Why:** the files are shared through `RO_WORKSPACE_DIR`, so switching
-agents is cheap for the owner except for the SSH steps. The mismatch that
-makes those steps fragile comes from the worker announcing its
-configuration instead of what is running.
-**Rules out:** carrying the conversation between agents; several
-sessions or agents at once per worker; restarting an exited agent
-automatically; queuing a change for an offline worker; typing `/exit` or
-anything else into the agent to end it; the installer ending a live session
-without the dashboard's confirmation.
+**Why:** the owner's goal is several agents working towards one goal;
+separate worktrees stop parallel agents overwriting each other, and a
+branch per piece of work is the shape supervised runs and later Objectives
+and WorkUnits already use. The worker announcing what tmux runs removes the
+mismatch that made changing agents need SSH.
+**Rules out:** parallel agents sharing one directory; carrying a
+conversation between agents; removing worktrees, merging branches or diff
+views from the dashboard in this step; slot labels or first prompts (need
+their own design and a column); restarting agents automatically; queuing
+commands for an offline worker; typing into an agent to end it.
