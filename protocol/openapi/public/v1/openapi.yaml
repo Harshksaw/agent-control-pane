@@ -262,13 +262,16 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
     patch:
       operationId: updateWorker
-      summary: Rename the worker or change its icon (D-032).
+      summary: Rename the worker, change its icon, or set its tags and notes (D-032, D-034).
       description: |
         For the owner only. A field left out is unchanged; null clears it, so
-        the worker shows its host name, or the icon derived from its id.
-        Each change is recorded in the ledger (worker.renamed,
-        worker.icon_changed). A worker that joins gets a random name and
-        icon; the machine never overwrites either.
+        the worker shows its host name, or the icon derived from its id, and
+        has no tags or notes. Each change is recorded in the ledger
+        (worker.renamed, worker.icon_changed, worker.tags_changed,
+        worker.notes_changed; the notes' text is not recorded, only its
+        length). A worker that joins gets a random name and icon and no tags
+        or notes; the machine never overwrites any of them. One invalid
+        field refuses the whole update.
       parameters:
         - name: id
           in: path
@@ -288,7 +291,11 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Worker" }
         "400":
-          description: A name that is blank, too long or has control characters, or an unknown glyph or colour
+          description: >-
+            A name that is blank, too long or has control characters; an
+            unknown glyph or colour; an invalid tag or more than 12; notes
+            longer than 4000 characters or with control characters other than
+            newline and tab
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -822,7 +829,7 @@ components:
     Worker:
       type: object
       required:
-        [id, display_name, host_name, name, icon, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
+        [id, display_name, host_name, name, icon, tags, notes, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
       properties:
         id: { type: string, description: "Opaque, stable. Never a hostname." }
         display_name:
@@ -840,6 +847,15 @@ components:
             - $ref: "#/components/schemas/WorkerIcon"
             - type: "null"
           description: "The owner's icon, or null: the dashboard then derives one from the id."
+        tags:
+          type: array
+          maxItems: 12
+          items: { $ref: "#/components/schemas/WorkerTag" }
+          description: "The owner's tags (D-034), in the order given; empty when none, never null."
+        notes:
+          type: [string, "null"]
+          maxLength: 4000
+          description: "The owner's notes (D-034): plain text, never Markdown or HTML; the first line is a short description. null when none."
         status: { $ref: "#/components/schemas/WorkerStatus" }
         os: { type: string }
         architecture: { type: string }
@@ -909,6 +925,25 @@ components:
           oneOf:
             - $ref: "#/components/schemas/WorkerIcon"
             - type: "null"
+        tags:
+          type: [array, "null"]
+          items: { type: string }
+          description: >-
+            Replaces the whole set; [] or null clears it. Each tag is trimmed,
+            lower-cased and has its runs of spaces made one "-", then must be a
+            WorkerTag; duplicates are dropped, and at most 12 may remain.
+        notes:
+          type: [string, "null"]
+          description: >-
+            Plain text. Line endings become \n and the whole is trimmed; empty
+            or null clears it. At most 4000 characters, with no control
+            characters other than newline and tab.
+    WorkerTag:
+      type: string
+      minLength: 1
+      maxLength: 32
+      pattern: "^[a-z0-9][a-z0-9._/-]*$"
+      description: A normalised tag, such as acme-api, gpu or client/acme.
     WorkerSession:
       type: object
       required: [id, protocol_version, started_at, last_heartbeat_at, ended_at]

@@ -161,7 +161,12 @@ func badInput(err error) bool {
 
 // readJSON decodes a small JSON body into v, or writes a 400 and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAuthBody)).Decode(v); err != nil {
+	return readJSONMax(w, r, v, maxAuthBody)
+}
+
+// readJSONMax is readJSON for a body of up to max bytes.
+func readJSONMax(w http.ResponseWriter, r *http.Request, v any, max int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, max)).Decode(v); err != nil {
 		problem(w, http.StatusBadRequest, "Bad Request", "request body must be a JSON object with the documented fields")
 		return false
 	}

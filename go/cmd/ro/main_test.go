@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -65,5 +66,34 @@ func TestControlPlaneDown(t *testing.T) {
 	if code := run([]string{"--control-plane", "http://127.0.0.1:1", "status"}, &out, &errOut); code != 1 ||
 		!strings.Contains(errOut.String(), "unreachable") {
 		t.Errorf("exit %d: %s", code, errOut.String())
+	}
+}
+
+func TestWorkerShowsTagsAndTheNotesFirstLine(t *testing.T) {
+	isolate(t, "", "")
+	const id = "worker_01hzz0000000000000000000ab"
+	t.Setenv("RO_WORKER_ID", id)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/workers/"+id {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"` + id + `","display_name":"build-box","host_name":"ubuntu","status":"online",
+			"os":"linux","architecture":"arm64","worker_version":"0.3.0","session":null,
+			"tags":["acme-api","gpu"],"notes":"Runs the\tAcme agent.\nRepo in ~/src/acme."}`))
+	}))
+	defer srv.Close()
+
+	var out, errOut bytes.Buffer
+	if code := run([]string{"--control-plane", srv.URL, "worker", "status"}, &out, &errOut); code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut.String())
+	}
+	for _, want := range []string{`(?m)^tags +acme-api, gpu$`, `(?m)^notes +Runs the Acme agent\. …$`} {
+		if !regexp.MustCompile(want).MatchString(out.String()) {
+			t.Errorf("output missing %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "Repo in") {
+		t.Errorf("output has more than the notes' first line:\n%s", out.String())
 	}
 }

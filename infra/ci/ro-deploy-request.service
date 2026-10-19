@@ -1,0 +1,10 @@
+# Started by ro-deploy-request.path. ro-deploy-request passes on only a
+# final release tag; ro-deploy checks it is LATEST and on main, backs up,
+# deploys, and puts the previous release back if the checks fail.
+[Unit]
+Description=Deploy the release ro-release asked for
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ro-deploy-request
+TimeoutStartSec=30min
