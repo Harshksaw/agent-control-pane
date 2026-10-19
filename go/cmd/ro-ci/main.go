@@ -6,6 +6,8 @@
 //	ro-ci watch                  check main and open pull requests until stopped (the service)
 //	ro-ci run SHA [PR]           check one commit now, e.g. again after a flaky test
 //	ro-ci logs SHA [CHECK]       print a commit's logs (CHECK: go, typescript, python, protocol, codegen)
+//	ro-ci release                release tags once their checks pass, until stopped (ro-release's service)
+//	ro-ci release-retry TAG      try a failed release again
 //
 // Settings (environment):
 //
@@ -19,6 +21,12 @@
 //	                     default: sudo -n -u ro-ci-run /opt/ro-ci/bin/ro-ci-check
 //	RO_CI_INTERVAL       how often to look for work      default 30s
 //	RO_CI_TIMEOUT        the limit for one check         default 20m
+//	RO_RELEASE_DOWNLOADS where releases are published    default /var/www/ro-downloads
+//	RO_RELEASE_COMMAND   what builds, signs, publishes and deploys one tag, given the tag and its commit
+//	                     default /opt/ro-ci/bin/ro-release-build
+//
+// ro-release's unit sets RO_CI_LOG_DIR and RO_CI_MIRROR to its own
+// directories.
 package main
 
 import (
@@ -41,7 +49,9 @@ import (
 
 const usage = `usage: ro-ci watch
        ro-ci run SHA [PR]
-       ro-ci logs SHA [CHECK]`
+       ro-ci logs SHA [CHECK]
+       ro-ci release
+       ro-ci release-retry TAG`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -99,7 +109,31 @@ func run(ctx context.Context, args []string, env *config.Env, out, errOut io.Wri
 		Log:     log,
 	}
 
+	releaser := &ci.Releaser{
+		GitHub:    s.GitHub,
+		Mirror:    mirror,
+		Downloads: env.String("RO_RELEASE_DOWNLOADS", "/var/www/ro-downloads"),
+		Command:   strings.Fields(env.String("RO_RELEASE_COMMAND", "/opt/ro-ci/bin/ro-release-build")),
+		LogDir:    logDir,
+		Log:       log,
+	}
+
 	switch args[0] {
+	case "release":
+		if len(args) != 1 || len(releaser.Command) == 0 {
+			return errors.New(usage)
+		}
+		log.Info("releasing tags", "downloads", releaser.Downloads, "interval", interval.String())
+		return releaser.Watch(ctx, interval)
+	case "release-retry":
+		if len(args) != 2 {
+			return errors.New(usage)
+		}
+		if err := releaser.Retry(args[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(out, "%s will be released again on the next look\n", args[1])
+		return nil
 	case "watch":
 		if len(args) != 1 {
 			return errors.New(usage)

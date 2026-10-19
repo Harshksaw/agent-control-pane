@@ -3,13 +3,16 @@
 # docs/superpowers/specs/2026-10-18-in-house-ci-design.md). Run as root from
 # a checkout of main; on the first run it reads the GitHub token on stdin:
 #
-#   sudo bash infra/ci/install.sh
+#   sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh
 #
 # It creates the users ro-ci (holds the token, posts statuses) and ro-ci-run
 # (runs a commit's code; no token), installs pinned toolchains under
 # /opt/ro-ci/toolchain, starts the CI Postgres container, builds ro-ci,
-# writes the one sudo rule, and starts ro-ci.service. Running it again
-# updates the toolchains, the binary and the unit, and keeps the token.
+# writes the one sudo rule, and starts ro-ci.service. For releases it sets
+# up ro-release (the downloads, a signing key made here, ro-release.service)
+# and the root path unit that deploys what ro-release asks for. Running it
+# again updates the toolchains, binaries and units, and keeps the token and
+# the key.
 set -euo pipefail
 
 # Pinned. A new version must not turn an unrelated commit red: bump on
@@ -28,6 +31,13 @@ STATE=${RO_CI_STATE:-/var/lib/ro-ci}
 RUN_HOME=${RO_CI_RUN_HOME:-/var/lib/ro-ci-run}
 UNIT_DIR=${RO_CI_UNIT_DIR:-/etc/systemd/system}
 SUDOERS=${RO_CI_SUDOERS:-/etc/sudoers.d/ro-ci}
+RELEASE_STATE=${RO_RELEASE_STATE:-/var/lib/ro-release}
+RELEASE_ETC=${RO_RELEASE_ETC:-/etc/ro-release}
+DOWNLOADS=${RO_RELEASE_DOWNLOADS:-/var/www/ro-downloads}
+DEPLOY_STATE=${RO_DEPLOY_STATE:-/var/lib/ro-deploy}
+DEPLOY_ETC=${RO_DEPLOY_ETC:-/etc/remote-orchestrator}
+SBIN=${RO_CI_SBIN:-/usr/local/sbin}
+HOST=${RO_HOST:?set RO_HOST to the dashboard host name, e.g. cockpit.harshsaw.ca}
 PG=ro-ci-postgres
 PG_PORT=5434
 REPO=$(cd "$(dirname "$0")/../.." && pwd)
@@ -151,16 +161,19 @@ for tool in $TOOLS; do
 	esac
 done
 
-say "ro-ci and ro-ci-check"
+say "ro-ci, ro-ci-check and ro-release-build"
 install -d -m 0755 "$OPT/bin"
 build=$(mktemp -d)
+trap 'rm -rf "$build"' EXIT
 # Built with the pinned Go, as root, from this checkout; nothing is cached.
-(cd "$REPO/go" && env -i PATH="$TOOLCHAIN/bin:/usr/bin:/bin" HOME="$build" GOCACHE="$build/cache" \
-	GOPATH="$build/gopath" GOTOOLCHAIN=local CGO_ENABLED=0 \
-	"$TOOLCHAIN/bin/go" build -trimpath -o "$build/ro-ci" ./cmd/ro-ci)
+for cmd in ro-ci ro-release-sign; do
+	(cd "$REPO/go" && env -i PATH="$TOOLCHAIN/bin:/usr/bin:/bin" HOME="$build" GOCACHE="$build/cache" \
+		GOPATH="$build/gopath" GOTOOLCHAIN=local CGO_ENABLED=0 \
+		"$TOOLCHAIN/bin/go" build -trimpath -o "$build/$cmd" "./cmd/$cmd")
+done
 install -m 0755 -o root -g root "$build/ro-ci" "$OPT/bin/ro-ci"
 install -m 0755 -o root -g root "$REPO/infra/ci/ro-ci-check" "$OPT/bin/ro-ci-check"
-rm -rf "$build"
+install -m 0755 -o root -g root "$REPO/infra/ci/ro-release-build" "$OPT/bin/ro-release-build"
 
 say "the GitHub token"
 install -d -m 0750 -o root -g ro-gh "$ETC"
@@ -206,6 +219,39 @@ systemctl daemon-reload
 systemctl enable --quiet ro-ci
 systemctl restart ro-ci
 
+say "releases: ro-release (owns the downloads; holds the signing key; no sudo)"
+id ro-release >/dev/null 2>&1 || useradd --system --user-group --home-dir "$RELEASE_STATE" --shell /usr/sbin/nologin ro-release
+usermod -a -G ro-gh ro-release
+install -d -m 0750 -o ro-release -g ro-release "$RELEASE_STATE" "$RELEASE_STATE/logs"
+install -d -m 0755 -o ro-release -g ro-release "$DOWNLOADS"
+install -d -m 0755 -o root -g root "$DEPLOY_STATE"
+install -d -m 0750 -o root -g ro-release "$RELEASE_ETC"
+printf 'RO_RELEASE_DOWNLOAD_URL=https://%s/downloads\n' "$HOST" >"$RELEASE_ETC/release.env"
+chmod 0644 "$RELEASE_ETC/release.env"
+if [ ! -s "$RELEASE_ETC/signing.key" ]; then
+	say "a new release signing key (made here; the GitHub one cannot be read back)"
+	keys=$("$build/ro-release-sign" keygen)
+	umask 027
+	sed -n 's/^private[^:]*: *//p' <<<"$keys" >"$RELEASE_ETC/signing.key"
+	sed -n 's/^public[^:]*: *//p' <<<"$keys" >"$RELEASE_ETC/signing.pub"
+	unset keys
+	[ -s "$RELEASE_ETC/signing.key" ] && [ -s "$RELEASE_ETC/signing.pub" ] || { echo "FAIL: keygen gave no key" >&2; exit 1; }
+fi
+chown root:ro-release "$RELEASE_ETC/signing.key"
+chmod 0640 "$RELEASE_ETC/signing.key"
+chmod 0644 "$RELEASE_ETC/signing.pub"
+install -m 0755 -o root -g root "$REPO/infra/deploy/ro-deploy" "$SBIN/ro-deploy"
+install -m 0755 -o root -g root "$REPO/infra/ci/ro-deploy-request" "$SBIN/ro-deploy-request"
+install -d -m 0750 -o root -g root "$DEPLOY_ETC"
+[ -s "$DEPLOY_ETC/deploy.env" ] || printf 'RO_HOST=%s\n' "$HOST" >"$DEPLOY_ETC/deploy.env"
+chmod 0644 "$DEPLOY_ETC/deploy.env"
+for unit in ro-release.service ro-deploy-request.path ro-deploy-request.service; do
+	install -m 0644 "$REPO/infra/ci/$unit" "$UNIT_DIR/$unit"
+done
+systemctl daemon-reload
+systemctl enable --quiet ro-release ro-deploy-request.path
+systemctl restart ro-release ro-deploy-request.path
+
 say "checks"
 # The separation the design rests on: ro-ci can read the token and run a
 # check as ro-ci-run; ro-ci-run cannot read the token.
@@ -217,6 +263,25 @@ fi
 rc=0
 runuser -u ro-ci -- sudo -n -u ro-ci-run "$OPT/bin/ro-ci-check" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "FAIL: ro-ci cannot run ro-ci-check as ro-ci-run (exit $rc, want its usage exit 2)" >&2; exit 1; }
-for _ in $(seq 10); do systemctl is-active --quiet ro-ci && break; sleep 1; done
-systemctl is-active --quiet ro-ci || { systemctl --no-pager --lines=20 status ro-ci >&2 || true; echo "FAIL: ro-ci is not running" >&2; exit 1; }
-say "done: ro-ci is checking. Follow it with: journalctl -fu ro-ci"
+runuser -u ro-release -- test -r "$RELEASE_ETC/signing.key" || { echo "FAIL: ro-release cannot read the signing key" >&2; exit 1; }
+for u in ro-ci ro-ci-run; do
+	if runuser -u "$u" -- test -r "$RELEASE_ETC/signing.key"; then
+		echo "FAIL: $u can read the signing key" >&2
+		exit 1
+	fi
+done
+for unit in ro-ci ro-release ro-deploy-request.path; do
+	for _ in $(seq 10); do systemctl is-active --quiet "$unit" && break; sleep 1; done
+	systemctl is-active --quiet "$unit" || { systemctl --no-pager --lines=20 status "$unit" >&2 || true; echo "FAIL: $unit is not running" >&2; exit 1; }
+done
+say "done: ro-ci is checking and ro-release is watching for tags. Follow them with: journalctl -fu ro-ci -u ro-release"
+cat <<EOF
+
+The release signing key's public half (put it in go/internal/worker/update/keys.go
+before the first release cut here; the GitHub key's private half is gone):
+
+  $(cat "$RELEASE_ETC/signing.pub")
+
+Copy $RELEASE_ETC/signing.key somewhere offline once: if this host is lost, a new
+key means every worker needs one manual re-run.
+EOF

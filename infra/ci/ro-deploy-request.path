@@ -1,0 +1,11 @@
+# Deploys a release when ro-release asks (D-036): ro-release writes the tag
+# to its request file, and this starts ro-deploy-request.service as root.
+[Unit]
+Description=Deploy a release ro-release asked for
+
+[Path]
+PathChanged=/var/lib/ro-release/deploy-request
+Unit=ro-deploy-request.service
+
+[Install]
+WantedBy=multi-user.target
