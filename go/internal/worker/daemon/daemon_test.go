@@ -556,6 +556,7 @@ func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
 // chosen: never "/", which would allow every folder.
 func TestProjectsRootNeverFallsBackToTheFilesystemRoot(t *testing.T) {
 	t.Setenv("HOME", "")
+	t.Setenv("USERPROFILE", "") // os.UserHomeDir reads it on Windows
 	if got := daemon.ProjectsDirForTest("", "/srv/ws"); got != "/srv/ws" {
 		t.Fatalf("projects root without a home = %q, want the workspace", got)
 	}
