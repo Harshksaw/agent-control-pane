@@ -41,6 +41,13 @@ type harness struct {
 
 func newHarness(t *testing.T, max int, adopt []pty.SessionInfo) *harness {
 	t.Helper()
+	return buildHarness(t, max, adopt, "main")
+}
+
+// buildHarness is newHarness with the main slot's folder given as mainDir,
+// relative to the root.
+func buildHarness(t *testing.T, max int, adopt []pty.SessionInfo, mainDir string) *harness {
+	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -51,11 +58,16 @@ func newHarness(t *testing.T, max int, adopt []pty.SessionInfo) *harness {
 			t.Fatal(err)
 		}
 	}
-	roots, err := projects.New(base, filepath.Join(base, "main"))
+	if mainDir != "main" {
+		if err := os.Symlink(filepath.Join(base, "main"), filepath.Join(base, mainDir)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	roots, err := projects.New(base, filepath.Join(base, mainDir))
 	if err != nil {
 		t.Fatal(err)
 	}
-	main := session.Config{Agent: "claude-code", TmuxSession: "ro-main", WorkspaceDir: h.dir("main"), Record: true}
+	main := session.Config{Agent: "claude-code", TmuxSession: "ro-main", WorkspaceDir: h.dir(mainDir), Record: true}
 	cfg := session.ManagerConfig{
 		Main: main, EnvMain: slots.Slot{Agent: "claude-code", Dir: h.dir("main")},
 		StateDir: h.state, Max: max, Roots: &roots,
@@ -450,5 +462,21 @@ func TestManagerKeepsReplacesUntilAssigned(t *testing.T) {
 	h.connect(parallel)
 	if a := h.announce(); a.GetReplacesSessionId() != "" || a.GetStartRequestId() != "" {
 		t.Fatalf("announce after assignment still names its origin: %v", a)
+	}
+}
+
+// The main slot's folder may be given through a symlink (RO_WORKSPACE_DIR,
+// or /tmp on macOS); one agent per folder still holds for its target.
+func TestManagerComparesResolvedFolders(t *testing.T) {
+	h := buildHarness(t, 4, nil, "link-to-main")
+	h.connect(parallel)
+	if a := h.announce(); a.GetWorkspaceDir() != h.dir("link-to-main") {
+		t.Fatalf("main announce = %v; the announce keeps the configured path", a)
+	}
+	for _, dir := range []string{h.dir("main"), h.dir("main") + "/../main"} {
+		h.start(&workerv1.SessionStart{RequestId: "treq_1", AgentType: "codex", Directory: dir})
+		if r := h.refusal(); r.GetReason() != workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE {
+			t.Fatalf("start in %s, the main folder's target: %v, want FOLDER_IN_USE", dir, r)
+		}
 	}
 }
