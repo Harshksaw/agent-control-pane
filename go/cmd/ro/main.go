@@ -228,13 +228,15 @@ func cmdStatus(ctx context.Context, c *client, _ []string) error {
 }
 
 type workerView struct {
-	ID          string `json:"id"`
-	DisplayName string `json:"display_name"`
-	HostName    string `json:"host_name"` // absent from a control plane before D-032
-	Status      string `json:"status"`
-	OS          string `json:"os"`
-	Arch        string `json:"architecture"`
-	Version     string `json:"worker_version"`
+	ID          string   `json:"id"`
+	DisplayName string   `json:"display_name"`
+	HostName    string   `json:"host_name"` // absent from a control plane before D-032
+	Tags        []string `json:"tags"`      // absent before D-034
+	Notes       string   `json:"notes"`     // null when none, and absent before D-034
+	Status      string   `json:"status"`
+	OS          string   `json:"os"`
+	Arch        string   `json:"architecture"`
+	Version     string   `json:"worker_version"`
 	Session     *struct {
 		ID              string    `json:"id"`
 		LastHeartbeatAt time.Time `json:"last_heartbeat_at"`
@@ -269,6 +271,18 @@ func cmdWorkerStatus(ctx context.Context, c *client, _ []string) error {
 	fmt.Fprintf(tw, "name\t%s\n", w.DisplayName)
 	if w.HostName != "" && w.HostName != w.DisplayName {
 		fmt.Fprintf(tw, "host name\t%s\n", w.HostName)
+	}
+	if len(w.Tags) > 0 {
+		fmt.Fprintf(tw, "tags\t%s\n", strings.Join(w.Tags, ", "))
+	}
+	if w.Notes != "" {
+		// The first line only; the dashboard shows the rest. A tab would
+		// break the table's columns.
+		first, _, more := strings.Cut(w.Notes, "\n")
+		if more {
+			first += " …"
+		}
+		fmt.Fprintf(tw, "notes\t%s\n", strings.ReplaceAll(first, "\t", " "))
 	}
 	fmt.Fprintf(tw, "status\t%s\n", w.Status)
 	fmt.Fprintf(tw, "platform\t%s/%s\n", w.OS, w.Arch)

@@ -179,12 +179,15 @@ export interface paths {
         options?: never;
         head?: never;
         /**
-         * Rename the worker or change its icon (D-032).
+         * Rename the worker, change its icon, or set its tags and notes (D-032, D-034).
          * @description For the owner only. A field left out is unchanged; null clears it, so
-         *     the worker shows its host name, or the icon derived from its id.
-         *     Each change is recorded in the ledger (worker.renamed,
-         *     worker.icon_changed). A worker that joins gets a random name and
-         *     icon; the machine never overwrites either.
+         *     the worker shows its host name, or the icon derived from its id, and
+         *     has no tags or notes. Each change is recorded in the ledger
+         *     (worker.renamed, worker.icon_changed, worker.tags_changed,
+         *     worker.notes_changed; the notes' text is not recorded, only its
+         *     length). A worker that joins gets a random name and icon and no tags
+         *     or notes; the machine never overwrites any of them. One invalid
+         *     field refuses the whole update.
          */
         patch: operations["updateWorker"];
         trace?: never;
@@ -511,6 +514,10 @@ export interface components {
             name: string | null;
             /** @description The owner's icon, or null: the dashboard then derives one from the id. */
             icon: components["schemas"]["WorkerIcon"] | null;
+            /** @description The owner's tags (D-034), in the order given; empty when none, never null. */
+            tags: components["schemas"]["WorkerTag"][];
+            /** @description The owner's notes (D-034): plain text, never Markdown or HTML; the first line is a short description. null when none. */
+            notes: string | null;
             status: components["schemas"]["WorkerStatus"];
             os: string;
             architecture: string;
@@ -544,7 +551,13 @@ export interface components {
             /** @description Trimmed; 1 to 64 characters, no control characters. null shows the host name. */
             name?: string | null;
             icon?: components["schemas"]["WorkerIcon"] | null;
+            /** @description Replaces the whole set; [] or null clears it. Each tag is trimmed, lower-cased and has its runs of spaces made one "-", then must be a WorkerTag; duplicates are dropped, and at most 12 may remain. */
+            tags?: string[] | null;
+            /** @description Plain text. Line endings become \n and the whole is trimmed; empty or null clears it. At most 4000 characters, with no control characters other than newline and tab. */
+            notes?: string | null;
         };
+        /** @description A normalised tag, such as acme-api, gpu or client/acme. */
+        WorkerTag: string;
         WorkerSession: {
             id: string;
             protocol_version: string;
@@ -1007,7 +1020,7 @@ export interface operations {
                     "application/json": components["schemas"]["Worker"];
                 };
             };
-            /** @description A name that is blank, too long or has control characters, or an unknown glyph or colour */
+            /** @description A name that is blank, too long or has control characters; an unknown glyph or colour; an invalid tag or more than 12; notes longer than 4000 characters or with control characters other than newline and tab */
             400: {
                 headers: {
                     [name: string]: unknown;

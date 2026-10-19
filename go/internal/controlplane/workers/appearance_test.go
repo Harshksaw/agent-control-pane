@@ -45,7 +45,7 @@ func TestJoinGivesANewWorkerARandomNameAndIconThatARejoinKeeps(t *testing.T) {
 		t.Errorf("display %q shown %q: the host name is kept and the random name is shown", v.Worker.DisplayName, v.Worker.ShownName())
 	}
 
-	if _, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Name: ptr("mine")}); err != nil {
+	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr("mine")}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.Join(ctx, joinReq(f.code(t, testAccount).Code, id), testIP); err != nil {
@@ -60,14 +60,14 @@ func TestJoinGivesANewWorkerARandomNameAndIconThatARejoinKeeps(t *testing.T) {
 	}
 }
 
-func TestUpdateAppearanceSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T) {
+func TestUpdateSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	id := f.join(t)
 	before := len(f.eventTypes(t, id))
 
 	icon := worker.Icon{Glyph: "rocket", Color: "violet"}
-	v, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Name: ptr("  build-box  "), Icon: &icon})
+	v, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr("  build-box  "), Icon: &icon})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,12 +76,12 @@ func TestUpdateAppearanceSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T
 	}
 
 	// The same values again change nothing and record nothing.
-	if _, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Name: ptr("build-box"), Icon: &icon}); err != nil {
+	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr("build-box"), Icon: &icon}); err != nil {
 		t.Fatal(err)
 	}
 
 	// Only the name: the icon stays. Then clear both.
-	if _, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Name: ptr("")}); err != nil {
+	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr("")}); err != nil {
 		t.Fatal(err)
 	}
 	v, err = f.svc.Get(ctx, id, testAccount)
@@ -91,7 +91,7 @@ func TestUpdateAppearanceSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T
 	if v.Worker.Name != "" || v.Worker.ShownName() != "build box" || v.Worker.Icon != "rocket:violet" {
 		t.Errorf("after clearing the name: name %q shown %q icon %q", v.Worker.Name, v.Worker.ShownName(), v.Worker.Icon)
 	}
-	if _, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Icon: &worker.Icon{}}); err != nil {
+	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Icon: &worker.Icon{}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -112,18 +112,18 @@ func TestUpdateAppearanceSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T
 	}
 }
 
-func TestUpdateAppearanceIsForTheOwnerOnly(t *testing.T) {
+func TestUpdateIsForTheOwnerOnly(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	f.addAccount(t, "acct_other")
 	id := f.join(t)
 	for _, acct := range []string{"acct_other", ""} {
-		_, err := f.svc.UpdateAppearance(ctx, id, acct, workers.AppearanceUpdate{Name: ptr("taken")})
+		_, err := f.svc.Update(ctx, id, acct, workers.Update{Name: ptr("taken")})
 		if !errors.Is(err, store.ErrNotFound) {
 			t.Errorf("update as %q: %v, want ErrNotFound", acct, err)
 		}
 	}
-	_, err := f.svc.UpdateAppearance(ctx, ids.New(ids.Worker), testAccount, workers.AppearanceUpdate{Name: ptr("x")})
+	_, err := f.svc.Update(ctx, ids.New(ids.Worker), testAccount, workers.Update{Name: ptr("x")})
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown worker: %v, want ErrNotFound", err)
 	}
@@ -132,7 +132,7 @@ func TestUpdateAppearanceIsForTheOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestUpdateAppearanceRefusesABadNameOrIcon(t *testing.T) {
+func TestUpdateRefusesABadNameOrIcon(t *testing.T) {
 	f := setup(t)
 	ctx := context.Background()
 	id := f.join(t)
@@ -140,7 +140,7 @@ func TestUpdateAppearanceRefusesABadNameOrIcon(t *testing.T) {
 	for i := range long {
 		long[i] = 'é'
 	}
-	for name, u := range map[string]workers.AppearanceUpdate{
+	for name, u := range map[string]workers.Update{
 		"blank name":       {Name: ptr("   ")},
 		"long name":        {Name: ptr(string(long))},
 		"control in name":  {Name: ptr("a\tb")},
@@ -148,12 +148,12 @@ func TestUpdateAppearanceRefusesABadNameOrIcon(t *testing.T) {
 		"unknown colour":   {Icon: &worker.Icon{Glyph: "cat", Color: "beige"}},
 		"glyph, no colour": {Icon: &worker.Icon{Glyph: "cat"}},
 	} {
-		_, err := f.svc.UpdateAppearance(ctx, id, testAccount, u)
+		_, err := f.svc.Update(ctx, id, testAccount, u)
 		if !errors.Is(err, worker.ErrInvalidName) && !errors.Is(err, worker.ErrInvalidIcon) {
 			t.Errorf("%s: %v, want a validation error", name, err)
 		}
 	}
-	if _, err := f.svc.UpdateAppearance(ctx, id, testAccount, workers.AppearanceUpdate{Name: ptr(string(long[:worker.MaxNameLength]))}); err != nil {
+	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr(string(long[:worker.MaxNameLength]))}); err != nil {
 		t.Errorf("a %d-character name: %v", worker.MaxNameLength, err)
 	}
 }

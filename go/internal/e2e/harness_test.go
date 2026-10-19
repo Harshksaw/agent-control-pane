@@ -252,7 +252,11 @@ func (tb *tab) readFrame() []byte {
 	return f
 }
 
-// ReadSnapshot collects snapshot frames up to the final one, skipping status.
+// ReadSnapshot collects snapshot frames up to the final one, skipping status
+// and "worker offline". A tab can attach in the moment after a worker's
+// connection is up and before it announces its sessions: it is told the
+// worker is offline, stays attached, and gets the snapshot once the
+// announce re-attaches it (Bridge.Assigned), which is what a browser sees.
 func (tb *tab) ReadSnapshot() string {
 	tb.t.Helper()
 	var snap []byte
@@ -262,7 +266,7 @@ func (tb *tab) ReadSnapshot() string {
 			snap = append(snap, f[1:]...)
 		case 0x03:
 			return string(append(snap, f[1:]...))
-		case 0x04:
+		case 0x04, 0x05:
 		default:
 			tb.t.Fatalf("frame %#x before the snapshot ended", f[0])
 		}

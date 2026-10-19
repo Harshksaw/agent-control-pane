@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# Deploy the release ro-release asked for (D-036). ro-deploy-request.path
+# runs this as root, outside ro-release's sandbox, when ro-release writes
+# the tag to its request file. It passes on only a final release tag and
+# never echoes anything else it read, so a request file pointed at some
+# other file leaks nothing. ro-deploy keeps its own checks (the tag is
+# LATEST and on main), backup and rollback. The result goes to a
+# root-owned file ro-release can read:
+#
+#   ro-deploy-request [REQUEST [RESULT]]
+#     REQUEST  default /var/lib/ro-release/deploy-request
+#     RESULT   default /var/lib/ro-deploy/result: "ok vX.Y.Z" or "failed vX.Y.Z"
+set -uo pipefail
+
+request=${1:-/var/lib/ro-release/deploy-request}
+result=${2:-/var/lib/ro-deploy/result}
+deploy=${RO_DEPLOY:-/usr/local/sbin/ro-deploy}
+
+tag=$(head -c 64 -- "$request" 2>/dev/null | head -n 1)
+if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+	echo "ro-deploy-request: the request is not a final release tag; nothing deployed" >&2
+	exit 1
+fi
+if "$deploy" "$tag"; then
+	printf 'ok %s\n' "$tag" >"$result"
+else
+	printf 'failed %s\n' "$tag" >"$result"
+	exit 1
+fi
