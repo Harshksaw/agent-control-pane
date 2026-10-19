@@ -82,6 +82,12 @@ type Config struct {
 	ReleaseKeys []ed25519.PublicKey
 }
 
+// MaxTerminalsLimit bounds RO_MAX_TERMINALS. On every connect each slot
+// queues its announce on the connection's control queue (16 frames, shared
+// with heartbeats) without blocking; more slots than fit would leave some
+// unannounced until the next reconnect.
+const MaxTerminalsLimit = 12
+
 // ErrRestartForUpdate is returned by Run when a new binary has been put in
 // place (or the previous one restored): the caller re-execs Config.Binary.
 var ErrRestartForUpdate = errors.New("restart into the updated ro-worker")
@@ -109,6 +115,9 @@ func LoadConfig(e *config.Env) (Config, error) {
 		HistoryLimit: e.Int("RO_TMUX_HISTORY_LIMIT", 50000),
 	}
 	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
+	if c.MaxTerminals < 1 || c.MaxTerminals > MaxTerminalsLimit {
+		return c, fmt.Errorf("RO_MAX_TERMINALS is %d; it must be between 1 and %d", c.MaxTerminals, MaxTerminalsLimit)
+	}
 	if c.WorkerID != "" && !ids.Valid(ids.Worker, c.WorkerID) {
 		return c, fmt.Errorf("RO_WORKER_ID %q is not a valid worker id (worker_ + 26 base32 chars)", c.WorkerID)
 	}
