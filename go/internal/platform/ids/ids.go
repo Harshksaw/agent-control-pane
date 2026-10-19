@@ -46,6 +46,10 @@ const (
 	// Supervised runs (proposed in docs/architecture/state-model.md).
 	// AgentRun and Execution are listed above.
 	ApprovalRequest Prefix = "appr"
+
+	// A browser's request to start or end a terminal session (D-035). Held
+	// in memory and named in ledger events; no table.
+	TerminalRequest Prefix = "treq"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -55,6 +59,7 @@ func Known() []Prefix {
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
 		Account, LoginSession, JoinCode, WorkerCredential, ApprovalRequest,
+		TerminalRequest,
 	}
 }
 

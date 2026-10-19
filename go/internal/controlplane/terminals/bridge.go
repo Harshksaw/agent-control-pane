@@ -45,10 +45,11 @@ const maxInputChunk = 32 << 10
 // worker is announcing also waits. When the worker's last announce settles,
 // each such tab whose session was not assigned to it is told it is offline.
 type Bridge struct {
-	svc *Service
-	hub *Hub
-	reg *gateway.Registry
-	log *slog.Logger
+	svc      *Service
+	hub      *Hub
+	reg      *gateway.Registry
+	log      *slog.Logger
+	commands *Commands
 
 	// mu guards the maps. Lock order: mu, then the hub's lock. Sends to
 	// the registry never block, so they are safe while holding it.
@@ -72,11 +73,14 @@ var _ gateway.SessionHandler = (*Bridge)(nil)
 // NewBridge returns a Bridge.
 func NewBridge(svc *Service, hub *Hub, reg *gateway.Registry, log *slog.Logger) *Bridge {
 	return &Bridge{
-		svc: svc, hub: hub, reg: reg, log: log,
+		svc: svc, hub: hub, reg: reg, log: log, commands: newCommands(svc, reg, log),
 		assigned: make(map[string]assignment), ended: make(map[string]struct{}),
 		announcing: make(map[string]int), waiting: make(map[string]map[string]struct{}),
 	}
 }
+
+// Commands starts and ends terminal sessions from the browser (D-035).
+func (b *Bridge) Commands() *Commands { return b.commands }
 
 // Announce answers a worker's SessionAnnounce. A session id in the reply
 // makes the assignment pending until Assigned. Tabs that joined while it
@@ -86,12 +90,23 @@ func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.Sess
 	b.announcing[workerID]++
 	b.mu.Unlock()
 
-	reply := b.svc.Announce(ctx, workerID, a)
+	reply, replaced := b.svc.announce(ctx, workerID, a)
+
+	// A session that this announce ended has ended, whether or not its own
+	// exit report arrives: its viewers are told now. Only the service knows
+	// which one it ended; the announce's claim alone decides nothing.
+	if reply.GetSessionId() != "" {
+		b.commands.announced(workerID, a.GetStartRequestId())
+	}
 
 	b.mu.Lock()
 	if id := reply.GetSessionId(); id != "" {
 		b.assigned[id] = assignment{workerID: workerID}
 		delete(b.ended, id)
+	}
+	if replaced != "" {
+		delete(b.assigned, replaced)
+		b.ended[replaced] = struct{}{}
 	}
 	var offline []string
 	if b.announcing[workerID]--; b.announcing[workerID] == 0 {
@@ -107,6 +122,11 @@ func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.Sess
 
 	for _, id := range offline {
 		b.hub.Broadcast(id, EncodeOffline())
+	}
+	if replaced != "" {
+		if j, err := json.Marshal(statusJSON{State: stateExited}); err == nil {
+			b.hub.Broadcast(replaced, EncodeStatus(j))
+		}
 	}
 	return reply
 }
@@ -148,6 +168,10 @@ func (b *Bridge) FromWorker(ctx context.Context, workerID string, msg *workerv1.
 		}
 	case *workerv1.WorkerMessage_SessionStatus:
 		b.status(ctx, workerID, body.SessionStatus)
+	case *workerv1.WorkerMessage_SessionCommandRefused:
+		b.commands.refused(ctx, workerID, body.SessionCommandRefused)
+	case *workerv1.WorkerMessage_ProjectsReport:
+		b.commands.reported(workerID, body.ProjectsReport)
 	}
 }
 
@@ -174,6 +198,7 @@ func (b *Bridge) status(ctx context.Context, workerID string, s *workerv1.Sessio
 		delete(b.assigned, id)
 		b.ended[id] = struct{}{}
 		b.mu.Unlock()
+		b.commands.exited(workerID, id)
 	}
 	j, err := json.Marshal(statusJSON{State: s.GetState().String(), LastOutputUnixMs: s.GetLastOutputUnixMs()})
 	if err != nil {
@@ -186,6 +211,7 @@ func (b *Bridge) status(ctx context.Context, workerID string, s *workerv1.Sessio
 // offline. The viewers stay in the hub, so Assigned re-attaches them when the
 // worker returns.
 func (b *Bridge) WorkerGone(ctx context.Context, workerID string) {
+	b.commands.gone(workerID)
 	b.mu.Lock()
 	for id, a := range b.assigned {
 		if a.workerID == workerID {

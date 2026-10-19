@@ -45,6 +45,10 @@ type Outbound struct {
 	// Set before the connection is admitted, and never changed after.
 	instanceID  string // the hello's instance_id; "" from older workers
 	managedRuns bool   // both sides listed managed_runs
+	// parallel: both sides listed parallel_terminals (D-035), with the
+	// worker's max_terminal_sessions.
+	parallel     bool
+	maxTerminals uint32
 }
 
 func newOutbound(n int) *Outbound {
@@ -248,10 +252,28 @@ func (r *Registry) Send(workerID string, msg *workerv1.ControlPlaneMessage) erro
 	if !o.managedRuns && workerws.IsExecutionMessage(msg) {
 		return ErrFeatureNotNegotiated
 	}
+	switch msg.GetBody().(type) {
+	case *workerv1.ControlPlaneMessage_SessionStart, *workerv1.ControlPlaneMessage_SessionEnd:
+		if !o.parallel {
+			return ErrFeatureNotNegotiated
+		}
+	}
 	if !o.enqueue(msg) {
 		return ErrQueueFull
 	}
 	return nil
+}
+
+// Terminals reports whether the worker is connected and negotiated parallel
+// terminals (D-035), and how many terminal sessions it runs at most.
+func (r *Registry) Terminals(workerID string) (connected, parallel bool, max uint32) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false, 0
+	}
+	return true, o.parallel, o.maxTerminals
 }
 
 // InstanceConflict describes hellos from a second instance of a worker,

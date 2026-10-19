@@ -11,3 +11,11 @@ func NewTestOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
 	o := newOutbound(n)
 	return o, o.ch
 }
+
+// NewTestParallelOutbound is NewTestOutbound for a connection that
+// negotiated parallel terminals, from a worker running at most max.
+func NewTestParallelOutbound(n int, max uint32) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o := newOutbound(n)
+	o.parallel, o.maxTerminals = true, max
+	return o, o.ch
+}

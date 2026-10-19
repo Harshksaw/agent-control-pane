@@ -49,6 +49,29 @@ func New(st store.Store, clk clock.Clock, log *slog.Logger) *Service {
 // together. It returns an error wrapping ErrAgentMismatch when the live
 // session runs a different agent.
 func (s *Service) Ensure(ctx context.Context, workerID, tmuxName, agentType, workspaceDir string) (store.TerminalSessionRecord, error) {
+	rec, _, err := s.ensure(ctx, Announced{WorkerID: workerID, TmuxName: tmuxName, AgentType: agentType, WorkspaceDir: workspaceDir})
+	return rec, err
+}
+
+// Announced is a worker's announce of the session in one of its tmux
+// sessions.
+type Announced struct {
+	WorkerID, TmuxName, AgentType, WorkspaceDir string
+	// ReplacesSessionID is the session a SessionStart ended in this tmux
+	// session (D-035). If it is still live it ends in the same transaction
+	// that creates the new one, so the order in which the worker's exit
+	// report arrives does not matter.
+	ReplacesSessionID string
+	// StartRequestID is the SessionStart that started it, if any.
+	StartRequestID string
+}
+
+// ensure is Ensure, ending a replaced session first. ended is the session
+// this transaction ended, or "": one whose exit was recorded first, or that
+// the worker may not replace, is not ended here.
+func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSessionRecord, ended string, err error) {
+	workerID, tmuxName, agentType, workspaceDir := a.WorkerID, a.TmuxName, a.AgentType, a.WorkspaceDir
+	replaced := s.replaceable(ctx, a)
 	now := s.clock.Now()
 	candidate := store.TerminalSessionRecord{
 		ID: ids.NewAt(ids.TerminalSession, now), WorkerID: workerID, TmuxName: tmuxName,
@@ -58,7 +81,22 @@ func (s *Service) Ensure(ctx context.Context, workerID, tmuxName, agentType, wor
 		got     store.TerminalSessionRecord
 		created bool
 	)
-	err := s.store.InTx(ctx, func(tx store.Tx) error {
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		ended = ""
+		if replaced != "" {
+			switch err := tx.EndTerminalSession(ctx, replaced, now); {
+			case errors.Is(err, store.ErrNotFound):
+				// Its exit was recorded first.
+			case err != nil:
+				return err
+			default:
+				ended = replaced
+				if err := tx.AppendEvents(ctx, events.New(events.TerminalSessionExited, events.SubjectTerminalSession, replaced, now,
+					map[string]any{"reason": "replaced", "start_request_id": a.StartRequestID})); err != nil {
+					return err
+				}
+			}
+		}
 		var err error
 		got, created, err = tx.EnsureTerminalSession(ctx, candidate)
 		if err != nil {
@@ -71,44 +109,73 @@ func (s *Service) Ensure(ctx context.Context, workerID, tmuxName, agentType, wor
 			}
 			return nil
 		}
-		return tx.AppendEvents(ctx, events.New(events.TerminalSessionStarted, events.SubjectTerminalSession, got.ID, now, map[string]any{
+		payload := map[string]any{
 			"worker_id": workerID, "tmux_name": tmuxName, "agent_type": agentType, "workspace_dir": workspaceDir,
-		}))
+		}
+		if a.StartRequestID != "" {
+			payload["start_request_id"] = a.StartRequestID
+		}
+		return tx.AppendEvents(ctx, events.New(events.TerminalSessionStarted, events.SubjectTerminalSession, got.ID, now, payload))
 	})
 	if err != nil {
-		return store.TerminalSessionRecord{}, err
+		return store.TerminalSessionRecord{}, "", err
 	}
 	if created {
 		s.log.Info("terminal session started",
 			slog.String(logging.WorkerID, workerID), slog.String(logging.TerminalSessionID, got.ID),
 			slog.String("tmux_name", tmuxName), slog.String("agent_type", agentType))
 	}
-	return got, nil
+	return got, ended, nil
+}
+
+// replaceable returns a.ReplacesSessionID if it names a live session of
+// the same worker and tmux name, else "": a worker may end only its own
+// session in the slot it announces.
+func (s *Service) replaceable(ctx context.Context, a Announced) string {
+	if a.ReplacesSessionID == "" {
+		return ""
+	}
+	rec, err := s.store.GetTerminalSession(ctx, a.ReplacesSessionID)
+	if err != nil || !rec.Live() || rec.WorkerID != a.WorkerID || rec.TmuxName != a.TmuxName {
+		return ""
+	}
+	return rec.ID
 }
 
 // Announce answers a worker's SessionAnnounce. It returns no error because
 // the reply is what goes back to the worker: a refusal says why, and internal
 // errors are logged and reported with a generic detail.
 func (s *Service) Announce(ctx context.Context, workerID string, a *workerv1.SessionAnnounce) *workerv1.SessionAssigned {
+	reply, _ := s.announce(ctx, workerID, a)
+	return reply
+}
+
+// announce is Announce, also returning the session it ended, if any.
+func (s *Service) announce(ctx context.Context, workerID string, a *workerv1.SessionAnnounce) (*workerv1.SessionAssigned, string) {
 	if a.GetTmuxName() == "" || a.GetAgentType() == "" {
 		return &workerv1.SessionAssigned{
-			Refusal: workerv1.SessionAssigned_REFUSAL_INVALID,
-			Detail:  "session announce needs tmux_name and agent_type",
-		}
+			Refusal:  workerv1.SessionAssigned_REFUSAL_INVALID,
+			Detail:   "session announce needs tmux_name and agent_type",
+			TmuxName: a.GetTmuxName(),
+		}, ""
 	}
-	rec, err := s.Ensure(ctx, workerID, a.GetTmuxName(), a.GetAgentType(), a.GetWorkspaceDir())
+	rec, ended, err := s.ensure(ctx, Announced{
+		WorkerID: workerID, TmuxName: a.GetTmuxName(), AgentType: a.GetAgentType(), WorkspaceDir: a.GetWorkspaceDir(),
+		ReplacesSessionID: a.GetReplacesSessionId(), StartRequestID: a.GetStartRequestId(),
+	})
 	switch {
 	case errors.Is(err, ErrAgentMismatch):
-		return &workerv1.SessionAssigned{Refusal: workerv1.SessionAssigned_REFUSAL_AGENT_MISMATCH, Detail: err.Error()}
+		return &workerv1.SessionAssigned{Refusal: workerv1.SessionAssigned_REFUSAL_AGENT_MISMATCH, Detail: err.Error(), TmuxName: a.GetTmuxName()}, ""
 	case err != nil:
 		s.log.Error("session announce failed", slog.String(logging.WorkerID, workerID),
 			slog.String("tmux_name", a.GetTmuxName()), slog.Any("error", err))
 		return &workerv1.SessionAssigned{
-			Refusal: workerv1.SessionAssigned_REFUSAL_INVALID,
-			Detail:  "the control plane could not record the session",
-		}
+			Refusal:  workerv1.SessionAssigned_REFUSAL_INVALID,
+			Detail:   "the control plane could not record the session",
+			TmuxName: a.GetTmuxName(),
+		}, ""
 	}
-	return &workerv1.SessionAssigned{SessionId: rec.ID}
+	return &workerv1.SessionAssigned{SessionId: rec.ID, TmuxName: a.GetTmuxName()}, ended
 }
 
 // RecordExit ends a live session and appends terminal_session.exited in the
