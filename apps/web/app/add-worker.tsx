@@ -186,25 +186,25 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
 
           {!loading && !error && data && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between rounded-xl bg-zinc-50 p-3.5 border border-zinc-200/80 dark:bg-zinc-950 dark:border-zinc-800">
+              <div className="flex items-center justify-between rounded-xl bg-gradient-to-r from-blue-50/70 via-indigo-50/50 to-blue-50/70 p-4 border border-blue-200/90 dark:bg-gradient-to-r dark:from-blue-950/40 dark:via-indigo-950/30 dark:to-blue-950/40 dark:border-blue-900/60 shadow-xs">
                 <div>
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                     Single-use Join Code
                   </span>
-                  <p className="font-mono text-xl font-bold tracking-wider text-zinc-900 dark:text-zinc-100">
+                  <p className="font-mono text-2xl font-black tracking-wider text-blue-950 dark:text-blue-50 mt-0.5">
                     {data.code}
                   </p>
                 </div>
                 <div className="text-right">
-                  <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-400">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-blue-700/80 dark:text-blue-300/80">
                     Expires in
                   </span>
-                  <div className="mt-0.5">
+                  <div className="mt-1">
                     <Badge
                       variant={
-                        isExpired ? "destructive" : remainingSeconds < 120 ? "warning" : "success"
+                        isExpired ? "destructive" : remainingSeconds < 120 ? "warning" : "info"
                       }
-                      className="font-mono text-sm font-semibold"
+                      className="font-mono text-xs font-bold"
                     >
                       {isExpired ? "Expired" : formatCountdown(remainingSeconds)}
                     </Badge>
@@ -221,35 +221,38 @@ export function AddWorkerModal({ isOpen, onClose }: AddWorkerProps) {
                 </div>
               ) : (
                 <div>
-                  <label className="block text-xs font-medium text-zinc-500 mb-1.5">
+                  <label className="block text-xs font-semibold text-zinc-700 dark:text-zinc-200 mb-2">
                     Run this command on your worker machine:
                   </label>
                   <div className="relative">
-                    <pre className="overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-950 p-3 pr-24 font-mono text-xs text-zinc-200 dark:border-zinc-800">
-                      <code>{data.command}</code>
+                    <pre className="overflow-x-auto rounded-xl border border-blue-900/50 bg-zinc-950 p-3.5 pr-24 font-mono text-xs text-blue-100 shadow-sm shadow-blue-500/5">
+                      <code className="text-blue-200">{data.command}</code>
                     </pre>
                     <Button
                       variant="secondary"
                       size="sm"
                       onClick={handleCopy}
-                      className="absolute right-2 top-2 h-7 px-2.5 text-xs bg-zinc-800 text-white hover:bg-zinc-700 dark:bg-zinc-800 dark:text-white dark:hover:bg-zinc-700 border-none"
+                      className="absolute right-2 top-2 h-7 px-2.5 text-xs bg-blue-600 text-white hover:bg-blue-500 border-none transition-colors"
                     >
                       {copied ? (
                         <>
-                          <Check className="size-3 text-emerald-400" />
+                          <Check className="size-3 text-white" />
                           <span>Copied</span>
                         </>
                       ) : (
                         <>
-                          <Copy className="size-3" />
+                          <Copy className="size-3 text-white" />
                           <span>Copy</span>
                         </>
                       )}
                     </Button>
                   </div>
-                  <p className="mt-2 text-xs text-zinc-400 leading-relaxed">
+                  <p className="mt-2.5 text-xs text-zinc-600 dark:text-zinc-300 leading-relaxed">
                     This trades the one-time code for a long-term worker secret saved in{" "}
-                    <code>RO_WORKER_STATE_DIR/credential.json</code>.
+                    <code className="text-blue-600 dark:text-blue-400 font-semibold font-mono">
+                      RO_WORKER_STATE_DIR/credential.json
+                    </code>
+                    .
                   </p>
                 </div>
               )}

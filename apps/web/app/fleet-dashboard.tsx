@@ -174,26 +174,26 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
             Run this command on any Linux or macOS machine to connect it to your fleet:
           </p>
 
-          <div className="mt-4 flex items-center justify-between rounded-lg bg-zinc-950 p-3.5 font-mono text-xs text-zinc-100 border border-zinc-800">
-            <code className="truncate mr-3 select-all">{installCommand}</code>
+          <div className="mt-4 flex items-center justify-between rounded-xl bg-zinc-950 p-3.5 font-mono text-xs text-zinc-100 border border-blue-900/40 shadow-sm shadow-blue-500/5">
+            <code className="truncate mr-3 select-all text-blue-200">{installCommand}</code>
             <Button
               type="button"
               variant="secondary"
               size="sm"
               onClick={copyInstallCommand}
-              className="shrink-0 text-xs py-1 h-7"
+              className="shrink-0 text-xs py-1 h-7 bg-blue-600 hover:bg-blue-500 text-white border-transparent"
             >
               {copied ? "Copied!" : "Copy"}
             </Button>
           </div>
 
           <div className="mt-6 flex items-center justify-between border-t border-zinc-100 pt-4 dark:border-zinc-800 text-xs">
-            <span className="text-zinc-400">Prefer a single-use join code?</span>
+            <span className="text-zinc-500 dark:text-zinc-400">Prefer a single-use join code?</span>
             <button
               type="button"
               data-testid="terminal-add-worker-button"
               onClick={onAddWorker || openAddWorker}
-              className="font-medium text-zinc-800 dark:text-zinc-200 underline hover:text-zinc-600 dark:hover:text-zinc-400 transition-colors"
+              className="font-medium text-blue-600 dark:text-blue-400 underline hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
             >
               Or use a one-time code →
             </button>
@@ -207,35 +207,61 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     <div className="space-y-6">
       {/* Summary line & filter (§4) */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
-        <div className="flex items-center gap-2 font-mono text-xs text-zinc-500 dark:text-zinc-400">
-          <span className="font-semibold text-zinc-900 dark:text-zinc-100">
+        <div className="flex items-center gap-2 font-mono text-xs text-zinc-600 dark:text-zinc-300">
+          <span className="font-semibold text-zinc-950 dark:text-zinc-50">
             {totalCount} {totalCount === 1 ? "worker" : "workers"}
           </span>
-          <span>·</span>
-          <span>{onlineCount} online</span>
-          <span>·</span>
-          <span>
+          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            {onlineCount} online
+          </span>
+          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+          <span
+            className={`inline-flex items-center gap-1.5 ${
+              workingCount > 0
+                ? "font-semibold text-blue-600 dark:text-blue-400"
+                : "text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            {workingCount > 0 && (
+              <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
+            )}
             {workingCount} {workingCount === 1 ? "agent working" : "agents working"}
           </span>
         </div>
 
-        {/* Filter controls */}
-        <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-800/80">
-          {(["all", "online", "offline"] as const).map((opt) => (
-            <button
-              key={opt}
-              type="button"
-              onClick={() => setFilter(opt)}
-              data-testid={`filter-${opt}`}
-              className={`rounded-md px-2.5 py-1 capitalize transition-all ${
-                filter === opt
-                  ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-900 dark:text-zinc-100"
-                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200"
-              }`}
-            >
-              {opt}
-            </button>
-          ))}
+        {/* Filter controls and Add Worker action */}
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900">
+            {(["all", "online", "offline"] as const).map((opt) => (
+              <button
+                key={opt}
+                type="button"
+                onClick={() => setFilter(opt)}
+                data-testid={`filter-${opt}`}
+                className={`rounded-md px-2.5 py-1 capitalize transition-all ${
+                  filter === opt
+                    ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-500 dark:text-white"
+                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                }`}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            data-testid="fleet-add-worker-button"
+            onClick={onAddWorker || openAddWorker}
+            className="h-7 gap-1 px-2.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-all"
+          >
+            <span>+</span>
+            <span>Add worker</span>
+          </Button>
         </div>
       </div>
 

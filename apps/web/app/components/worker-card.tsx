@@ -29,7 +29,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
   return (
     <div
       data-testid={`worker-card-${worker.id}`}
-      className="flex flex-col justify-between rounded-xl border border-zinc-200 bg-white p-5 shadow-sm hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-700 transition-all"
+      className="flex flex-col justify-between rounded-xl border border-zinc-200/90 bg-white p-5 shadow-sm hover:border-blue-400 hover:shadow-md hover:shadow-blue-500/5 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-blue-500/70 transition-all duration-200"
     >
       <div>
         {/* Header: Name and Status */}
@@ -37,11 +37,11 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
           <div className="flex min-w-0 items-center gap-3">
             <WorkerAvatar icon={iconOf(worker)} size="md" />
             <div className="min-w-0">
-              <h3 className="font-semibold text-zinc-900 dark:text-zinc-100 truncate text-base">
+              <h3 className="font-semibold text-zinc-950 dark:text-zinc-50 truncate text-base">
                 {worker.display_name}
               </h3>
               <p
-                className="font-mono text-xs text-zinc-400 truncate mt-0.5"
+                className="font-mono text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5"
                 title={`${worker.host_name} · ${worker.id}`}
               >
                 {worker.host_name !== worker.display_name ? worker.host_name : worker.id}
@@ -50,12 +50,14 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
           </div>
 
           <Badge
-            variant={isOnline ? "secondary" : "outline"}
+            variant={isOnline ? "success" : "outline"}
             className="shrink-0 gap-1.5 font-mono text-xs"
           >
             <span
               className={`h-2 w-2 rounded-full ${
-                isOnline ? "bg-emerald-500" : "bg-zinc-400 dark:bg-zinc-600"
+                isOnline
+                  ? "bg-emerald-500 shadow-xs shadow-emerald-500/50"
+                  : "bg-zinc-400 dark:bg-zinc-600"
               }`}
             />
             <span>{isOnline ? "online" : "offline"}</span>
@@ -65,7 +67,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
         {/* Middle: Agent and Activity Status */}
         <div className="mt-4 space-y-1.5 border-t border-zinc-100 pt-3 dark:border-zinc-800">
           <div className="flex items-center justify-between text-sm">
-            <span className="font-medium text-zinc-800 dark:text-zinc-200">{agentLabel}</span>
+            <span className="font-semibold text-zinc-900 dark:text-zinc-100">{agentLabel}</span>
             {isOnline ? (
               <ActivityDot
                 workerStatus="online"
@@ -73,7 +75,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
                 endedAt={liveSession?.ended_at}
               />
             ) : (
-              <span className="text-xs text-zinc-400 font-mono">
+              <span className="text-xs text-zinc-500 dark:text-zinc-400 font-mono">
                 {worker.session?.last_heartbeat_at
                   ? `last seen ${formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}`
                   : "never seen"}
@@ -82,13 +84,13 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
           </div>
 
           {/* Machine info or end reason */}
-          <div className="flex items-center justify-between text-xs text-zinc-500 dark:text-zinc-400 font-mono pt-1">
+          <div className="flex items-center justify-between text-xs text-zinc-600 dark:text-zinc-300 font-mono pt-1">
             <span>
               {worker.os}/{worker.architecture} {worker.worker_version}
             </span>
             {!isOnline && endReasonText && (
               <span
-                className="text-rose-500 dark:text-rose-400 truncate ml-2"
+                className="text-rose-600 dark:text-rose-400 truncate ml-2 font-medium"
                 title={endReasonText}
               >
                 {endReasonText}
@@ -105,7 +107,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
             type="button"
             data-testid={`rename-worker-${worker.id}`}
             onClick={onRename}
-            className="inline-flex items-center gap-1 text-xs font-medium text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-white transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-600 hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400 transition-colors"
           >
             <Pencil className="h-3 w-3" />
             <span>Rename</span>
@@ -119,7 +121,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
               ? `/workers/${encodeURIComponent(worker.id)}`
               : `/workers/${encodeURIComponent(worker.id)}?tab=details`
           }
-          className="inline-flex items-center gap-1 text-xs font-medium text-zinc-700 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-white transition-colors"
+          className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
         >
           <span>{isOnline ? "Open workspace" : "Details"}</span>
           <span>→</span>

@@ -55,21 +55,23 @@ export function ActivityDot({
       {info.dot === "pulsing" && (
         <span className="relative flex h-2 w-2 shrink-0">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500 shadow-xs shadow-emerald-500/50" />
         </span>
       )}
       {info.dot === "hollow" && (
-        <span className="inline-flex h-2 w-2 shrink-0 rounded-full border border-zinc-400 dark:border-zinc-500" />
+        <span className="inline-flex h-2 w-2 shrink-0 rounded-full border-2 border-blue-500/90 dark:border-blue-400" />
       )}
       {info.dot === "grey" && (
         <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-zinc-400 dark:bg-zinc-600" />
       )}
       {showLabel && (
         <span
-          className={`font-mono ${
+          className={`font-mono text-xs ${
             info.state === "working"
-              ? "text-emerald-600 dark:text-emerald-400 font-medium"
-              : "text-zinc-500 dark:text-zinc-400"
+              ? "text-emerald-600 dark:text-emerald-400 font-semibold"
+              : info.state === "idle"
+                ? "text-blue-600 dark:text-blue-400 font-medium"
+                : "text-zinc-600 dark:text-zinc-400"
           }`}
         >
           {info.label}
