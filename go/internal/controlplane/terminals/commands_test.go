@@ -322,8 +322,9 @@ func TestEndAndRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if start := f.sent(t).GetSessionStart(); start.GetReplacesSessionId() != "" || start.GetTmuxName() != "ro-main" {
-		t.Fatalf("restart of an ended session: %v", start)
+	if start := f.sent(t).GetSessionStart(); start.GetReplacesSessionId() != "" || start.GetTmuxName() != "ro-main" ||
+		start.GetDirectory() != "/home/u/main" {
+		t.Fatalf("restart of an ended session: %v; want its stored folder named", start)
 	}
 	f.bridge.FromWorker(ctx, f.workerID, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{
 		SessionCommandRefused: &workerv1.SessionCommandRefused{RequestId: r.ID,
