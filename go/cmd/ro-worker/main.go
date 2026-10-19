@@ -7,6 +7,7 @@
 //	ro-worker                                          run (default)
 //	ro-worker join --server https://<host> [--code XXXX-XXXX] [--allow-http]
 //	ro-worker version
+//	ro-worker rollback                                 go back to the version before the last update
 //	ro-worker ui check|choose|confirm ...              install.sh's menus (ui.go)
 //
 // join without --code prints a link to approve this machine in the browser
@@ -16,6 +17,11 @@
 // plane refuses the secret (revoked), or the hello as unauthorized, run
 // exits with status 3 so a service manager can stop restarting it.
 // --allow-http permits a plain http:// server on another machine.
+//
+// run updates itself to the control plane's version when that is a newer
+// signed release (D-033): it swaps its binary and execs it again, in the
+// same process, so a service manager keeps tracking it. RO_AUTO_UPDATE=off
+// turns that off.
 package main
 
 import (
@@ -26,6 +32,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/config"
@@ -33,6 +40,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/update"
 )
 
 // exitCredentialRefused is the exit status when the control plane refuses
@@ -69,13 +77,16 @@ func run(args []string) error {
 			return join(args[1:])
 		case "ui":
 			return ui(args[1:], os.Stdout)
+		case "rollback":
+			return rollback()
 		}
-		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|ui]", args[0])
+		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|ui]", args[0])
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
 	if err != nil {
 		return err
 	}
+	cfg.Binary = selfPath()
 	log, err := logging.New(os.Stderr, logging.Options{Service: "ro-worker", Level: cfg.LogLevel, Format: cfg.LogFormat})
 	if err != nil {
 		return err
@@ -84,7 +95,43 @@ func run(args []string) error {
 	// and is what Go delivers for Windows console/service stop events.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return daemon.Run(ctx, cfg, log)
+	err = daemon.Run(ctx, cfg, log)
+	if errors.Is(err, daemon.ErrRestartForUpdate) {
+		stop()
+		return reexec(cfg.Binary)
+	}
+	return err
+}
+
+// selfPath is the running binary's real path, or "" (self-update off) when
+// it cannot be found.
+func selfPath() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return p
+}
+
+func rollback() error {
+	cfg, err := daemon.LoadConfig(config.FromOS())
+	if err != nil {
+		return err
+	}
+	bin := selfPath()
+	if bin == "" {
+		return errors.New("cannot find this binary's path")
+	}
+	prev, err := update.Rollback(cfg.StateDir, bin, version.Version)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Rolled back from %s to %s; %s will not be installed automatically again.\n", version.Version, prev, version.Version)
+	fmt.Println("Restart the worker: systemctl --user restart ro-worker")
+	return nil
 }
 
 func join(args []string) error {

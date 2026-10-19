@@ -18,6 +18,10 @@
 #                                   server it can only write into the download
 #                                   directory (rrsync -wo -no-del)
 #   secret   RELEASE_SSH_KNOWN_HOSTS  ssh-keyscan of the server
+#   secret   RELEASE_SIGNING_KEY    ed25519 seed (ro-release-sign keygen) that
+#                                   signs SHA256SUMS; ro-worker installs only
+#                                   releases signed by a key built into it
+#                                   (go/internal/worker/update/keys.go, D-033)
 # The publish job runs in the "downloads" environment, where required
 # reviewers can be added.
 name: Release
@@ -87,10 +91,25 @@ jobs:
     runs-on: ubuntu-latest
     environment: downloads
     steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
       - uses: actions/download-artifact@v4
         with:
           name: release-${{ env.VERSION }}
           path: dist
+      - name: Sign SHA256SUMS
+        env:
+          RO_RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          test -n "$RO_RELEASE_SIGNING_KEY" || { echo "set the RELEASE_SIGNING_KEY secret" >&2; exit 1; }
+          sums=$PWD/dist/$VERSION/SHA256SUMS
+          cd go
+          go run ./cmd/ro-release-sign sign "$VERSION" "$sums"
+          # Workers trust only the keys built into them: check this one is.
+          go run ./cmd/ro-release-sign verify "$VERSION" "$sums"
       - name: Upload
         env:
           SSH_KEY: ${{ secrets.RELEASE_SSH_KEY }}
@@ -120,5 +139,6 @@ jobs:
           DOWNLOAD_URL: ${{ vars.RELEASE_DOWNLOAD_URL }}
         run: |
           curl -fsS "$DOWNLOAD_URL/$VERSION/SHA256SUMS"
+          curl -fsS "$DOWNLOAD_URL/$VERSION/SHA256SUMS.sig"
           curl -fsS -o /dev/null "$DOWNLOAD_URL/install.sh"
           echo "LATEST: $(curl -fsS "$DOWNLOAD_URL/LATEST")"
