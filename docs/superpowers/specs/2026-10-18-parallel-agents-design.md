@@ -1,154 +1,162 @@
 # Parallel agents on one worker — Design
 
-Date: 2026-10-18. Decision: D-035 (revised the same day). Backend by Claude
-Code; UI by Gemini or Codex (D-017).
+Date: 2026-10-18. Decision: D-035 (revised twice the same day). Backend by
+Claude Code; UI by Gemini or Codex (D-017).
 
 ## 1. Goal
 
-The owner asked for several agents working **at the same time** on one
-machine, with the browser switching between them like tabs. It is a step
-towards the long-term aim: orchestrating several agents towards one goal.
+The long-term aim is orchestrating several agents towards one goal. It is
+reached in steps; this version does two things the owner asked for:
 
-From a worker's workspace, the owner can:
+1. **Choose the folder.** Start an agent in a chosen project folder on the
+   machine, so it runs with that project's context: its `AGENTS.md` /
+   `CLAUDE.md`, files and git history.
+2. **Run agents at the same time.** Several agents (Claude Code, Codex,
+   OpenCode) run in parallel on one worker, each in its own browser tab
+   with its own live terminal: for example Claude Code in `shop-api` and
+   Codex in `website`.
 
-- **start another agent** (Claude Code, Codex, OpenCode) next to the ones
-  already running, each in **its own git worktree and branch**, so agents
-  never edit the same files;
-- **switch** between the running agents in tabs, each with its own live
-  terminal;
-- **change or restart** the agent in a tab, keeping that tab's worktree;
-- **end** an agent, keeping its worktree and branch.
+In each tab the owner can also change the agent or the folder, restart an
+agent that exited, or end it. All without SSH, editing `worker.env`, or
+re-joining.
 
-All without SSH, editing `worker.env`, or re-joining. The conversation of
-an agent that is ended or replaced is lost; files and branches are not.
+**One agent per folder** in this version (owner's choice): a second agent
+in a folder where one runs, or in a folder inside it or around it, is
+refused. Two agents on one project through git worktrees is the next
+version (§6).
 
 ## 2. What exists, and what is missing
 
-What already allows it:
+Already there:
 
 - **The data model.** At most one *live* `TerminalSession` per
   `(worker_id, tmux_name)`, so several tmux names give several live
-  sessions on one worker without a schema change.
-- **The browser stream** is per session id, and the viewer hub keys by
-  session id.
-- **Worktrees.** `internal/worker/git.AddWorktree` (supervised runs) creates a
-  worktree on a new branch and reuses one left by a crash.
+  sessions on one worker. `workspace_dir` is already stored per session.
+- **The browser stream** is per session id; the viewer hub keys by session
+  id; the workspace page already remounts the terminal by session id.
 
-What is missing (from reading the code, 18 Oct):
+Missing (from reading the code, 18 Oct):
 
-1. **The worker runs exactly one session.** `session.Runtime` is one tmux
-   name (`RO_TMUX_SESSION`, default `ro-main`) and one agent (`RO_AGENT`),
-   and it is the connection's only session hook.
-2. **`SessionAssigned` does not say which announce it answers.** With
-   several announces in flight, the worker cannot match a reply to a
-   session.
-3. **An agent that exits stays gone** until `ro-worker` restarts: the
-   runtime reports `STATE_EXITED` and stops.
+1. **The worker runs exactly one session**: one tmux name
+   (`RO_TMUX_SESSION`, default `ro-main`), one agent (`RO_AGENT`) and one
+   folder (`RO_WORKSPACE_DIR`), all fixed at start. `session.Runtime` is
+   the connection's only session hook.
+2. **`SessionAssigned` does not say which announce it answers**, so the
+   worker could not match replies with several announces in flight.
+3. **An agent that exits stays gone** until `ro-worker` restarts.
 4. **Changing the agent needs SSH**, and changing `RO_AGENT` under a live
    `ro-main` makes the worker announce an agent it is not running, which the
    control plane refuses (`REFUSAL_AGENT_MISMATCH`).
-5. **Status and announce frames can reorder.** `SessionAnnounce` goes on
-   the worker's control queue and `SessionStatus` on the data queue, so
-   "send the old session's exit, then announce the new one" is not safe.
+5. **Status and announce frames can reorder**: `SessionAnnounce` goes on
+   the worker's control queue, `SessionStatus` on the data queue.
 6. **`capabilities.agents` lists every adapter the binary knows**, not the
    installed ones, though the proto documents it as "installed".
 
 ## 3. Rules this design keeps
 
 - Nothing parses terminal output, and nothing is typed into an agent on the
-  owner's behalf. Ending an agent is a signal (tmux `kill-session` → SIGHUP).
-- Terminal output is never stored. An ended tmux session's scrollback is
-  gone; the UI says so before ending one.
-- A `TerminalSession` row's `agent_type` never changes. Changing a tab's
-  agent ends one row and creates the next.
+  owner's behalf. Ending an agent is a signal (tmux `kill-session` →
+  SIGHUP).
+- Terminal output is never stored. An ended agent's scrollback is gone; the
+  UI says so before ending one.
+- A `TerminalSession` row's `agent_type` and `workspace_dir` never change.
+  Changing a tab's agent or folder ends one row and creates the next.
 - Protobuf changes are additive. A worker or control plane without the new
   feature behaves exactly as today: one session, `ro-main`.
-- No new table and no new column.
+- No new table and no new column. The project list is held in memory.
 - The control plane never queues work for an offline worker; it refuses.
-- Partial work is kept: ending an agent never deletes its worktree or
-  branch (as for supervised runs).
+- Ending an agent never deletes or changes files.
 
 ## 4. Design
 
-### 4.1 Slots: the main session and parallel ones
+### 4.1 Slots
 
-A worker's terminal sessions are **slots**, each a tmux session:
+A worker's terminal sessions are **slots**, each a tmux session running one
+agent in one folder:
 
-| Slot | tmux name | Directory | Branch |
-|---|---|---|---|
-| main | `ro-main` (`RO_TMUX_SESSION`) | `RO_WORKSPACE_DIR` | whatever is checked out there |
-| parallel | `ro-` + 4 random base-32 characters, e.g. `ro-k3f9` | `RO_WORKTREES_DIR/<name>`, default `~/.local/share/remote-orchestrator/worktrees/ro-k3f9` | `ro/k3f9`, created from the main checkout's `HEAD` |
+| Slot | tmux name | Folder at first start |
+|---|---|---|
+| main | `ro-main` (`RO_TMUX_SESSION`) | `RO_WORKSPACE_DIR`, or the browser's last choice (§4.4) |
+| extra | `ro-` + 4 random base-32 characters, e.g. `ro-k3f9` | the folder chosen in the browser |
 
-- The main slot works as today. It exists whether or not
-  `RO_WORKSPACE_DIR` is a git repository.
-- Parallel slots need `RO_WORKSPACE_DIR` to be a git repository; otherwise
-  the worker refuses with `REASON_NOT_A_REPOSITORY` and the dashboard says
-  "Parallel agents need the workspace to be a git repository (`git init`)".
-- Worktrees live outside the workspace, so the main agent does not see its
-  siblings as untracked files, and `git worktree list` in the workspace
-  shows all of them.
-- The branch name is derived from the tmux name, so the dashboard shows it
-  without storing it: `ro/` + the name without `ro-`.
-- `RO_MAX_TERMINALS` (default 4, main included) bounds the slots. Each
-  agent costs memory and model quota, and the owner raises it knowingly.
+- The main slot starts with the worker, as today. Extra slots start only
+  from the browser.
+- `RO_MAX_TERMINALS` (default 4, main included) bounds the slots: each agent
+  costs memory and model quota.
+- **One agent per folder:** a folder may not equal, contain, or be inside a
+  folder where another live slot runs. Compared after resolving symlinks.
 
-### 4.2 tmux is the registry
+### 4.2 Folders: the projects root
 
-Each tmux session the worker creates carries user options:
+`RO_PROJECTS_DIR` (default: the home directory of the user running the
+worker) is the root the browser may choose folders under.
+`RO_WORKSPACE_DIR` is always allowed, inside the root or not.
+
+**Checking a folder** (on the worker, for every start): expand a leading
+`~/`; require an absolute path; `filepath.Clean`; `EvalSymlinks`; it must be
+a directory, and inside the resolved root (or be the resolved
+`RO_WORKSPACE_DIR`). The resolved path is what the slot records and
+announces.
+
+**The project list** shown in the browser: the worker walks the root to
+depth 2 and lists directories, skipping hidden ones and `node_modules`, not
+descending into a git repository (a directory with `.git`), at most 200
+entries, git repositories marked. `RO_WORKSPACE_DIR` is always listed. It
+sends the list in `ProjectsReport` after each welcome and again every 60 s
+when it changed. The control plane keeps the latest list in memory for
+online workers only. The browser also accepts a typed path; the worker
+checks it like any other.
+
+Bounding to a root guards against typos (`/`, `/etc`) more than against
+the agent, which can read anything its user can.
+
+### 4.3 tmux is the registry
+
+Each tmux session the worker creates carries two user options, set in the
+same command sequence as `new-session`:
 
 ```text
-@ro_agent      opencode
-@ro_dir        /home/ro-agent/.local/share/remote-orchestrator/worktrees/ro-k3f9
+@ro_agent   codex
+@ro_dir     /home/ro-agent/projects/website
 ```
 
-set in the same command sequence as `new-session`. On start, the worker
-lists its sessions:
-
-```text
-tmux list-sessions -F '#{session_name}	#{@ro_agent}	#{@ro_dir}'
-```
-
-and re-attaches every `ro-*` session that has `@ro_agent`, announcing the
-agent and directory **tmux records**, not its configuration. A worker
-restart (or self-update, D-033) therefore rejoins every running agent.
-After a reboot tmux is empty: the main slot starts again (§4.3); parallel
-slots do not, and their worktrees stay for the owner to restart or discard.
+On start, the worker lists its sessions
+(`tmux list-sessions -F '#{session_name}\t#{@ro_agent}\t#{@ro_dir}'`) and
+re-attaches every `ro-*` session that has `@ro_agent`, announcing the agent
+and folder **tmux records**, not its configuration. A worker restart or a
+self-update (D-033) rejoins every running agent. After a reboot tmux is
+empty: the main slot starts again (§4.4); extra slots do not.
 
 `ro-main` without `@ro_agent` was created by an older worker: the worker
-announces the configured agent and does not set the option, since it cannot
-know what runs. The mismatch refusal still catches a wrong guess.
+announces the configured agent and folder and does not set the options,
+since it cannot know what runs. The mismatch refusal still catches a wrong
+guess. This also makes an `RO_AGENT` edit or an installer re-run safe: the
+new agent applies to the next main session.
 
-The state model's rule, "a live session whose agent differs from the
-configured agent is an error", becomes: the worker announces what tmux
-runs, and the refusal remains only for sessions it cannot tell. This also
-makes an `RO_AGENT` edit or an installer re-run safe: the new agent applies
-to the next main session.
+### 4.4 What the main slot starts
 
-### 4.3 What the main slot starts
+When `ro-main` does not exist, the worker starts:
 
-When `ro-main` does not exist, the worker starts, in order:
+1. the browser's last choice for the main slot, kept in the state
+   directory as `main-slot.json`:
+   `{"agent": "codex", "dir": "/home/ro-agent/projects/website",
+   "set_at": "...", "env_agent": "claude-code", "env_dir": "/home/ro-agent/ro-workspace"}`,
+   if `RO_AGENT` and `RO_WORKSPACE_DIR` still equal `env_agent` and
+   `env_dir` and the folder still passes §4.2;
+2. otherwise `RO_AGENT` in `RO_WORKSPACE_DIR`, and the file is deleted.
 
-1. the agent chosen for it in the browser, kept in the state directory as
-   `main-agent.json`
-   (`{"agent": "opencode", "set_at": "...", "env_agent": "claude-code"}`),
-   if `RO_AGENT` still equals its `env_agent`;
-2. otherwise `RO_AGENT`, and the file is deleted.
+The newest explicit choice wins: a browser choice survives a reboot, and a
+later `worker.env` edit replaces it. Written 0600 by atomic rename after the
+new session started; an unreadable file is logged and ignored.
 
-The newest explicit choice wins: a browser change survives a reboot, and a
-later `worker.env` edit replaces it. The file is written 0600 by atomic
-rename, after the new session started. One it cannot parse is logged and
-ignored.
-
-### 4.4 Installed agents
+### 4.5 Installed agents
 
 `capabilities.agents` lists the adapters whose program `exec.LookPath`
 finds when the hello is built, plus every agent running in a slot. The
-control plane already stores capabilities (`workers.capabilities`) and
-returns them as `Worker.capabilities.agents`. An agent installed later
-appears after the next worker restart; a start command checks `LookPath`
-again in any case.
+control plane already stores capabilities and returns them as
+`Worker.capabilities.agents`. A start checks `LookPath` again in any case.
 
-### 4.5 Protocol (additive, `orchestrator.worker.v1`)
+### 4.6 Protocol (additive, `orchestrator.worker.v1`)
 
 ```proto
 // WorkerCapabilities, new field
@@ -169,22 +177,25 @@ SessionEnd session_end = 14;
 
 // WorkerMessage
 SessionCommandRefused session_command_refused = 13;
+ProjectsReport projects_report = 14;
 
 // Starts an agent in a slot. Sent only on a connection where both the
 // hello and the welcome list "parallel_terminals".
 message SessionStart {
   string request_id = 1;
   string agent_type = 2;
-  // The slot. Empty: a new parallel slot, named by the worker. "ro-main" or
-  // an existing parallel name: (re)start that slot in its own directory.
+  // Empty: a new extra slot, named by the worker. Otherwise an existing
+  // slot's tmux name: end its session (if live) and start this one there.
   string tmux_name = 3;
-  // The session the browser saw live in that slot; the worker ends it
-  // first. Must match the slot's current session, or the start is refused
-  // as stale. Empty when the browser saw none live.
+  // The session the browser saw live in that slot. Must match the slot's
+  // current session, or the start is refused as stale. Empty if none.
   string replaces_session_id = 4;
+  // The folder, absolute or "~/...". Empty: the slot's current folder
+  // (required for a new slot).
+  string directory = 5;
 }
 
-// Ends a slot's live session. The worktree and branch stay.
+// Ends a slot's live session. Files are not touched.
 message SessionEnd {
   string request_id = 1;
   string session_id = 2;
@@ -196,86 +207,98 @@ message SessionCommandRefused {
   string detail = 3;
   enum Reason {
     REASON_UNSPECIFIED = 0;
-    REASON_UNKNOWN_AGENT = 1;      // not an adapter this binary knows
-    REASON_NOT_INSTALLED = 2;      // LookPath failed
-    REASON_STALE = 3;              // the session named is not the slot's current one
-    REASON_BUSY = 4;               // that slot is already starting or ending
-    REASON_LIMIT = 5;              // RO_MAX_TERMINALS reached
-    REASON_NOT_A_REPOSITORY = 6;   // parallel slot without a git workspace
-    REASON_FAILED = 7;             // git or tmux failed; detail says which
+    REASON_UNKNOWN_AGENT = 1;    // not an adapter this binary knows
+    REASON_NOT_INSTALLED = 2;    // LookPath failed
+    REASON_STALE = 3;            // the session named is not the slot's current one
+    REASON_BUSY = 4;             // that slot is already starting or ending
+    REASON_LIMIT = 5;            // RO_MAX_TERMINALS reached
+    REASON_BAD_DIRECTORY = 6;    // missing, not a directory, or outside RO_PROJECTS_DIR
+    REASON_FOLDER_IN_USE = 7;    // another live slot's folder equals, contains or is inside it
+    REASON_FAILED = 8;           // tmux failed; detail says how
+  }
+}
+
+// The folders the browser may offer (§4.2). Sent after each welcome that
+// lists "parallel_terminals", and when the list changes.
+message ProjectsReport {
+  string root = 1;               // resolved RO_PROJECTS_DIR
+  repeated Project projects = 2;
+  bool truncated = 3;            // more than 200 found
+  message Project {
+    string path = 1;             // absolute, resolved
+    bool git = 2;
   }
 }
 ```
 
 Feature string: `parallel_terminals`, in the hello's and the welcome's
-features. Without it on both sides the worker runs `ro-main` only and
-ignores nothing new, because nothing new is sent.
+features. Without it on both sides the worker runs `ro-main` only.
 
-The worker names new parallel slots itself, so a retried request cannot
-collide with a name the control plane guessed; the name reaches the control
-plane in the announce, with `start_request_id`.
+The worker names new slots itself, so a retried request cannot collide
+with a name the control plane guessed; the name reaches the control plane
+in the announce, with `start_request_id`.
 
 `replaces_session_id` closes gap 5: the control plane ends the replaced row
 and creates the new one in one transaction, whatever order the old
 session's `EXITED` status arrives in. A late `EXITED` for an ended row is
 already ignored (`RecordExit`).
 
-### 4.6 The worker
+### 4.7 The worker
 
-`session.Runtime` stays the runtime of **one** slot, with two additions:
-it can be told to end (kill its tmux session and report `EXITED` once),
-and it no longer owns the connection hooks. A new `session.Manager`
-implements `connection.Hooks`:
+`session.Runtime` stays the runtime of **one** slot, with two additions: it
+can be told to end (kill its tmux session, report `EXITED` once), and it no
+longer owns the connection hooks. A new `session.Manager` implements
+`connection.Hooks`:
 
-- **Connected:** announces every slot that has no assigned session yet,
-  including a `replaces_session_id` it has not had confirmed.
-- **SessionAssigned:** routed by `tmux_name` (or, from an older control
-  plane, to the main slot).
+- **Connected:** announces every slot without an assigned session,
+  including a `replaces_session_id` not yet confirmed; sends
+  `ProjectsReport`.
+- **SessionAssigned:** routed by `tmux_name` (from an older control plane,
+  to the main slot).
 - **SessionAttach / Input / Resize:** routed by `session_id`.
 - **SessionStart:**
-  1. Check, before changing anything: adapter known and on `PATH`; slot
-     not busy; `replaces_session_id` matches the slot's current session;
-     a new slot within `RO_MAX_TERMINALS`; a git workspace for a parallel
-     slot. Refuse otherwise.
+  1. Check, before changing anything: adapter known and on `PATH`; slot not
+     busy; `replaces_session_id` matches the slot's current session; a new
+     slot within `RO_MAX_TERMINALS`; the folder passes §4.2 and is not in
+     use by another live slot (the slot being replaced does not count).
+     Refuse otherwise.
   2. If the slot has a live session: stop routing input to it, kill its
      tmux session, and let its runtime report `EXITED`.
-  3. For a new parallel slot: pick a free name; `git.AddWorktree`
-     (`RO_WORKSPACE_DIR`, `RO_WORKTREES_DIR/<name>`, `ro/<suffix>`,
-     `HEAD`). For an existing one the worktree is reused as it is.
-  4. Start the new runtime (tmux with `@ro_agent`, `@ro_dir`).
-  5. For the main slot, write `main-agent.json`.
-  6. Announce with `replaces_session_id` and `start_request_id`.
-  On a failure in steps 3–4, refuse with `REASON_FAILED`; the slot is
-  empty, and the owner can try again.
+  3. Start the new runtime (tmux with `@ro_agent`, `@ro_dir`), in the
+     folder.
+  4. For the main slot, write `main-slot.json`.
+  5. Announce with `replaces_session_id` and `start_request_id`.
+  If step 3 fails, refuse with `REASON_FAILED`; the slot is empty and can
+  be started again.
 - **SessionEnd:** kill that slot's tmux session; its runtime reports
-  `EXITED`. A parallel slot then disappears from the worker; its worktree
-  and branch stay. The main slot stays empty until started.
+  `EXITED`. An extra slot then disappears; the main slot stays empty until
+  started.
 - **Close:** detaches every runtime; tmux keeps every agent running.
 
 If the connection drops mid-start, the new session still runs; the next
 connection's announce carries the unconfirmed `replaces_session_id`, so the
 old row still ends.
 
-### 4.7 Control plane
+### 4.8 Control plane
 
 **Announce.** `terminals.Service.Ensure` in its transaction: if
 `replaces_session_id` names a live row of this worker and tmux name, end it
 and append `terminal_session.exited` with `{"reason": "replaced"}`; then
-create the new row as today. Anything else in that field is ignored, and the
+create the new row. Anything else in that field is ignored and the
 mismatch rule applies. `SessionAssigned` echoes `tmux_name`.
 
-**Commands** go through the gateway to the worker's live connection. The
-gateway keeps pending requests in memory, per worker, for 30 s: at most one
-per slot, and one "new slot" at a time. They answer 409 to a double click
-and tie a refusal to its request; a control plane restart forgets them,
-harmlessly.
+**Commands** go through the gateway to the worker's live connection.
+Pending requests are kept in memory per worker for 30 s: at most one per
+slot and one new slot at a time. They answer 409 to a double click and tie
+a refusal to its request; a control plane restart forgets them, harmlessly.
+`ProjectsReport` is kept in memory per connection and dropped when it ends.
 
 **API** (owner-only, like every worker route):
 
 | Route | Body | Does |
 |---|---|---|
-| `POST /api/v1/workers/{id}/terminals` | `{"agent_type"}` | Starts a new parallel agent |
-| `POST /api/v1/terminal-sessions/{id}/restart` | `{"agent_type"}` | Ends that session and starts `agent_type` in the same slot and directory. The same agent restarts it. Works on the last ended session of a slot too, to start it again |
+| `POST /api/v1/workers/{id}/terminals` | `{"agent_type", "directory"}` | Starts a new agent in a new tab |
+| `POST /api/v1/terminal-sessions/{id}/restart` | `{"agent_type", "directory"?}` | Ends that session and starts `agent_type` in the same slot, in `directory` or the same folder. The same agent and folder restarts it. Also starts again a slot's last ended session |
 | `POST /api/v1/terminal-sessions/{id}/end` | — | Ends that session |
 
 All answer 202 `{"request_id"}`: sent, not done. The browser sees the
@@ -288,29 +311,33 @@ result in the 5 s sessions poll. Errors:
 | 409 | `not_supported` | The hello lacked `parallel_terminals` (update the worker) |
 | 409 | `busy` | A pending request for that slot, or a pending new slot |
 | 409 | `limit_reached` | Live sessions ≥ `max_terminal_sessions` (new slot only) |
+| 409 | `folder_in_use` | A live session's `workspace_dir` equals, contains or is inside `directory` (checked on the stored paths; the worker checks again after resolving) |
 | 409 | `not_live` | `end` on an ended session; `restart` on an ended session that is not its slot's latest |
 | 422 | `unknown_agent` / `agent_not_installed` | Against the adapter list and `capabilities.agents` |
+| 422 | `invalid_directory` | Empty, or neither absolute nor `~/` |
 
-The worker can still refuse (limits and `PATH` checked there too); its
-refusal is kept with the pending request and shown on
-`GET /api/v1/workers/{id}` as `terminal_requests`, a read-only list built
-from memory: pending requests, and refusals for 5 minutes:
+The worker's refusals are kept with the pending request and shown on
+`GET /api/v1/workers/{id}` as `terminal_requests`, built from memory:
+pending requests, and refusals for 5 minutes:
 
 ```json
 [{"request_id": "treq_...", "kind": "start" | "restart" | "end", "agent_type": "codex",
-  "session_id": "tsess_...", "state": "pending" | "refused",
-  "reason": "not_installed", "detail": "codex was not found on PATH", "at": "..."}]
+  "directory": "~/projects/website", "session_id": "tsess_...",
+  "state": "pending" | "refused", "reason": "folder_in_use",
+  "detail": "Claude Code is already running in /home/ro-agent/projects/website", "at": "..."}]
 ```
 
-**Sessions list.** `TerminalSession` in the API gains derived, read-only
-`slot` (`"main"` or `"parallel"`) and `branch` (`ro/<suffix>` for parallel
-slots, empty for main), computed from `tmux_name`. Nothing new is stored.
+`GET /api/v1/workers/{id}` also returns `projects`
+(`{"root", "items": [{"path", "git"}], "truncated"}`) while the worker is
+online, else `null`. `TerminalSession` gains derived, read-only `slot`
+(`"main"` or `"extra"`, from `tmux_name`).
 
 **Ledger** (new types, no new tables):
 
 - `terminal_session.start_requested`, subject worker: `account_id`,
-  `request_id`, `agent_type`, `tmux_name` (empty for a new slot),
-  `replaces_session_id`. The record of who started or changed an agent.
+  `request_id`, `agent_type`, `directory`, `tmux_name` (empty for a new
+  slot), `replaces_session_id`. The record of who started or changed an
+  agent, where.
 - `terminal_session.end_requested`, subject the session: `account_id`,
   `request_id`.
 - `terminal_session.command_refused`, subject worker: `request_id`,
@@ -318,37 +345,39 @@ slots, empty for main), computed from `tmux_name`. Nothing new is stored.
 - `terminal_session.started` gains `start_request_id` when set;
   `terminal_session.exited` gains `reason: "replaced"` as above.
 
-### 4.8 Browser (Gemini or Codex)
+### 4.9 Browser (Gemini or Codex)
 
 - **Tabs over the terminal**, one per live session: agent icon and label,
-  the branch for parallel slots (`Codex · ro/k3f9`), and the activity dot
-  from that session's status. The main slot's tab is first and reads
-  "main". Selecting a tab mounts that session's terminal (already keyed by
-  session id); the others keep running on the worker.
-- **"+ Agent"** after the tabs: a menu of Claude Code, Codex and OpenCode.
-  Agents not in `capabilities.agents` are disabled ("Not installed on this
-  machine", link to `/install#agents`). Disabled with a reason at the limit,
-  when the worker is offline, or without `parallel_terminals` ("Update this
-  worker to run agents in parallel"). No confirmation: nothing is lost. The
-  new tab appears in "Starting…" until the poll shows it.
-- **A tab's menu:** "Change agent ▸", "Restart", "End". Change and Restart
-  confirm:
-  > Switch this tab to OpenCode? The current Claude Code conversation and
-  > its terminal history end. The files in `ro/k3f9` stay, including
-  > uncommitted changes. To carry context over, ask the agent to write a
-  > handoff note first.
+  the folder's last path segment (`Codex · website`, full path in the
+  tooltip), and the activity dot from that session's status. Main is
+  first. Selecting a tab mounts that session's terminal; the others keep
+  running on the worker.
+- **"+ Agent"** after the tabs opens a small dialog: agent (Claude Code,
+  Codex, OpenCode; those not in `capabilities.agents` disabled, "Not
+  installed on this machine", link to `/install#agents`) and folder (a
+  searchable list from `projects`, git repositories first, folders with a
+  live agent disabled and named, plus "Type a path…"). "Start". No
+  confirmation: nothing is lost. The new tab shows "Starting…" until the
+  poll shows it. Disabled with a reason at the limit, when offline, or
+  without `parallel_terminals` ("Update this worker to run agents in
+  parallel").
+- **A tab's menu:** "Change agent ▸", "Change folder…", "Restart", "End".
+  Change and Restart confirm:
+  > Switch this tab to Codex? The current Claude Code conversation and its
+  > terminal history end. Files in `~/projects/website`, including
+  > uncommitted changes, stay. To carry context over, ask the agent to write
+  > a handoff note first.
 
-  "End" confirms with: "The worktree and branch `ro/k3f9` stay on the
-  machine." (For main: "Files in `~/ro-workspace` stay.")
-- **Ended slots:** the main slot's empty state offers "Start <last agent>"
-  and the agent menu. Ended parallel sessions are listed in the Sessions
-  tab with "Start again here" (restart on the ended session).
+  "End" confirms: "Files in `~/projects/website` stay."
+- **Ended slots:** the main slot's empty state offers "Start <last agent>
+  in <last folder>" and the dialog. Ended sessions are listed in the
+  Sessions tab with "Start again".
 - **Pending and refused:** from `terminal_requests`; a refusal shows inline
   over the terminal with its `detail`.
-- **Activity tab:** "Codex started on ro/k3f9 by you", "Agent changed to
+- **Activity tab:** "Codex started in website by you", "Agent changed to
   OpenCode", "Ended", and refusals.
 
-### 4.9 Failure cases
+### 4.10 Failure cases
 
 | Case | Result |
 |---|---|
@@ -358,82 +387,84 @@ slots, empty for main), computed from `tmux_name`. Nothing new is stored.
 | The new agent exits at once (not signed in) | Reported `EXITED`; the tab offers "Start again". Signing in stays a terminal task |
 | Two tabs click at once | One 202, the other 409 `busy` |
 | The browser's session is stale | Worker refuses `REASON_STALE`; the poll already shows the current one |
-| Reboot | `ro-main` starts again (§4.3); parallel slots end; worktrees stay |
-| Worktree directory removed by hand | Restarting that slot recreates it if the branch is gone, or fails `REASON_FAILED` naming the existing branch, which is never reset |
+| Folder deleted or moved since the list was sent | Worker refuses `REASON_BAD_DIRECTORY` |
+| Folder is a symlink into another slot's folder | Caught by the worker's resolved-path check (`REASON_FOLDER_IN_USE`) |
+| Reboot | `ro-main` starts again (§4.4); extra slots end |
 | Older worker | Hello lacks the feature: 409 `not_supported`; it runs `ro-main` as today |
-| Older control plane | Welcome lacks the feature: the worker runs `ro-main` only and re-attaches nothing else; parallel tmux sessions keep running until a new control plane arrives |
+| Older control plane | Welcome lacks the feature: the worker runs `ro-main` only; extra tmux sessions keep running until a new control plane arrives |
 
-### 4.10 The installer
+### 4.11 The installer
 
-`install.sh` keeps writing `RO_AGENT` and restarting the worker; with §4.2
+`install.sh` keeps writing `RO_AGENT` and restarting the worker; with §4.3
 a re-run no longer breaks a running `ro-main`. It prints "Running agents
 keep their agent; the new one applies to the next main session" and, when
 the control plane supports it, "Start more agents from the dashboard". It
-gains `RO_MAX_TERMINALS` in `worker.env` with the default commented.
+adds `RO_PROJECTS_DIR` and `RO_MAX_TERMINALS` to `worker.env`, commented,
+with their defaults.
 
-## 5. How this leads to orchestration
+## 5. Out of scope for this version
 
-Each parallel slot is an agent working on its own branch in its own
-worktree. That is the shape the long-term model needs (`execution-model.md`:
-Project > Objective > WorkUnit > AgentRun):
-
-- **Today (this design):** the owner is the orchestrator. They start
-  agents, give each a part of the task in its tab, and merge the branches.
-- **Next:** a slot can be started with a first prompt and a label naming
-  its part of the goal; the dashboard shows each branch's diff against the
-  main checkout, and merges one with a button. Both need their own design;
-  the label needs a column, so state-model approval first.
-- **Later:** an Objective is split into WorkUnits, each dispatched as a
-  supervised run (structured, budgeted, ACP) or, for agents without ACP,
-  as a parallel slot. The branches converge through review. Supervised runs
-  already use the same worktree-per-execution layout, so both paths meet
-  at "a branch per piece of work".
-
-## 6. Out of scope
-
+- Two agents on one project at once (next version, §6).
 - Carrying a conversation between agents; context crosses through files
   (`AGENTS.md`, handoff notes, commits).
-- Agents in parallel sharing one directory.
-- Removing worktrees or branches from the dashboard (the owner runs
-  `git worktree remove` for now), merging branches, and diff views.
-- Labels or first prompts for slots (§5 "Next").
-- Restarting agents automatically when they exit, or after a reboot for
-  parallel slots.
+- Creating, cloning or deleting folders from the dashboard.
+- Labels or first prompts for tabs.
+- Restarting agents automatically when they exit, or extra slots after a
+  reboot.
 - Queuing commands for an offline worker; typing into an agent to end it.
-- Several workspaces (repositories) per worker.
+
+## 6. Next steps towards orchestration
+
+Each a design of its own, in this order unless the owner reorders:
+
+1. **Two agents on one project:** "+ Agent" on a folder in use offers a git
+   worktree of it, on branch `ro/<slot>`, kept when the agent ends
+   (`internal/worker/git.AddWorktree`, already used by supervised runs).
+   This was the owner's choice for sharing a project (18 Oct).
+2. **Tasks per tab:** start an agent with a first prompt and a label naming
+   its part of the goal (a column: state-model approval first); see each
+   branch's diff; merge with a button.
+3. **Goals:** an Objective is split into WorkUnits, each dispatched as a
+   supervised run (structured, budgeted, ACP) or, for agents without ACP,
+   as a terminal slot. Branches converge through review
+   (`execution-model.md`: Project > Objective > WorkUnit > AgentRun).
 
 ## 7. Tasks
 
 Backend, Claude Code, one PR each:
 
-- [ ] P1 Protocol: the messages and fields in §4.5, the
+- [ ] P1 Protocol: the messages and fields in §4.6, the
       `parallel_terminals` feature constant; `task generate`; `buf
       breaking` clean.
-- [ ] P2 Worker, tmux registry: `@ro_agent`/`@ro_dir` on creation, listing
-      and re-attaching `ro-*` sessions, announcing what tmux records;
-      `main-agent.json`; installed agents by `LookPath`. Tests on a private
-      tmux socket, under race.
+- [ ] P2 Worker, tmux registry and folders: `@ro_agent`/`@ro_dir` on
+      creation, listing and re-attaching `ro-*` sessions, announcing what
+      tmux records; `main-slot.json`; installed agents by `LookPath`;
+      folder checking and the project walk (§4.2). Tests on a private tmux
+      socket and temp trees with symlinks, under race.
 - [ ] P3 Worker, `session.Manager`: several runtimes, routing by tmux name
-      and session id, start/restart/end, worktrees, `RO_MAX_TERMINALS`,
-      refusals, unconfirmed `replaces_session_id`; the hello lists the
-      feature and `max_terminal_sessions`. Race-clean tests with the fake
-      backend and with tmux.
+      and session id, start/restart/end, one agent per folder,
+      `RO_MAX_TERMINALS`, refusals, unconfirmed `replaces_session_id`,
+      `ProjectsReport`; the hello lists the feature and
+      `max_terminal_sessions`. Race-clean tests with the fake backend and
+      with tmux.
 - [ ] P4 Control plane: `Ensure` with `replaces_session_id`; `tmux_name` in
-      `SessionAssigned`; gateway routing of the commands and refusals;
-      pending requests; the welcome lists the feature; events.
-- [ ] P5 API: the three routes, `terminal_requests`, `slot`/`branch` on
-      `TerminalSession`, OpenAPI, `@ro/api-client`; handler tests.
-- [ ] P6 End-to-end: two agents in parallel with a viewer on each; change
-      one agent while the other streams; end one; a refusal; a disconnect
-      between kill and announce; worker restart re-attaching both.
-- [ ] P7 Installer messages and `RO_MAX_TERMINALS` (§4.10);
-      `docs/install.md` "Running agents in parallel".
+      `SessionAssigned`; gateway routing of the commands, refusals and
+      project reports; pending requests; the welcome lists the feature;
+      events.
+- [ ] P5 API: the three routes, `terminal_requests`, `projects`, `slot`,
+      OpenAPI, `@ro/api-client`; handler tests.
+- [ ] P6 End-to-end: two agents in two folders with a viewer on each;
+      change one agent's folder while the other streams; a refused second
+      agent in a busy folder; end one; a disconnect between kill and
+      announce; worker restart re-attaching both.
+- [ ] P7 Installer (§4.11); `docs/install.md` "Running several agents".
 
 UI, Gemini or Codex, after P5:
 
-- [ ] P8 Tabs, "+ Agent", the tab menu with its confirmations, pending and
-      refused states, ended slots, Activity lines. Playwright with a mocked
-      API: start a second agent and switch tabs; change an agent; end one;
-      uninstalled agent disabled; limit, offline and `not_supported`
-      states; a 409 inline; 390 px with three tabs and no horizontal
-      scroll.
+- [ ] P8 Tabs, the "+ Agent" dialog with the folder picker, the tab menu
+      and its confirmations, pending and refused states, ended slots,
+      Activity lines. Playwright with a mocked API: start a second agent in
+      another folder and switch tabs; a busy folder disabled; a typed path
+      refused inline; change an agent; end one; uninstalled agent disabled;
+      limit, offline and `not_supported` states; 390 px with three tabs and
+      no horizontal scroll.

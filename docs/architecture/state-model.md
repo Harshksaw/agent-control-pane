@@ -67,12 +67,14 @@ adapter name the worker runs (the same value as `RO_AGENT`: `claude-code`,
 `codex`, `shell`), fixed when the row is created. Finding a live session
 whose `agent_type` differs from the worker's configured agent is an error,
 never a silent reuse. Since D-035 a worker
-may hold several live sessions, one per tmux name: `ro-main` in the
-workspace, and parallel ones in their own git worktrees. Each tmux session
-records its agent in the user option `@ro_agent`, and the worker announces
-that, so the configured agent applies only to the next main session.
-Changing or restarting an agent ends the row and creates a new one; the new
-announce names the row it replaces, and both happen in one transaction.
+may hold several live sessions, one per tmux name: `ro-main`, and extra
+ones started from the browser, each in a folder chosen there (one live
+agent per folder). Each tmux session records its agent and folder in the
+user options `@ro_agent` and `@ro_dir`, and the worker announces those, so
+the configured agent applies only to the next main session. Changing an
+agent or folder ends the row and creates a new one; the new announce names
+the row it replaces, and both happen in one transaction. The worker's
+project list is held in memory, never stored.
 
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
