@@ -65,9 +65,16 @@ VPS ─────────────────────────�
   another commit green. `ro-ci`'s one sudo rule is to run
   `/opt/ro-ci/bin/ro-ci-check` as `ro-ci-run`. Neither user is in `sudo`,
   `docker` or `adm` (review F-01).
-- **Workspace:** a bare mirror at `/var/lib/ro-ci-run/repo.git`, fetched
-  per run; a fresh worktree per check, removed afterwards. Go, pnpm and uv
-  caches persist under `/var/lib/ro-ci-run/cache`.
+- **Workspace:** `ro-ci` keeps a bare mirror at `/var/lib/ro-ci/repo.git`
+  (pull request refs included), fetched before each run with the token
+  given to git by a credential helper that reads the token file, so the
+  token never appears in a process list. The mirror is group-readable
+  (`core.sharedRepository=group`, group `ro-ci-run`). `ro-ci-check` clones
+  the commit from it locally into a fresh directory per check, removed
+  afterwards, so `ro-ci-run` needs no credentials. Go, pnpm and uv caches
+  persist under `/var/lib/ro-ci-run/cache`. `ro-ci-check` starts its check
+  in a new process group with an empty environment; a TERM passed on by
+  sudo stops the whole group.
 - **Database:** `ro-ci-postgres`, its own container with data on tmpfs,
   started by a root systemd unit. Never the container that hosts `ro_prod`
   (review F-20). The test database is created by the same
@@ -138,13 +145,13 @@ an admin override. No release is cut until C5.
 
 ## 4. Tasks (Claude Code; one PR each, C5 by the owner and Claude Code)
 
-- [ ] C1 `go/cmd/ro-ci` and `go/internal/ci`: the GitHub client (open PRs
+- [x] C1 `go/cmd/ro-ci` and `go/internal/ci`: the GitHub client (open PRs
       into `main`, the `main` head, tags, statuses), the scheduler (order,
       once per commit, supersede, rerun), the runner that calls
       `ro-ci-check` through sudo, statuses and log retention, `ro-ci run`
       and `ro-ci logs`. Tests against a fake GitHub (`httptest`) and a
       fake runner.
-- [ ] C2 `infra/ci/ro-ci-check`: mirror fetch, worktree at the commit,
+- [x] C2 `infra/ci/ro-ci-check`: mirror fetch, worktree at the commit,
       the environment (CI Postgres URL, caches, toolchain `PATH`), one
       check with a 20-minute limit, clean-up. pytest tests in the style of
       `infra/deploy/tests`.
