@@ -108,7 +108,7 @@ func TestListForWorkerShape(t *testing.T) {
 	if first["id"] != newer.ID || second["id"] != older.ID {
 		t.Fatalf("order = %v, %v; want newest first", first["id"], second["id"])
 	}
-	wantKeys := []string{"id", "tmux_name", "agent_type", "status", "started_at", "ended_at"}
+	wantKeys := []string{"id", "tmux_name", "slot", "agent_type", "workspace_dir", "status", "started_at", "ended_at"}
 	for _, k := range wantKeys {
 		if _, ok := first[k]; !ok {
 			t.Fatalf("session %v has no %q", first, k)
@@ -117,7 +117,8 @@ func TestListForWorkerShape(t *testing.T) {
 	if len(first) != len(wantKeys) {
 		t.Fatalf("session %v has keys beyond %v; update the OpenAPI schema first", first, wantKeys)
 	}
-	if first["tmux_name"] != "ro-main" || first["agent_type"] != "claude-code" || first["status"] != "running" || first["ended_at"] != nil {
+	if first["tmux_name"] != "ro-main" || first["slot"] != "main" || first["agent_type"] != "claude-code" ||
+		first["workspace_dir"] != "/srv/b" || first["status"] != "running" || first["ended_at"] != nil {
 		t.Fatalf("live session = %v", first)
 	}
 	if second["status"] != "exited" || second["ended_at"] == nil {

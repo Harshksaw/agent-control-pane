@@ -111,6 +111,9 @@ func Routes(mux *http.ServeMux, d Deps) {
 		// while the stream is open.
 		a.Handle("GET /api/v1/sessions/{id}/stream", h.requireLiveSession(d.Terminals.ServeStream))
 		a.Handle("GET /api/v1/workers/{id}/sessions", need(d.Terminals.ListForWorker))
+		a.Handle("POST /api/v1/workers/{id}/terminals", need(d.Terminals.StartAgent))
+		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
+		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
 	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
 		a.Handle("/api/v1/"+p, need(notImplemented))
@@ -221,6 +224,8 @@ type workerJSON struct {
 	FirstSeenAt     time.Time    `json:"first_seen_at"`
 	LastConnectedAt time.Time    `json:"last_connected_at"`
 	Session         *sessionJSON `json:"session"`
+	// Only on GET /api/v1/workers/{id}, when terminal routes are served.
+	*terminals.WorkerTerminals
 }
 
 type iconJSON struct {
@@ -298,7 +303,12 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "get worker", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, toJSON(v))
+	out := toJSON(v)
+	if h.Terminals != nil {
+		t := h.Terminals.WorkerTerminals(v.Worker.ID)
+		out.WorkerTerminals = &t
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // updateWorkerRequest is a PATCH body: a field left out is unchanged, and

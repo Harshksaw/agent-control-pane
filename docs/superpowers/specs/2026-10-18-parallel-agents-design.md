@@ -298,13 +298,14 @@ a refusal to its request; a control plane restart forgets them, harmlessly.
 | Route | Body | Does |
 |---|---|---|
 | `POST /api/v1/workers/{id}/terminals` | `{"agent_type", "directory"}` | Starts a new agent in a new tab |
-| `POST /api/v1/terminal-sessions/{id}/restart` | `{"agent_type", "directory"?}` | Ends that session and starts `agent_type` in the same slot, in `directory` or the same folder. The same agent and folder restarts it. Also starts again a slot's last ended session |
-| `POST /api/v1/terminal-sessions/{id}/end` | — | Ends that session |
+| `POST /api/v1/sessions/{id}/restart` | `{"agent_type", "directory"?}` | Ends that session and starts `agent_type` in the same slot, in `directory` or the same folder. The same agent and folder restarts it. Also starts again a slot's last ended session |
+| `POST /api/v1/sessions/{id}/end` | — | Ends that session |
 
-All answer 202 `{"request_id"}`: sent, not done. The browser sees the
+All answer 202 `{"request": TerminalRequest}`: sent, not done. Errors are
+problem details with a `code` member (an additive field on `Problem`). The browser sees the
 result in the 5 s sessions poll. Errors:
 
-| Status | `error` | When |
+| Status | `code` | When |
 |---|---|---|
 | 404 | `not_found` | Unknown or another account's worker or session |
 | 409 | `worker_offline` | No live connection |
@@ -329,8 +330,11 @@ pending requests, and refusals for 5 minutes:
 
 `GET /api/v1/workers/{id}` also returns `projects`
 (`{"root", "items": [{"path", "git"}], "truncated"}`) while the worker is
-online, else `null`. `TerminalSession` gains derived, read-only `slot`
-(`"main"` or `"extra"`, from `tmux_name`).
+online, else `null`, and `max_terminal_sessions` (null unless online with
+parallel terminals). `TerminalSession` gains `workspace_dir` (stored
+already) and a derived, read-only `slot` (`"main"` or `"extra"`, from
+`tmux_name`). The session routes sit under `/api/v1/sessions/`, beside the
+existing stream route.
 
 **Ledger** (new types, no new tables):
 
@@ -451,7 +455,7 @@ Backend, Claude Code, one PR each:
       `SessionAssigned`; gateway routing of the commands, refusals and
       project reports; pending requests; the welcome lists the feature;
       events.
-- [ ] P5 API: the three routes, `terminal_requests`, `projects`, `slot`,
+- [x] P5 API: the three routes, `terminal_requests`, `projects`, `slot`,
       OpenAPI, `@ro/api-client`; handler tests.
 - [ ] P6 End-to-end: two agents in two folders with a viewer on each;
       change one agent's folder while the other streams; a refused second

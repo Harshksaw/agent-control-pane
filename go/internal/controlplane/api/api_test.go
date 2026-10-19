@@ -261,6 +261,31 @@ func TestTerminalRoutesAreRegistered(t *testing.T) {
 	if code := e.get(t, tok, "/api/v1/sessions/tsess_00000000000000000000000000/stream", &p); code != 404 || p["title"] != "Not Found" {
 		t.Fatalf("stream of an unknown session = %d %v, want a 404 problem", code, p)
 	}
+
+	// D-035: the worker read model carries the terminal state, empty while
+	// the worker is offline, and starting an agent then is a 409 with a code.
+	var w map[string]any
+	if code := e.get(t, tok, "/api/v1/workers/"+id, &w); code != 200 {
+		t.Fatalf("GET worker = %d", code)
+	}
+	if reqs, ok := w["terminal_requests"].([]any); !ok || len(reqs) != 0 || w["projects"] != nil || w["max_terminal_sessions"] != nil {
+		t.Fatalf("worker terminal fields = %v %v %v", w["terminal_requests"], w["projects"], w["max_terminal_sessions"])
+	}
+	for _, k := range []string{"projects", "max_terminal_sessions"} {
+		if _, ok := w[k]; !ok {
+			t.Fatalf("worker has no %q; it is null, not absent", k)
+		}
+	}
+	resp := send(t, http.DefaultClient, "POST", e.srv.URL+"/api/v1/workers/"+id+"/terminals", e.srv.URL,
+		map[string]string{"agent_type": "codex", "directory": "~/web"}, &p, "Cookie", "ro_session="+tok)
+	if resp.StatusCode != 409 || p["code"] != "worker_offline" {
+		t.Fatalf("start on an offline worker = %d %v, want 409 worker_offline", resp.StatusCode, p)
+	}
+	resp = send(t, http.DefaultClient, "POST", e.srv.URL+"/api/v1/sessions/tsess_00000000000000000000000000/end", e.srv.URL,
+		nil, &p, "Cookie", "ro_session="+tok)
+	if resp.StatusCode != 404 || p["code"] != "not_found" {
+		t.Fatalf("end of an unknown session = %d %v, want 404 not_found", resp.StatusCode, p)
+	}
 }
 
 // TestAnotherAccountsWorkersAreHidden checks ownership on every read: a

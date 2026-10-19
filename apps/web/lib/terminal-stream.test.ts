@@ -83,7 +83,9 @@ function session(id: string, status: "running" | "exited", startedAt: string): T
   return {
     id,
     tmux_name: "ro-main",
+    slot: "main",
     agent_type: "claude-code",
+    workspace_dir: "/home/u/project",
     status,
     started_at: startedAt,
     ended_at: status === "exited" ? startedAt : null,
