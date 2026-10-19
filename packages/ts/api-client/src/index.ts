@@ -8,7 +8,8 @@ export type WorkerStatus = components["schemas"]["WorkerStatus"];
 export type WorkerIcon = components["schemas"]["WorkerIcon"];
 export type WorkerIconGlyph = components["schemas"]["WorkerIconGlyph"];
 export type WorkerIconColor = components["schemas"]["WorkerIconColor"];
-/** A field left out is unchanged; null clears it (D-032). */
+export type WorkerTag = components["schemas"]["WorkerTag"];
+/** A field left out is unchanged; null clears it (D-032, D-034). */
 export type WorkerUpdate = components["schemas"]["WorkerUpdate"];
 export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
@@ -68,7 +69,7 @@ export interface ApiClient {
   createJoinCode(init?: RequestInit): Promise<JoinCode>;
   /** Revokes the worker's credential and disconnects it; it must join again. */
   revokeWorker(id: string, init?: RequestInit): Promise<void>;
-  /** Renames the worker or changes its icon, and returns it as it is now. */
+  /** Renames the worker, changes its icon, or sets its tags and notes, and returns it as it is now. */
   updateWorker(id: string, update: WorkerUpdate, init?: RequestInit): Promise<Worker>;
   /** Creates an account and signs in, when sign-up is open. Needs no session. */
   signup(req: SignupRequest, init?: RequestInit): Promise<Account>;

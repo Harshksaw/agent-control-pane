@@ -1,0 +1,32 @@
+# Checks commits on this host and reports them to GitHub (D-036). Installed
+# by infra/ci/install.sh. The checks run inside this unit (ro-ci-check is
+# started through sudo as ro-ci-run), so its limits cover them too, and
+# production comes first.
+[Unit]
+Description=Remote Orchestrator CI (ro-ci)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+User=ro-ci
+Group=ro-ci
+ExecStart=/opt/ro-ci/bin/ro-ci watch
+Restart=always
+RestartSec=15
+TimeoutStopSec=60
+
+Nice=10
+CPUWeight=20
+IOWeight=20
+MemoryMax=8G
+TasksMax=2048
+
+# A commit's code runs in here: it must not reach /home (the owner's keys
+# and checkouts) or change the system. "full", not "strict": sudo writes
+# under /run and /var.
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

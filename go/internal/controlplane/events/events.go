@@ -56,6 +56,12 @@ const (
 	WorkerRenamed     Type = "worker.renamed"
 	WorkerIconChanged Type = "worker.icon_changed"
 
+	// The owner's tags and notes for a worker (D-034). payload: account_id,
+	// and tags (the whole set, empty when cleared) or the notes' length in
+	// characters (0 when cleared); the notes' text is never recorded.
+	WorkerTagsChanged  Type = "worker.tags_changed"
+	WorkerNotesChanged Type = "worker.notes_changed"
+
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control
 	// plane records. Tool output bodies and intermediate agent messages are

@@ -126,12 +126,14 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
           <div className="flex items-center gap-4">
             <Link
               href="/"
-              className="flex items-center gap-2 font-semibold tracking-tight text-zinc-900 hover:opacity-80 dark:text-zinc-100 transition-opacity"
+              className="flex items-center gap-2.5 font-semibold tracking-tight text-zinc-900 hover:opacity-90 dark:text-zinc-100 transition-opacity"
             >
-              <span className="flex h-6 w-6 items-center justify-center rounded bg-zinc-900 text-xs font-bold text-white dark:bg-zinc-100 dark:text-zinc-900">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-500 text-xs font-black text-white shadow-sm shadow-blue-500/25 ring-1 ring-white/20">
                 RO
               </span>
-              <span className="hidden sm:inline">Remote Orchestrator</span>
+              <span className="hidden sm:inline font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
+                Remote Orchestrator
+              </span>
             </Link>
 
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
@@ -147,7 +149,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                     setTimeout(() => searchInputRef.current?.focus(), 50);
                   }
                 }}
-                className="flex items-center gap-2 rounded-md border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-800/60 dark:text-zinc-300 dark:hover:bg-zinc-800 transition-colors"
+                className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:border-blue-400 hover:bg-white dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:border-blue-500 dark:hover:bg-zinc-800 transition-all shadow-2xs"
                 aria-haspopup="true"
                 aria-expanded={switcherOpen}
                 data-testid="worker-switcher-button"
@@ -166,7 +168,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                   </>
                 ) : (
                   <>
-                    <span className="text-zinc-500">Fleet</span>
+                    <span className="text-zinc-600 dark:text-zinc-300 font-semibold">Fleet</span>
                   </>
                 )}
                 <svg
@@ -182,14 +184,14 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                     d="M19 9l-7 7-7-7"
                   />
                 </svg>
-                <kbd className="hidden rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-mono text-zinc-500 dark:bg-zinc-700 dark:text-zinc-400 md:inline-block">
+                <kbd className="hidden rounded bg-zinc-200 px-1.5 py-0.5 text-[10px] font-mono text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300 md:inline-block">
                   ⌘K
                 </kbd>
               </button>
 
               {/* Worker Switcher Menu */}
               {switcherOpen && (
-                <div className="absolute left-0 mt-2 w-72 rounded-lg border border-zinc-200 bg-white p-2 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                <div className="absolute left-0 mt-2 w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
                   <div className="mb-2">
                     <input
                       ref={searchInputRef}
@@ -197,7 +199,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                       placeholder="Search machines…"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full rounded border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs text-zinc-900 outline-none focus:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                      className="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 text-xs text-zinc-900 outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500/50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 transition-colors"
                     />
                   </div>
 
@@ -206,14 +208,14 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                       <Link
                         href="/"
                         onClick={() => setSwitcherOpen(false)}
-                        className={`flex items-center justify-between rounded px-2.5 py-1.5 text-xs transition-colors ${
+                        className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
                           !currentWorkerId
-                            ? "bg-zinc-100 font-semibold text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                            : "text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800"
+                            ? "bg-blue-50 font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+                            : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
                         }`}
                       >
                         <span>Fleet Overview</span>
-                        <span className="font-mono text-[10px] text-zinc-400">
+                        <span className="font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
                           {workers.length} machines
                         </span>
                       </Link>
@@ -230,10 +232,10 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                             key={w.id}
                             href={`/workers/${encodeURIComponent(w.id)}`}
                             onClick={() => setSwitcherOpen(false)}
-                            className={`flex items-center justify-between rounded px-2.5 py-1.5 text-xs transition-colors ${
+                            className={`flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs transition-colors ${
                               w.id === currentWorkerId
-                                ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                                : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                                ? "bg-blue-50 font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300 border-l-2 border-blue-600 dark:border-blue-400 pl-2"
+                                : "text-zinc-800 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800"
                             }`}
                           >
                             <span className="flex items-center gap-2 truncate">
@@ -245,7 +247,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                               <WorkerAvatar icon={iconOf(w)} size="sm" />
                               <span className="truncate">{w.display_name}</span>
                             </span>
-                            <span className="shrink-0 font-mono text-[10px] text-zinc-400">
+                            <span className="shrink-0 font-mono text-[10px] text-zinc-500 dark:text-zinc-400">
                               {w.os}/{w.architecture}
                             </span>
                           </Link>
@@ -261,7 +263,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                         setSwitcherOpen(false);
                         setShowAddWorker(true);
                       }}
-                      className="w-full text-left rounded px-2.5 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800 transition-colors"
+                      className="w-full text-left rounded-lg px-2.5 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950/40 transition-colors"
                     >
                       + Add a machine…
                     </button>
@@ -279,7 +281,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               size="sm"
               data-testid="header-add-worker-button"
               onClick={() => setShowAddWorker(true)}
-              className="gap-1.5 text-xs"
+              className="gap-1.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
             >
               + Add Worker
             </Button>
