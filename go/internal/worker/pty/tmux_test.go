@@ -288,3 +288,108 @@ func TestHangupDetachesTheClientAndKeepsTheSession(t *testing.T) {
 		t.Fatal("the tmux session ended with its client")
 	}
 }
+
+// A session records what it runs in user options set in the same invocation
+// that creates it (D-035), and they can be read back one by one or for every
+// session at once.
+func TestNewSessionRecordsUserOptions(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	tm.Session = "ro-main"
+	dir := t.TempDir()
+
+	prog, args := tm.NewSessionArgs(dir, "sh", []string{"-c", "sleep 30"},
+		pty.UserOption{Name: "@ro_agent", Value: "codex"}, pty.UserOption{Name: "@ro_dir", Value: dir + "/with space"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := tm.StatusOff(ctx); err != nil {
+		t.Fatalf("status off: %v", err)
+	}
+
+	waitFor(t, func() bool {
+		v, err := tm.Option(ctx, "@ro_agent")
+		return err == nil && v == "codex"
+	})
+	if v, err := tm.Option(ctx, "@ro_dir"); err != nil || v != dir+"/with space" {
+		t.Fatalf("@ro_dir = %q, %v", v, err)
+	}
+	if v, err := tm.Option(ctx, "@ro_unset"); err != nil || v != "" {
+		t.Fatalf("unset option = %q, %v; want empty", v, err)
+	}
+
+	// A second session without options, and one whose name the first is a
+	// prefix of: options are per session and targets are exact.
+	other := pty.Tmux{Socket: tm.Socket, Session: "ro-main2"}
+	if err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "new-session", "-d", "-s", other.Session, "sleep", "30").Run(); err != nil {
+		t.Fatalf("second session: %v", err)
+	}
+	if v, err := other.Option(ctx, "@ro_agent"); err != nil || v != "" {
+		t.Fatalf("second session @ro_agent = %q, %v; want empty", v, err)
+	}
+
+	list, err := tm.ListSessions(ctx, "@ro_agent", "@ro_dir")
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	got := map[string][2]string{}
+	for _, s := range list {
+		got[s.Name] = [2]string{s.Options["@ro_agent"], s.Options["@ro_dir"]}
+	}
+	want := map[string][2]string{"ro-main": {"codex", dir + "/with space"}, "ro-main2": {"", ""}}
+	if len(got) != len(want) || got["ro-main"] != want["ro-main"] || got["ro-main2"] != want["ro-main2"] {
+		t.Fatalf("ListSessions = %v, want %v", got, want)
+	}
+}
+
+// Attaching to an existing session with -A runs the option commands too, so
+// they must agree with what the session runs; here they do, and nothing is
+// lost.
+func TestAttachingKeepsRecordedOptions(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	dir := t.TempDir()
+	opt := pty.UserOption{Name: "@ro_agent", Value: "opencode"}
+
+	for range 2 {
+		prog, args := tm.NewSessionArgs(dir, "sh", []string{"-c", "sleep 30"}, opt)
+		s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		if err := tm.StatusOff(ctx); err != nil {
+			t.Fatalf("status off: %v", err)
+		}
+		waitFor(t, func() bool {
+			v, err := tm.Option(ctx, "@ro_agent")
+			return err == nil && v == "opencode"
+		})
+		_ = s.Hangup()
+		_ = s.Wait()
+		_ = s.Close()
+	}
+	if !tm.Exists(ctx) {
+		t.Fatal("session ended after its clients detached")
+	}
+}
+
+func TestListSessionsWithNoServerIsEmpty(t *testing.T) {
+	tm := testTmux(t)
+	list, err := tm.ListSessions(context.Background(), "@ro_agent")
+	if err != nil || len(list) != 0 {
+		t.Fatalf("ListSessions with no server = %v, %v; want none and no error", list, err)
+	}
+}
+
+func waitFor(t *testing.T, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatal("condition not met within 5s")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}

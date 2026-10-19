@@ -41,3 +41,17 @@ func Get(name string) (Adapter, error) {
 func Names() []string {
 	return slices.Sorted(maps.Keys(registry))
 }
+
+// Installed lists, sorted, the adapters whose program lookPath finds:
+// exec.LookPath in production. They are what the worker reports in
+// capabilities.agents, so the dashboard offers only agents it can start.
+func Installed(lookPath func(string) (string, error)) []string {
+	var out []string
+	for _, name := range Names() {
+		prog, _ := registry[name].AgentCommand()
+		if _, err := lookPath(prog); err == nil {
+			out = append(out, name)
+		}
+	}
+	return out
+}

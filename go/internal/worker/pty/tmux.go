@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -45,14 +46,90 @@ func (t Tmux) base() []string {
 // to come before new-session, in one command sequence. A session that already
 // exists keeps the limit it was created with until it is recreated. The option
 // is global to the tmux server, so later sessions on it get the limit too.
-func (t Tmux) NewSessionArgs(dir, prog string, args []string) (string, []string) {
+//
+// Each UserOption is set on the session after new-session, in the same
+// invocation, so a session the worker creates carries them from the start.
+// With -A attaching to an existing session they are set again, so pass them
+// only when their values describe that session too. args must not contain
+// a lone ";", which tmux reads as the end of the command.
+func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption) (string, []string) {
 	out := t.base()
 	if t.HistoryLimit > 0 {
 		out = append(out, "start-server", ";",
 			"set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
 	}
 	out = append(out, "new-session", "-A", "-s", t.Session, "-c", dir, prog)
-	return "tmux", append(out, args...)
+	out = append(out, args...)
+	for _, o := range opts {
+		out = append(out, ";", "set-option", "-t", t.exact(), o.Name, o.Value)
+	}
+	return "tmux", out
+}
+
+// UserOption is a tmux user option ("@name") set on a session. The worker
+// uses them to record what a session runs (D-035), since tmux outlives the
+// worker.
+type UserOption struct {
+	Name  string // starts with "@"
+	Value string
+}
+
+// exact is the target for option commands that matches the session's name
+// exactly. set-option and show-options read -t as a pane, where "=name"
+// alone is not found; "=name:" names the session's current window.
+func (t Tmux) exact() string { return "=" + t.Session + ":" }
+
+// Option returns the value of a user option on the session, or "" if it is
+// unset. It returns "" too when the session does not exist: check Exists.
+func (t Tmux) Option(ctx context.Context, name string) (string, error) {
+	args := append(t.base(), "show-options", "-q", "-v", "-t", t.exact(), name)
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
+	if err != nil {
+		return "", fmt.Errorf("tmux show-options %s on %q: %w", name, t.Session, err)
+	}
+	return strings.TrimSuffix(string(out), "\n"), nil
+}
+
+// SessionInfo is one session on the tmux server with the user options the
+// worker records on it.
+type SessionInfo struct {
+	Name string
+	// Options holds the values of the options asked for, "" when unset.
+	Options map[string]string
+}
+
+// ListSessions returns every session on the server with the values of the
+// named user options. No server running means no sessions, not an error.
+// Values are read up to a newline; the worker never records one.
+func (t Tmux) ListSessions(ctx context.Context, options ...string) ([]SessionInfo, error) {
+	format := "#{session_name}"
+	for _, o := range options {
+		format += "\t#{" + o + "}"
+	}
+	args := append(t.base(), "list-sessions", "-F", format)
+	var stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, "tmux", args...)
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		msg := stderr.String()
+		if strings.Contains(msg, "no server running") || strings.Contains(msg, "error connecting to") {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("tmux list-sessions: %w: %s", err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	var list []SessionInfo
+	for line := range strings.Lines(string(out)) {
+		fields := strings.SplitN(strings.TrimSuffix(line, "\n"), "\t", len(options)+1)
+		info := SessionInfo{Name: fields[0], Options: make(map[string]string, len(options))}
+		for i, o := range options {
+			if i+1 < len(fields) {
+				info.Options[o] = fields[i+1]
+			}
+		}
+		list = append(list, info)
+	}
+	return list, nil
 }
 
 // Exists reports whether the session is running. "=" makes the name match
