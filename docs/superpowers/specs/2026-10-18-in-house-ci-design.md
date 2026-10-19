@@ -26,10 +26,10 @@ VPS ─────────────────────────�
    └─ sudo -u ro-ci-run ro-ci-check <check> <sha>
         (user ro-ci-run: no token, no secrets; runs the commit's code)
         └─ CI Postgres: container ro-ci-postgres, 127.0.0.1:5434, tmpfs
- ro-release.service  (user ro-release: signing key; owns /var/www/ro-downloads)
+ ro-release.service  (user ro-release: signing key; owns /var/www/ro-downloads; no sudo)
    │ a new v* tag on main, its five checks green →
-   │ build, smoke test, sign, publish
-   └─ sudo ro-deploy <tag>   (final releases only; D-033's wrapper, now local)
+   │ build, smoke test, sign, publish; for a final: write the tag to a request file
+   └─ ro-deploy-request.path (root) → ro-deploy <tag>   (D-033's wrapper, now local)
 ```
 
 ### 2.1 Checks (`ro-ci`)
@@ -65,9 +65,16 @@ VPS ─────────────────────────�
   another commit green. `ro-ci`'s one sudo rule is to run
   `/opt/ro-ci/bin/ro-ci-check` as `ro-ci-run`. Neither user is in `sudo`,
   `docker` or `adm` (review F-01).
-- **Workspace:** a bare mirror at `/var/lib/ro-ci-run/repo.git`, fetched
-  per run; a fresh worktree per check, removed afterwards. Go, pnpm and uv
-  caches persist under `/var/lib/ro-ci-run/cache`.
+- **Workspace:** `ro-ci` keeps a bare mirror at `/var/lib/ro-ci/repo.git`
+  (pull request refs included), fetched before each run with the token
+  given to git by a credential helper that reads the token file, so the
+  token never appears in a process list. The mirror is group-readable
+  (`core.sharedRepository=group`, group `ro-ci-run`). `ro-ci-check` clones
+  the commit from it locally into a fresh directory per check, removed
+  afterwards, so `ro-ci-run` needs no credentials. Go, pnpm and uv caches
+  persist under `/var/lib/ro-ci-run/cache`. `ro-ci-check` starts its check
+  in a new process group with an empty environment; a TERM passed on by
+  sudo stops the whole group.
 - **Database:** `ro-ci-postgres`, its own container with data on tmpfs,
   started by a root systemd unit. Never the container that hosts `ro_prod`
   (review F-20). The test database is created by the same
@@ -78,27 +85,43 @@ VPS ─────────────────────────�
   `/home/ubuntu`, so the units can use `ProtectHome=yes`.
 - **Production comes first:** both CI units run with `Nice=10`,
   `CPUWeight=20`, `IOWeight=20`, `MemoryMax=8G`, `TasksMax=2048`,
-  `ProtectSystem=strict` (writable: their own `/var/lib` directory),
-  `ProtectHome=yes` and `PrivateTmp=yes`.
+  `ProtectSystem=full` (not `strict`: sudo writes under `/run` and
+  `/var`), `ProtectHome=yes` and `PrivateTmp=yes`. The checks run inside
+  `ro-ci.service`'s cgroup and mount namespace (sudo does not leave
+  them), so the limits and `ProtectHome` cover a commit's code too.
 
 ### 2.2 Releases (`ro-release`)
 
 Cutting a release does not change: `git tag v1.2.3 && git push origin
 v1.2.3` on a commit in `main`.
 
-- `ro-release` polls tags every 30 s. A tag `vX.Y.Z` or `vX.Y.Z-rc1` that is
-  on `main`, has all five statuses `success`, and is not yet under
-  `/var/www/ro-downloads/` is released. A tag whose checks are still
-  running waits; one with a failed check is skipped and logged.
+- `ro-release` (`ro-ci release`) keeps its own mirror and polls tags every
+  30 s. A tag `vX.Y.Z` or `vX.Y.Z-rc1` that is on `main`, has all five
+  statuses `success`, and is not yet under `/var/www/ro-downloads/` is
+  released by `ro-release-build`. Tags go out in version order: one whose
+  checks are still running holds back newer ones (a commit tagged without
+  ever being checked needs `ro-ci run SHA`). A tag that may never go out
+  (not on `main`, a failed check) or whose release failed is marked
+  failed in `/var/lib/ro-release/logs/<tag>.failed` and not tried again
+  until `ro-ci release-retry <tag>`.
 - Steps, as the old `release.yml`: `scripts/release/build.sh`,
   `scripts/release/smoke.sh`, sign `SHA256SUMS` with
   `/etc/ro-release/signing.key` (`ro-release`, 0600) through
   `ro-release-sign`, verify it against the keys built into the code, then
-  publish into `/var/www/ro-downloads/<tag>/` without overwriting anything.
-  A final release then replaces `install.sh` and, last, `LATEST`.
-- A final release is then deployed: `sudo -n /usr/local/sbin/ro-deploy
-  <tag>`, `ro-release`'s only sudo rule. `ro-deploy` keeps its checks (a
-  final tag, on `main`, equal to `LATEST`), backup and rollback.
+  publish into `/var/www/ro-downloads/<tag>/` (written beside it, then
+  renamed in) without ever replacing a published version. A final release
+  newer than `LATEST` then replaces `install.sh` and, last, `LATEST`; an
+  older one changes neither and is not deployed.
+- A final release is then deployed. The deploy needs root and `/home`
+  (the app is built as `ubuntu`), which `ro-release`'s sandbox hides, so
+  `ro-release` gets no sudo at all: it writes the tag to
+  `/var/lib/ro-release/deploy-request`, and the root path unit
+  `ro-deploy-request.path` starts `ro-deploy-request`, which passes on
+  only a final release tag (and echoes nothing else it read) to
+  `ro-deploy`. `ro-deploy` keeps its checks (on `main`, equal to
+  `LATEST`), backup and rollback, and the result goes to the root-owned
+  `/var/lib/ro-deploy/result`, which `ro-release-build` waits on (30
+  minutes at most).
 - Logs: `/var/lib/ro-release/logs/<tag>.log` and `journalctl -u
   ro-release`.
 
@@ -138,23 +161,30 @@ an admin override. No release is cut until C5.
 
 ## 4. Tasks (Claude Code; one PR each, C5 by the owner and Claude Code)
 
-- [ ] C1 `go/cmd/ro-ci` and `go/internal/ci`: the GitHub client (open PRs
+- [x] C1 `go/cmd/ro-ci` and `go/internal/ci`: the GitHub client (open PRs
       into `main`, the `main` head, tags, statuses), the scheduler (order,
       once per commit, supersede, rerun), the runner that calls
       `ro-ci-check` through sudo, statuses and log retention, `ro-ci run`
       and `ro-ci logs`. Tests against a fake GitHub (`httptest`) and a
       fake runner.
-- [ ] C2 `infra/ci/ro-ci-check`: mirror fetch, worktree at the commit,
+- [x] C2 `infra/ci/ro-ci-check`: mirror fetch, worktree at the commit,
       the environment (CI Postgres URL, caches, toolchain `PATH`), one
       check with a 20-minute limit, clean-up. pytest tests in the style of
       `infra/deploy/tests`.
-- [ ] C3 `ro-ci release` (run as `ro-release`): the tag gate, build,
-      smoke test, sign, verify, publish without overwriting, `LATEST` last,
-      deploy for finals. Tests with fakes for each step.
-- [ ] C4 `install.sh ci` stage (root): the three users and `ro-gh`, the
-      toolchains, `ro-ci-postgres`, the units with their limits, the two
-      sudo rules (checked with `visudo -c`), the token read from stdin, a
-      new signing key (prints the public half). Installer tests.
+- [x] C3 `ro-ci release` and `release-retry` (run as `ro-release`), the
+      tag gate in version order, `infra/ci/ro-release-build` (build, smoke
+      test, sign, verify, publish without overwriting, `LATEST` last and
+      never backwards, the deploy request), `ro-deploy-request` with its
+      path unit, `ro-release.service`, and the installer's release part (a
+      new signing key; prints its public half). Tests with fakes for each
+      step; a real pre-release run on the VPS.
+- [x] C4 `infra/ci/install.sh` (root; its own script, not a stage of
+      the deploy installer, which needs `RO_HOST` and builds the app):
+      `ro-ci`, `ro-ci-run` and `ro-gh`, the pinned toolchains with their
+      published checksums, `ro-ci-postgres`, `ro-ci.service`, the sudo
+      rule (checked with `visudo -c`), the token read from stdin, and
+      checks of the separation. `ro-release`'s part (its sudo rule, the
+      signing key, its unit) comes with C3. Installer tests.
 - [ ] C5 Cut-over: the owner makes the token and runs `install.sh ci`;
       `keys.go` gets the new public key; protection moves to any source;
       a no-op PR shows five green statuses; the workflow files, secrets,

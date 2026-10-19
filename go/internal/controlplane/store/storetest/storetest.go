@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"maps"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +37,8 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionReplacedInOneTransaction":      testTerminalSessionReplaced,
 		"WorkerNameAndIconBelongToTheOwner":            testWorkerNameAndIcon,
 		"SetWorkerNameOrIconNeedsAKnownWorker":         testSetWorkerAppearanceUnknown,
+		"WorkerTagsAndNotesBelongToTheOwner":           testWorkerTagsAndNotes,
+		"SetWorkerTagsOrNotesNeedsAKnownWorker":        testSetWorkerTagsNotesUnknown,
 	}
 	maps.Copy(tests, authTests)
 	maps.Copy(tests, runTests)
@@ -175,6 +178,86 @@ func testSetWorkerAppearanceUnknown(t *testing.T, s store.Store) {
 	err = s.InTx(ctx, func(tx store.Tx) error { _, err := tx.SetWorkerIcon(ctx, id, "cat:red"); return err })
 	if !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("SetWorkerIcon on unknown worker: %v, want ErrNotFound", err)
+	}
+}
+
+// Tags and notes start empty, are never written by an upsert (not even the
+// one that creates the worker), and change only through their setters
+// (D-034).
+func testWorkerTagsAndNotes(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	w.Tags, w.Notes = []string{"from-hello"}, "from hello" // an upsert must not apply these
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+	got, err := s.GetWorker(ctx, w.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Worker.Tags == nil || len(got.Worker.Tags) != 0 || got.Worker.Notes != "" {
+		t.Fatalf("new worker: tags %#v notes %q, want an empty non-nil slice and none", got.Worker.Tags, got.Worker.Notes)
+	}
+
+	tags := []string{"acme-api", "gpu"}
+	tx(t, s, func(tx store.Tx) error {
+		prev, err := tx.SetWorkerTags(ctx, w.ID, tags)
+		if err == nil && (prev == nil || len(prev) != 0) {
+			t.Errorf("SetWorkerTags previous = %#v, want an empty non-nil slice", prev)
+		}
+		if err != nil {
+			return err
+		}
+		prev2, err := tx.SetWorkerNotes(ctx, w.ID, "line one\nline two")
+		if err == nil && prev2 != "" {
+			t.Errorf("SetWorkerNotes previous = %q, want none", prev2)
+		}
+		return err
+	})
+	tags[0] = "changed-by-caller" // the store must have kept its own copy
+
+	again := w
+	again.DisplayName = "new-host"
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, again); return err })
+	got, err = s.GetWorker(ctx, w.ID, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Worker.Tags, []string{"acme-api", "gpu"}) || got.Worker.Notes != "line one\nline two" {
+		t.Fatalf("after re-upsert: tags %v notes %q", got.Worker.Tags, got.Worker.Notes)
+	}
+
+	tx(t, s, func(tx store.Tx) error {
+		prev, err := tx.SetWorkerTags(ctx, w.ID, nil)
+		if err == nil && !slices.Equal(prev, []string{"acme-api", "gpu"}) {
+			t.Errorf("clearing tags: previous = %v", prev)
+		}
+		if err != nil {
+			return err
+		}
+		prev2, err := tx.SetWorkerNotes(ctx, w.ID, "")
+		if err == nil && prev2 != "line one\nline two" {
+			t.Errorf("clearing notes: previous = %q", prev2)
+		}
+		return err
+	})
+	list, err := s.ListWorkers(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Worker.Tags == nil || len(list[0].Worker.Tags) != 0 || list[0].Worker.Notes != "" {
+		t.Errorf("after clearing: %+v", list)
+	}
+}
+
+func testSetWorkerTagsNotesUnknown(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	id := ids.New(ids.Worker)
+	err := s.InTx(ctx, func(tx store.Tx) error { _, err := tx.SetWorkerTags(ctx, id, []string{"x"}); return err })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SetWorkerTags on unknown worker: %v, want ErrNotFound", err)
+	}
+	err = s.InTx(ctx, func(tx store.Tx) error { _, err := tx.SetWorkerNotes(ctx, id, "x"); return err })
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("SetWorkerNotes on unknown worker: %v, want ErrNotFound", err)
 	}
 }
 

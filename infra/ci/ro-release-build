@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Release one tag on this host (D-036 §2.2): what the retired release.yml
+# did. ro-ci release runs it as ro-release, which owns the downloads and
+# can read the signing key, once the tag is on main and its five checks
+# passed:
+#
+#   ro-release-build TAG SHA
+#
+# Build and smoke-test with the tag's own scripts, sign SHA256SUMS and
+# check the signature against the keys built into the tag's code, publish
+# without overwriting anything, then, for a final release that is not
+# older than LATEST: install.sh, LATEST last, and ask for the deploy. The
+# deploy itself runs as root outside this user's sandbox
+# (ro-deploy-request.path watches the request file); this waits for its
+# result.
+#
+# A release that stopped after publishing (a failed deploy, a stop) is
+# picked up where it was: the published files are checked against their
+# signature and sums, never rebuilt or replaced, and the rest runs again.
+#
+# Settings, for tests: RO_RELEASE_HOME (/var/lib/ro-release),
+# RO_RELEASE_MIRROR ($RO_RELEASE_HOME/repo.git), RO_CI_TOOLCHAIN
+# (/opt/ro-ci/toolchain/bin), RO_RELEASE_DOWNLOADS (/var/www/ro-downloads),
+# RO_RELEASE_ETC (/etc/ro-release: signing.key, release.env),
+# RO_DEPLOY_RESULT (/var/lib/ro-deploy/result), RO_RELEASE_DEPLOY_WAIT
+# (seconds, 1800).
+set -euo pipefail
+
+usage() { echo "usage: ro-release-build vX.Y.Z[-pre] SHA" >&2; exit 2; }
+[ $# -eq 2 ] || usage
+tag=$1 sha=$2
+[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || usage
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || usage
+
+home=${RO_RELEASE_HOME:-/var/lib/ro-release}
+mirror=${RO_RELEASE_MIRROR:-$home/repo.git}
+toolchain=${RO_CI_TOOLCHAIN:-/opt/ro-ci/toolchain/bin}
+downloads=${RO_RELEASE_DOWNLOADS:-/var/www/ro-downloads}
+etc=${RO_RELEASE_ETC:-/etc/ro-release}
+result=${RO_DEPLOY_RESULT:-/var/lib/ro-deploy/result}
+deploy_wait=${RO_RELEASE_DEPLOY_WAIT:-1800}
+
+say() { printf '\n== %s\n' "$*"; }
+fail() { echo "ro-release-build: $*" >&2; exit 1; }
+
+# shellcheck disable=SC1091
+. "$etc/release.env"
+url=${RO_RELEASE_DOWNLOAD_URL:?RO_RELEASE_DOWNLOAD_URL is not set in $etc/release.env}
+
+cache=$home/cache
+export HOME=$home PATH=$toolchain:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8
+export GOPATH=$cache/go GOMODCACHE=$cache/go/mod GOCACHE=$cache/go-build GOTOOLCHAIN=local
+mkdir -p "$cache" "$home/work"
+work=$(mktemp -d "$home/work/$tag-XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+say "$tag at $sha"
+git -c safe.directory="$mirror" clone -q --no-checkout "$mirror" "$work/src"
+cd "$work/src"
+[ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$sha" ] || fail "$tag does not point at $sha"
+git -c advice.detachedHead=false checkout -q --detach "$sha"
+
+if [ -e "$downloads/$tag" ]; then
+	# Published by an earlier try: check it, never rebuild or replace it.
+	say "$tag is already published: checking it, then carrying on"
+	(cd go && go run ./cmd/ro-release-sign verify "$tag" "$downloads/$tag/SHA256SUMS")
+	(cd "$downloads/$tag" && sha256sum --quiet -c SHA256SUMS)
+	# install.sh comes from the same build; a published version's is rebuilt
+	# only to be put in place below, never to change the version's files.
+	scripts/release/build.sh "$tag" "$url" "$work/dist" >/dev/null
+else
+	say "build"
+	scripts/release/build.sh "$tag" "$url" "$work/dist"
+	say "smoke test"
+	scripts/release/smoke.sh "$tag" "$work/dist"
+
+	say "sign SHA256SUMS"
+	sums=$work/dist/$tag/SHA256SUMS
+	# The key goes to ro-release-sign in its environment, as in the old
+	# workflow; it is never written anywhere else.
+	(cd go && RO_RELEASE_SIGNING_KEY=$(cat "$etc/signing.key") go run ./cmd/ro-release-sign sign "$tag" "$sums")
+	# Workers trust only the keys built into them: check this one is.
+	(cd go && go run ./cmd/ro-release-sign verify "$tag" "$sums")
+
+	say "publish $downloads/$tag"
+	partial=$downloads/.$tag.partial
+	rm -rf "$partial"
+	cp -r "$work/dist/$tag" "$partial"
+	chmod 0755 "$partial"
+	chmod 0644 "$partial"/*
+	mv -T "$partial" "$downloads/$tag"
+fi
+
+case $tag in
+*-*)
+	say "pre-release: install.sh and LATEST unchanged, no deploy"
+	exit 0
+	;;
+esac
+latest=$(cat "$downloads/LATEST" 2>/dev/null || echo v0.0.0)
+if [ "$(printf '%s\n%s\n' "$latest" "$tag" | sort -V | tail -n1)" != "$tag" ]; then
+	say "$tag is older than LATEST ($latest): install.sh and LATEST unchanged, no deploy"
+	exit 0
+fi
+if [ "$latest" != "$tag" ]; then
+	install -m 0644 "$work/dist/install.sh" "$downloads/.install.sh.new"
+	mv -f "$downloads/.install.sh.new" "$downloads/install.sh"
+	# LATEST last: new machines and workers move only once everything is there.
+	printf '%s\n' "$tag" >"$downloads/.LATEST.new"
+	chmod 0644 "$downloads/.LATEST.new"
+	mv -f "$downloads/.LATEST.new" "$downloads/LATEST"
+fi
+say "LATEST is $tag"
+
+say "check what is served"
+curl -fsS -o /dev/null "$url/$tag/SHA256SUMS"
+curl -fsS -o /dev/null "$url/$tag/SHA256SUMS.sig"
+curl -fsS -o /dev/null "$url/install.sh"
+served=$(curl -fsS "$url/LATEST")
+[ "$served" = "$tag" ] || fail "$url/LATEST serves '$served', want $tag"
+
+say "deploy $tag"
+printf '%s\n' "$tag" >"$home/deploy-request"
+for _ in $(seq "$deploy_wait"); do
+	# Only a result written after this request counts, not an earlier try's.
+	if [ ! "$result" -nt "$home/deploy-request" ]; then
+		sleep 1
+		continue
+	fi
+	case $(cat "$result" 2>/dev/null) in
+	"ok $tag")
+		say "deployed $tag"
+		exit 0
+		;;
+	"failed $tag")
+		fail "deploying $tag failed and the previous release was put back; see journalctl -t ro-deploy"
+		;;
+	esac
+	sleep 1
+done
+fail "the deploy of $tag did not finish within ${deploy_wait}s; see journalctl -u ro-deploy-request -t ro-deploy"

@@ -1,0 +1,126 @@
+#!/usr/bin/env bash
+# Run one of the five CI checks on one commit (D-036). ro-ci runs this
+# through sudo as ro-ci-run, the user that runs a commit's own code and
+# holds no token and no secrets:
+#
+#   ro-ci-check CHECK SHA KIND
+#     CHECK  go | typescript | python | protocol | codegen
+#     SHA    the commit, 40 hex characters
+#     KIND   pr (also check for wire-breaking protobuf changes) | main
+#
+# The commit comes from ro-ci's mirror, cloned locally, so no credentials
+# are needed here. Each run gets a fresh clone, removed afterwards; the Go,
+# pnpm and uv caches persist. A TERM (ro-ci's time-out, or a newer push)
+# stops the whole check, children included.
+#
+# Settings, for tests: RO_CI_RUN_HOME (/var/lib/ro-ci-run), RO_CI_MIRROR
+# (/var/lib/ro-ci/repo.git), RO_CI_TOOLCHAIN (/opt/ro-ci/toolchain/bin),
+# RO_CI_PG_PORT (5434, the ro-ci-postgres container).
+set -euo pipefail
+
+usage() { echo "usage: ro-ci-check go|typescript|python|protocol|codegen SHA pr|main" >&2; exit 2; }
+[ $# -eq 3 ] || usage
+check=$1 sha=$2 kind=$3
+case $check in go | typescript | python | protocol | codegen) ;; *) usage ;; esac
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || usage
+case $kind in pr | main) ;; *) usage ;; esac
+
+home=${RO_CI_RUN_HOME:-/var/lib/ro-ci-run}
+mirror=${RO_CI_MIRROR:-/var/lib/ro-ci/repo.git}
+toolchain=${RO_CI_TOOLCHAIN:-/opt/ro-ci/toolchain/bin}
+pg_port=${RO_CI_PG_PORT:-5434}
+
+# Run the check in its own process group, so a TERM can stop all of it
+# (ro-ci may signal only sudo, which passes the TERM to this process), and
+# with an empty environment but for these settings.
+if [ -z "${RO_CI_CHECK_GROUP:-}" ]; then
+	setsid env -i RO_CI_CHECK_GROUP=1 RO_CI_RUN_HOME="$home" RO_CI_MIRROR="$mirror" \
+		RO_CI_TOOLCHAIN="$toolchain" RO_CI_PG_PORT="$pg_port" "$0" "$@" &
+	child=$!
+	trap 'kill -TERM -- "-$child" 2>/dev/null || true' TERM INT
+	rc=0
+	wait "$child" || rc=$?
+	if [ "$rc" -gt 128 ]; then
+		# The trap interrupted the wait: give the group time to clean up.
+		wait "$child" 2>/dev/null || true
+		kill -KILL -- "-$child" 2>/dev/null || true
+	fi
+	exit "$rc"
+fi
+
+cache=$home/cache
+export HOME=$home PATH=$toolchain:/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 CI=true
+export GOPATH=$cache/go GOMODCACHE=$cache/go/mod GOCACHE=$cache/go-build GOTOOLCHAIN=local
+export GOLANGCI_LINT_CACHE=$cache/golangci-lint
+export npm_config_store_dir=$cache/pnpm-store COREPACK_HOME=$cache/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+export UV_CACHE_DIR=$cache/uv XDG_CACHE_HOME=$cache
+mkdir -p "$cache" "$home/work"
+
+work=$(mktemp -d "$home/work/$check-${sha:0:12}-XXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 143' TERM INT
+
+say() { printf '\n== %s\n' "$*"; }
+
+say "$check on $sha ($kind)"
+# The mirror belongs to ro-ci; reading it is all this user may do.
+git -c safe.directory="$mirror" clone -q --no-checkout "$mirror" "$work/src"
+cd "$work/src"
+git -c advice.detachedHead=false checkout -q --detach "$sha"
+# buf breaking compares with the local branch main: make it the mirror's,
+# whatever the mirror's default branch is.
+git branch -q -f main origin/main
+git log -1 --format='%h %s'
+
+# Task loads .env. .env.example holds no secrets; its database URLs point
+# at the development Postgres, so they move to the CI one.
+sed "s/127\.0\.0\.1:5432/127.0.0.1:$pg_port/g; s/^RO_POSTGRES_PORT=.*/RO_POSTGRES_PORT=$pg_port/" \
+	.env.example >.env
+
+case $check in
+go)
+	say "task lint:go"
+	task lint:go
+	say "task test:go"
+	task test:go
+	;;
+typescript)
+	say "pnpm install"
+	pnpm install --frozen-lockfile
+	say "task lint:web"
+	task lint:web
+	say "task test:web"
+	task test:web
+	;;
+python)
+	say "uv sync"
+	uv sync --locked --directory python
+	say "task lint:python"
+	task lint:python
+	say "task test:python"
+	task test:python
+	# test:infra is newer than some branches still open.
+	if grep -q '^  test:infra:' Taskfile.yml; then
+		say "task test:infra"
+		task test:infra
+	fi
+	;;
+protocol)
+	say "task proto:lint"
+	task proto:lint
+	if [ "$kind" = pr ]; then
+		say "task proto:breaking"
+		task proto:breaking
+	fi
+	;;
+codegen)
+	say "pnpm install"
+	pnpm install --frozen-lockfile
+	say "task generate"
+	task generate
+	say "generated code matches its source"
+	# .env is this script's; anything else changed means drift.
+	git diff --exit-code
+	;;
+esac
+say "passed"
