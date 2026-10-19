@@ -617,7 +617,7 @@ export interface components {
             /**
              * @description Only on GET /api/v1/workers/{id}. How many agents the worker runs
              *     at most, the main one included, while it is online with parallel
-             *     terminals; null otherwise. A worker without parallel terminals
+             *     terminals and sent a limit; null otherwise. A worker without parallel terminals
              *     does not list parallel_terminals in capabilities.features.
              */
             max_terminal_sessions?: number | null;
@@ -695,7 +695,7 @@ export interface components {
             kind: "start" | "restart" | "end";
             /** @description Empty for end. */
             agent_type: string;
-            /** @description As asked; empty when the folder is kept. */
+            /** @description As asked; empty when a live session's folder is kept. Starting an ended session again names its stored folder. */
             directory: string;
             /** @description The session restarted or ended; empty for start. */
             session_id: string;
