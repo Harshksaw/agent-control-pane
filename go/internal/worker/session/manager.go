@@ -102,7 +102,7 @@ type slot struct {
 	// dir is absolute with symlinks resolved, as projects.Roots.Resolve
 	// returns, so overlaps compare like with like.
 	dir string
-	rt    *Runtime
+	rt  *Runtime
 	// busy is set while a start or end runs on this slot.
 	busy bool
 }
