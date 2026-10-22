@@ -217,7 +217,9 @@ func TestScopeBackstopEndsATermIgnoringProcess(t *testing.T) {
 	if !got.Found || !got.TimedOut || !got.Termination.Verified {
 		t.Fatalf("recover = %+v", got)
 	}
-	s.Release(context.Background(), id, nil)
+	if err := s.Release(context.Background(), id, nil); err != nil {
+		t.Fatal(err)
+	}
 	if st := s.State(context.Background(), id); st["LoadState"] != "not-found" {
 		t.Fatalf("scope still loaded after release: %v", st)
 	}
@@ -322,5 +324,16 @@ func TestScopeStartWithoutALimitStartsNothing(t *testing.T) {
 	var se *supervisor.StartError
 	if !errors.As(err, &se) || !se.Termination.Verified {
 		t.Fatalf("start error = %T %v", err, err)
+	}
+}
+
+// A release that cannot ask systemd reports it, so it is retried rather
+// than recorded as done.
+func TestScopeReleaseReportsFailure(t *testing.T) {
+	s := supervisor.NewSystemdScope("acptest-unused-", time.Second, supervisor.StopTimings{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Release(ctx, ids.New(ids.Execution), nil); err == nil {
+		t.Fatal("release without systemd reported success")
 	}
 }

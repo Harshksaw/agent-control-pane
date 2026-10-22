@@ -119,8 +119,9 @@ type Containment interface {
 	Recover(ctx context.Context, executionID string, h *Handle) Recovered
 	// Release drops what the containment keeps after an end, such as a
 	// failed scope systemd holds for inspection. It is called once the end
-	// report is acknowledged.
-	Release(ctx context.Context, executionID string, h *Handle)
+	// report is acknowledged. An error means it may not be released yet,
+	// and the caller retries later.
+	Release(ctx context.Context, executionID string, h *Handle) error
 }
 
 // StopTimings bound the steps of a stop. The zero value means the

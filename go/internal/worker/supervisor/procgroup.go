@@ -133,7 +133,7 @@ func (g *ProcessGroup) Recover(ctx context.Context, executionID string, h *Handl
 }
 
 // Release implements Containment. A process group leaves nothing behind.
-func (*ProcessGroup) Release(context.Context, string, *Handle) {}
+func (*ProcessGroup) Release(context.Context, string, *Handle) error { return nil }
 
 func (g *ProcessGroup) unverified(executionID string, pgid int) Termination {
 	left := tagged(executionID)

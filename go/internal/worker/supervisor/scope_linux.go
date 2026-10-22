@@ -323,22 +323,39 @@ func (s *SystemdScope) Recover(ctx context.Context, executionID string, h *Handl
 	return Recovered{Found: true, Termination: s.Stop(ctx, executionID, hd)}
 }
 
-// Release implements Containment: it resets the scope, so a failed one
-// (the backstop's Result=timeout) is unloaded. Call it once the end report
-// was acknowledged.
-func (s *SystemdScope) Release(ctx context.Context, executionID string, h *Handle) {
+// Release implements Containment: it stops and resets the scope, so a
+// failed one (the backstop's Result=timeout) is unloaded. Call it once the
+// end report was acknowledged. It succeeds only once the unit is not
+// loaded, or was reset.
+func (s *SystemdScope) Release(ctx context.Context, executionID string, h *Handle) error {
 	if h != nil && h.Kind == KindProcessGroup {
-		return
+		return nil
 	}
 	unit := s.Unit(executionID)
 	if h != nil && h.Unit != "" {
 		unit = h.Unit
 	}
-	if p := s.show(ctx, unit); p == nil || p["LoadState"] != "loaded" {
-		return
+	loaded := func() (bool, error) {
+		p, err := s.showErr(ctx, unit)
+		if err != nil {
+			return false, fmt.Errorf("release %s: %w", unit, err)
+		}
+		return p["LoadState"] == "loaded", nil
 	}
-	_ = systemctl(ctx, "stop", unit)
-	_ = systemctl(ctx, "reset-failed", unit)
+	if ok, err := loaded(); err != nil || !ok {
+		return err
+	}
+	if err := systemctl(ctx, "stop", unit); err != nil {
+		return fmt.Errorf("release: %w", err)
+	}
+	// A scope that ended failed stays loaded until it is reset.
+	if ok, err := loaded(); err != nil || !ok {
+		return err
+	}
+	if err := systemctl(ctx, "reset-failed", unit); err != nil {
+		return fmt.Errorf("release: %w", err)
+	}
+	return nil
 }
 
 // State returns a unit's systemd properties, for tests and diagnostics.
@@ -347,10 +364,18 @@ func (s *SystemdScope) State(ctx context.Context, executionID string) map[string
 }
 
 func (s *SystemdScope) show(ctx context.Context, unit string) map[string]string {
+	props, err := s.showErr(ctx, unit)
+	if err != nil {
+		return nil
+	}
+	return props
+}
+
+func (s *SystemdScope) showErr(ctx context.Context, unit string) (map[string]string, error) {
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", unit,
 		"-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "ControlGroup").Output()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("systemctl show %s: %w", unit, err)
 	}
 	props := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -358,7 +383,7 @@ func (s *SystemdScope) show(ctx context.Context, unit string) map[string]string 
 			props[k] = v
 		}
 	}
-	return props
+	return props, nil
 }
 
 func systemctl(ctx context.Context, args ...string) error {

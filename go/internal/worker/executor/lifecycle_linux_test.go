@@ -4,6 +4,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,18 +18,36 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
 )
 
-// releaseRecorder wraps a containment and records every Release.
+// releaseRecorder wraps a containment and records every Release attempt.
+// While err is set it fails instead; while block is set it waits for its
+// context to end.
 type releaseRecorder struct {
 	supervisor.Containment
 	mu       sync.Mutex
 	released []string
+	err      error
+	block    bool
 }
 
-func (r *releaseRecorder) Release(ctx context.Context, executionID string, h *supervisor.Handle) {
+func (r *releaseRecorder) Release(ctx context.Context, executionID string, h *supervisor.Handle) error {
 	r.mu.Lock()
 	r.released = append(r.released, executionID)
+	err, block := r.err, r.block
 	r.mu.Unlock()
-	r.Containment.Release(ctx, executionID, h)
+	if block {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	return r.Containment.Release(ctx, executionID, h)
+}
+
+func (r *releaseRecorder) set(err error, block bool) {
+	r.mu.Lock()
+	r.err, r.block = err, block
+	r.mu.Unlock()
 }
 
 func (r *releaseRecorder) count(id string) int {
@@ -290,5 +309,43 @@ func TestRestartFinishesAnInterruptedRelease(t *testing.T) {
 	h.restart()
 	if n := rr.count(d.ExecutionID); n != 1 {
 		t.Fatalf("released %d times after a second restart", n)
+	}
+}
+
+// A release that fails is not recorded, and the next start retries it.
+func TestFailedReleaseIsRetriedAtTheNextStart(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr))
+	d := h.stagedEnded()
+	rr.set(errors.New("systemd is away"), false)
+	h.restart()
+	if rec, _ := h.ex.Record(d.ExecutionID); rec.Released || rr.count(d.ExecutionID) != 1 {
+		t.Fatalf("after a failed release: released=%v, attempts=%d", rec.Released, rr.count(d.ExecutionID))
+	}
+	rr.set(nil, false)
+	h.restart()
+	if rec, _ := h.ex.Record(d.ExecutionID); !rec.Released || rr.count(d.ExecutionID) != 2 {
+		t.Fatalf("after the retry: released=%v, attempts=%d", rec.Released, rr.count(d.ExecutionID))
+	}
+	h.restart()
+	if n := rr.count(d.ExecutionID); n != 2 {
+		t.Fatalf("released again after it was recorded: %d attempts", n)
+	}
+}
+
+// A release that hangs is bounded, so it cannot stall the worker's start,
+// and is left for the next start.
+func TestStuckReleaseDoesNotStallTheStart(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr), func(h *harness) { h.cfg.ReleaseTimeout = 200 * time.Millisecond })
+	d := h.stagedEnded()
+	rr.set(nil, true)
+	start := time.Now()
+	h.restart()
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("the start took %s behind a stuck release", took)
+	}
+	if rec, _ := h.ex.Record(d.ExecutionID); rec.Released || rr.count(d.ExecutionID) != 1 {
+		t.Fatalf("released=%v, attempts=%d", rec.Released, rr.count(d.ExecutionID))
 	}
 }

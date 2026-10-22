@@ -110,6 +110,10 @@ type Config struct {
 	// containment's own deadline (RuntimeMaxSec), which holds even if the
 	// worker dies (design §5).
 	BackstopGrace time.Duration
+	// ReleaseTimeout bounds each release of an ended execution's
+	// containment, so a stuck systemctl cannot stall the start. A release
+	// that times out is retried at the next start.
+	ReleaseTimeout time.Duration
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -121,6 +125,7 @@ const (
 	DefaultExitGrace        = 2 * time.Second
 	DefaultCancelGrace      = 10 * time.Second
 	DefaultBackstopGrace    = 5 * time.Minute
+	DefaultReleaseTimeout   = 5 * time.Second
 )
 
 // Executor runs supervised executions on the worker: one worktree, one
@@ -169,6 +174,9 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.BackstopGrace <= 0 {
 		cfg.BackstopGrace = DefaultBackstopGrace
+	}
+	if cfg.ReleaseTimeout <= 0 {
+		cfg.ReleaseTimeout = DefaultReleaseTimeout
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
@@ -512,11 +520,17 @@ func (e *Executor) release(x *execution) {
 	})
 }
 
-// releaseContainment releases the execution's containment and records that
-// it did. A scope the backstop stopped stays loaded, failed, until now
-// (failure model F4).
+// releaseContainment releases the execution's containment, within
+// ReleaseTimeout, and records that it did. A scope the backstop stopped
+// stays loaded, failed, until now (failure model F4). If the release fails
+// or times out, Released stays unset and the next start retries it.
 func (e *Executor) releaseContainment(x *execution) {
-	e.cfg.Containment.Release(context.Background(), x.id, x.record().Process)
+	ctx, cancel := context.WithTimeout(context.Background(), e.cfg.ReleaseTimeout)
+	defer cancel()
+	if err := e.cfg.Containment.Release(ctx, x.id, x.record().Process); err != nil {
+		e.log.Warn("cannot release an execution's containment: the next start retries", "execution_id", x.id, "err", err)
+		return
+	}
 	if err := x.update(func(r *Record) { r.Released = true }); err != nil {
 		e.log.Error("cannot record an execution's release", "execution_id", x.id, "err", err)
 	}
