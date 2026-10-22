@@ -355,3 +355,69 @@ func TestProjectsAreKeptWhileOnline(t *testing.T) {
 		t.Fatal("projects kept after the worker left")
 	}
 }
+
+// A worker can refuse a request before send has returned it: the refusal
+// arrives on the worker's stream as soon as the command is on its way. The
+// request send returns must not share memory with the one the refusal
+// updates. Run under -race, this failed when send copied the shared request
+// after releasing the lock.
+func TestRefusalWhileSendReturnsIsRaceFree(t *testing.T) {
+	ctx := context.Background()
+	f := newParallelFixture(t, 4, true)
+
+	// The worker refuses every command the moment it arrives.
+	done := make(chan struct{})
+	refuser := make(chan struct{})
+	go func() {
+		defer close(refuser)
+		for {
+			select {
+			case <-done:
+				return
+			case m := <-f.toWorker:
+				id := m.GetSessionStart().GetRequestId()
+				if id == "" {
+					id = m.GetSessionEnd().GetRequestId()
+				}
+				f.bridge.FromWorker(ctx, f.workerID, &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{
+					SessionCommandRefused: &workerv1.SessionCommandRefused{RequestId: id,
+						Reason: workerv1.SessionCommandRefused_REASON_FAILED, Detail: "no"},
+				}})
+			}
+		}
+	}()
+	defer func() { close(done); <-refuser }()
+
+	for i := range 60 {
+		var r terminals.Request
+		var err error
+		switch i % 3 {
+		case 0:
+			r, err = f.cmd.StartNew(ctx, pOwner, f.workerID, "codex", "/home/u/api")
+		case 1:
+			r, err = f.cmd.Restart(ctx, pOwner, f.mainID, "codex", "")
+		default:
+			r, err = f.cmd.End(ctx, pOwner, f.mainID)
+		}
+		if err != nil {
+			t.Fatalf("request %d: %v", i, err)
+		}
+		// What send returns is the request as it was sent, whatever the
+		// worker did with it meanwhile.
+		if r.State != terminals.StatePending || r.Reason != "" || r.Detail != "" {
+			t.Fatalf("request %d returned as %+v, want it pending", i, r)
+		}
+		// Wait for the refusal, which frees the slot for the next request.
+		deadline := time.Now().Add(2 * time.Second)
+		for {
+			reqs := f.cmd.Requests(f.workerID)
+			if last := reqs[len(reqs)-1]; last.ID == r.ID && last.State == terminals.StateRefused {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("request %d: no refusal recorded: %+v", i, reqs)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
+}
