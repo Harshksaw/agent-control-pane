@@ -148,6 +148,9 @@ func TestKilledWorkerScopeEndsAtTheBackstopAndIsReported(t *testing.T) {
 	if st := scope.State(context.Background(), d.ExecutionID); st["LoadState"] != "loaded" {
 		t.Fatalf("scope released before the ack: %v", st)
 	}
+	if err := h.ex.Ack(d.ExecutionID, e.LastSeq); err != nil {
+		t.Fatal(err)
+	}
 	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
 		t.Fatal(err)
 	}

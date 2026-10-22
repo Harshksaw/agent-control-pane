@@ -210,7 +210,11 @@ func (e *Executor) load(id string) error {
 		e.foreign[id] = true
 		return nil
 	}
-	if rec.State == StateEnded && (rec.EndAcked || rec.Silent) {
+	releasable, err := e.releasable(rec)
+	if err != nil {
+		return err
+	}
+	if releasable {
 		// Nothing more is sent or acknowledged for it: only its record
 		// is kept, to answer a repeat dispatch.
 		var last uint64
@@ -246,6 +250,25 @@ func (e *Executor) load(id string) error {
 		e.recover(x)
 	}()
 	return nil
+}
+
+// releasable says whether a loaded record's execution is already done
+// with: released before, a silent end, or an acknowledged end whose every
+// event the control plane holds too.
+func (e *Executor) releasable(rec *Record) (bool, error) {
+	switch {
+	case rec.State != StateEnded:
+		return false, nil
+	case rec.Released || rec.Silent:
+		return true, nil
+	case !rec.EndAcked || rec.End == nil:
+		return false, nil
+	}
+	acked, err := readAcked(filepath.Join(e.store.dir(rec.Dispatch.ExecutionID), ackedFile))
+	if err != nil {
+		return false, err
+	}
+	return acked >= rec.End.LastSeq, nil
 }
 
 func (e *Executor) sameMachine(rec *Record) bool {
@@ -393,7 +416,11 @@ func (e *Executor) Ack(executionID string, lastContiguous uint64) error {
 	if err != nil {
 		return err
 	}
-	return x.buf.ack(lastContiguous)
+	if err := x.buf.ack(lastContiguous); err != nil {
+		return err
+	}
+	e.maybeRelease(x, false)
+	return nil
 }
 
 // Resume is the reconnect step `continue`: the control plane holds every
@@ -406,6 +433,9 @@ func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	}
 	if err := x.buf.ack(lastContiguous); err != nil {
 		return err
+	}
+	if e.maybeRelease(x, false) {
+		return nil
 	}
 	x.rewind(lastContiguous)
 	return nil
@@ -422,11 +452,13 @@ func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 }
 
 // EndAcked records that the control plane holds the execution's end
-// report (ExecutionEventsAck.end_recorded). The execution is then no longer
-// held, and is released: its buffered events are forgotten, its buffer file
-// is closed, its sender pump ends and its containment is released. The
-// record stays, so a repeat dispatch is still answered. A repeat is
-// harmless.
+// report (ExecutionEventsAck.end_recorded). Once it also holds every event
+// up to the end's LastSeq, now or with a later Ack, the execution is no
+// longer held and is released: its buffered events are forgotten, its
+// buffer file is closed, its sender pump ends and its containment is
+// released. Until then it stays held, so a reconnect resends the missing
+// events. The record stays, so a repeat dispatch is still answered. A
+// repeat is harmless.
 func (e *Executor) EndAcked(executionID string) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -442,8 +474,29 @@ func (e *Executor) EndAcked(executionID string) error {
 			return err
 		}
 	}
-	e.release(x)
+	e.maybeRelease(x, true)
 	return nil
+}
+
+// complete says whether the control plane holds the execution's end report
+// and every event up to it.
+func (x *execution) complete() bool {
+	r := x.record()
+	return r.State == StateEnded && r.EndAcked && r.End != nil && x.buf.ackedSeq() >= r.End.LastSeq
+}
+
+// maybeRelease releases the execution if it is complete, and says whether
+// it is. warn logs an end acknowledged before its events.
+func (e *Executor) maybeRelease(x *execution, warn bool) bool {
+	if !x.complete() {
+		if r := x.record(); warn && r.End != nil {
+			e.log.Warn("end report acknowledged before every event: keeping the execution held",
+				"execution_id", x.id, "acked_seq", x.buf.ackedSeq(), "last_seq", r.End.LastSeq)
+		}
+		return false
+	}
+	e.release(x)
+	return true
 }
 
 // release drops what an ended execution holds once nothing more will be
@@ -470,15 +523,16 @@ func (e *Executor) releaseContainment(x *execution) {
 }
 
 // Held lists the executions this worker holds: running ones, and ended
-// ones whose end report the control plane has not acknowledged. Silent
-// ends are not held: this instance may not report them.
+// ones the control plane does not hold completely yet (the end report and
+// every event up to it). Silent ends are not held: this instance may not
+// report them.
 func (e *Executor) Held() []Held {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var out []Held
 	for id, x := range e.execs {
 		r := x.record()
-		if r.EndAcked || r.Silent {
+		if r.Silent || x.complete() {
 			continue
 		}
 		out = append(out, Held{ExecutionID: id, State: r.State, LastSeq: x.buf.lastSeq()})

@@ -186,3 +186,62 @@ func TestSilentEndIsReleasedAtOnce(t *testing.T) {
 		t.Fatalf("a silent end was reported: %+v", ends)
 	}
 }
+
+// An end report acknowledged before every event is stored does not release
+// the execution: it stays held, and a reconnect still resends the missing
+// events. The ack that catches up releases it, before or after a restart.
+func TestEndAckedBeforeItsEventsKeepsThemHeld(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		rr := &releaseRecorder{}
+		h := newHarness(t, withReleaseRecorder(rr))
+		d, rec := h.run("scenario:tool")
+		h.sender.waitEnds(t, 1)
+		last := rec.End.LastSeq
+		if err := h.ex.Ack(d.ExecutionID, 2); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+			t.Fatal(err)
+		}
+		if restart {
+			h.restart()
+			h.sender.waitEnds(t, 1)
+		}
+		if n := rr.count(d.ExecutionID); n != 0 {
+			t.Fatalf("restart=%v: released with events 3..%d unacknowledged", restart, last)
+		}
+		if held := h.ex.Held(); len(held) != 1 || held[0].ExecutionID != d.ExecutionID || held[0].LastSeq != last {
+			t.Fatalf("restart=%v: held = %+v", restart, held)
+		}
+
+		// Reconnect: the control plane holds up to 2.
+		h.sender.reset()
+		if err := h.ex.Resume(d.ExecutionID, 2); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, func() bool {
+			sent, _ := h.sender.snapshot()
+			return len(sent) > 0 && sent[len(sent)-1].Last() == last
+		})
+		sent, ends := h.sender.snapshot()
+		if sent[0].Seq != 3 || len(ends) != 0 {
+			t.Fatalf("restart=%v: resent %v and %d end reports", restart, kinds(sent), len(ends))
+		}
+
+		if err := h.ex.Ack(d.ExecutionID, last); err != nil {
+			t.Fatal(err)
+		}
+		if n := rr.count(d.ExecutionID); n != 1 {
+			t.Fatalf("restart=%v: released %d times after the full ack", restart, n)
+		}
+		if n := openFiles(t, h.eventsFile(d.ExecutionID)); n != 0 {
+			t.Fatalf("restart=%v: buffer still open after the full ack", restart)
+		}
+		if held := h.ex.Held(); len(held) != 0 {
+			t.Fatalf("restart=%v: held = %+v", restart, held)
+		}
+		if err := h.ex.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

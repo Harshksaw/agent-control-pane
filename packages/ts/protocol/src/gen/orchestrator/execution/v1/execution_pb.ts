@@ -191,8 +191,12 @@ export type ExecutionEventsAck = Message<"orchestrator.execution.v1.ExecutionEve
   lastContiguousSeq: bigint;
 
   /**
-   * The execution's ExecutionEnded is stored. The worker may then reset the
-   * execution's scope and forget the execution's buffered events.
+   * The execution's ExecutionEnded is stored and so is every event up to
+   * its last_seq: the control plane sets it only when last_contiguous_seq
+   * >= ExecutionEnded.last_seq. The worker may then reset the execution's
+   * scope and forget the execution's buffered events. A worker that gets
+   * end_recorded with last_contiguous_seq below last_seq keeps the
+   * execution held, and its events, until last_contiguous_seq catches up.
    *
    * @generated from field: bool end_recorded = 3;
    */
@@ -1024,8 +1028,9 @@ export const DiffSummarySchema: GenMessage<DiffSummary> = /*@__PURE__*/
 /**
  * Sent after every welcome that lists "managed_runs", before any other
  * execution message: the executions this worker holds a record of and has
- * not had end_recorded for. An empty list is sent too, so the control plane
- * knows the list is complete.
+ * not had end_recorded for, with every event up to last_seq acknowledged.
+ * An empty list is sent too, so the control plane knows the list is
+ * complete.
  *
  * @generated from message orchestrator.execution.v1.HeldExecutions
  */
