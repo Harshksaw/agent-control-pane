@@ -17,7 +17,10 @@
 //     on-disk buffer before the sender sees them; at the bound, the oldest
 //     tool progress folds into gap events that cover their seq range;
 //     acknowledgements trim the buffer, which survives a restart (design
-//     §3, failure model F9);
+//     §3, failure model F9). Once the end report is acknowledged, or at
+//     once for an end that may not be reported, the execution's buffer,
+//     sender pump and containment are released, and only its record is
+//     kept;
 //   - stops it with one escalation whatever the reason (cancel, deadline,
 //     revoke, the worker's shutdown, an execution the control plane does
 //     not know): session/cancel, then the containment's SIGTERM, SIGKILL and

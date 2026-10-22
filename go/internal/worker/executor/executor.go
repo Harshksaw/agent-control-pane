@@ -412,7 +412,7 @@ func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 }
 
 // Events returns the buffered events after seq, synced, for inspection and
-// replay.
+// replay. A released execution (EndAcked, or a silent end) has none.
 func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 	x, err := e.get(executionID)
 	if err != nil {
