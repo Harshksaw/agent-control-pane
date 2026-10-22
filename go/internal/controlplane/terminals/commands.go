@@ -98,9 +98,12 @@ type Commands struct {
 	reg *gateway.Registry
 	log *slog.Logger
 
-	mu       sync.Mutex
-	requests map[string][]*Request // worker id -> requests, oldest first
-	projects map[string]Projects   // worker id -> latest list, while online
+	mu sync.Mutex
+	// requests holds each worker's requests, oldest first. The pointers are
+	// private to the map: every read or write of a held request is under mu,
+	// and nothing outside mu ever sees one. Callers get copies.
+	requests map[string][]*Request
+	projects map[string]Projects // worker id -> latest list, while online
 }
 
 func newCommands(svc *Service, reg *gateway.Registry, log *slog.Logger) *Commands {
@@ -122,7 +125,7 @@ func (c *Commands) StartNew(ctx context.Context, accountID, workerID, agentType,
 	if err := folderFree(live, directory, ""); err != nil {
 		return Request{}, err
 	}
-	r := &Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory, creates: true}
+	r := Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory, creates: true}
 	return c.send(ctx, accountID, r, "", func() error {
 		if max > 0 && len(live)+c.pendingCreatesLocked(workerID) >= int(max) {
 			return ErrLimitReached
@@ -170,14 +173,15 @@ func (c *Commands) Restart(ctx context.Context, accountID, sessionID, agentType,
 	if sendDir == "" && !rec.Live() {
 		sendDir = rec.WorkspaceDir
 	}
-	r := &Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: sendDir,
-		SessionID: rec.ID, TmuxName: rec.TmuxName, creates: !rec.Live()}
+	creates := !rec.Live()
+	r := Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: sendDir,
+		SessionID: rec.ID, TmuxName: rec.TmuxName, creates: creates}
 	replaces := ""
 	if rec.Live() {
 		replaces = rec.ID
 	}
 	return c.send(ctx, accountID, r, replaces, func() error {
-		if r.creates && max > 0 && len(live)+c.pendingCreatesLocked(rec.WorkerID) >= int(max) {
+		if creates && max > 0 && len(live)+c.pendingCreatesLocked(rec.WorkerID) >= int(max) {
 			return ErrLimitReached
 		}
 		return nil
@@ -196,7 +200,7 @@ func (c *Commands) End(ctx context.Context, accountID, sessionID string) (Reques
 	if err := c.online(rec.WorkerID); err != nil {
 		return Request{}, err
 	}
-	r := &Request{Kind: KindEnd, WorkerID: rec.WorkerID, SessionID: rec.ID, TmuxName: rec.TmuxName}
+	r := Request{Kind: KindEnd, WorkerID: rec.WorkerID, SessionID: rec.ID, TmuxName: rec.TmuxName}
 	return c.send(ctx, accountID, r, "", nil)
 }
 
@@ -283,7 +287,11 @@ func (c *Commands) latestIn(ctx context.Context, rec store.TerminalSessionRecord
 // send records r as pending, writes the ledger event and sends the command.
 // check runs under the lock, after the busy check, for limits that depend on
 // other pending requests. replaces is the live session a restart ends.
-func (c *Commands) send(ctx context.Context, accountID string, r *Request, replaces string, check func() error) (Request, error) {
+//
+// The map gets its own copy of r. Once the command is on its way the worker
+// may refuse it, and refused updates that copy under the lock while send is
+// still running; send works on, and returns, r as it was sent.
+func (c *Commands) send(ctx context.Context, accountID string, r Request, replaces string, check func() error) (Request, error) {
 	now := c.svc.clock.Now()
 	r.ID, r.State, r.At = ids.NewAt(ids.TerminalRequest, now), StatePending, now
 	c.mu.Lock()
@@ -298,7 +306,8 @@ func (c *Commands) send(ctx context.Context, accountID string, r *Request, repla
 			return Request{}, err
 		}
 	}
-	c.requests[r.WorkerID] = append(c.requests[r.WorkerID], r)
+	held := r
+	c.requests[r.WorkerID] = append(c.requests[r.WorkerID], &held)
 	c.mu.Unlock()
 
 	var msg *workerv1.ControlPlaneMessage
@@ -336,7 +345,7 @@ func (c *Commands) send(ctx context.Context, accountID string, r *Request, repla
 	}
 	c.log.Info("terminal request sent", slog.String(logging.WorkerID, r.WorkerID), slog.String("request_id", r.ID),
 		slog.String("kind", r.Kind), slog.String("agent_type", r.AgentType), slog.String("tmux_name", r.TmuxName))
-	return *r, nil
+	return r, nil
 }
 
 // busyLocked reports a pending request for the slot (or, for a new slot,
