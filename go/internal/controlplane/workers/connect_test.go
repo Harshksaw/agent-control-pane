@@ -85,7 +85,7 @@ func TestConnectApprovedEndsInAJoin(t *testing.T) {
 	if got := f.eventTypes(t, id); !slices.Contains(got, events.WorkerJoined) {
 		t.Errorf("worker events = %v, want worker.joined", got)
 	}
-	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, testAccount)
+	evts, _ := f.store.ListEventsUnscoped(ctx, events.SubjectAccount, testAccount)
 	if len(evts) != 1 || evts[0].Type != events.WorkerConnectApproved || evts[0].Payload["display_name"] != "laptop" ||
 		evts[0].Payload["ip"] != testIP || evts[0].Payload["join_code_id"] == "" || evts[0].Payload["worker_id"] != id {
 		t.Errorf("account events = %+v, want one worker.connect_approved", evts)
@@ -246,7 +246,7 @@ func TestConnectApprovedOnce(t *testing.T) {
 		})
 	}
 	wg.Wait()
-	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, testAccount)
+	evts, _ := f.store.ListEventsUnscoped(ctx, events.SubjectAccount, testAccount)
 	if wins != 1 || len(evts) != 1 {
 		t.Errorf("%d approvals won, %d events; want 1 and 1", wins, len(evts))
 	}

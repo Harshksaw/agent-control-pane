@@ -162,8 +162,8 @@ func (m *Store) ListTerminalSessions(_ context.Context, workerID string) ([]stor
 	return out, nil
 }
 
-// ListEvents implements store.Store.
-func (m *Store) ListEvents(_ context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+// ListEventsUnscoped implements store.Store.
+func (m *Store) ListEventsUnscoped(_ context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var out []events.Event

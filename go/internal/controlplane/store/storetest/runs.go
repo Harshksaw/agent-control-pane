@@ -34,6 +34,9 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"RecoveryEndReportOnceFromRestarted": testRecoveryEndReport,
 	"LateReportsAfterLost":               testLateReports,
 	"ApprovalRequestsFencedAndOnce":      testApprovalRequests,
+	"ApprovalRequestInsertedPending":     testApprovalInsertedPending,
+	"ApprovalDecidedOnlyByRunsAccount":   testApprovalDecider,
+	"ExecutionAndApprovalReadsByAccount": testRunReadsScoped,
 }
 
 const (
@@ -129,7 +132,7 @@ func acceptAndRun(t *testing.T, s store.Store, f runFixture) {
 
 func getExec(t *testing.T, s store.Store, id string) execution.Execution {
 	t.Helper()
-	e, err := s.GetExecution(context.Background(), id)
+	e, err := s.GetExecutionUnscoped(context.Background(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +179,7 @@ func mustIngest(t *testing.T, s store.Store, id string, rep store.Reporter, evts
 
 func execEvents(t *testing.T, s store.Store, id string) []events.Event {
 	t.Helper()
-	got, err := s.ListEvents(context.Background(), events.SubjectExecution, id)
+	got, err := s.ListEventsUnscoped(context.Background(), events.SubjectExecution, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,11 +209,17 @@ func testAgentRuns(t *testing.T, s store.Store) {
 	if err != nil || !reflect.DeepEqual(got, f.run) {
 		t.Fatalf("get by owner = %+v, %v; want %+v", got, err, f.run)
 	}
-	if _, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil {
-		t.Errorf("get by internal caller: %v", err)
+	if got, err := s.GetAgentRunUnscoped(ctx, f.run.ID); err != nil || !reflect.DeepEqual(got, f.run) {
+		t.Errorf("get by internal caller = %+v, %v", got, err)
+	}
+	if _, err := s.GetAgentRunUnscoped(ctx, ids.New(ids.AgentRun)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown run, unscoped: err = %v, want ErrNotFound", err)
 	}
 	if _, err := s.GetAgentRun(ctx, f.run.ID, ids.New(ids.Account)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("get by another account: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetAgentRun(ctx, f.run.ID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("get by no account: err = %v, want ErrNotFound", err)
 	}
 
 	// A second run, later, for the same account; and one for another.
@@ -222,8 +231,11 @@ func testAgentRuns(t *testing.T, s store.Store) {
 	if err != nil || len(list) != 2 || list[0].ID != later.ID || list[1].ID != f.run.ID {
 		t.Errorf("list = %+v, %v; want [later, first]", list, err)
 	}
-	if all, _ := s.ListAgentRuns(ctx, ""); len(all) != 3 {
-		t.Errorf("list all = %d runs, want 3", len(all))
+	if none, err := s.ListAgentRuns(ctx, ""); err != nil || len(none) != 0 {
+		t.Errorf("list by no account = %+v, %v; want none", none, err)
+	}
+	if theirs, err := s.ListAgentRuns(ctx, other.account.ID); err != nil || len(theirs) != 1 || theirs[0].ID != other.run.ID {
+		t.Errorf("list by the other account = %+v, %v; want only its run", theirs, err)
 	}
 
 	// Placing a run on another account's worker, or an unknown one.
@@ -253,7 +265,7 @@ func testAgentRuns(t *testing.T, s store.Store) {
 		want = r
 		return tx.UpdateAgentRun(ctx, r)
 	})
-	if got, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := s.GetAgentRun(ctx, f.run.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("after update = %+v, %v; want %+v", got, err, want)
 	}
 }
@@ -271,7 +283,7 @@ func testExecutionInsert(t *testing.T, s store.Store) {
 	}
 	second, _ := execution.NewExecution(f.run, 2, t0.Add(time.Hour))
 	tx(t, s, func(tx store.Tx) error { return tx.InsertExecution(ctx, second) })
-	list, err := s.ListExecutions(ctx, f.run.ID)
+	list, err := s.ListExecutions(ctx, f.run.ID, f.account.ID)
 	if err != nil || len(list) != 2 || list[0].ID != f.exec.ID || list[1].ID != second.ID {
 		t.Errorf("list = %+v, %v", list, err)
 	}
@@ -281,8 +293,11 @@ func testExecutionInsert(t *testing.T, s store.Store) {
 	if err := s.InTx(ctx, func(tx store.Tx) error { return tx.InsertExecution(ctx, orphan) }); err == nil {
 		t.Error("execution of an unknown run: err = nil")
 	}
-	if _, err := s.GetExecution(ctx, ids.New(ids.Execution)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetExecution(ctx, ids.New(ids.Execution), f.account.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown execution: err = %v", err)
+	}
+	if _, err := s.GetExecutionUnscoped(ctx, ids.New(ids.Execution)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown execution, unscoped: err = %v", err)
 	}
 }
 
@@ -651,7 +666,7 @@ func testApprovalRequests(t *testing.T, s store.Store) {
 	if err := insert(f.rep(accepting), req); !errors.Is(err, store.ErrConflict) {
 		t.Errorf("same request twice: err = %v, want ErrConflict", err)
 	}
-	if got, err := s.GetApprovalRequest(ctx, req.ID); err != nil || !reflect.DeepEqual(got, req) {
+	if got, err := s.GetApprovalRequest(ctx, req.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, req) {
 		t.Errorf("get = %+v, %v; want %+v", got, err, req)
 	}
 
@@ -674,12 +689,182 @@ func testApprovalRequests(t *testing.T, s store.Store) {
 	if err := insert(f.rep(accepting), expiring); err != nil {
 		t.Fatal(err)
 	}
-	list, err := s.ListApprovalRequests(ctx, f.exec.ID)
+	list, err := s.ListApprovalRequests(ctx, f.exec.ID, f.account.ID)
 	if err != nil || len(list) != 2 || !reflect.DeepEqual(list[0], decided) || list[1].ID != expiring.ID ||
 		list[1].Call.Kind != "teleport" || list[1].Call.Paths != nil {
 		t.Errorf("list = %+v, %v", list, err)
 	}
-	if _, err := s.GetApprovalRequest(ctx, ids.New(ids.ApprovalRequest)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := s.GetApprovalRequest(ctx, ids.New(ids.ApprovalRequest), f.account.ID); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown request: err = %v", err)
+	}
+}
+
+// newApproval is a pending request on the fixture's execution.
+func newApproval(t *testing.T, f runFixture, askedAt time.Time) approval.Request {
+	t.Helper()
+	call := approval.ToolCall{Title: "rm -rf build", Kind: approval.KindDelete, Paths: []string{"build"}}
+	r, err := approval.NewRequest(ids.New(ids.ApprovalRequest), f.exec.ID, call, askedAt, askedAt.Add(30*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func insertApproval(s store.Store, rep store.Reporter, r approval.Request) error {
+	return s.InTx(context.Background(), func(tx store.Tx) error { return tx.InsertApprovalRequest(context.Background(), rep, r) })
+}
+
+func decideApproval(s store.Store, rep store.Reporter, id string, o approval.Outcome, by approval.Decider) (approval.Request, error) {
+	var got approval.Request
+	err := s.InTx(context.Background(), func(tx store.Tx) error {
+		var err error
+		got, err = tx.DecideApprovalRequest(context.Background(), rep, id, o, by, t0.Add(2*time.Minute))
+		return err
+	})
+	return got, err
+}
+
+// A worker stores a request as asked, never as already answered: an answer
+// goes through DecideApprovalRequest, which checks who gave it.
+func testApprovalInsertedPending(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	other := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	at := t0.Add(time.Minute)
+	cases := []struct {
+		name string
+		mod  func(*approval.Request)
+	}{
+		{"allowed by another account", func(r *approval.Request) {
+			r.Outcome, r.DecidedBy, r.DecidedAt = approval.OutcomeAllowed, approval.ByAccount(other.account.ID), &at
+		}},
+		{"allowed by its own account", func(r *approval.Request) {
+			r.Outcome, r.DecidedBy, r.DecidedAt = approval.OutcomeAllowed, approval.ByAccount(f.account.ID), &at
+		}},
+		{"denied by policy", func(r *approval.Request) {
+			r.Outcome, r.DecidedBy, r.DecidedAt = approval.OutcomeDenied, approval.ByPolicy(), &at
+		}},
+		{"expired", func(r *approval.Request) { r.Outcome, r.DecidedAt = approval.OutcomeExpired, &at }},
+		{"a decider only", func(r *approval.Request) { r.DecidedBy = approval.ByAccount(other.account.ID) }},
+		{"a decision time only", func(r *approval.Request) { r.DecidedAt = &at }},
+	}
+	for _, c := range cases {
+		r := newApproval(t, f, t0)
+		c.mod(&r)
+		if err := insertApproval(s, f.rep(accepting), r); !errors.Is(err, approval.ErrInvalidRequest) {
+			t.Errorf("insert %s: err = %v, want ErrInvalidRequest", c.name, err)
+		}
+		if got, err := s.GetApprovalRequest(ctx, r.ID, f.account.ID); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("insert %s stored %+v (err %v)", c.name, got, err)
+		}
+	}
+	pending := newApproval(t, f, t0)
+	if err := insertApproval(s, f.rep(accepting), pending); err != nil {
+		t.Fatalf("pending request: %v", err)
+	}
+}
+
+// An answer can name only the account that created the run: a worker
+// cannot record a person of another account, or an unknown one, as having
+// decided.
+func testApprovalDecider(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	other := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	acceptAndRun(t, s, other)
+	req := newApproval(t, f, t0)
+	if err := insertApproval(s, f.rep(accepting), req); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, by := range map[string]approval.Decider{
+		"another account":    approval.ByAccount(other.account.ID),
+		"an unknown account": approval.ByAccount(ids.New(ids.Account)),
+	} {
+		if _, err := decideApproval(s, f.rep(accepting), req.ID, approval.OutcomeAllowed, by); !errors.Is(err, store.ErrForbidden) {
+			t.Errorf("allowed by %s: err = %v, want ErrForbidden", name, err)
+		}
+	}
+	// Another account's worker can't answer it at all, even naming itself.
+	if _, err := decideApproval(s, other.rep(accepting), req.ID, approval.OutcomeAllowed,
+		approval.ByAccount(other.account.ID)); !errors.Is(err, execution.ErrReportRefused) {
+		t.Errorf("answer from another account's worker: err = %v, want ErrReportRefused", err)
+	}
+	if got, err := s.GetApprovalRequest(ctx, req.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, req) {
+		t.Fatalf("refused answers changed the request: %+v, %v", got, err)
+	}
+
+	got, err := decideApproval(s, f.rep(accepting), req.ID, approval.OutcomeDenied, approval.ByAccount(f.account.ID))
+	if err != nil || got.DecidedBy != approval.ByAccount(f.account.ID) || got.Outcome != approval.OutcomeDenied {
+		t.Errorf("denied by the run's account = %+v, %v", got, err)
+	}
+	byPolicy := newApproval(t, f, t0.Add(time.Minute))
+	if err := insertApproval(s, f.rep(accepting), byPolicy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decideApproval(s, f.rep(accepting), byPolicy.ID, approval.OutcomeAllowed, approval.ByPolicy()); err != nil {
+		t.Errorf("allowed by policy: %v", err)
+	}
+}
+
+// Execution, approval and execution event reads show an account only its
+// own runs' rows:
+// another account's are not found, as an unknown id is, and an empty
+// account sees nothing. The unscoped read is for the control plane's own
+// paths.
+func testRunReadsScoped(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	other := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	req := newApproval(t, f, t0)
+	if err := insertApproval(s, f.rep(accepting), req); err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	evts := execEvents(t, s, f.exec.ID)
+	exec := getExec(t, s, f.exec.ID)
+
+	if got, err := s.GetExecution(ctx, f.exec.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, exec) {
+		t.Errorf("get execution by its account = %+v, %v; want %+v", got, err, exec)
+	}
+	if got, err := s.ListExecutions(ctx, f.run.ID, f.account.ID); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], exec) {
+		t.Errorf("list executions by its account = %+v, %v", got, err)
+	}
+	if got, err := s.GetApprovalRequest(ctx, req.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, req) {
+		t.Errorf("get approval by its account = %+v, %v; want %+v", got, err, req)
+	}
+	if got, err := s.ListApprovalRequests(ctx, f.exec.ID, f.account.ID); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], req) {
+		t.Errorf("list approvals by its account = %+v, %v", got, err)
+	}
+	if got, err := s.ListExecutionEvents(ctx, f.exec.ID, f.account.ID); err != nil || len(evts) != 2 || !reflect.DeepEqual(got, evts) {
+		t.Errorf("list events by its account = %+v, %v; want %+v", got, err, evts)
+	}
+
+	for name, acct := range map[string]string{"another account": other.account.ID, "no account": ""} {
+		if got, err := s.GetExecution(ctx, f.exec.ID, acct); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("get execution by %s = %+v, %v; want ErrNotFound", name, got, err)
+		}
+		if got, err := s.ListExecutions(ctx, f.run.ID, acct); err != nil || len(got) != 0 {
+			t.Errorf("list executions by %s = %+v, %v; want none", name, got, err)
+		}
+		if got, err := s.GetApprovalRequest(ctx, req.ID, acct); !errors.Is(err, store.ErrNotFound) {
+			t.Errorf("get approval by %s = %+v, %v; want ErrNotFound", name, got, err)
+		}
+		if got, err := s.ListApprovalRequests(ctx, f.exec.ID, acct); err != nil || len(got) != 0 {
+			t.Errorf("list approvals by %s = %+v, %v; want none", name, got, err)
+		}
+		if got, err := s.ListExecutionEvents(ctx, f.exec.ID, acct); err != nil || len(got) != 0 {
+			t.Errorf("list events by %s = %+v, %v; want none", name, got, err)
+		}
+	}
+	// The other account still sees its own run.
+	if got, err := s.ListExecutions(ctx, other.run.ID, other.account.ID); err != nil || len(got) != 1 || got[0].ID != other.exec.ID {
+		t.Errorf("other account's own executions = %+v, %v", got, err)
+	}
+	if got, err := s.GetExecutionUnscoped(ctx, other.exec.ID); err != nil || got.ID != other.exec.ID {
+		t.Errorf("unscoped get = %+v, %v", got, err)
 	}
 }

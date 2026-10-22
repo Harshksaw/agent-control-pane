@@ -79,7 +79,7 @@ func (f fixture) status(t *testing.T, id string) worker.Status {
 
 func (f fixture) eventTypes(t *testing.T, workerID string) []events.Type {
 	t.Helper()
-	evts, err := f.store.ListEvents(context.Background(), events.SubjectWorker, workerID)
+	evts, err := f.store.ListEventsUnscoped(context.Background(), events.SubjectWorker, workerID)
 	if err != nil {
 		t.Fatal(err)
 	}

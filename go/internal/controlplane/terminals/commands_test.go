@@ -93,7 +93,7 @@ func (f *parallelFixture) sent(t *testing.T) *workerv1.ControlPlaneMessage {
 
 func (f *parallelFixture) eventTypes(t *testing.T, kind events.SubjectKind, id string) []events.Type {
 	t.Helper()
-	evts, err := f.st.ListEvents(context.Background(), kind, id)
+	evts, err := f.st.ListEventsUnscoped(context.Background(), kind, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestStartNewSendsSessionStartAndRecordsWhoAsked(t *testing.T) {
 		start.GetTmuxName() != "" || start.GetReplacesSessionId() != "" {
 		t.Fatalf("SessionStart = %v", start)
 	}
-	evts, _ := f.st.ListEvents(ctx, events.SubjectWorker, f.workerID)
+	evts, _ := f.st.ListEventsUnscoped(ctx, events.SubjectWorker, f.workerID)
 	last := evts[len(evts)-1]
 	if last.Type != events.TerminalSessionStartRequested || last.Payload["account_id"] != pOwner || last.Payload["request_id"] != r.ID {
 		t.Fatalf("event = %+v", last)
@@ -225,7 +225,7 @@ func TestRestartReplacesTheSession(t *testing.T) {
 	if got := f.eventTypes(t, events.SubjectTerminalSession, f.mainID); len(got) != 2 || got[1] != events.TerminalSessionExited {
 		t.Fatalf("old session events = %v", got)
 	}
-	evts, _ := f.st.ListEvents(ctx, events.SubjectTerminalSession, newID)
+	evts, _ := f.st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, newID)
 	if len(evts) != 1 || evts[0].Payload["start_request_id"] != r.ID {
 		t.Fatalf("new session events = %+v", evts)
 	}

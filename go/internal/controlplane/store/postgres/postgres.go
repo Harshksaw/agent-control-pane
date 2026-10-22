@@ -161,8 +161,8 @@ func (s *Store) GetWorker(ctx context.Context, id, accountID string) (store.Work
 	return r, err
 }
 
-// ListEvents implements store.Store.
-func (s *Store) ListEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+// ListEventsUnscoped implements store.Store.
+func (s *Store) ListEventsUnscoped(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+eventCols+` FROM events WHERE subject_kind = $1 AND subject_id = $2 ORDER BY seq`, kind, subjectID)
 	if err != nil {

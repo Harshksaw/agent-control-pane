@@ -101,7 +101,7 @@ func TestSetupWorksOnceAndOnlyWithTheToken(t *testing.T) {
 	if _, _, err := f.svc.Setup(ctx, token, "second@example.com", pw); !errors.Is(err, ErrSetupDone) {
 		t.Errorf("second setup: err = %v, want ErrSetupDone", err)
 	}
-	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, a.ID)
+	evts, _ := f.store.ListEventsUnscoped(ctx, events.SubjectAccount, a.ID)
 	// Setup signs the new account in, so its session is on record too.
 	if len(evts) != 2 || evts[0].Type != events.AccountCreated || evts[0].Payload["via"] != "setup" ||
 		evts[1].Type != events.AccountLoginSucceeded {
@@ -154,7 +154,7 @@ func TestLoginFailuresLookAlike(t *testing.T) {
 	}
 
 	f.svc.background.Wait() // the failure event is written in the background
-	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, a.ID)
+	evts, _ := f.store.ListEventsUnscoped(ctx, events.SubjectAccount, a.ID)
 	var types []events.Type
 	for _, e := range evts {
 		types = append(types, e.Type)
@@ -579,7 +579,7 @@ func TestSignupCreatesAndSignsIn(t *testing.T) {
 	if _, _, err := f.svc.Signup(ctx, "OWNER@example.com", pw, "203.0.113.9"); !errors.Is(err, ErrEmailInUse) {
 		t.Errorf("same email again: err = %v, want ErrEmailInUse", err)
 	}
-	evts, _ := f.store.ListEvents(ctx, events.SubjectAccount, a.ID)
+	evts, _ := f.store.ListEventsUnscoped(ctx, events.SubjectAccount, a.ID)
 	if len(evts) < 2 || evts[0].Type != events.AccountCreated || evts[0].Payload["via"] != "signup" ||
 		evts[1].Type != events.AccountLoginSucceeded {
 		t.Errorf("events = %+v, want account.created via signup, then account.login_succeeded", evts)

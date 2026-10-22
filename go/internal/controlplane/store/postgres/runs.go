@@ -23,13 +23,18 @@ const runCols = `id, account_id, worker_id, agent_type, repo_path, base_ref, tas
 // GetAgentRun implements store.Store.
 func (s *Store) GetAgentRun(ctx context.Context, id, accountID string) (execution.AgentRun, error) {
 	return one(scanRun, "get agent run")(s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs
-		WHERE id = $1 AND ($2 = '' OR account_id = $2)`, id, accountID))
+		WHERE id = $1 AND account_id = $2`, id, accountID))
+}
+
+// GetAgentRunUnscoped implements store.Store.
+func (s *Store) GetAgentRunUnscoped(ctx context.Context, id string) (execution.AgentRun, error) {
+	return one(scanRun, "get agent run")(s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs WHERE id = $1`, id))
 }
 
 // ListAgentRuns implements store.Store.
 func (s *Store) ListAgentRuns(ctx context.Context, accountID string) ([]execution.AgentRun, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs
-		WHERE $1 = '' OR account_id = $1 ORDER BY created_at DESC, id DESC`, accountID)
+		WHERE account_id = $1 ORDER BY created_at DESC, id DESC`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list agent runs: %w", err)
 	}
@@ -41,14 +46,29 @@ const execCols = `id, run_id, attempt, worker_id, coalesce(instance_id, ''), coa
 	coalesce(outcome, ''), coalesce(stop_reason, ''), coalesce(termination, ''), leftover_pids,
 	input_tokens, output_tokens, diff_summary, received_late, integrity_errors`
 
+// ownedRun limits a query on executions to accountID's runs. An empty
+// accountID matches no run.
+const ownedRun = `EXISTS (SELECT 1 FROM agent_runs r WHERE r.id = executions.run_id AND r.account_id = $2)`
+
+// ownedExecution limits a query on approval_requests to accountID's runs.
+const ownedExecution = `EXISTS (SELECT 1 FROM executions e JOIN agent_runs r ON r.id = e.run_id
+	WHERE e.id = approval_requests.execution_id AND r.account_id = $2)`
+
 // GetExecution implements store.Store.
-func (s *Store) GetExecution(ctx context.Context, id string) (execution.Execution, error) {
+func (s *Store) GetExecution(ctx context.Context, id, accountID string) (execution.Execution, error) {
+	return one(scanExecution, "get execution")(s.pool.Query(ctx, `SELECT `+execCols+` FROM executions
+		WHERE id = $1 AND `+ownedRun, id, accountID))
+}
+
+// GetExecutionUnscoped implements store.Store.
+func (s *Store) GetExecutionUnscoped(ctx context.Context, id string) (execution.Execution, error) {
 	return one(scanExecution, "get execution")(s.pool.Query(ctx, `SELECT `+execCols+` FROM executions WHERE id = $1`, id))
 }
 
 // ListExecutions implements store.Store.
-func (s *Store) ListExecutions(ctx context.Context, runID string) ([]execution.Execution, error) {
-	rows, err := s.pool.Query(ctx, `SELECT `+execCols+` FROM executions WHERE run_id = $1 ORDER BY attempt`, runID)
+func (s *Store) ListExecutions(ctx context.Context, runID, accountID string) ([]execution.Execution, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+execCols+` FROM executions
+		WHERE run_id = $1 AND `+ownedRun+` ORDER BY attempt`, runID, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list executions: %w", err)
 	}
@@ -59,18 +79,31 @@ const approvalCols = `id, execution_id, tool_title, tool_kind, paths, asked_at, 
 	coalesce(outcome, ''), coalesce(decided_by, ''), coalesce(decided_by_account_id, ''), decided_at`
 
 // GetApprovalRequest implements store.Store.
-func (s *Store) GetApprovalRequest(ctx context.Context, id string) (approval.Request, error) {
-	return one(scanApproval, "get approval request")(s.pool.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests WHERE id = $1`, id))
+func (s *Store) GetApprovalRequest(ctx context.Context, id, accountID string) (approval.Request, error) {
+	return one(scanApproval, "get approval request")(s.pool.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests
+		WHERE id = $1 AND `+ownedExecution, id, accountID))
 }
 
 // ListApprovalRequests implements store.Store.
-func (s *Store) ListApprovalRequests(ctx context.Context, executionID string) ([]approval.Request, error) {
+func (s *Store) ListApprovalRequests(ctx context.Context, executionID, accountID string) ([]approval.Request, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests
-		WHERE execution_id = $1 ORDER BY asked_at, id`, executionID)
+		WHERE execution_id = $1 AND `+ownedExecution+` ORDER BY asked_at, id`, executionID, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list approval requests: %w", err)
 	}
 	return pgx.CollectRows(rows, scanApproval)
+}
+
+// ListExecutionEvents implements store.Store.
+func (s *Store) ListExecutionEvents(ctx context.Context, executionID, accountID string) ([]events.Event, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+` FROM events
+		WHERE subject_kind = $3 AND subject_id = $1 AND EXISTS (SELECT 1 FROM executions e
+			JOIN agent_runs r ON r.id = e.run_id WHERE e.id = events.subject_id AND r.account_id = $2)
+		ORDER BY seq`, executionID, accountID, string(events.SubjectExecution))
+	if err != nil {
+		return nil, fmt.Errorf("list execution events: %w", err)
+	}
+	return pgx.CollectRows(rows, scanEvent)
 }
 
 func (t *tx) InsertAgentRun(ctx context.Context, r execution.AgentRun) error {
@@ -167,11 +200,12 @@ func (t *tx) checkConnection(ctx context.Context, executionID string, rep store.
 }
 
 func (t *tx) ReportExecution(ctx context.Context, id string, rep store.Reporter, r execution.Report, at time.Time) (execution.Execution, error) {
+	// The session before the execution (lock order, store.Tx).
+	if err := t.checkConnection(ctx, id, rep); err != nil {
+		return execution.Execution{}, err
+	}
 	e, err := t.lockExecution(ctx, id)
 	if err != nil {
-		return e, err
-	}
-	if err := t.checkConnection(ctx, id, rep); err != nil {
 		return e, err
 	}
 	next, err := e.Apply(rep.WorkerID, rep.InstanceID, r, at)
@@ -200,11 +234,11 @@ func (t *tx) MarkExecutionLost(ctx context.Context, id string, at time.Time) (ex
 }
 
 func (t *tx) AppendExecutionEvents(ctx context.Context, id string, rep store.Reporter, evts ...store.ExecutionEvent) (store.EventIngest, error) {
-	e, err := t.lockExecution(ctx, id)
-	if err != nil {
+	if err := t.checkConnection(ctx, id, rep); err != nil {
 		return store.EventIngest{}, err
 	}
-	if err := t.checkConnection(ctx, id, rep); err != nil {
+	e, err := t.lockExecution(ctx, id)
+	if err != nil {
 		return store.EventIngest{}, err
 	}
 	if err := e.CheckEventSender(rep.WorkerID, rep.InstanceID); err != nil {
@@ -236,46 +270,75 @@ func (t *tx) AppendExecutionEvents(ctx context.Context, id string, rep store.Rep
 // fencedExecution locks an execution for a write its worker caused that is
 // not a state report, and applies the event fence to it.
 func (t *tx) fencedExecution(ctx context.Context, id string, rep store.Reporter) error {
-	e, err := t.lockExecution(ctx, id)
-	if err != nil {
+	if err := t.checkConnection(ctx, id, rep); err != nil {
 		return err
 	}
-	if err := t.checkConnection(ctx, id, rep); err != nil {
+	e, err := t.lockExecution(ctx, id)
+	if err != nil {
 		return err
 	}
 	return e.CheckEventSender(rep.WorkerID, rep.InstanceID)
 }
 
 func (t *tx) InsertApprovalRequest(ctx context.Context, rep store.Reporter, r approval.Request) error {
+	if !r.Pending() || r.DecidedBy != (approval.Decider{}) || r.DecidedAt != nil {
+		return fmt.Errorf("%w: %s is stored as asked; an answer is recorded by deciding it", approval.ErrInvalidRequest, r.ID)
+	}
 	if err := t.fencedExecution(ctx, r.ExecutionID, rep); err != nil {
 		return err
 	}
+	// The answer columns are left null: a request is always stored pending.
 	_, err := t.Exec(ctx, `
-		INSERT INTO approval_requests (id, execution_id, tool_title, tool_kind, paths, asked_at, expires_at,
-			outcome, decided_by, decided_by_account_id, decided_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, NULLIF($8, ''), NULLIF($9, ''), NULLIF($10, ''), $11)`,
-		r.ID, r.ExecutionID, r.Call.Title, string(r.Call.Kind), texts(r.Call.Paths), r.AskedAt, r.ExpiresAt,
-		string(r.Outcome), string(r.DecidedBy.Kind), r.DecidedBy.AccountID, r.DecidedAt)
+		INSERT INTO approval_requests (id, execution_id, tool_title, tool_kind, paths, asked_at, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		r.ID, r.ExecutionID, r.Call.Title, string(r.Call.Kind), texts(r.Call.Paths), r.AskedAt, r.ExpiresAt)
 	return insertErr("insert approval request", err)
 }
 
 func (t *tx) DecideApprovalRequest(ctx context.Context, rep store.Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error) {
+	// The execution is locked before the request (lock order, store.Tx).
+	// A request never moves to another execution, so reading which one it
+	// belongs to needs no lock.
+	var executionID, owner string
+	err := t.QueryRow(ctx, `SELECT a.execution_id, r.account_id FROM approval_requests a
+		JOIN executions e ON e.id = a.execution_id JOIN agent_runs r ON r.id = e.run_id
+		WHERE a.id = $1`, id).Scan(&executionID, &owner)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return approval.Request{}, fmt.Errorf("decide approval request %s: %w", id, store.ErrNotFound)
+	}
+	if err != nil {
+		return approval.Request{}, fmt.Errorf("decide approval request %s: %w", id, err)
+	}
+	if err := t.fencedExecution(ctx, executionID, rep); err != nil {
+		return approval.Request{}, err
+	}
 	r, err := one(scanApproval, "get approval request")(t.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests WHERE id = $1 FOR UPDATE`, id))
 	if err != nil {
 		return r, err
 	}
-	if err := t.fencedExecution(ctx, r.ExecutionID, rep); err != nil {
-		return r, err
+	if by.Kind == approval.DecidedByAccount && by.AccountID != owner {
+		return r, fmt.Errorf("decide approval request %s: account %s did not create its run: %w", id, by.AccountID, store.ErrForbidden)
 	}
 	next, err := r.Decide(o, by, at)
 	if err != nil {
 		return r, err
 	}
-	if err := updateOne("decide approval request", id)(t.Exec(ctx, `
-		UPDATE approval_requests SET outcome = $2, decided_by = NULLIF($3, ''),
+	// The statement itself refuses an answer to a request already answered,
+	// or one naming an account other than the run's.
+	tag, err := t.Exec(ctx, `
+		UPDATE approval_requests a SET outcome = $2, decided_by = NULLIF($3, ''),
 			decided_by_account_id = NULLIF($4, ''), decided_at = $5
-		WHERE id = $1`, id, string(next.Outcome), string(next.DecidedBy.Kind), next.DecidedBy.AccountID, next.DecidedAt)); err != nil {
-		return r, err
+		FROM executions e JOIN agent_runs r ON r.id = e.run_id
+		WHERE a.id = $1 AND e.id = a.execution_id AND a.outcome IS NULL
+			AND ($4 = '' OR r.account_id = $4)`,
+		id, string(next.Outcome), string(next.DecidedBy.Kind), next.DecidedBy.AccountID, next.DecidedAt)
+	if err != nil {
+		return r, fmt.Errorf("decide approval request %s: %w", id, err)
+	}
+	if tag.RowsAffected() == 0 {
+		// Only the statement's own guards get here; the request was locked
+		// pending and the account checked above.
+		return r, fmt.Errorf("%w: %s: no pending request matched the update", approval.ErrAlreadyDecided, id)
 	}
 	return one(scanApproval, "get approval request")(t.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests WHERE id = $1`, id))
 }

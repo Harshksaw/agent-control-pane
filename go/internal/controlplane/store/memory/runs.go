@@ -22,8 +22,18 @@ import (
 func (m *Store) GetAgentRun(_ context.Context, id, accountID string) (execution.AgentRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.ownedRun(id, accountID) {
+		return execution.AgentRun{}, store.ErrNotFound
+	}
+	return m.state.runs[id], nil
+}
+
+// GetAgentRunUnscoped implements store.Store.
+func (m *Store) GetAgentRunUnscoped(_ context.Context, id string) (execution.AgentRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	r, ok := m.state.runs[id]
-	if !ok || (accountID != "" && r.AccountID != accountID) {
+	if !ok {
 		return execution.AgentRun{}, store.ErrNotFound
 	}
 	return r, nil
@@ -35,7 +45,7 @@ func (m *Store) ListAgentRuns(_ context.Context, accountID string) ([]execution.
 	defer m.mu.Unlock()
 	var out []execution.AgentRun
 	for _, r := range m.state.runs {
-		if accountID == "" || r.AccountID == accountID {
+		if accountID != "" && r.AccountID == accountID {
 			out = append(out, r)
 		}
 	}
@@ -49,8 +59,31 @@ func (m *Store) ListAgentRuns(_ context.Context, accountID string) ([]execution.
 	return out, nil
 }
 
+// ownedRun reports whether runID is one of accountID's runs. An empty
+// accountID owns none. The caller holds m.mu.
+func (m *Store) ownedRun(runID, accountID string) bool {
+	r, ok := m.state.runs[runID]
+	return ok && accountID != "" && r.AccountID == accountID
+}
+
+// ownedExecution is ownedRun for an execution.
+func (m *Store) ownedExecution(executionID, accountID string) bool {
+	e, ok := m.state.execs[executionID]
+	return ok && m.ownedRun(e.RunID, accountID)
+}
+
 // GetExecution implements store.Store.
-func (m *Store) GetExecution(_ context.Context, id string) (execution.Execution, error) {
+func (m *Store) GetExecution(_ context.Context, id, accountID string) (execution.Execution, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ownedExecution(id, accountID) {
+		return execution.Execution{}, store.ErrNotFound
+	}
+	return copyExecution(m.state.execs[id]), nil
+}
+
+// GetExecutionUnscoped implements store.Store.
+func (m *Store) GetExecutionUnscoped(_ context.Context, id string) (execution.Execution, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	e, ok := m.state.execs[id]
@@ -61,9 +94,12 @@ func (m *Store) GetExecution(_ context.Context, id string) (execution.Execution,
 }
 
 // ListExecutions implements store.Store.
-func (m *Store) ListExecutions(_ context.Context, runID string) ([]execution.Execution, error) {
+func (m *Store) ListExecutions(_ context.Context, runID, accountID string) ([]execution.Execution, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.ownedRun(runID, accountID) {
+		return nil, nil
+	}
 	var out []execution.Execution
 	for _, e := range m.state.execs {
 		if e.RunID == runID {
@@ -75,20 +111,23 @@ func (m *Store) ListExecutions(_ context.Context, runID string) ([]execution.Exe
 }
 
 // GetApprovalRequest implements store.Store.
-func (m *Store) GetApprovalRequest(_ context.Context, id string) (approval.Request, error) {
+func (m *Store) GetApprovalRequest(_ context.Context, id, accountID string) (approval.Request, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	r, ok := m.state.approvals[id]
-	if !ok {
+	if !ok || !m.ownedExecution(r.ExecutionID, accountID) {
 		return approval.Request{}, store.ErrNotFound
 	}
 	return copyApproval(r), nil
 }
 
 // ListApprovalRequests implements store.Store.
-func (m *Store) ListApprovalRequests(_ context.Context, executionID string) ([]approval.Request, error) {
+func (m *Store) ListApprovalRequests(_ context.Context, executionID, accountID string) ([]approval.Request, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.ownedExecution(executionID, accountID) {
+		return nil, nil
+	}
 	var out []approval.Request
 	for _, r := range m.state.approvals {
 		if r.ExecutionID == executionID {
@@ -101,6 +140,22 @@ func (m *Store) ListApprovalRequests(_ context.Context, executionID string) ([]a
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	return out, nil
+}
+
+// ListExecutionEvents implements store.Store.
+func (m *Store) ListExecutionEvents(_ context.Context, executionID, accountID string) ([]events.Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ownedExecution(executionID, accountID) {
+		return nil, nil
+	}
+	var out []events.Event
+	for _, e := range m.state.events {
+		if e.SubjectKind == events.SubjectExecution && e.SubjectID == executionID {
+			out = append(out, e)
+		}
+	}
 	return out, nil
 }
 
@@ -175,11 +230,12 @@ func (t *tx) checkConnection(executionID string, rep store.Reporter) error {
 }
 
 func (t *tx) ReportExecution(_ context.Context, id string, rep store.Reporter, r execution.Report, at time.Time) (execution.Execution, error) {
+	// The session before the execution, as store/postgres locks them.
+	if err := t.checkConnection(id, rep); err != nil {
+		return execution.Execution{}, err
+	}
 	e, err := t.lockExecution(id)
 	if err != nil {
-		return e, err
-	}
-	if err := t.checkConnection(id, rep); err != nil {
 		return e, err
 	}
 	next, err := e.Apply(rep.WorkerID, rep.InstanceID, r, at)
@@ -204,11 +260,11 @@ func (t *tx) MarkExecutionLost(_ context.Context, id string, at time.Time) (exec
 }
 
 func (t *tx) AppendExecutionEvents(_ context.Context, id string, rep store.Reporter, evts ...store.ExecutionEvent) (store.EventIngest, error) {
-	e, err := t.lockExecution(id)
-	if err != nil {
+	if err := t.checkConnection(id, rep); err != nil {
 		return store.EventIngest{}, err
 	}
-	if err := t.checkConnection(id, rep); err != nil {
+	e, err := t.lockExecution(id)
+	if err != nil {
 		return store.EventIngest{}, err
 	}
 	if err := e.CheckEventSender(rep.WorkerID, rep.InstanceID); err != nil {
@@ -241,17 +297,20 @@ func (t *tx) AppendExecutionEvents(_ context.Context, id string, rep store.Repor
 // fencedExecution applies the event fence to a write its worker caused
 // that is not a state report.
 func (t *tx) fencedExecution(id string, rep store.Reporter) error {
+	if err := t.checkConnection(id, rep); err != nil {
+		return err
+	}
 	e, err := t.lockExecution(id)
 	if err != nil {
 		return fmt.Errorf("execution %s: %w", id, err)
-	}
-	if err := t.checkConnection(id, rep); err != nil {
-		return err
 	}
 	return e.CheckEventSender(rep.WorkerID, rep.InstanceID)
 }
 
 func (t *tx) InsertApprovalRequest(_ context.Context, rep store.Reporter, r approval.Request) error {
+	if !r.Pending() || r.DecidedBy != (approval.Decider{}) || r.DecidedAt != nil {
+		return fmt.Errorf("%w: %s is stored as asked; an answer is recorded by deciding it", approval.ErrInvalidRequest, r.ID)
+	}
 	if err := t.fencedExecution(r.ExecutionID, rep); err != nil {
 		return err
 	}
@@ -265,13 +324,14 @@ func (t *tx) InsertApprovalRequest(_ context.Context, rep store.Reporter, r appr
 func (t *tx) DecideApprovalRequest(_ context.Context, rep store.Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error) {
 	r, ok := t.state.approvals[id]
 	if !ok {
-		return approval.Request{}, store.ErrNotFound
+		return approval.Request{}, fmt.Errorf("decide approval request %s: %w", id, store.ErrNotFound)
 	}
 	if err := t.fencedExecution(r.ExecutionID, rep); err != nil {
-		return r, err
+		return approval.Request{}, err
 	}
-	if _, ok := t.state.accounts[by.AccountID]; by.AccountID != "" && !ok {
-		return r, fmt.Errorf("decide approval request %s: unknown account %s", id, by.AccountID)
+	owner := t.state.runs[t.state.execs[r.ExecutionID].RunID].AccountID
+	if by.Kind == approval.DecidedByAccount && by.AccountID != owner {
+		return r, fmt.Errorf("decide approval request %s: account %s did not create its run: %w", id, by.AccountID, store.ErrForbidden)
 	}
 	next, err := r.Decide(o, by, at)
 	if err != nil {
