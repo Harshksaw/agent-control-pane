@@ -175,7 +175,7 @@ func (e *Executor) Cancel(executionID string) error {
 // worker_restarted (limit_reached if the backstop ended it) and reported
 // only if it is verified (failure model F4, F12). Done closes when it has
 // ended.
-var ErrRecovering = errors.New("the execution is being recovered from an earlier worker process, which already stops it")
+var ErrRecovering = errors.New("the execution is being recovered from an earlier worker process, and the recovery already stops it")
 
 // Stop stops an execution for reason: StopCancelled, StopRevoked,
 // StopWorkerShutdown or StopUnknownExecution (the control plane answered
