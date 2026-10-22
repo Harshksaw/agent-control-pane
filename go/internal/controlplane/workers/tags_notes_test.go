@@ -69,7 +69,7 @@ func TestUpdateSetsAndClearsTagsAndNotesWithAnEventPerChange(t *testing.T) {
 	if !equalTypes(got, want...) {
 		t.Errorf("events = %v, want %v", got, want)
 	}
-	evts, err := f.store.ListEvents(ctx, events.SubjectWorker, id)
+	evts, err := f.store.ListEventsUnscoped(ctx, events.SubjectWorker, id)
 	if err != nil {
 		t.Fatal(err)
 	}

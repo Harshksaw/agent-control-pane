@@ -260,7 +260,7 @@ func TestStreamCarriesAttachSnapshotInputResizeAndOutput(t *testing.T) {
 	}
 
 	// Input is recorded as a byte count, never the bytes.
-	evts, err := s.st.ListEvents(ctx, events.SubjectTerminalSession, sessionID)
+	evts, err := s.st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, sessionID)
 	if err != nil {
 		t.Fatal(err)
 	}

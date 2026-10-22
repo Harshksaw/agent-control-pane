@@ -179,7 +179,7 @@ func mustIngest(t *testing.T, s store.Store, id string, rep store.Reporter, evts
 
 func execEvents(t *testing.T, s store.Store, id string) []events.Event {
 	t.Helper()
-	got, err := s.ListEvents(context.Background(), events.SubjectExecution, id)
+	got, err := s.ListEventsUnscoped(context.Background(), events.SubjectExecution, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,11 +209,17 @@ func testAgentRuns(t *testing.T, s store.Store) {
 	if err != nil || !reflect.DeepEqual(got, f.run) {
 		t.Fatalf("get by owner = %+v, %v; want %+v", got, err, f.run)
 	}
-	if _, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil {
-		t.Errorf("get by internal caller: %v", err)
+	if got, err := s.GetAgentRunUnscoped(ctx, f.run.ID); err != nil || !reflect.DeepEqual(got, f.run) {
+		t.Errorf("get by internal caller = %+v, %v", got, err)
+	}
+	if _, err := s.GetAgentRunUnscoped(ctx, ids.New(ids.AgentRun)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown run, unscoped: err = %v, want ErrNotFound", err)
 	}
 	if _, err := s.GetAgentRun(ctx, f.run.ID, ids.New(ids.Account)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("get by another account: err = %v, want ErrNotFound", err)
+	}
+	if _, err := s.GetAgentRun(ctx, f.run.ID, ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("get by no account: err = %v, want ErrNotFound", err)
 	}
 
 	// A second run, later, for the same account; and one for another.
@@ -225,8 +231,11 @@ func testAgentRuns(t *testing.T, s store.Store) {
 	if err != nil || len(list) != 2 || list[0].ID != later.ID || list[1].ID != f.run.ID {
 		t.Errorf("list = %+v, %v; want [later, first]", list, err)
 	}
-	if all, _ := s.ListAgentRuns(ctx, ""); len(all) != 3 {
-		t.Errorf("list all = %d runs, want 3", len(all))
+	if none, err := s.ListAgentRuns(ctx, ""); err != nil || len(none) != 0 {
+		t.Errorf("list by no account = %+v, %v; want none", none, err)
+	}
+	if theirs, err := s.ListAgentRuns(ctx, other.account.ID); err != nil || len(theirs) != 1 || theirs[0].ID != other.run.ID {
+		t.Errorf("list by the other account = %+v, %v; want only its run", theirs, err)
 	}
 
 	// Placing a run on another account's worker, or an unknown one.
@@ -256,7 +265,7 @@ func testAgentRuns(t *testing.T, s store.Store) {
 		want = r
 		return tx.UpdateAgentRun(ctx, r)
 	})
-	if got, err := s.GetAgentRun(ctx, f.run.ID, ""); err != nil || !reflect.DeepEqual(got, want) {
+	if got, err := s.GetAgentRun(ctx, f.run.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, want) {
 		t.Errorf("after update = %+v, %v; want %+v", got, err, want)
 	}
 }
@@ -800,7 +809,8 @@ func testApprovalDecider(t *testing.T, s store.Store) {
 	}
 }
 
-// Execution and approval reads show an account only its own runs' rows:
+// Execution, approval and execution event reads show an account only its
+// own runs' rows:
 // another account's are not found, as an unknown id is, and an empty
 // account sees nothing. The unscoped read is for the control plane's own
 // paths.
@@ -813,6 +823,8 @@ func testRunReadsScoped(t *testing.T, s store.Store) {
 	if err := insertApproval(s, f.rep(accepting), req); err != nil {
 		t.Fatal(err)
 	}
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	evts := execEvents(t, s, f.exec.ID)
 	exec := getExec(t, s, f.exec.ID)
 
 	if got, err := s.GetExecution(ctx, f.exec.ID, f.account.ID); err != nil || !reflect.DeepEqual(got, exec) {
@@ -827,6 +839,9 @@ func testRunReadsScoped(t *testing.T, s store.Store) {
 	if got, err := s.ListApprovalRequests(ctx, f.exec.ID, f.account.ID); err != nil || len(got) != 1 || !reflect.DeepEqual(got[0], req) {
 		t.Errorf("list approvals by its account = %+v, %v", got, err)
 	}
+	if got, err := s.ListExecutionEvents(ctx, f.exec.ID, f.account.ID); err != nil || len(evts) != 2 || !reflect.DeepEqual(got, evts) {
+		t.Errorf("list events by its account = %+v, %v; want %+v", got, err, evts)
+	}
 
 	for name, acct := range map[string]string{"another account": other.account.ID, "no account": ""} {
 		if got, err := s.GetExecution(ctx, f.exec.ID, acct); !errors.Is(err, store.ErrNotFound) {
@@ -840,6 +855,9 @@ func testRunReadsScoped(t *testing.T, s store.Store) {
 		}
 		if got, err := s.ListApprovalRequests(ctx, f.exec.ID, acct); err != nil || len(got) != 0 {
 			t.Errorf("list approvals by %s = %+v, %v; want none", name, got, err)
+		}
+		if got, err := s.ListExecutionEvents(ctx, f.exec.ID, acct); err != nil || len(got) != 0 {
+			t.Errorf("list events by %s = %+v, %v; want none", name, got, err)
 		}
 	}
 	// The other account still sees its own run.

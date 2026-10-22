@@ -22,8 +22,18 @@ import (
 func (m *Store) GetAgentRun(_ context.Context, id, accountID string) (execution.AgentRun, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if !m.ownedRun(id, accountID) {
+		return execution.AgentRun{}, store.ErrNotFound
+	}
+	return m.state.runs[id], nil
+}
+
+// GetAgentRunUnscoped implements store.Store.
+func (m *Store) GetAgentRunUnscoped(_ context.Context, id string) (execution.AgentRun, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	r, ok := m.state.runs[id]
-	if !ok || (accountID != "" && r.AccountID != accountID) {
+	if !ok {
 		return execution.AgentRun{}, store.ErrNotFound
 	}
 	return r, nil
@@ -35,7 +45,7 @@ func (m *Store) ListAgentRuns(_ context.Context, accountID string) ([]execution.
 	defer m.mu.Unlock()
 	var out []execution.AgentRun
 	for _, r := range m.state.runs {
-		if accountID == "" || r.AccountID == accountID {
+		if accountID != "" && r.AccountID == accountID {
 			out = append(out, r)
 		}
 	}
@@ -130,6 +140,22 @@ func (m *Store) ListApprovalRequests(_ context.Context, executionID, accountID s
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	return out, nil
+}
+
+// ListExecutionEvents implements store.Store.
+func (m *Store) ListExecutionEvents(_ context.Context, executionID, accountID string) ([]events.Event, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.ownedExecution(executionID, accountID) {
+		return nil, nil
+	}
+	var out []events.Event
+	for _, e := range m.state.events {
+		if e.SubjectKind == events.SubjectExecution && e.SubjectID == executionID {
+			out = append(out, e)
+		}
+	}
 	return out, nil
 }
 

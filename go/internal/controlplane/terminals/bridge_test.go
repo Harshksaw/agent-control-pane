@@ -151,7 +151,7 @@ func TestExitedStatusEndsTheSession(t *testing.T) {
 	if rec.Live() {
 		t.Fatal("the session is still live after STATE_EXITED")
 	}
-	evts, err := f.st.ListEvents(ctx, events.SubjectTerminalSession, f.sessionID)
+	evts, err := f.st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, f.sessionID)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}

@@ -23,13 +23,18 @@ const runCols = `id, account_id, worker_id, agent_type, repo_path, base_ref, tas
 // GetAgentRun implements store.Store.
 func (s *Store) GetAgentRun(ctx context.Context, id, accountID string) (execution.AgentRun, error) {
 	return one(scanRun, "get agent run")(s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs
-		WHERE id = $1 AND ($2 = '' OR account_id = $2)`, id, accountID))
+		WHERE id = $1 AND account_id = $2`, id, accountID))
+}
+
+// GetAgentRunUnscoped implements store.Store.
+func (s *Store) GetAgentRunUnscoped(ctx context.Context, id string) (execution.AgentRun, error) {
+	return one(scanRun, "get agent run")(s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs WHERE id = $1`, id))
 }
 
 // ListAgentRuns implements store.Store.
 func (s *Store) ListAgentRuns(ctx context.Context, accountID string) ([]execution.AgentRun, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+runCols+` FROM agent_runs
-		WHERE $1 = '' OR account_id = $1 ORDER BY created_at DESC, id DESC`, accountID)
+		WHERE account_id = $1 ORDER BY created_at DESC, id DESC`, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list agent runs: %w", err)
 	}
@@ -87,6 +92,18 @@ func (s *Store) ListApprovalRequests(ctx context.Context, executionID, accountID
 		return nil, fmt.Errorf("list approval requests: %w", err)
 	}
 	return pgx.CollectRows(rows, scanApproval)
+}
+
+// ListExecutionEvents implements store.Store.
+func (s *Store) ListExecutionEvents(ctx context.Context, executionID, accountID string) ([]events.Event, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+` FROM events
+		WHERE subject_kind = $3 AND subject_id = $1 AND EXISTS (SELECT 1 FROM executions e
+			JOIN agent_runs r ON r.id = e.run_id WHERE e.id = events.subject_id AND r.account_id = $2)
+		ORDER BY seq`, executionID, accountID, string(events.SubjectExecution))
+	if err != nil {
+		return nil, fmt.Errorf("list execution events: %w", err)
+	}
+	return pgx.CollectRows(rows, scanEvent)
 }
 
 func (t *tx) InsertAgentRun(ctx context.Context, r execution.AgentRun) error {
@@ -319,7 +336,9 @@ func (t *tx) DecideApprovalRequest(ctx context.Context, rep store.Reporter, id s
 		return r, fmt.Errorf("decide approval request %s: %w", id, err)
 	}
 	if tag.RowsAffected() == 0 {
-		return r, fmt.Errorf("decide approval request %s: not pending, or not the run's account: %w", id, store.ErrForbidden)
+		// Only the statement's own guards get here; the request was locked
+		// pending and the account checked above.
+		return r, fmt.Errorf("%w: %s: no pending request matched the update", approval.ErrAlreadyDecided, id)
 	}
 	return one(scanApproval, "get approval request")(t.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests WHERE id = $1`, id))
 }

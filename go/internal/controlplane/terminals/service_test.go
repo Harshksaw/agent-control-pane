@@ -57,7 +57,7 @@ func TestEnsureIsIdempotentAndWritesOneEvent(t *testing.T) {
 		t.Fatalf("id = %q, want a tsess_ id", a.ID)
 	}
 
-	evts, err := st.ListEvents(ctx, events.SubjectTerminalSession, a.ID)
+	evts, err := st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, a.ID)
 	if err != nil {
 		t.Fatalf("list events: %v", err)
 	}
@@ -92,7 +92,7 @@ func TestRecordInputStoresCountsNotBytes(t *testing.T) {
 		t.Fatalf("record input: %v", err)
 	}
 
-	evts, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+	evts, _ := st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, cs.ID)
 	last := evts[len(evts)-1]
 	if last.Type != events.TerminalSessionInputSent {
 		t.Fatalf("type = %q", last.Type)
@@ -111,12 +111,12 @@ func TestRecordInputRejectsANegativeCount(t *testing.T) {
 	seedWorker(t, st, "worker_x")
 	svc := newService(st)
 	cs, _ := svc.Ensure(ctx, "worker_x", "ro-main", "claude-code", "/srv/project")
-	before, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+	before, _ := st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, cs.ID)
 
 	if err := svc.RecordInput(ctx, cs.ID, -1); err == nil {
 		t.Fatal("record input accepted a negative byte count")
 	}
-	after, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+	after, _ := st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, cs.ID)
 	if len(after) != len(before) {
 		t.Fatalf("events = %d, want %d: a rejected count must write nothing", len(after), len(before))
 	}
@@ -154,7 +154,7 @@ func TestRecordExitTwiceWritesOneEvent(t *testing.T) {
 			t.Fatalf("record exit #%d: %v", i+1, err)
 		}
 	}
-	evts, _ := st.ListEvents(ctx, events.SubjectTerminalSession, cs.ID)
+	evts, _ := st.ListEventsUnscoped(ctx, events.SubjectTerminalSession, cs.ID)
 	exits := 0
 	for _, e := range evts {
 		if e.Type == events.TerminalSessionExited {

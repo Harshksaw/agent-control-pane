@@ -69,25 +69,29 @@ type Store interface {
 	// ended, newest first. An unknown worker has none.
 	ListTerminalSessions(ctx context.Context, workerID string) ([]TerminalSessionRecord, error)
 
-	// ListEvents returns the ledger entries about one subject, oldest first.
-	ListEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error)
+	// ListEventsUnscoped returns the ledger entries about one subject,
+	// oldest first, whoever owns the subject. Only the control plane's own
+	// paths call it; a person's view of an execution's events goes through
+	// ListExecutionEvents.
+	ListEventsUnscoped(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error)
 
-	// GetAgentRun returns one run. A run that accountID did not create is
-	// ErrNotFound, so its existence is not revealed. An empty accountID
-	// matches any run.
+	// Runs, executions, approval requests and execution events belong to
+	// the account that created the run. Their reads take that account and
+	// hide everyone else's: another account's row is ErrNotFound, and a
+	// list under another account's parent is empty, the same as for an
+	// unknown id, so its existence is not revealed. An empty accountID
+	// matches nothing. The control plane's own paths, which act on a
+	// worker's report or a deadline rather than a person's request, use the
+	// Unscoped reads, and never with an id a person sent. (ListWorkers and
+	// GetWorker still treat an empty accountID as any account.)
+
+	// GetAgentRun returns one of accountID's runs.
 	GetAgentRun(ctx context.Context, id, accountID string) (execution.AgentRun, error)
-	// ListAgentRuns returns accountID's runs, newest first. An empty
-	// accountID lists every run.
+	// GetAgentRunUnscoped returns one run, whoever created it. Only the
+	// control plane's own paths call it.
+	GetAgentRunUnscoped(ctx context.Context, id string) (execution.AgentRun, error)
+	// ListAgentRuns returns accountID's runs, newest first.
 	ListAgentRuns(ctx context.Context, accountID string) ([]execution.AgentRun, error)
-	// Executions and approval requests belong to the account that created
-	// their run. Their reads take that account and hide everyone else's: an
-	// execution or request of another account's run is ErrNotFound, and a
-	// list of one is empty, the same as for an unknown id, so its existence
-	// is not revealed. Unlike GetAgentRun, an empty accountID matches
-	// nothing. The control plane's own paths, which act on a worker's
-	// report or a deadline rather than a person's request, use the Unscoped
-	// reads, and never with an id a person sent.
-
 	// GetExecution returns one execution of accountID's runs.
 	GetExecution(ctx context.Context, id, accountID string) (execution.Execution, error)
 	// GetExecutionUnscoped returns one execution, whoever's run it is. Only
@@ -101,6 +105,9 @@ type Store interface {
 	// ListApprovalRequests returns the approval requests of one execution of
 	// accountID's runs, oldest first.
 	ListApprovalRequests(ctx context.Context, executionID, accountID string) ([]approval.Request, error)
+	// ListExecutionEvents returns the ledger entries about one execution of
+	// accountID's runs, oldest first.
+	ListExecutionEvents(ctx context.Context, executionID, accountID string) ([]events.Event, error)
 
 	// Ping checks that the store is reachable.
 	Ping(ctx context.Context) error
@@ -186,7 +193,10 @@ func (r TerminalSessionRecord) Live() bool { return r.EndedAt == nil }
 // connection) before its execution, as a hello or a heartbeat expiry does
 // before it touches the worker's executions; and answering an approval
 // request locks the execution before the request, as ending an execution
-// and closing its pending requests does.
+// and closing its pending requests does. A worker's write holds its session
+// FOR SHARE (to check it is still the open connection) until the
+// transaction ends, so that transaction must not later update the session:
+// two holders both upgrading their share lock deadlock.
 type Tx interface {
 	// UpsertWorker inserts the worker or updates its descriptive fields and
 	// LastConnectedAt. FirstSeenAt, Name, Icon, Tags and Notes are never

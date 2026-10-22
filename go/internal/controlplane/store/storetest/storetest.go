@@ -393,7 +393,7 @@ func testEvents(t *testing.T, s store.Store) {
 	other := events.New(events.WorkerRegistered, events.SubjectWorker, ids.New(ids.Worker), t0, nil)
 	tx(t, s, func(tx store.Tx) error { return tx.AppendEvents(ctx, e1, e2, other) })
 
-	got, err := s.ListEvents(ctx, events.SubjectWorker, subject)
+	got, err := s.ListEventsUnscoped(ctx, events.SubjectWorker, subject)
 	if err != nil {
 		t.Fatal(err)
 	}
