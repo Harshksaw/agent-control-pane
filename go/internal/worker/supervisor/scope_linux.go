@@ -75,9 +75,14 @@ func (s *SystemdScope) Unit(executionID string) string {
 // Start implements Containment. systemd-run creates the scope with itself
 // in it and then execs the agent, so the agent keeps systemd-run's PID and
 // is inside the cgroup from its first instruction.
+//
+// If the agent is not seen in its scope, it may still have run, outside
+// it, and started children before it was killed. So a failure after
+// systemd-run started is stopped like any execution, by its unit and its
+// tag, and verified before the StartError says so.
 func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	if spec.RuntimeMax <= 0 {
-		return nil, errors.New("a scope needs a runtime limit")
+		return nil, nothingStarted(errors.New("a scope needs a runtime limit"))
 	}
 	unit := s.Unit(spec.ExecutionID)
 	args := []string{
@@ -91,7 +96,7 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	cmd := exec.Command("systemd-run", append(args, spec.Args...)...)
 	p, err := startPiped(cmd, spec)
 	if err != nil {
-		return nil, err
+		return nil, nothingStarted(err)
 	}
 	cg, err := waitForCgroup(cmd.Process.Pid, unit, p.exited)
 	if err != nil {
@@ -99,8 +104,10 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 		_ = p.Stdin.Close()
 		_ = p.Stdout.Close()
 		<-p.exited
-		_ = systemctl(context.Background(), "stop", unit)
-		return nil, fmt.Errorf("start scope %s: %w", unit, err)
+		ctx := context.Background()
+		term := s.Stop(ctx, spec.ExecutionID, Handle{Kind: KindSystemdScope, Unit: unit})
+		_ = systemctl(ctx, "stop", unit)
+		return nil, &StartError{Err: fmt.Errorf("start scope %s: %w", unit, err), Termination: term}
 	}
 	p.Handle = Handle{Kind: KindSystemdScope, PID: cmd.Process.Pid, Unit: unit, CGroup: cg}
 	return p, nil

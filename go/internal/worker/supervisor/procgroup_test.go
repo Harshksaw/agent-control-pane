@@ -5,6 +5,7 @@ package supervisor_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"slices"
 	"strconv"
@@ -95,4 +96,14 @@ func sessionOf(t *testing.T, pid int) int {
 		t.Fatal(err)
 	}
 	return sid
+}
+
+// A process that could not be started left nothing behind, and says so.
+func TestProcessGroupFailedStartIsVerified(t *testing.T) {
+	g := supervisor.NewProcessGroup(supervisor.StopTimings{})
+	_, err := g.Start(supervisor.Spec{ExecutionID: ids.New(ids.Execution), Path: "/nonexistent/agent", Env: os.Environ()})
+	var se *supervisor.StartError
+	if !errors.As(err, &se) || !se.Termination.Verified {
+		t.Fatalf("start error = %T %v", err, err)
+	}
 }

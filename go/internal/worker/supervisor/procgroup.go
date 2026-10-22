@@ -43,7 +43,9 @@ func (g *ProcessGroup) Start(spec Spec) (*Process, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	p, err := startPiped(cmd, spec)
 	if err != nil {
-		return nil, err
+		// The process was never started, or its exec failed and it was
+		// reaped: nothing of the execution exists.
+		return nil, nothingStarted(err)
 	}
 	p.Handle = Handle{Kind: KindProcessGroup, PID: cmd.Process.Pid, PGID: cmd.Process.Pid}
 	g.mu.Lock()

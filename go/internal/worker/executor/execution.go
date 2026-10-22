@@ -236,7 +236,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	d := x.record().Dispatch
 	ctx := context.Background()
 	end := EndReport{Containment: e.cfg.Containment.Kind()}
-	// Nothing was started: nothing can be left over.
+	// Nothing of the agent was started yet: nothing can be left over.
 	notStarted := func(reason StopReason, err error) EndReport {
 		end.Outcome, end.StopReason, end.Error = OutcomeFailed, reason, err.Error()
 		end.Termination = TerminationVerified
@@ -296,7 +296,22 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 		RuntimeMax: d.Limits.Duration + e.cfg.BackstopGrace,
 	})
 	if err != nil {
-		return notStarted(StopAgentFailed, err)
+		// Something may have run before the start failed: only the
+		// containment can say that nothing is left.
+		end.Outcome, end.StopReason, end.Error = OutcomeFailed, StopAgentFailed, err.Error()
+		end.Termination = TerminationUnverified
+		var se *supervisor.StartError
+		if errors.As(err, &se) {
+			if se.Termination.Verified {
+				end.Termination = TerminationVerified
+			}
+			end.LeftoverPIDs = se.Termination.Leftover
+			if se.Termination.Detail != "" {
+				e.log.Warn("the agent's containment failed to start", "execution_id", x.id,
+					"verified", se.Termination.Verified, "leftover_pids", se.Termination.Leftover, "detail", se.Termination.Detail)
+			}
+		}
+		return end
 	}
 	x.mu.Lock()
 	x.proc = proc
