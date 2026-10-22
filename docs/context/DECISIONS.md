@@ -695,3 +695,27 @@ too.
 webhook (polling needs nothing exposed); running a commit's code as a user
 that can write statuses or as `ubuntu`; testing against the production
 Postgres container; D-033's `ro-deploy` SSH user and forced key.
+
+## D-037 · 2026-10-21 · For now Claude Code also builds the UI, and merges its own PRs once a challenger passes them
+
+Asked for by the owner on 21 Oct: "continue, run agents one by one for
+each, in detail, and accomplish, verify, challenge all … forget other
+agents for now".
+
+- **D-017 is suspended, not withdrawn.** Claude Code takes the UI tasks
+  too (P8, N3, U11–U18) until the owner hands UI back to Gemini or Codex.
+  UI work still follows the API contract (OpenAPI, `@ro/api-client`).
+- **One task at a time.** For each task a builder agent works in its own
+  worktree and opens a PR into `main`. A separate challenger agent then
+  reviews the PR adversarially and re-runs the five D-036 checks by hand
+  (the `ro-ci-check` script, against a throwaway Postgres, never the one
+  that hosts `ro_prod`). Findings are fixed and challenged again.
+- **Claude Code admin-merges a PR** once the challenger passes it and all
+  five checks are green, then starts the next task from the new `main`.
+  There are no stacked PRs.
+
+**Why:** the owner wants the open work finished without waiting on other
+agents, and in-house CI (D-036) is not installed yet, so branch protection
+cannot pass on its own.
+**Rules out:** parallel builder agents on overlapping files; merging
+without an independent challenge; stacking PRs on unmerged branches.
