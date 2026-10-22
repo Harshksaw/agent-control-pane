@@ -31,13 +31,26 @@ func (h *harness) waitRunning(id string) executor.Record {
 	return rec
 }
 
+// waitInTurn waits until the agent's turn is under way: the wait scenario
+// has started its tool call, so the prompt has reached the agent. The
+// session being recorded (waitRunning) is not enough: the prompt is sent
+// after that, and a stop before it is never sent ends the run without a
+// turn, so without the turn's own stopReason.
+func (h *harness) waitInTurn(id string) {
+	h.t.Helper()
+	waitFor(h.t, func() bool {
+		evs, _ := h.ex.Events(id, 0)
+		return hasEvent(evs, executor.KindToolCall, nil)
+	})
+}
+
 // A cooperative agent ends its turn on the explicit session/cancel, well
 // within the grace, and the turn's own stopReason is kept.
 func TestCancelEndsACooperativeTurn(t *testing.T) {
 	h := newHarness(t, withTimings(10*time.Second, 0))
 	d := h.dispatch("scenario:wait file=" + filepath.Join(t.TempDir(), "never"))
 	h.ex.Dispatch(d)
-	h.waitRunning(d.ExecutionID)
+	h.waitInTurn(d.ExecutionID)
 	start := time.Now()
 	if err := h.ex.Cancel(d.ExecutionID); err != nil {
 		t.Fatal(err)
