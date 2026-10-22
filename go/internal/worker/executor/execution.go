@@ -62,6 +62,9 @@ type execution struct {
 	promptDone chan struct{}
 	termOnce   sync.Once
 	term       supervisor.Termination
+
+	// releaseOnce guards release (executor.go).
+	releaseOnce sync.Once
 }
 
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
@@ -190,6 +193,14 @@ func (x *execution) stopPump() {
 	<-x.pumpDone
 }
 
+// markReleased marks an execution loaded already released: it has no pump
+// and nothing to release.
+func (x *execution) markReleased() {
+	x.quitOnce.Do(func() { close(x.quit) })
+	close(x.pumpDone)
+	x.releaseOnce.Do(func() {})
+}
+
 // finish records the end, then lets the pump send it.
 func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	x.mu.Lock()
@@ -206,6 +217,10 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	}
 	close(x.done)
 	x.signalWake()
+	if silent {
+		// A silent end is never reported, so nothing will acknowledge it.
+		e.release(x)
+	}
 }
 
 // ---- running ----------------------------------------------------------------

@@ -71,6 +71,9 @@ type buffer struct {
 	inFile  int    // acknowledged events still in the file
 	synced  uint64 // last seq known to be on disk
 	overLog bool
+	// closed is set once the execution is released: nothing more is
+	// buffered, sent or acknowledged, and the file is closed.
+	closed bool
 	// notify is signalled after every change; the sender pump waits on it.
 	notify chan struct{}
 }
@@ -153,12 +156,24 @@ func readAcked(path string) (uint64, error) {
 	return strconv.ParseUint(strings.TrimSpace(string(data)), 10, 64)
 }
 
+// releasedBuffer stands in for the buffer of an execution released before
+// this process started: nothing is open, and nothing is buffered.
+func releasedBuffer(lastSeq uint64) *buffer {
+	return &buffer{closed: true, acked: lastSeq, next: lastSeq + 1, synced: lastSeq, notify: make(chan struct{}, 1)}
+}
+
+// errBufferClosed is returned by append once the execution is released.
+var errBufferClosed = errors.New("the execution's event buffer is released")
+
 // append gives ev the next seq and writes it. It is not durable, and not
 // visible to the sender, until the next sync. It returns the event as
 // stored.
 func (b *buffer) append(ev Event) (Event, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return Event{}, errBufferClosed
+	}
 	ev.Seq = b.next
 	ev.Gap = nil
 	if ev.Time.IsZero() {
@@ -315,10 +330,14 @@ func (b *buffer) rewriteLocked() error {
 
 // ack records that the control plane holds every seq up to lastContiguous,
 // durably, and trims those events. It never moves backwards, and never past
-// what was written.
+// what was written. Once the buffer is released there is nothing left to
+// trim, and an ack is ignored.
 func (b *buffer) ack(lastContiguous uint64) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return nil
+	}
 	lastContiguous = min(lastContiguous, b.next-1)
 	if lastContiguous <= b.acked {
 		return nil
@@ -342,10 +361,14 @@ func (b *buffer) ack(lastContiguous uint64) error {
 
 // after fsyncs what was written, then returns the unacknowledged events
 // that reach past seq, in order. A gap that starts at or before seq but
-// covers more is included. Only synced events are ever returned.
+// covers more is included. Only synced events are ever returned. A
+// released buffer holds none.
 func (b *buffer) after(seq uint64) ([]Event, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.closed {
+		return nil, nil
+	}
 	if err := b.syncLocked(); err != nil {
 		return nil, err
 	}
@@ -382,11 +405,18 @@ func (b *buffer) ackedSeq() uint64 {
 	return b.acked
 }
 
+// close syncs and closes the file and forgets the buffered events. The
+// file stays on disk. It is idempotent.
 func (b *buffer) close() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	err := b.syncLocked()
-	return errors.Join(err, b.f.Close())
+	if b.closed {
+		return nil
+	}
+	b.closed = true
+	err := errors.Join(b.syncLocked(), b.f.Close())
+	b.f, b.events, b.bytes = nil, nil, 0
+	return err
 }
 
 // writeFileAtomic writes data to path through a synced temporary file and a

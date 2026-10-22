@@ -52,6 +52,11 @@ type Record struct {
 	Silent bool `json:"silent,omitempty"`
 	// EndAcked is set once the control plane acknowledged the end report.
 	EndAcked bool `json:"end_acked,omitempty"`
+	// Released is set once what the execution held after its end (the
+	// buffer, the sender pump, the containment's leftover scope) was
+	// released: after EndAcked, or at once for a silent end, which is
+	// never acknowledged.
+	Released bool `json:"released,omitempty"`
 }
 
 // recordStore keeps records under <state dir>/executions/<id>/.

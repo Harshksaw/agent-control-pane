@@ -1,0 +1,188 @@
+//go:build linux
+
+package executor_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
+)
+
+// releaseRecorder wraps a containment and records every Release.
+type releaseRecorder struct {
+	supervisor.Containment
+	mu       sync.Mutex
+	released []string
+}
+
+func (r *releaseRecorder) Release(ctx context.Context, executionID string, h *supervisor.Handle) {
+	r.mu.Lock()
+	r.released = append(r.released, executionID)
+	r.mu.Unlock()
+	r.Containment.Release(ctx, executionID, h)
+}
+
+func (r *releaseRecorder) count(id string) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := 0
+	for _, x := range r.released {
+		if x == id {
+			n++
+		}
+	}
+	return n
+}
+
+// withReleaseRecorder wraps the harness's containment in r.
+func withReleaseRecorder(r *releaseRecorder) option {
+	return func(h *harness) {
+		r.Containment = h.cfg.Containment
+		h.cfg.Containment = r
+	}
+}
+
+// openFiles counts this process's descriptors open on path.
+func openFiles(t *testing.T, path string) int {
+	t.Helper()
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skipf("cannot list open files: %v", err)
+	}
+	n := 0
+	for _, e := range entries {
+		if target, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name())); err == nil && target == path {
+			n++
+		}
+	}
+	return n
+}
+
+// pumps counts the executor's sender pump goroutines in this process. The
+// executor tests run one at a time, and each closes its executors when it
+// ends.
+func pumps() int {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			return strings.Count(string(buf[:n]), "executor.(*execution).pump(")
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+}
+
+func (h *harness) eventsFile(id string) string {
+	return filepath.Join(h.cfg.StateDir, "executions", id, "events.jsonl")
+}
+
+// Once the control plane holds the end report, the execution's buffer file
+// is closed, its pump goroutine ends and its containment is released, and a
+// restarted worker opens none of them again. The record still answers.
+func TestAcknowledgedEndReleasesTheExecution(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr))
+	d, rec := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	path := h.eventsFile(d.ExecutionID)
+	if n, p := openFiles(t, path), pumps(); n != 1 || p != 1 {
+		t.Fatalf("before the ack: %d open buffer files, %d pumps; want 1 and 1", n, p)
+	}
+
+	if err := h.ex.Ack(d.ExecutionID, rec.End.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if n := openFiles(t, path); n != 0 {
+		t.Fatalf("%d buffer files still open after the end was acknowledged", n)
+	}
+	waitFor(t, func() bool { return pumps() == 0 })
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("containment released %d times", n)
+	}
+
+	// Late or repeated messages about it are harmless.
+	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.Ack(d.ExecutionID, rec.End.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.Resume(d.ExecutionID, rec.End.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	if evs, err := h.ex.Events(d.ExecutionID, 0); err != nil || len(evs) != 0 {
+		t.Fatalf("events after release = %v, %v", kinds(evs), err)
+	}
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("containment released %d times", n)
+	}
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held = %+v", held)
+	}
+	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil {
+		t.Fatalf("repeat dispatch = %+v", r)
+	}
+
+	h.restart()
+	if n := openFiles(t, path); n != 0 {
+		t.Fatalf("a restarted worker opened the buffer of an acknowledged end (%d)", n)
+	}
+	if p := pumps(); p != 0 {
+		t.Fatalf("a restarted worker runs %d pumps for an acknowledged end", p)
+	}
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("containment released %d times after a restart", n)
+	}
+	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil {
+		t.Fatalf("repeat dispatch after a restart = %+v", r)
+	}
+	if done, err := h.ex.Done(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	} else {
+		<-done
+	}
+}
+
+// A silent end is never reported, so no acknowledgement will come for it:
+// it is released as soon as it is recorded, and only once.
+func TestSilentEndIsReleasedAtOnce(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr))
+	// Gone on an unchanged boot: recovery cannot say how it ended.
+	d := h.staged("", h.cfg.Host, &supervisor.Handle{Kind: supervisor.KindProcessGroup, PID: 1 << 22, PGID: 1 << 22})
+	h.restart()
+	rec := h.wait(d.ExecutionID)
+	if !rec.Silent {
+		t.Fatalf("record = %+v", rec)
+	}
+	waitFor(t, func() bool { return rr.count(d.ExecutionID) == 1 })
+	if n := openFiles(t, h.eventsFile(d.ExecutionID)); n != 0 {
+		t.Fatalf("%d buffer files still open after a silent end", n)
+	}
+	waitFor(t, func() bool { return pumps() == 0 })
+
+	h.restart()
+	if n, p := openFiles(t, h.eventsFile(d.ExecutionID)), pumps(); n != 0 || p != 0 {
+		t.Fatalf("after a restart: %d open buffer files, %d pumps", n, p)
+	}
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("containment released %d times", n)
+	}
+	if r := h.ex.Dispatch(d); r.Refused == "" {
+		t.Fatalf("repeat dispatch of a silent end = %+v", r)
+	}
+	if _, ends := h.sender.snapshot(); slices.ContainsFunc(ends, func(e executor.EndReport) bool { return e.Recovery }) {
+		t.Fatalf("a silent end was reported: %+v", ends)
+	}
+}

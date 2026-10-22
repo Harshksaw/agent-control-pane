@@ -210,6 +210,24 @@ func (e *Executor) load(id string) error {
 		e.foreign[id] = true
 		return nil
 	}
+	if rec.State == StateEnded && (rec.EndAcked || rec.Silent) {
+		// Nothing more is sent or acknowledged for it: only its record
+		// is kept, to answer a repeat dispatch.
+		var last uint64
+		if rec.End != nil {
+			last = rec.End.LastSeq
+		}
+		x := newExecution(e, rec, releasedBuffer(last))
+		x.markReleased()
+		close(x.done)
+		e.execs[id] = x
+		if !rec.Released {
+			// An earlier process recorded the end but stopped before it
+			// released it.
+			e.releaseContainment(x)
+		}
+		return nil
+	}
 	buf, err := openBuffer(e.store.dir(id), e.cfg.Buffer, e.log, e.cfg.Now)
 	if err != nil {
 		return err
@@ -404,8 +422,11 @@ func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 }
 
 // EndAcked records that the control plane holds the execution's end
-// report. The execution is then no longer held. The record stays, so a
-// repeat dispatch is still answered.
+// report (ExecutionEventsAck.end_recorded). The execution is then no longer
+// held, and is released: its buffered events are forgotten, its buffer file
+// is closed, its sender pump ends and its containment is released. The
+// record stays, so a repeat dispatch is still answered. A repeat is
+// harmless.
 func (e *Executor) EndAcked(executionID string) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -416,13 +437,36 @@ func (e *Executor) EndAcked(executionID string) error {
 	default:
 		return fmt.Errorf("execution %s has not ended", executionID)
 	}
-	if err := x.update(func(r *Record) { r.EndAcked = true }); err != nil {
-		return err
+	if !x.record().EndAcked {
+		if err := x.update(func(r *Record) { r.EndAcked = true }); err != nil {
+			return err
+		}
 	}
-	// A scope the backstop stopped stays loaded, failed, until now
-	// (failure model F4).
-	e.cfg.Containment.Release(context.Background(), executionID, x.record().Process)
+	e.release(x)
 	return nil
+}
+
+// release drops what an ended execution holds once nothing more will be
+// sent or acknowledged for it: the sender pump, the buffer's file and the
+// containment's leftovers. It runs once.
+func (e *Executor) release(x *execution) {
+	x.releaseOnce.Do(func() {
+		x.stopPump()
+		if err := x.buf.close(); err != nil {
+			e.log.Error("cannot close an execution's event buffer", "execution_id", x.id, "err", err)
+		}
+		e.releaseContainment(x)
+	})
+}
+
+// releaseContainment releases the execution's containment and records that
+// it did. A scope the backstop stopped stays loaded, failed, until now
+// (failure model F4).
+func (e *Executor) releaseContainment(x *execution) {
+	e.cfg.Containment.Release(context.Background(), x.id, x.record().Process)
+	if err := x.update(func(r *Record) { r.Released = true }); err != nil {
+		e.log.Error("cannot record an execution's release", "execution_id", x.id, "err", err)
+	}
 }
 
 // Held lists the executions this worker holds: running ones, and ended
