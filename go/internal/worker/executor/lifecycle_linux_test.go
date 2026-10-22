@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
@@ -243,5 +244,51 @@ func TestEndAckedBeforeItsEventsKeepsThemHeld(t *testing.T) {
 		if err := h.ex.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// stagedEnded writes the record of an execution whose end an earlier
+// worker process recorded as acknowledged, but did not release.
+func (h *harness) stagedEnded() executor.Dispatch {
+	h.t.Helper()
+	d := h.dispatch("scenario:tool")
+	now := time.Now().UTC()
+	rec := &executor.Record{
+		Dispatch:   d,
+		State:      executor.StateEnded,
+		InstanceID: "instance-old",
+		MachineID:  h.cfg.Host.MachineID,
+		BootID:     h.cfg.Host.BootID,
+		AcceptedAt: now,
+		Process:    &supervisor.Handle{Kind: supervisor.KindProcessGroup, PID: 1 << 22, PGID: 1 << 22},
+		End:        &executor.EndReport{Outcome: executor.OutcomeSucceeded, StopReason: executor.StopEndTurn, Termination: executor.TerminationUnverified, EndedAt: now},
+		EndAcked:   true,
+	}
+	if err := executor.WriteRecord(h.cfg.StateDir, rec); err != nil {
+		h.t.Fatal(err)
+	}
+	return d
+}
+
+// A process that recorded the acknowledgement but stopped before it
+// released the execution leaves the release to the next start, which does
+// it once and records it.
+func TestRestartFinishesAnInterruptedRelease(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr))
+	d := h.stagedEnded()
+	h.restart()
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("released %d times", n)
+	}
+	if rec, _ := h.ex.Record(d.ExecutionID); !rec.Released {
+		t.Fatalf("record = %+v", rec)
+	}
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held = %+v", held)
+	}
+	h.restart()
+	if n := rr.count(d.ExecutionID); n != 1 {
+		t.Fatalf("released %d times after a second restart", n)
 	}
 }
