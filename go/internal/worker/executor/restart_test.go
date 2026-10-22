@@ -3,6 +3,7 @@
 package executor_test
 
 import (
+	"errors"
 	"os/exec"
 	"slices"
 	"syscall"
@@ -249,5 +250,49 @@ func TestFallbackRecoveryStopsTaggedProcessesAndStaysSilent(t *testing.T) {
 		if !rec.Silent || rec.End == nil || rec.End.Termination != executor.TerminationUnverified {
 			t.Fatalf("record %s = %+v", id, rec)
 		}
+	}
+}
+
+// A stop for an execution an earlier worker process ran, while this one
+// recovers it, says so: the recovery is already stopping what is left, and
+// its end will not say the stop's reason. Once it has ended, a stop is a
+// no-op.
+func TestStopDuringRecoverySaysSo(t *testing.T) {
+	h := newHarness(t)
+	same := executor.HostIDs{MachineID: "machine-a", BootID: "boot-1"}
+	id := ids.New(ids.Execution)
+	// The orphan ignores SIGTERM, so the recovery takes the TERM grace.
+	orphan := exec.Command("sh", "-c", "trap '' TERM; sleep 300")
+	orphan.Env = supervisor.TagEnv(nil, id)
+	orphan.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := orphan.Start(); err != nil {
+		t.Fatal(err)
+	}
+	orphanDone := make(chan struct{})
+	go func() { _ = orphan.Wait(); close(orphanDone) }()
+	t.Cleanup(func() {
+		for _, pid := range supervisor.Tagged(id) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		<-orphanDone
+	})
+	waitFor(t, func() bool { return len(supervisor.Tagged(id)) == 2 })
+	h.staged(id, same, &supervisor.Handle{Kind: supervisor.KindProcessGroup, PID: orphan.Process.Pid, PGID: orphan.Process.Pid})
+
+	h.restart()
+	if err := h.ex.Stop(id, executor.StopUnknownExecution); !errors.Is(err, executor.ErrRecovering) {
+		t.Fatalf("stop during recovery = %v, want ErrRecovering", err)
+	}
+	rec := h.wait(id)
+	if rec.End.StopReason != executor.StopWorkerRestarted {
+		t.Fatalf("end = %+v", rec.End)
+	}
+	if err := h.ex.Cancel(id); err != nil {
+		t.Fatalf("cancel after the recovery ended = %v", err)
+	}
+	select {
+	case <-orphanDone:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the orphan survived recovery")
 	}
 }

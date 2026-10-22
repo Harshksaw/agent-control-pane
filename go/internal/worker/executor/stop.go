@@ -2,6 +2,8 @@ package executor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	acp "github.com/caelis-labs/acp-go-sdk"
@@ -160,19 +162,36 @@ func (e *Executor) terminate(x *execution, forced bool) supervisor.Termination {
 	return x.term
 }
 
-// Cancel asks an execution to stop. It is idempotent and returns at once;
-// Done closes when the execution has ended.
+// Cancel asks an execution to stop, as Stop does. It is idempotent and
+// returns at once; Done closes when the execution has ended.
 func (e *Executor) Cancel(executionID string) error {
 	return e.Stop(executionID, StopCancelled)
 }
 
+// ErrRecovering is Stop's answer for an execution an earlier worker
+// process ran, while this process recovers it. The recovery already stops
+// whatever is left of it with the containment's stop, so the stop asked
+// for adds nothing: no event, and not its reason. The end is recorded as
+// worker_restarted (limit_reached if the backstop ended it) and reported
+// only if it is verified (failure model F4, F12). Done closes when it has
+// ended.
+var ErrRecovering = errors.New("the execution is being recovered from an earlier worker process, which already stops it")
+
 // Stop stops an execution for reason: StopCancelled, StopRevoked,
 // StopWorkerShutdown or StopUnknownExecution (the control plane answered
-// `unknown` on reconnect). The worktree is kept.
+// `unknown` on reconnect). The worktree is kept. Stopping an execution
+// that has ended, or is already stopping, does nothing; one being
+// recovered returns ErrRecovering.
 func (e *Executor) Stop(executionID string, reason StopReason) error {
 	x, err := e.get(executionID)
 	if err != nil {
 		return err
+	}
+	x.mu.Lock()
+	recovering := x.recovering && !x.ended
+	x.mu.Unlock()
+	if recovering {
+		return fmt.Errorf("stop %s: %w", executionID, ErrRecovering)
 	}
 	e.stop(x, reason)
 	return nil
