@@ -236,23 +236,25 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 // ---- running ----------------------------------------------------------------
 
 func (e *Executor) run(x *execution, spec AgentSpec) {
-	end := e.execute(x, spec)
-	x.settle(&end)
+	end, failedEarly := e.execute(x, spec)
+	x.settle(&end, failedEarly)
 	e.finish(x, end, false)
 }
 
 // execute prepares the workspace, starts the agent in its containment, runs
 // the task as one ACP prompt turn and stops whatever is left. Partial work
-// and the branch are kept whatever happens.
-func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
+// and the branch are kept whatever happens. failedEarly marks a failure
+// before the agent ran (the workspace, its config, its containment): a stop
+// does not hide it.
+func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedEarly bool) {
 	d := x.record().Dispatch
 	ctx := context.Background()
-	end := EndReport{Containment: e.cfg.Containment.Kind()}
+	end = EndReport{Containment: e.cfg.Containment.Kind()}
 	// Nothing of the agent was started yet: nothing can be left over.
-	notStarted := func(reason StopReason, err error) EndReport {
+	notStarted := func(reason StopReason, err error) (EndReport, bool) {
 		end.Outcome, end.StopReason, end.Error = OutcomeFailed, reason, err.Error()
 		end.Termination = TerminationVerified
-		return end
+		return end, true
 	}
 
 	defer x.promptOnce.Do(func() { close(x.promptDone) })
@@ -295,7 +297,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 
 	if r := x.stopped(); r != "" {
 		end.Outcome, end.StopReason, end.Termination = outcomeFor(r), r, TerminationVerified
-		return end
+		return end, false
 	}
 	proc, err := e.cfg.Containment.Start(supervisor.Spec{
 		ExecutionID: x.id,
@@ -323,7 +325,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 					"verified", se.Termination.Verified, "leftover_pids", se.Termination.Leftover, "detail", se.Termination.Detail)
 			}
 		}
-		return end
+		return end, true
 	}
 	x.mu.Lock()
 	x.proc = proc
@@ -350,7 +352,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	end.Outcome, end.StopReason, end.AgentStopReason, end.Error = result.Outcome, result.StopReason, result.AgentStopReason, result.Error
 	// The turn is over: a stop before now decides the outcome, and one
 	// while the agent exits changes nothing.
-	x.settle(&end)
+	x.settle(&end, false)
 
 	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified
@@ -361,7 +363,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	x.mu.Lock()
 	end.Usage = x.usage
 	x.mu.Unlock()
-	return end
+	return end, false
 }
 
 type turnResult struct {

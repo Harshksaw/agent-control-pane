@@ -46,15 +46,17 @@ func (x *execution) stopped() StopReason {
 
 // settle decides the execution's outcome, once its own end is known: a
 // stop registered before it decides the outcome, whatever the turn ended
-// with, and a stop after it changes nothing. Either way the events agree
-// with the end: a stop's event is buffered only if the stop decides. It is
-// idempotent.
-func (x *execution) settle(end *EndReport) {
+// with, and a stop after it changes nothing. A stop's event is buffered
+// only if the stop was registered first, so a succeeded end never follows
+// it. keepFailure keeps a failure from before the agent ran (its reason
+// and error): the stop asked for an end the failure had already reached,
+// and its cancel_requested event stays a request. It is idempotent.
+func (x *execution) settle(end *EndReport, keepFailure bool) {
 	x.mu.Lock()
 	x.settled = true
 	r := x.stopReason
 	x.mu.Unlock()
-	if r == "" {
+	if r == "" || keepFailure {
 		return
 	}
 	end.Outcome, end.StopReason = outcomeFor(r), r

@@ -4,6 +4,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -258,5 +259,36 @@ func TestStopLeavesAnEndedExecutionAloneAfterARestart(t *testing.T) {
 	}
 	if hasEvent(evs, executor.KindCancelRequested, nil) || evs[len(evs)-1].Last() != rec.End.LastSeq {
 		t.Fatalf("events after the end (%d): %v", rec.End.LastSeq, kinds(evs))
+	}
+}
+
+// startBlocks is a containment whose Start waits until release is closed,
+// then fails.
+type startBlocks struct {
+	supervisor.Containment
+	entered, release chan struct{}
+}
+
+func (s startBlocks) Start(supervisor.Spec) (*supervisor.Process, error) {
+	close(s.entered)
+	<-s.release
+	return nil, &supervisor.StartError{Err: errors.New("no scope"), Termination: supervisor.Termination{Verified: true}}
+}
+
+// A failure before the agent ran is kept when a stop arrives meanwhile:
+// the end says why it failed, not that it was cancelled.
+func TestStopDoesNotHideAFailureBeforeTheAgentRan(t *testing.T) {
+	sb := startBlocks{Containment: supervisor.NewProcessGroup(supervisor.StopTimings{}), entered: make(chan struct{}), release: make(chan struct{})}
+	h := newHarness(t, withContainment(sb))
+	d := h.dispatch("scenario:tool")
+	h.ex.Dispatch(d)
+	<-sb.entered
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	close(sb.release)
+	rec := h.wait(d.ExecutionID)
+	if e := rec.End; e.Outcome != executor.OutcomeFailed || e.StopReason != executor.StopAgentFailed || e.Error != "no scope" || e.Termination != executor.TerminationVerified {
+		t.Fatalf("end = %+v", e)
 	}
 }
