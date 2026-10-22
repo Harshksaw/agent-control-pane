@@ -743,3 +743,24 @@ accounts, and two paths took locks in opposite orders (deadlock reproduced).
 without SQL; new code taking these locks in another order. Workers'
 `GetWorker`/`ListWorkers` still treat "" as any account; aligning them is a
 follow-up.
+
+## D-039 · 2026-10-21 · A worker forgets an execution only once its whole timeline is stored
+
+From the challenge of #87 (A5/A6 lifecycle).
+
+- The control plane sends `end_recorded` only when `last_contiguous_seq`
+  has reached `ExecutionEnded.last_seq`, so every event of the execution
+  is stored before the end is acknowledged.
+- The worker checks this too: on `end_recorded` it releases the execution
+  (stops the pump, closes and drops the buffer, releases the scope, and
+  records `Released` in its local record) only when its acked seq has
+  reached the end's `last_seq`. Otherwise it keeps the execution held and
+  goes on re-sending, and releases when the ack catches up.
+- A release that fails or times out is not recorded, so a restart retries
+  it.
+
+**Why:** `end_recorded` alone let the worker drop events the control plane
+never stored (a database blip or a dropped send), making the timeline
+permanently incomplete.
+**Rules out:** acknowledging an end while events are missing; releasing on
+`end_recorded` alone.
