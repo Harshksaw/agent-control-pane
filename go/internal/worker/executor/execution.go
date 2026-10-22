@@ -55,6 +55,9 @@ type execution struct {
 	// process ran: this instance never adds events to it.
 	recovering bool
 	stopReason StopReason // guarded by mu
+	// settled is set once the outcome is decided (settle, stop.go): a
+	// stop after it changes nothing. Guarded by mu.
+	settled    bool
 	stopCh     chan struct{}
 	conn       *acp.ClientSideConnection // guarded by mu
 	proc       *supervisor.Process       // guarded by mu
@@ -70,7 +73,10 @@ type execution struct {
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 	return &execution{
 		e: e, id: rec.Dispatch.ExecutionID, buf: buf, rec: *rec,
-		cursor:     buf.ackedSeq(),
+		cursor: buf.ackedSeq(),
+		// A record loaded ended takes no event and no stop.
+		ended:      rec.State == StateEnded,
+		settled:    rec.State == StateEnded,
 		done:       make(chan struct{}),
 		wake:       make(chan struct{}, 1),
 		quit:       make(chan struct{}),
@@ -110,6 +116,10 @@ func (x *execution) reply() Reply {
 func (x *execution) emit(ev Event) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.emitLocked(ev)
+}
+
+func (x *execution) emitLocked(ev Event) {
 	if x.ended || x.recovering {
 		return
 	}
@@ -226,7 +236,9 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 // ---- running ----------------------------------------------------------------
 
 func (e *Executor) run(x *execution, spec AgentSpec) {
-	e.finish(x, e.execute(x, spec), false)
+	end := e.execute(x, spec)
+	x.settle(&end)
+	e.finish(x, end, false)
 }
 
 // execute prepares the workspace, starts the agent in its containment, runs
@@ -336,13 +348,9 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	}
 	x.promptOnce.Do(func() { close(x.promptDone) })
 	end.Outcome, end.StopReason, end.AgentStopReason, end.Error = result.Outcome, result.StopReason, result.AgentStopReason, result.Error
-	if r := x.stopped(); r != "" {
-		// A stop decides the outcome, whatever the turn ended with.
-		end.Outcome, end.StopReason = outcomeFor(r), r
-		if r != StopModeMismatch {
-			end.Error = ""
-		}
-	}
+	// The turn is over: a stop before now decides the outcome, and one
+	// while the agent exits changes nothing.
+	x.settle(&end)
 
 	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified

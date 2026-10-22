@@ -41,6 +41,8 @@
 //	ACPTEST_MODE=stuck   session/set_config_option reports the old mode back
 //	ACPTEST_MODE=none    the session offers no mode option
 //	ACPTEST_STARTS=PATH  append one line to PATH each time an agent starts
+//	ACPTEST_EXIT_DELAY=D wait D (a Go duration) after stdin closes before
+//	                     exiting, so the worker waits out its exit grace
 package acptest
 
 import (
@@ -110,6 +112,9 @@ func runAgent() int {
 	if a.stubborn.Load() {
 		log.Print("stdin closed but stubborn: not exiting")
 		select {}
+	}
+	if d, err := time.ParseDuration(os.Getenv("ACPTEST_EXIT_DELAY")); err == nil {
+		time.Sleep(d)
 	}
 	_ = conn.Close()
 	return 0

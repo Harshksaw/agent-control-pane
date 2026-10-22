@@ -42,26 +42,52 @@ func (x *execution) stopped() StopReason {
 	return x.stopReason
 }
 
-// stop starts the escalation, once. The first reason wins. It returns at
-// once; the execution's Done closes when it has ended.
+// settle decides the execution's outcome, once its own end is known: a
+// stop registered before it decides the outcome, whatever the turn ended
+// with, and a stop after it changes nothing. Either way the events agree
+// with the end: a stop's event is buffered only if the stop decides. It is
+// idempotent.
+func (x *execution) settle(end *EndReport) {
+	x.mu.Lock()
+	x.settled = true
+	r := x.stopReason
+	x.mu.Unlock()
+	if r == "" {
+		return
+	}
+	end.Outcome, end.StopReason = outcomeFor(r), r
+	if r != StopModeMismatch {
+		end.Error = ""
+	}
+}
+
+// stop starts the escalation, once. The first reason wins, and only if
+// the outcome is not settled yet. It returns at once; the execution's Done
+// closes when it has ended.
+//
+// The reason, its event and the escalation's place in the wait group are
+// taken under the execution's lock, against the run goroutine's settle:
+// the stop either decides the end and is in its events, or does nothing.
+// The run goroutine holds its own place in the wait group until it has
+// settled and finished, so the Add here never follows Shutdown's Wait.
 func (e *Executor) stop(x *execution, reason StopReason) {
 	x.mu.Lock()
-	if x.ended || x.recovering || x.stopReason != "" {
+	if x.ended || x.settled || x.recovering || x.stopReason != "" {
 		x.mu.Unlock()
 		return
 	}
 	x.stopReason = reason
-	x.mu.Unlock()
 	close(x.stopCh)
 	switch reason {
 	case StopWallClock:
-		x.emit(Event{Kind: KindLimitReached, Limit: string(StopWallClock)})
+		x.emitLocked(Event{Kind: KindLimitReached, Limit: string(StopWallClock)})
 	case StopModeMismatch:
 		// The mode_changed event already says why.
 	default:
-		x.emit(Event{Kind: KindCancelRequested, Reason: string(reason)})
+		x.emitLocked(Event{Kind: KindCancelRequested, Reason: string(reason)})
 	}
 	e.wg.Add(1)
+	x.mu.Unlock()
 	go func() {
 		defer e.wg.Done()
 		e.escalate(x)

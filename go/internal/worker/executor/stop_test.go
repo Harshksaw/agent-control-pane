@@ -190,3 +190,73 @@ func TestFallbackStopReportsTheEscapedChild(t *testing.T) {
 		t.Fatalf("leftover = %v, want the setsid child %d and not the group's %d", e.LeftoverPIDs, detached, inherit)
 	}
 }
+
+// A stop that arrives after the turn ended on its own, while the agent is
+// still exiting, changes nothing: the natural end wins, and the events
+// agree with it. A stop that wins is in the events and decides the end.
+func TestStopRacingTheNaturalEndIsConsistent(t *testing.T) {
+	h := newHarness(t, withAgentEnv("ACPTEST_EXIT_DELAY=1500ms"))
+	file := filepath.Join(t.TempDir(), "go")
+	d := h.dispatch("scenario:wait file=" + file)
+	h.ex.Dispatch(d)
+	h.waitInTurn(d.ExecutionID)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The final message is buffered once the prompt has returned.
+	waitFor(t, func() bool {
+		evs, _ := h.ex.Events(d.ExecutionID, 0)
+		return hasEvent(evs, executor.KindMessage, func(e executor.Event) bool { return e.Message.Final })
+	})
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.wait(d.ExecutionID)
+	evs, err := h.ex.Events(d.ExecutionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled := hasEvent(evs, executor.KindCancelRequested, nil)
+	switch rec.End.Outcome {
+	case executor.OutcomeSucceeded:
+		if cancelled {
+			t.Fatalf("the end says %s/%s, but the events hold cancel_requested: %v", rec.End.Outcome, rec.End.StopReason, kinds(evs))
+		}
+	case executor.OutcomeCancelled:
+		if !cancelled {
+			t.Fatalf("cancelled without cancel_requested: %v", kinds(evs))
+		}
+	default:
+		t.Fatalf("end = %+v", rec.End)
+	}
+	if last := evs[len(evs)-1].Last(); last != rec.End.LastSeq {
+		t.Fatalf("last event %d, end says %d", last, rec.End.LastSeq)
+	}
+}
+
+// An execution that ended under an earlier worker process is loaded ended:
+// a stop, or the worker's own shutdown, adds nothing after its end report
+// and starts no escalation.
+func TestStopLeavesAnEndedExecutionAloneAfterARestart(t *testing.T) {
+	h := newHarness(t, withTimings(5*time.Second, 0))
+	d, rec := h.run("scenario:tool")
+	h.restart()
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := h.ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("closing took %s: an escalation ran for an ended execution", took)
+	}
+	h.start()
+	evs, err := h.ex.Events(d.ExecutionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasEvent(evs, executor.KindCancelRequested, nil) || evs[len(evs)-1].Last() != rec.End.LastSeq {
+		t.Fatalf("events after the end (%d): %v", rec.End.LastSeq, kinds(evs))
+	}
+}
