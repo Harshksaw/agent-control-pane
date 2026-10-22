@@ -223,9 +223,16 @@ func TestEndAckedBeforeItsEventsKeepsThemHeld(t *testing.T) {
 		if err := h.ex.EndAcked(d.ExecutionID); err != nil {
 			t.Fatal(err)
 		}
+		sentThrough := func() bool {
+			sent, _ := h.sender.snapshot()
+			return len(sent) > 0 && sent[len(sent)-1].Last() == last
+		}
 		if restart {
+			// The restarted pump first hands over everything after the
+			// ack once; the end report is acknowledged, so it is not sent.
+			h.sender.reset()
 			h.restart()
-			h.sender.waitEnds(t, 1)
+			waitFor(t, sentThrough)
 		}
 		if n := rr.count(d.ExecutionID); n != 0 {
 			t.Fatalf("restart=%v: released with events 3..%d unacknowledged", restart, last)
@@ -239,10 +246,7 @@ func TestEndAckedBeforeItsEventsKeepsThemHeld(t *testing.T) {
 		if err := h.ex.Resume(d.ExecutionID, 2); err != nil {
 			t.Fatal(err)
 		}
-		waitFor(t, func() bool {
-			sent, _ := h.sender.snapshot()
-			return len(sent) > 0 && sent[len(sent)-1].Last() == last
-		})
+		waitFor(t, sentThrough)
 		sent, ends := h.sender.snapshot()
 		if sent[0].Seq != 3 || len(ends) != 0 {
 			t.Fatalf("restart=%v: resent %v and %d end reports", restart, kinds(sent), len(ends))
