@@ -719,3 +719,27 @@ agents, and in-house CI (D-036) is not installed yet, so branch protection
 cannot pass on its own.
 **Rules out:** parallel builder agents on overlapping files; merging
 without an independent challenge; stacking PRs on unmerged branches.
+
+## D-038 · 2026-10-21 · Runs store reads are scoped by account; an empty account matches nothing; one lock order
+
+From review findings on #45 (A3), fixed in #85.
+
+- Every runs-store read that serves a person (`GetAgentRun`, `ListAgentRuns`,
+  `GetExecution`, `ListExecutions`, `GetApprovalRequest`,
+  `ListApprovalRequests`, `ListExecutionEvents`) takes the account and
+  filters by the run's owner in SQL. Another account's id behaves like an
+  unknown id (`ErrNotFound` or an empty list). **An empty account matches
+  nothing.** Internal paths that need any account call a method named
+  `…Unscoped`.
+- An approval request is inserted pending, and only the run's account (or
+  the policy) can decide it; the UPDATE repeats the rule.
+- Lock order in every transaction: worker, worker session, execution, run,
+  approval request (documented on `store.Tx`). A worker write holds its
+  session `FOR SHARE` until commit, so it must not then update that session.
+
+**Why:** a decision could be stored as another tenant's, reads leaked across
+accounts, and two paths took locks in opposite orders (deadlock reproduced).
+**Rules out:** "" meaning "any account" in runs reads; scoping only in Go
+without SQL; new code taking these locks in another order. Workers'
+`GetWorker`/`ListWorkers` still treat "" as any account; aligning them is a
+follow-up.
