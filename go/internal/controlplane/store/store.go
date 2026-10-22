@@ -79,15 +79,28 @@ type Store interface {
 	// ListAgentRuns returns accountID's runs, newest first. An empty
 	// accountID lists every run.
 	ListAgentRuns(ctx context.Context, accountID string) ([]execution.AgentRun, error)
-	// GetExecution returns one execution by id.
-	GetExecution(ctx context.Context, id string) (execution.Execution, error)
-	// ListExecutions returns a run's executions in attempt order.
-	ListExecutions(ctx context.Context, runID string) ([]execution.Execution, error)
-	// GetApprovalRequest returns one approval request by id.
-	GetApprovalRequest(ctx context.Context, id string) (approval.Request, error)
-	// ListApprovalRequests returns an execution's approval requests, oldest
-	// first.
-	ListApprovalRequests(ctx context.Context, executionID string) ([]approval.Request, error)
+	// Executions and approval requests belong to the account that created
+	// their run. Their reads take that account and hide everyone else's: an
+	// execution or request of another account's run is ErrNotFound, and a
+	// list of one is empty, the same as for an unknown id, so its existence
+	// is not revealed. Unlike GetAgentRun, an empty accountID matches
+	// nothing. The control plane's own paths, which act on a worker's
+	// report or a deadline rather than a person's request, use the Unscoped
+	// reads, and never with an id a person sent.
+
+	// GetExecution returns one execution of accountID's runs.
+	GetExecution(ctx context.Context, id, accountID string) (execution.Execution, error)
+	// GetExecutionUnscoped returns one execution, whoever's run it is. Only
+	// the control plane's own paths call it.
+	GetExecutionUnscoped(ctx context.Context, id string) (execution.Execution, error)
+	// ListExecutions returns the executions of one of accountID's runs, in
+	// attempt order.
+	ListExecutions(ctx context.Context, runID, accountID string) ([]execution.Execution, error)
+	// GetApprovalRequest returns one approval request of accountID's runs.
+	GetApprovalRequest(ctx context.Context, id, accountID string) (approval.Request, error)
+	// ListApprovalRequests returns the approval requests of one execution of
+	// accountID's runs, oldest first.
+	ListApprovalRequests(ctx context.Context, executionID, accountID string) ([]approval.Request, error)
 
 	// Ping checks that the store is reachable.
 	Ping(ctx context.Context) error
@@ -162,6 +175,18 @@ func (r TerminalSessionRecord) Live() bool { return r.EndedAt == nil }
 
 // Tx is the set of writes (and reads that must be consistent with them)
 // available inside a transaction.
+//
+// Lock order. Implementations that lock rows take them in this order, and a
+// caller that combines several methods in one transaction must not lock an
+// earlier kind after a later one, or two transactions can deadlock:
+//
+//	worker, worker session, execution, agent run, approval request
+//
+// So a worker's report locks its session (to check it is still the open
+// connection) before its execution, as a hello or a heartbeat expiry does
+// before it touches the worker's executions; and answering an approval
+// request locks the execution before the request, as ending an execution
+// and closing its pending requests does.
 type Tx interface {
 	// UpsertWorker inserts the worker or updates its descriptive fields and
 	// LastConnectedAt. FirstSeenAt, Name, Icon, Tags and Notes are never
@@ -297,9 +322,14 @@ type Tx interface {
 	AppendExecutionEvents(ctx context.Context, id string, rep Reporter, evts ...ExecutionEvent) (EventIngest, error)
 
 	// InsertApprovalRequest stores a request the worker sent. It is fenced
-	// like events. A request with an id already stored is ErrConflict.
+	// like events. The request must be pending: one with an outcome, a
+	// decider or a decision time is approval.ErrInvalidRequest, since only
+	// DecideApprovalRequest records an answer. A request with an id already
+	// stored is ErrConflict.
 	InsertApprovalRequest(ctx context.Context, rep Reporter, r approval.Request) error
 	// DecideApprovalRequest records the worker's answer to a request
-	// (approval.Request.Decide). It is fenced like events.
+	// (approval.Request.Decide). It is fenced like events. An answer
+	// decided by an account other than the one that created the run is
+	// ErrForbidden, and changes nothing.
 	DecideApprovalRequest(ctx context.Context, rep Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error)
 }
