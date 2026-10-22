@@ -147,32 +147,57 @@ func lockRace(t *testing.T, url string, s *postgres.Store,
 	return firstErr, <-secondDone
 }
 
-// A worker's report locks its session before its execution, as a hello or
-// a heartbeat expiry does: they lock the session first and may then touch
-// its executions.
+// Every write a worker causes locks its session before its execution, as a
+// hello or a heartbeat expiry does: they lock the session first and may
+// then touch its executions. The first transaction holds the session, the
+// entry point blocks on it, then the first locks the execution. An entry
+// point that locked the execution first would deadlock here.
 func TestLockOrderSessionThenExecution(t *testing.T) {
 	url := os.Getenv("RO_TEST_DATABASE_URL")
 	if url == "" {
 		t.Skip("RO_TEST_DATABASE_URL not set")
 	}
-	s := openIsolated(t, url)
-	f := newLockFixture(t, s)
-
-	first, second := lockRace(t, url, s,
-		func(ctx context.Context, tx store.Tx) error {
-			_, err := tx.GetSessionForUpdate(ctx, f.rep.SessionID)
-			return err
-		},
-		func(ctx context.Context, tx store.Tx) error {
+	at := lockT0.Add(time.Minute)
+	entries := map[string]func(context.Context, store.Tx, lockFixture) error{
+		"AppendExecutionEvents": func(ctx context.Context, tx store.Tx, f lockFixture) error {
 			_, err := tx.AppendExecutionEvents(ctx, f.exec, f.rep, toolEvent(f.exec, 1))
 			return err
 		},
-		func(ctx context.Context, tx store.Tx) error {
-			_, err := tx.AppendExecutionEvents(ctx, f.exec, f.rep, toolEvent(f.exec, 1))
+		"ReportExecution": func(ctx context.Context, tx store.Tx, f lockFixture) error {
+			_, err := tx.ReportExecution(ctx, f.exec, f.rep, execution.Stopping{}, at)
 			return err
+		},
+		"InsertApprovalRequest": func(ctx context.Context, tx store.Tx, f lockFixture) error {
+			r, err := approval.NewRequest(ids.New(ids.ApprovalRequest), f.exec,
+				approval.ToolCall{Title: "rm -rf build", Kind: approval.KindDelete}, at, at.Add(30*time.Minute))
+			if err != nil {
+				return err
+			}
+			return tx.InsertApprovalRequest(ctx, f.rep, r)
+		},
+		"DecideApprovalRequest": func(ctx context.Context, tx store.Tx, f lockFixture) error {
+			_, err := tx.DecideApprovalRequest(ctx, f.rep, f.approval, approval.OutcomeAllowed, approval.ByPolicy(), at)
+			return err
+		},
+	}
+	for name, entry := range entries {
+		t.Run(name, func(t *testing.T) {
+			s := openIsolated(t, url)
+			f := newLockFixture(t, s)
+			first, second := lockRace(t, url, s,
+				func(ctx context.Context, tx store.Tx) error {
+					_, err := tx.GetSessionForUpdate(ctx, f.rep.SessionID)
+					return err
+				},
+				func(ctx context.Context, tx store.Tx) error {
+					_, err := tx.AppendExecutionEvents(ctx, f.exec, f.rep, toolEvent(f.exec, 1))
+					return err
+				},
+				func(ctx context.Context, tx store.Tx) error { return entry(ctx, tx, f) })
+			if first != nil || second != nil {
+				t.Errorf("session holder: %v; %s: %v; want both to succeed", first, name, second)
+			}
 		})
-	if first != nil || second != nil {
-		t.Errorf("session holder: %v; report: %v; want both to succeed", first, second)
 	}
 }
 
