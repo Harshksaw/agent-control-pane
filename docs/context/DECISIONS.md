@@ -849,10 +849,11 @@ of `docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
   more, then records `timeout`.
 - **`ro-deploy` bounds its own steps** (lock 10 minutes, fetch 5, backup
   20, each `install.sh update` 25) and rolls back when one runs over. It
-  refuses limits that would not fit the service's (a step at most 28
-  minutes; everything, with a rollback, at most 95). A TERM or INT during
-  an update still ends in the previous deploy, and its journal output
-  (tee, systemd-cat) ignores both so the rollback is not killed by a
+  refuses limits that would not fit the service's (a step at most 27
+  minutes; everything, with a rollback, at most 95). A TERM, INT or HUP
+  (a dropped SSH session) during an update still ends in the update
+  finished or the previous deploy, and its journal output (tee,
+  systemd-cat) ignores all three, so the rollback is not killed by a
   broken pipe; one before the update ends in `retry`, nothing changed.
 - **One lock for every deploy:** `install.sh app` and `update` take
   `/run/ro-deploy.lock` too. Every `ro-deploy`, D-033's and D-040's

@@ -43,6 +43,7 @@ FAKE_INSTALL = r'''#!/usr/bin/env bash
 echo "[\"update\", \"$RO_DEPLOY_REF\", \"$RO_HOST\", \"$1\"]" >>"$TEST_CALLS"
 [ "$RO_DEPLOY_REF" != "${TEST_FAIL_REF:-}" ] || exit 1
 [ "$RO_DEPLOY_REF" != "${TEST_HANG_REF:-}" ] || { sleep 30; exit 0; }
+[ "$RO_DEPLOY_REF" != "${TEST_SLOW_REF:-}" ] || sleep 2
 # A ref from before D-040 installs its own, older ro-deploy.
 [ "$RO_DEPLOY_REF" != "${TEST_OLD_REF:-}" ] || echo "old ro-deploy" >"$TEST_SBIN"
 # How install.sh's lock_deploys sees fd 9: the parent's lock, held.
@@ -423,8 +424,8 @@ class RoDeployTests(unittest.TestCase):
         self.assertEqual(self.updates(), [self.head, "v1.1.0"])
         self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
 
-    def start(self, **settings):
-        path, environment = self.prepare(self.head, deployed="v1.1.0", journal=True, **settings)
+    def start(self, deployed="v1.1.0", **settings):
+        path, environment = self.prepare(self.head, deployed=deployed, journal=True, **settings)
         return subprocess.Popen(
             ["bash", str(path), self.head], env=environment, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
@@ -475,6 +476,62 @@ class RoDeployTests(unittest.TestCase):
                 self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
                 self.assertIn("before anything changed" if target == "ro-deploy" else "the backup failed", out)
 
+    def test_a_hangup_during_the_update_lets_it_finish_or_roll_back(self):
+        # A dropped SSH session sends HUP to the foreground group: ro-deploy,
+        # tee and systemd-cat, not install.sh, which runs in timeout's group.
+        for case in ("finishes", "hangs"):
+            with self.subTest(case=case):
+                self.calls.write_text("")
+                self.journal.write_text("")
+                self.deployed.write_text("v1.1.0\n")
+                if case == "finishes":
+                    proc = self.start(TEST_SLOW_REF=self.head)
+                else:
+                    proc = self.start(TEST_HANG_REF=self.head, RO_DEPLOY_STEP_TIMEOUT="3")
+                self.wait_for("the update never started", lambda: self.head in self.updates())
+                os.killpg(proc.pid, 1)
+                out, err = proc.communicate(timeout=30)
+                self.assertIn("interrupted", out)
+                if case == "finishes":
+                    self.assertEqual(proc.returncode, 0, out + err)
+                    self.assertEqual(self.updates(), [self.head])
+                    self.assertEqual(self.deployed.read_text(), self.head + "\n")
+                    self.wait_for("the journal missed the end", lambda: f"deployed {self.head}" in self.journal.read_text())
+                else:
+                    self.assertEqual(proc.returncode, 1, out + err)
+                    self.assertEqual(self.updates(), [self.head, "v1.1.0"])
+                    self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+                    self.wait_for("the journal missed the rollback", lambda: "back on v1.1.0" in self.journal.read_text())
+
+    def test_a_dead_tee_does_not_turn_a_finished_deploy_into_a_failure(self):
+        proc = self.start(TEST_SLOW_REF=self.head)
+        self.wait_for("the update never started", lambda: self.head in self.updates())
+        subprocess.run(["pkill", "-KILL", "-s", str(proc.pid), "-x", "tee"], check=True)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 0, out + err)
+        self.assertEqual(self.deployed.read_text(), self.head + "\n")
+
+    def test_a_signal_before_a_refusal_asks_for_a_retry(self):
+        # A TERM can kill the git command whose answer would be a refusal
+        # ("cannot find the deployed ..."): with the signal noted first,
+        # that is "nothing changed", not a final failure.
+        # In a group of its own: the lock is freed only once sleep, which
+        # holds it too, is gone.
+        holder = subprocess.Popen(["flock", str(self.root / "lock"), "sleep", "60"], start_new_session=True)
+        self.addCleanup(holder.wait)
+        self.addCleanup(lambda: subprocess.run(["pkill", "-KILL", "-g", str(holder.pid)]))
+        while subprocess.run(["flock", "-n", str(self.root / "lock"), "true"]).returncode == 0:
+            time.sleep(0.02)
+        proc = self.start(deployed="f" * 40, RO_DEPLOY_LOCK_WAIT="20")
+        self.wait_for("ro-deploy never waited for the lock", lambda: subprocess.run(
+            ["pgrep", "-s", str(proc.pid), "-x", "flock"], capture_output=True).returncode == 0)
+        os.kill(proc.pid, 15)
+        os.killpg(holder.pid, 9)
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 76, out + err)
+        self.assertIn("before anything changed", out)
+        self.assertEqual(self.backups(), [])
+
     def test_install_sh_inherits_the_held_lock_on_fd9(self):
         result = self.run_deploy(self.head, deployed="v1.1.0")
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -483,9 +540,9 @@ class RoDeployTests(unittest.TestCase):
 
     def test_timeouts_must_fit_the_service_limits(self):
         for settings, why in (
-            ({"RO_DEPLOY_STEP_TIMEOUT": "1681"}, "at most 1680"),
+            ({"RO_DEPLOY_STEP_TIMEOUT": "1621"}, "at most 1620"),
             ({"RO_DEPLOY_LOCK_WAIT": "2400"}, "add up to"),
-            ({"RO_DEPLOY_BACKUP_TIMEOUT": "1500", "RO_DEPLOY_STEP_TIMEOUT": "1680"}, "add up to"),
+            ({"RO_DEPLOY_BACKUP_TIMEOUT": "1600", "RO_DEPLOY_STEP_TIMEOUT": "1620"}, "add up to"),
         ):
             with self.subTest(settings=settings):
                 self.calls.write_text("")
@@ -494,7 +551,7 @@ class RoDeployTests(unittest.TestCase):
                 self.assertIn(why, result.stderr)
                 self.assertEqual(self.commands(), [])
         # The largest step with the other defaults fits.
-        result = self.run_deploy(self.head, deployed="v1.1.0", RO_DEPLOY_STEP_TIMEOUT="1680")
+        result = self.run_deploy(self.head, deployed="v1.1.0", RO_DEPLOY_STEP_TIMEOUT="1620")
         self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_the_shipped_ro_deploy_states_its_api(self):

@@ -334,6 +334,22 @@ class DeployRequestTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertFalse((real / "result").exists())
 
+    def test_refuses_a_result_folder_others_can_write_to(self):
+        for mode in (0o775, 0o757, 0o1777):
+            with self.subTest(mode=oct(mode)):
+                answers = self.root / f"answers-{mode:o}"
+                answers.mkdir()
+                answers.chmod(mode)
+                self.request.write_text("v1.2.3\n")
+                result = subprocess.run(
+                    [str(CI / "ro-deploy-request"), str(self.request), str(answers / "result")],
+                    env=self.env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn("writable only by it", result.stderr)
+                self.assertFalse(self.calls.exists())
+                self.assertEqual(list(answers.iterdir()), [])
+
     def test_an_answer_that_cannot_be_written_fails_loudly(self):
         answers = self.root / "answers"
         answers.mkdir(mode=0o555)

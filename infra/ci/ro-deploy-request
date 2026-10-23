@@ -36,8 +36,11 @@ loud() {
 	exit 1
 }
 dir=$(dirname -- "$result")
-if [ ! -d "$dir" ] || [ -L "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$(id -u)" ]; then
-	loud "$dir is not a folder owned by $(id -un); nothing deployed, and ro-release gets no answer (run infra/ci/install.sh)"
+# Not writable by anyone else either, so no one else can put a symlink or a
+# forged answer where the answer goes.
+if [ ! -d "$dir" ] || [ -L "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$(id -u)" ] ||
+	(((8#$(stat -c %a -- "$dir") & 8#022) != 0)); then
+	loud "$dir is not a folder owned by $(id -un) and writable only by it; nothing deployed, and ro-release gets no answer (run infra/ci/install.sh)"
 fi
 answer() {
 	local tmp

@@ -313,7 +313,7 @@ Releases deploy either way.
 
 `ro-deploy` bounds each step itself: the lock 10 minutes, the fetch 5, the
 backup 20, each `install.sh update` 25 (`RO_DEPLOY_*_TIMEOUT` in
-`deploy.env`; refused unless a step is at most 1680 s and lock + fetch +
+`deploy.env`; refused unless a step is at most 1620 s and lock + fetch +
 backup + 2 × (step + 60) at most 5700 s, inside the service's limits). An
 update that runs over is ended and the previous ref
 deployed again, so a hang ends in a rollback. `ro-deploy-request.service`
@@ -321,11 +321,14 @@ allows 100 minutes to start and 30 to stop, more than those steps
 together; if its limit is ever reached, systemd's TERM ends the running
 `install.sh`, and `ro-deploy` (and `ro-deploy-request`, which waits for it
 and still writes the answer) puts the previous ref back first. Its
-journal pipeline (tee, systemd-cat) ignores TERM and INT, so that output
-cannot kill it with SIGPIPE. A TERM or INT before the update (lock, fetch,
-backup) ends in `retry`: nothing changed. By hand, Ctrl-C does not reach
+journal pipeline (tee, systemd-cat) ignores TERM, INT and HUP, so that
+output cannot kill it with SIGPIPE, and a broken pipe is handled, not
+fatal. A TERM, INT or HUP before the update (lock, fetch, backup) ends in
+`retry`: nothing changed, even when the signal also killed a git command
+whose answer would have meant a refusal. By hand, Ctrl-C does not reach
 an `install.sh` running under `timeout` (its own process group): the step
-finishes or times out first, then the rollback if it failed. `ro-release`
+finishes or times out first, then the rollback if it failed. A dropped SSH
+session (HUP) is handled the same way: the update finishes, or is put back. `ro-release`
 waits 150 minutes, longer than the service may run, so it never writes a
 request while one runs (a path trigger then would be dropped).
 `ro-release-build` answers `retry` for a tag the same way: asked again after
