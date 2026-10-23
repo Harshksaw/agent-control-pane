@@ -74,6 +74,24 @@ type Termination struct {
 	Detail   string `json:"detail,omitempty"`
 }
 
+// StartError is a failed Start. Termination says what the containment
+// verified of the execution's processes after the failure: Verified only
+// when it checked that nothing of the execution is left, and Leftover what
+// it found alive.
+type StartError struct {
+	Err         error
+	Termination Termination
+}
+
+func (e *StartError) Error() string { return e.Err.Error() }
+func (e *StartError) Unwrap() error { return e.Err }
+
+// nothingStarted is the StartError of a start that failed before any
+// process of the execution existed.
+func nothingStarted(err error) *StartError {
+	return &StartError{Err: err, Termination: Termination{Verified: true, Detail: "nothing was started"}}
+}
+
 // Recovered is what a restarted worker found of an execution an earlier
 // worker process ran.
 type Recovered struct {
@@ -89,7 +107,9 @@ type Recovered struct {
 type Containment interface {
 	Kind() Kind
 	// Start launches spec.Path. The returned process belongs to the
-	// execution's containment from its first instruction.
+	// execution's containment from its first instruction. A failure is a
+	// *StartError saying what was verified of anything the attempt left;
+	// a caller treats any other error as unverified.
 	Start(spec Spec) (*Process, error)
 	// Stop ends everything in the execution's containment: SIGTERM, a
 	// grace period, SIGKILL, then verification. ctx bounds the whole stop.
@@ -99,8 +119,9 @@ type Containment interface {
 	Recover(ctx context.Context, executionID string, h *Handle) Recovered
 	// Release drops what the containment keeps after an end, such as a
 	// failed scope systemd holds for inspection. It is called once the end
-	// report is acknowledged.
-	Release(ctx context.Context, executionID string, h *Handle)
+	// report is acknowledged. An error means it may not be released yet,
+	// and the caller retries later.
+	Release(ctx context.Context, executionID string, h *Handle) error
 }
 
 // StopTimings bound the steps of a stop. The zero value means the

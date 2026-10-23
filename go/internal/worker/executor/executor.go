@@ -110,6 +110,10 @@ type Config struct {
 	// containment's own deadline (RuntimeMaxSec), which holds even if the
 	// worker dies (design §5).
 	BackstopGrace time.Duration
+	// ReleaseTimeout bounds each release of an ended execution's
+	// containment, so a stuck systemctl cannot stall the start. A release
+	// that times out is retried at the next start.
+	ReleaseTimeout time.Duration
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -121,6 +125,7 @@ const (
 	DefaultExitGrace        = 2 * time.Second
 	DefaultCancelGrace      = 10 * time.Second
 	DefaultBackstopGrace    = 5 * time.Minute
+	DefaultReleaseTimeout   = 5 * time.Second
 )
 
 // Executor runs supervised executions on the worker: one worktree, one
@@ -170,6 +175,9 @@ func New(cfg Config) (*Executor, error) {
 	if cfg.BackstopGrace <= 0 {
 		cfg.BackstopGrace = DefaultBackstopGrace
 	}
+	if cfg.ReleaseTimeout <= 0 {
+		cfg.ReleaseTimeout = DefaultReleaseTimeout
+	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.New(slog.DiscardHandler)
 	}
@@ -210,6 +218,28 @@ func (e *Executor) load(id string) error {
 		e.foreign[id] = true
 		return nil
 	}
+	releasable, err := e.releasable(rec)
+	if err != nil {
+		return err
+	}
+	if releasable {
+		// Nothing more is sent or acknowledged for it: only its record
+		// is kept, to answer a repeat dispatch.
+		var last uint64
+		if rec.End != nil {
+			last = rec.End.LastSeq
+		}
+		x := newExecution(e, rec, releasedBuffer(last))
+		x.markReleased()
+		close(x.done)
+		e.execs[id] = x
+		if !rec.Released {
+			// An earlier process recorded the end but stopped before it
+			// released it.
+			e.releaseContainment(x)
+		}
+		return nil
+	}
 	buf, err := openBuffer(e.store.dir(id), e.cfg.Buffer, e.log, e.cfg.Now)
 	if err != nil {
 		return err
@@ -228,6 +258,25 @@ func (e *Executor) load(id string) error {
 		e.recover(x)
 	}()
 	return nil
+}
+
+// releasable says whether a loaded record's execution is already done
+// with: released before, a silent end, or an acknowledged end whose every
+// event the control plane holds too.
+func (e *Executor) releasable(rec *Record) (bool, error) {
+	switch {
+	case rec.State != StateEnded:
+		return false, nil
+	case rec.Released || rec.Silent:
+		return true, nil
+	case !rec.EndAcked || rec.End == nil:
+		return false, nil
+	}
+	acked, err := readAcked(filepath.Join(e.store.dir(rec.Dispatch.ExecutionID), ackedFile))
+	if err != nil {
+		return false, err
+	}
+	return acked >= rec.End.LastSeq, nil
 }
 
 func (e *Executor) sameMachine(rec *Record) bool {
@@ -375,7 +424,11 @@ func (e *Executor) Ack(executionID string, lastContiguous uint64) error {
 	if err != nil {
 		return err
 	}
-	return x.buf.ack(lastContiguous)
+	if err := x.buf.ack(lastContiguous); err != nil {
+		return err
+	}
+	e.maybeRelease(x, false)
+	return nil
 }
 
 // Resume is the reconnect step `continue`: the control plane holds every
@@ -389,12 +442,15 @@ func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	if err := x.buf.ack(lastContiguous); err != nil {
 		return err
 	}
+	if e.maybeRelease(x, false) {
+		return nil
+	}
 	x.rewind(lastContiguous)
 	return nil
 }
 
 // Events returns the buffered events after seq, synced, for inspection and
-// replay.
+// replay. A released execution (EndAcked, or a silent end) has none.
 func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -404,8 +460,13 @@ func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 }
 
 // EndAcked records that the control plane holds the execution's end
-// report. The execution is then no longer held. The record stays, so a
-// repeat dispatch is still answered.
+// report (ExecutionEventsAck.end_recorded). Once it also holds every event
+// up to the end's LastSeq, now or with a later Ack, the execution is no
+// longer held and is released: its buffered events are forgotten, its
+// buffer file is closed, its sender pump ends and its containment is
+// released. Until then it stays held, so a reconnect resends the missing
+// events. The record stays, so a repeat dispatch is still answered. A
+// repeat is harmless.
 func (e *Executor) EndAcked(executionID string) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -416,25 +477,76 @@ func (e *Executor) EndAcked(executionID string) error {
 	default:
 		return fmt.Errorf("execution %s has not ended", executionID)
 	}
-	if err := x.update(func(r *Record) { r.EndAcked = true }); err != nil {
-		return err
+	if !x.record().EndAcked {
+		if err := x.update(func(r *Record) { r.EndAcked = true }); err != nil {
+			return err
+		}
 	}
-	// A scope the backstop stopped stays loaded, failed, until now
-	// (failure model F4).
-	e.cfg.Containment.Release(context.Background(), executionID, x.record().Process)
+	e.maybeRelease(x, true)
 	return nil
 }
 
+// complete says whether the control plane holds the execution's end report
+// and every event up to it.
+func (x *execution) complete() bool {
+	r := x.record()
+	return r.State == StateEnded && r.EndAcked && r.End != nil && x.buf.ackedSeq() >= r.End.LastSeq
+}
+
+// maybeRelease releases the execution if it is complete, and says whether
+// it is. warn logs an end acknowledged before its events.
+func (e *Executor) maybeRelease(x *execution, warn bool) bool {
+	if !x.complete() {
+		if r := x.record(); warn && r.End != nil {
+			e.log.Warn("end report acknowledged before every event: keeping the execution held",
+				"execution_id", x.id, "acked_seq", x.buf.ackedSeq(), "last_seq", r.End.LastSeq)
+		}
+		return false
+	}
+	e.release(x)
+	return true
+}
+
+// release drops what an ended execution holds once nothing more will be
+// sent or acknowledged for it: the sender pump, the buffer's file and the
+// containment's leftovers. It runs once.
+func (e *Executor) release(x *execution) {
+	x.releaseOnce.Do(func() {
+		x.stopPump()
+		if err := x.buf.close(); err != nil {
+			e.log.Error("cannot close an execution's event buffer", "execution_id", x.id, "err", err)
+		}
+		e.releaseContainment(x)
+	})
+}
+
+// releaseContainment releases the execution's containment, within
+// ReleaseTimeout, and records that it did. A scope the backstop stopped
+// stays loaded, failed, until now (failure model F4). If the release fails
+// or times out, Released stays unset and the next start retries it.
+func (e *Executor) releaseContainment(x *execution) {
+	ctx, cancel := context.WithTimeout(context.Background(), e.cfg.ReleaseTimeout)
+	defer cancel()
+	if err := e.cfg.Containment.Release(ctx, x.id, x.record().Process); err != nil {
+		e.log.Warn("cannot release an execution's containment: the next start retries", "execution_id", x.id, "err", err)
+		return
+	}
+	if err := x.update(func(r *Record) { r.Released = true }); err != nil {
+		e.log.Error("cannot record an execution's release", "execution_id", x.id, "err", err)
+	}
+}
+
 // Held lists the executions this worker holds: running ones, and ended
-// ones whose end report the control plane has not acknowledged. Silent
-// ends are not held: this instance may not report them.
+// ones the control plane does not hold completely yet (the end report and
+// every event up to it). Silent ends are not held: this instance may not
+// report them.
 func (e *Executor) Held() []Held {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var out []Held
 	for id, x := range e.execs {
 		r := x.record()
-		if r.EndAcked || r.Silent {
+		if r.Silent || x.complete() {
 			continue
 		}
 		out = append(out, Held{ExecutionID: id, State: r.State, LastSeq: x.buf.lastSeq()})

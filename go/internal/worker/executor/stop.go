@@ -2,6 +2,8 @@ package executor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"time"
 
 	acp "github.com/caelis-labs/acp-go-sdk"
@@ -42,26 +44,54 @@ func (x *execution) stopped() StopReason {
 	return x.stopReason
 }
 
-// stop starts the escalation, once. The first reason wins. It returns at
-// once; the execution's Done closes when it has ended.
+// settle decides the execution's outcome, once its own end is known: a
+// stop registered before it decides the outcome, whatever the turn ended
+// with, and a stop after it changes nothing. A stop's event is buffered
+// only if the stop was registered first, so a succeeded end never follows
+// it. keepFailure keeps a failure from before the agent ran (its reason
+// and error): the stop asked for an end the failure had already reached,
+// and its cancel_requested event stays a request. It is idempotent.
+func (x *execution) settle(end *EndReport, keepFailure bool) {
+	x.mu.Lock()
+	x.settled = true
+	r := x.stopReason
+	x.mu.Unlock()
+	if r == "" || keepFailure {
+		return
+	}
+	end.Outcome, end.StopReason = outcomeFor(r), r
+	if r != StopModeMismatch {
+		end.Error = ""
+	}
+}
+
+// stop starts the escalation, once. The first reason wins, and only if
+// the outcome is not settled yet. It returns at once; the execution's Done
+// closes when it has ended.
+//
+// The reason, its event and the escalation's place in the wait group are
+// taken under the execution's lock, against the run goroutine's settle:
+// the stop either decides the end and is in its events, or does nothing.
+// The run goroutine holds its own place in the wait group until it has
+// settled and finished, so the Add here never follows Shutdown's Wait.
 func (e *Executor) stop(x *execution, reason StopReason) {
 	x.mu.Lock()
-	if x.ended || x.recovering || x.stopReason != "" {
+	if x.ended || x.settled || x.recovering || x.stopReason != "" {
 		x.mu.Unlock()
 		return
 	}
 	x.stopReason = reason
-	x.mu.Unlock()
 	close(x.stopCh)
 	switch reason {
 	case StopWallClock:
-		x.emit(Event{Kind: KindLimitReached, Limit: string(StopWallClock)})
+		x.emitLocked(Event{Kind: KindLimitReached, Limit: string(StopWallClock)})
 	case StopModeMismatch:
 		// The mode_changed event already says why.
 	default:
-		x.emit(Event{Kind: KindCancelRequested, Reason: string(reason)})
+		x.emitLocked(Event{Kind: KindCancelRequested, Reason: string(reason)})
 	}
 	e.wg.Add(1)
+	x.mu.Unlock()
 	go func() {
 		defer e.wg.Done()
 		e.escalate(x)
@@ -134,19 +164,36 @@ func (e *Executor) terminate(x *execution, forced bool) supervisor.Termination {
 	return x.term
 }
 
-// Cancel asks an execution to stop. It is idempotent and returns at once;
-// Done closes when the execution has ended.
+// Cancel asks an execution to stop, as Stop does. It is idempotent and
+// returns at once; Done closes when the execution has ended.
 func (e *Executor) Cancel(executionID string) error {
 	return e.Stop(executionID, StopCancelled)
 }
 
+// ErrRecovering is Stop's answer for an execution an earlier worker
+// process ran, while this process recovers it. The recovery already stops
+// whatever is left of it with the containment's stop, so the stop asked
+// for adds nothing: no event, and not its reason. The end is recorded as
+// worker_restarted (limit_reached if the backstop ended it) and reported
+// only if it is verified (failure model F4, F12). Done closes when it has
+// ended.
+var ErrRecovering = errors.New("the execution is being recovered from an earlier worker process, and the recovery already stops it")
+
 // Stop stops an execution for reason: StopCancelled, StopRevoked,
 // StopWorkerShutdown or StopUnknownExecution (the control plane answered
-// `unknown` on reconnect). The worktree is kept.
+// `unknown` on reconnect). The worktree is kept. Stopping an execution
+// that has ended, or is already stopping, does nothing; one being
+// recovered returns ErrRecovering.
 func (e *Executor) Stop(executionID string, reason StopReason) error {
 	x, err := e.get(executionID)
 	if err != nil {
 		return err
+	}
+	x.mu.Lock()
+	recovering := x.recovering && !x.ended
+	x.mu.Unlock()
+	if recovering {
+		return fmt.Errorf("stop %s: %w", executionID, ErrRecovering)
 	}
 	e.stop(x, reason)
 	return nil

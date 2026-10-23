@@ -915,8 +915,12 @@ type ExecutionEventsAck struct {
 	// The highest seq such that every seq up to it is stored. A gap event
 	// counts as storing every seq it covers.
 	LastContiguousSeq uint64 `protobuf:"varint,2,opt,name=last_contiguous_seq,json=lastContiguousSeq,proto3" json:"last_contiguous_seq,omitempty"`
-	// The execution's ExecutionEnded is stored. The worker may then reset the
-	// execution's scope and forget the execution's buffered events.
+	// The execution's ExecutionEnded is stored and so is every event up to
+	// its last_seq: the control plane sets it only when last_contiguous_seq
+	// >= ExecutionEnded.last_seq. The worker may then reset the execution's
+	// scope and forget the execution's buffered events. A worker that gets
+	// end_recorded with last_contiguous_seq below last_seq keeps the
+	// execution held, and its events, until last_contiguous_seq catches up.
 	EndRecorded   bool `protobuf:"varint,3,opt,name=end_recorded,json=endRecorded,proto3" json:"end_recorded,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2259,8 +2263,9 @@ func (x *DiffSummary) GetSha256() string {
 
 // Sent after every welcome that lists "managed_runs", before any other
 // execution message: the executions this worker holds a record of and has
-// not had end_recorded for. An empty list is sent too, so the control plane
-// knows the list is complete.
+// not had end_recorded for, with every event up to last_seq acknowledged.
+// An empty list is sent too, so the control plane knows the list is
+// complete.
 type HeldExecutions struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Executions    []*HeldExecutions_Held `protobuf:"bytes,1,rep,name=executions,proto3" json:"executions,omitempty"`

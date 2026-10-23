@@ -17,6 +17,7 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git/gittest"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
 )
 
 func TestToolScenarioKeepsOrderAndWorkspace(t *testing.T) {
@@ -348,5 +349,41 @@ func TestAdapterAgentsRefusesATerminalOnlyAgent(t *testing.T) {
 	_, err := executor.AdapterAgents(executor.Dispatch{AgentType: "opencode", Policy: "read-only"})
 	if err == nil || !strings.Contains(err.Error(), "cannot run supervised") {
 		t.Fatalf("opencode dispatch: err = %v, want cannot run supervised", err)
+	}
+}
+
+// startFails is a containment whose Start fails with err.
+type startFails struct {
+	supervisor.Containment
+	err error
+}
+
+func (s startFails) Start(supervisor.Spec) (*supervisor.Process, error) { return nil, s.err }
+
+// A failed start is verified only if the containment says it checked:
+// an error that says nothing about what is left is unverified.
+func TestFailedStartIsVerifiedOnlyByTheContainment(t *testing.T) {
+	h := newHarness(t, withContainment(startFails{Containment: supervisor.NewProcessGroup(supervisor.StopTimings{}), err: errors.New("no scope")}))
+	_, rec := h.run("scenario:tool")
+	if e := rec.End; e.Outcome != executor.OutcomeFailed || e.StopReason != executor.StopAgentFailed || e.Termination != executor.TerminationUnverified {
+		t.Fatalf("end = %+v", e)
+	}
+}
+
+// What the containment verified of a failed start is what the end says.
+func TestFailedStartCarriesTheContainmentsVerification(t *testing.T) {
+	for _, tc := range []struct {
+		term supervisor.Termination
+		want executor.Termination
+	}{
+		{supervisor.Termination{Verified: true}, executor.TerminationVerified},
+		{supervisor.Termination{Leftover: []int{4242}}, executor.TerminationUnverified},
+	} {
+		se := &supervisor.StartError{Err: errors.New("no scope"), Termination: tc.term}
+		h := newHarness(t, withContainment(startFails{Containment: supervisor.NewProcessGroup(supervisor.StopTimings{}), err: se}))
+		_, rec := h.run("scenario:tool")
+		if e := rec.End; e.StopReason != executor.StopAgentFailed || e.Termination != tc.want || !slices.Equal(e.LeftoverPIDs, tc.term.Leftover) {
+			t.Fatalf("%+v: end = %+v", tc.term, e)
+		}
 	}
 }

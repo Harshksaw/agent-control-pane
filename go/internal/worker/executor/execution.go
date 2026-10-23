@@ -55,6 +55,9 @@ type execution struct {
 	// process ran: this instance never adds events to it.
 	recovering bool
 	stopReason StopReason // guarded by mu
+	// settled is set once the outcome is decided (settle, stop.go): a
+	// stop after it changes nothing. Guarded by mu.
+	settled    bool
 	stopCh     chan struct{}
 	conn       *acp.ClientSideConnection // guarded by mu
 	proc       *supervisor.Process       // guarded by mu
@@ -62,12 +65,18 @@ type execution struct {
 	promptDone chan struct{}
 	termOnce   sync.Once
 	term       supervisor.Termination
+
+	// releaseOnce guards release (executor.go).
+	releaseOnce sync.Once
 }
 
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 	return &execution{
 		e: e, id: rec.Dispatch.ExecutionID, buf: buf, rec: *rec,
-		cursor:     buf.ackedSeq(),
+		cursor: buf.ackedSeq(),
+		// A record loaded ended takes no event and no stop.
+		ended:      rec.State == StateEnded,
+		settled:    rec.State == StateEnded,
 		done:       make(chan struct{}),
 		wake:       make(chan struct{}, 1),
 		quit:       make(chan struct{}),
@@ -107,6 +116,10 @@ func (x *execution) reply() Reply {
 func (x *execution) emit(ev Event) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
+	x.emitLocked(ev)
+}
+
+func (x *execution) emitLocked(ev Event) {
 	if x.ended || x.recovering {
 		return
 	}
@@ -190,6 +203,14 @@ func (x *execution) stopPump() {
 	<-x.pumpDone
 }
 
+// markReleased marks an execution loaded already released: it has no pump
+// and nothing to release.
+func (x *execution) markReleased() {
+	x.quitOnce.Do(func() { close(x.quit) })
+	close(x.pumpDone)
+	x.releaseOnce.Do(func() {})
+}
+
 // finish records the end, then lets the pump send it.
 func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	x.mu.Lock()
@@ -206,26 +227,34 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	}
 	close(x.done)
 	x.signalWake()
+	if silent {
+		// A silent end is never reported, so nothing will acknowledge it.
+		e.release(x)
+	}
 }
 
 // ---- running ----------------------------------------------------------------
 
 func (e *Executor) run(x *execution, spec AgentSpec) {
-	e.finish(x, e.execute(x, spec), false)
+	end, failedEarly := e.execute(x, spec)
+	x.settle(&end, failedEarly)
+	e.finish(x, end, false)
 }
 
 // execute prepares the workspace, starts the agent in its containment, runs
 // the task as one ACP prompt turn and stops whatever is left. Partial work
-// and the branch are kept whatever happens.
-func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
+// and the branch are kept whatever happens. failedEarly marks a failure
+// before the agent ran (the workspace, its config, its containment): a stop
+// does not hide it.
+func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedEarly bool) {
 	d := x.record().Dispatch
 	ctx := context.Background()
-	end := EndReport{Containment: e.cfg.Containment.Kind()}
-	// Nothing was started: nothing can be left over.
-	notStarted := func(reason StopReason, err error) EndReport {
+	end = EndReport{Containment: e.cfg.Containment.Kind()}
+	// Nothing of the agent was started yet: nothing can be left over.
+	notStarted := func(reason StopReason, err error) (EndReport, bool) {
 		end.Outcome, end.StopReason, end.Error = OutcomeFailed, reason, err.Error()
 		end.Termination = TerminationVerified
-		return end
+		return end, true
 	}
 
 	defer x.promptOnce.Do(func() { close(x.promptDone) })
@@ -268,7 +297,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 
 	if r := x.stopped(); r != "" {
 		end.Outcome, end.StopReason, end.Termination = outcomeFor(r), r, TerminationVerified
-		return end
+		return end, false
 	}
 	proc, err := e.cfg.Containment.Start(supervisor.Spec{
 		ExecutionID: x.id,
@@ -281,7 +310,22 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 		RuntimeMax: d.Limits.Duration + e.cfg.BackstopGrace,
 	})
 	if err != nil {
-		return notStarted(StopAgentFailed, err)
+		// Something may have run before the start failed: only the
+		// containment can say that nothing is left.
+		end.Outcome, end.StopReason, end.Error = OutcomeFailed, StopAgentFailed, err.Error()
+		end.Termination = TerminationUnverified
+		var se *supervisor.StartError
+		if errors.As(err, &se) {
+			if se.Termination.Verified {
+				end.Termination = TerminationVerified
+			}
+			end.LeftoverPIDs = se.Termination.Leftover
+			if se.Termination.Detail != "" {
+				e.log.Warn("the agent's containment failed to start", "execution_id", x.id,
+					"verified", se.Termination.Verified, "leftover_pids", se.Termination.Leftover, "detail", se.Termination.Detail)
+			}
+		}
+		return end, true
 	}
 	x.mu.Lock()
 	x.proc = proc
@@ -306,13 +350,9 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	}
 	x.promptOnce.Do(func() { close(x.promptDone) })
 	end.Outcome, end.StopReason, end.AgentStopReason, end.Error = result.Outcome, result.StopReason, result.AgentStopReason, result.Error
-	if r := x.stopped(); r != "" {
-		// A stop decides the outcome, whatever the turn ended with.
-		end.Outcome, end.StopReason = outcomeFor(r), r
-		if r != StopModeMismatch {
-			end.Error = ""
-		}
-	}
+	// The turn is over: a stop before now decides the outcome, and one
+	// while the agent exits changes nothing.
+	x.settle(&end, false)
 
 	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified
@@ -323,7 +363,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) EndReport {
 	x.mu.Lock()
 	end.Usage = x.usage
 	x.mu.Unlock()
-	return end
+	return end, false
 }
 
 type turnResult struct {

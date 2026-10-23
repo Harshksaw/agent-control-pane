@@ -4,6 +4,7 @@ package executor_test
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -31,13 +32,26 @@ func (h *harness) waitRunning(id string) executor.Record {
 	return rec
 }
 
+// waitInTurn waits until the agent's turn is under way: the wait scenario
+// has started its tool call, so the prompt has reached the agent. The
+// session being recorded (waitRunning) is not enough: the prompt is sent
+// after that, and a stop before it is never sent ends the run without a
+// turn, so without the turn's own stopReason.
+func (h *harness) waitInTurn(id string) {
+	h.t.Helper()
+	waitFor(h.t, func() bool {
+		evs, _ := h.ex.Events(id, 0)
+		return hasEvent(evs, executor.KindToolCall, nil)
+	})
+}
+
 // A cooperative agent ends its turn on the explicit session/cancel, well
 // within the grace, and the turn's own stopReason is kept.
 func TestCancelEndsACooperativeTurn(t *testing.T) {
 	h := newHarness(t, withTimings(10*time.Second, 0))
 	d := h.dispatch("scenario:wait file=" + filepath.Join(t.TempDir(), "never"))
 	h.ex.Dispatch(d)
-	h.waitRunning(d.ExecutionID)
+	h.waitInTurn(d.ExecutionID)
 	start := time.Now()
 	if err := h.ex.Cancel(d.ExecutionID); err != nil {
 		t.Fatal(err)
@@ -175,5 +189,106 @@ func TestFallbackStopReportsTheEscapedChild(t *testing.T) {
 	}
 	if !slices.Contains(e.LeftoverPIDs, detached) || slices.Contains(e.LeftoverPIDs, inherit) {
 		t.Fatalf("leftover = %v, want the setsid child %d and not the group's %d", e.LeftoverPIDs, detached, inherit)
+	}
+}
+
+// A stop that arrives after the turn ended on its own, while the agent is
+// still exiting, changes nothing: the natural end wins, and the events
+// agree with it. A stop that wins is in the events and decides the end.
+func TestStopRacingTheNaturalEndIsConsistent(t *testing.T) {
+	h := newHarness(t, withAgentEnv("ACPTEST_EXIT_DELAY=1500ms"))
+	file := filepath.Join(t.TempDir(), "go")
+	d := h.dispatch("scenario:wait file=" + file)
+	h.ex.Dispatch(d)
+	h.waitInTurn(d.ExecutionID)
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// The final message is buffered once the prompt has returned.
+	waitFor(t, func() bool {
+		evs, _ := h.ex.Events(d.ExecutionID, 0)
+		return hasEvent(evs, executor.KindMessage, func(e executor.Event) bool { return e.Message.Final })
+	})
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	rec := h.wait(d.ExecutionID)
+	evs, err := h.ex.Events(d.ExecutionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cancelled := hasEvent(evs, executor.KindCancelRequested, nil)
+	switch rec.End.Outcome {
+	case executor.OutcomeSucceeded:
+		if cancelled {
+			t.Fatalf("the end says %s/%s, but the events hold cancel_requested: %v", rec.End.Outcome, rec.End.StopReason, kinds(evs))
+		}
+	case executor.OutcomeCancelled:
+		if !cancelled {
+			t.Fatalf("cancelled without cancel_requested: %v", kinds(evs))
+		}
+	default:
+		t.Fatalf("end = %+v", rec.End)
+	}
+	if last := evs[len(evs)-1].Last(); last != rec.End.LastSeq {
+		t.Fatalf("last event %d, end says %d", last, rec.End.LastSeq)
+	}
+}
+
+// An execution that ended under an earlier worker process is loaded ended:
+// a stop, or the worker's own shutdown, adds nothing after its end report
+// and starts no escalation.
+func TestStopLeavesAnEndedExecutionAloneAfterARestart(t *testing.T) {
+	h := newHarness(t, withTimings(5*time.Second, 0))
+	d, rec := h.run("scenario:tool")
+	h.restart()
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := h.ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Fatalf("closing took %s: an escalation ran for an ended execution", took)
+	}
+	h.start()
+	evs, err := h.ex.Events(d.ExecutionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasEvent(evs, executor.KindCancelRequested, nil) || evs[len(evs)-1].Last() != rec.End.LastSeq {
+		t.Fatalf("events after the end (%d): %v", rec.End.LastSeq, kinds(evs))
+	}
+}
+
+// startBlocks is a containment whose Start waits until release is closed,
+// then fails.
+type startBlocks struct {
+	supervisor.Containment
+	entered, release chan struct{}
+}
+
+func (s startBlocks) Start(supervisor.Spec) (*supervisor.Process, error) {
+	close(s.entered)
+	<-s.release
+	return nil, &supervisor.StartError{Err: errors.New("no scope"), Termination: supervisor.Termination{Verified: true}}
+}
+
+// A failure before the agent ran is kept when a stop arrives meanwhile:
+// the end says why it failed, not that it was cancelled.
+func TestStopDoesNotHideAFailureBeforeTheAgentRan(t *testing.T) {
+	sb := startBlocks{Containment: supervisor.NewProcessGroup(supervisor.StopTimings{}), entered: make(chan struct{}), release: make(chan struct{})}
+	h := newHarness(t, withContainment(sb))
+	d := h.dispatch("scenario:tool")
+	h.ex.Dispatch(d)
+	<-sb.entered
+	if err := h.ex.Cancel(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	close(sb.release)
+	rec := h.wait(d.ExecutionID)
+	if e := rec.End; e.Outcome != executor.OutcomeFailed || e.StopReason != executor.StopAgentFailed || e.Error != "no scope" || e.Termination != executor.TerminationVerified {
+		t.Fatalf("end = %+v", e)
 	}
 }

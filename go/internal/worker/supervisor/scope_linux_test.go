@@ -4,7 +4,9 @@ package supervisor_test
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -215,7 +217,9 @@ func TestScopeBackstopEndsATermIgnoringProcess(t *testing.T) {
 	if !got.Found || !got.TimedOut || !got.Termination.Verified {
 		t.Fatalf("recover = %+v", got)
 	}
-	s.Release(context.Background(), id, nil)
+	if err := s.Release(context.Background(), id, nil); err != nil {
+		t.Fatal(err)
+	}
 	if st := s.State(context.Background(), id); st["LoadState"] != "not-found" {
 		t.Fatalf("scope still loaded after release: %v", st)
 	}
@@ -265,5 +269,71 @@ func TestForHostRefusesAndFallsBack(t *testing.T) {
 	c, capab = supervisor.ForHost(ctx, supervisor.HostProbe{Booted: func() bool { return false }}, nil, supervisor.StopTimings{})
 	if c == nil || c.Kind() != supervisor.KindProcessGroup || !capab.ManagedRuns || capab.VerifiedStops {
 		t.Fatalf("no systemd: %v %+v", c, capab)
+	}
+}
+
+// A scope that fails to start may leave processes of the execution behind:
+// the agent may have run outside its scope and started children before it
+// was killed. The failure stops them by their tag, and is verified only
+// once nothing of the execution is left.
+func TestScopeFailedStartIsVerifiedOnlyWhenNothingIsLeft(t *testing.T) {
+	s := supervisortest.Scopes(t, time.Second, supervisor.StopTimings{TermGrace: 500 * time.Millisecond, KillWait: 2 * time.Second})
+	id := ids.New(ids.Execution)
+	supervisortest.KillTagged(t, id)
+	// A leftover of the execution, outside any scope.
+	left := exec.Command("sleep", "300")
+	left.Env = supervisor.TagEnv(os.Environ(), id)
+	if err := left.Start(); err != nil {
+		t.Fatal(err)
+	}
+	leftDone := make(chan struct{})
+	go func() { _ = left.Wait(); close(leftDone) }()
+	t.Cleanup(func() { _ = left.Process.Kill(); <-leftDone })
+	// The unit already exists, so systemd-run fails.
+	blocker := exec.Command("systemd-run", "--user", "--scope", "--quiet", "--unit="+s.Unit(id), "--", "sleep", "300")
+	if err := blocker.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blocker.Process.Kill(); _ = blocker.Wait() })
+	deadline := time.Now().Add(5 * time.Second)
+	for s.State(context.Background(), id)["ActiveState"] != "active" {
+		if time.Now().After(deadline) {
+			t.Fatalf("blocking unit = %v", s.State(context.Background(), id))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	_, err := s.Start(supervisor.Spec{ExecutionID: id, Path: "/bin/sh", Args: []string{"-c", "sleep 300"}, Env: os.Environ(), RuntimeMax: time.Minute})
+	var se *supervisor.StartError
+	if !errors.As(err, &se) {
+		t.Fatalf("start error = %T %v, want a *StartError", err, err)
+	}
+	if se.Termination.Verified {
+		if supervisortest.Alive(left.Process.Pid) {
+			t.Fatalf("failed start verified while pid %d of the execution is alive: %+v", left.Process.Pid, se.Termination)
+		}
+	} else if !slices.Contains(se.Termination.Leftover, left.Process.Pid) {
+		t.Fatalf("unverified without naming pid %d: %+v", left.Process.Pid, se.Termination)
+	}
+}
+
+// A start that never ran anything is verified as such.
+func TestScopeStartWithoutALimitStartsNothing(t *testing.T) {
+	s := supervisor.NewSystemdScope("acptest-unused-", time.Second, supervisor.StopTimings{})
+	_, err := s.Start(supervisor.Spec{ExecutionID: ids.New(ids.Execution), Path: "/bin/true"})
+	var se *supervisor.StartError
+	if !errors.As(err, &se) || !se.Termination.Verified {
+		t.Fatalf("start error = %T %v", err, err)
+	}
+}
+
+// A release that cannot ask systemd reports it, so it is retried rather
+// than recorded as done.
+func TestScopeReleaseReportsFailure(t *testing.T) {
+	s := supervisor.NewSystemdScope("acptest-unused-", time.Second, supervisor.StopTimings{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := s.Release(ctx, ids.New(ids.Execution), nil); err == nil {
+		t.Fatal("release without systemd reported success")
 	}
 }

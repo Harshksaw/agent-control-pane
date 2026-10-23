@@ -75,9 +75,14 @@ func (s *SystemdScope) Unit(executionID string) string {
 // Start implements Containment. systemd-run creates the scope with itself
 // in it and then execs the agent, so the agent keeps systemd-run's PID and
 // is inside the cgroup from its first instruction.
+//
+// If the agent is not seen in its scope, it may still have run, outside
+// it, and started children before it was killed. So a failure after
+// systemd-run started is stopped like any execution, by its unit and its
+// tag, and verified before the StartError says so.
 func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	if spec.RuntimeMax <= 0 {
-		return nil, errors.New("a scope needs a runtime limit")
+		return nil, nothingStarted(errors.New("a scope needs a runtime limit"))
 	}
 	unit := s.Unit(spec.ExecutionID)
 	args := []string{
@@ -91,7 +96,7 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	cmd := exec.Command("systemd-run", append(args, spec.Args...)...)
 	p, err := startPiped(cmd, spec)
 	if err != nil {
-		return nil, err
+		return nil, nothingStarted(err)
 	}
 	cg, err := waitForCgroup(cmd.Process.Pid, unit, p.exited)
 	if err != nil {
@@ -99,8 +104,10 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 		_ = p.Stdin.Close()
 		_ = p.Stdout.Close()
 		<-p.exited
-		_ = systemctl(context.Background(), "stop", unit)
-		return nil, fmt.Errorf("start scope %s: %w", unit, err)
+		ctx := context.Background()
+		term := s.Stop(ctx, spec.ExecutionID, Handle{Kind: KindSystemdScope, Unit: unit})
+		_ = systemctl(ctx, "stop", unit)
+		return nil, &StartError{Err: fmt.Errorf("start scope %s: %w", unit, err), Termination: term}
 	}
 	p.Handle = Handle{Kind: KindSystemdScope, PID: cmd.Process.Pid, Unit: unit, CGroup: cg}
 	return p, nil
@@ -316,22 +323,39 @@ func (s *SystemdScope) Recover(ctx context.Context, executionID string, h *Handl
 	return Recovered{Found: true, Termination: s.Stop(ctx, executionID, hd)}
 }
 
-// Release implements Containment: it resets the scope, so a failed one
-// (the backstop's Result=timeout) is unloaded. Call it once the end report
-// was acknowledged.
-func (s *SystemdScope) Release(ctx context.Context, executionID string, h *Handle) {
+// Release implements Containment: it stops and resets the scope, so a
+// failed one (the backstop's Result=timeout) is unloaded. Call it once the
+// end report was acknowledged. It succeeds only once the unit is not
+// loaded, or was reset.
+func (s *SystemdScope) Release(ctx context.Context, executionID string, h *Handle) error {
 	if h != nil && h.Kind == KindProcessGroup {
-		return
+		return nil
 	}
 	unit := s.Unit(executionID)
 	if h != nil && h.Unit != "" {
 		unit = h.Unit
 	}
-	if p := s.show(ctx, unit); p == nil || p["LoadState"] != "loaded" {
-		return
+	loaded := func() (bool, error) {
+		p, err := s.showErr(ctx, unit)
+		if err != nil {
+			return false, fmt.Errorf("release %s: %w", unit, err)
+		}
+		return p["LoadState"] == "loaded", nil
 	}
-	_ = systemctl(ctx, "stop", unit)
-	_ = systemctl(ctx, "reset-failed", unit)
+	if ok, err := loaded(); err != nil || !ok {
+		return err
+	}
+	if err := systemctl(ctx, "stop", unit); err != nil {
+		return fmt.Errorf("release: %w", err)
+	}
+	// A scope that ended failed stays loaded until it is reset.
+	if ok, err := loaded(); err != nil || !ok {
+		return err
+	}
+	if err := systemctl(ctx, "reset-failed", unit); err != nil {
+		return fmt.Errorf("release: %w", err)
+	}
+	return nil
 }
 
 // State returns a unit's systemd properties, for tests and diagnostics.
@@ -340,10 +364,18 @@ func (s *SystemdScope) State(ctx context.Context, executionID string) map[string
 }
 
 func (s *SystemdScope) show(ctx context.Context, unit string) map[string]string {
+	props, err := s.showErr(ctx, unit)
+	if err != nil {
+		return nil
+	}
+	return props
+}
+
+func (s *SystemdScope) showErr(ctx context.Context, unit string) (map[string]string, error) {
 	out, err := exec.CommandContext(ctx, "systemctl", "--user", "show", unit,
 		"-p", "LoadState", "-p", "ActiveState", "-p", "SubState", "-p", "Result", "-p", "ControlGroup").Output()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("systemctl show %s: %w", unit, err)
 	}
 	props := map[string]string{}
 	for _, line := range strings.Split(string(out), "\n") {
@@ -351,7 +383,7 @@ func (s *SystemdScope) show(ctx context.Context, unit string) map[string]string 
 			props[k] = v
 		}
 	}
-	return props
+	return props, nil
 }
 
 func systemctl(ctx context.Context, args ...string) error {
