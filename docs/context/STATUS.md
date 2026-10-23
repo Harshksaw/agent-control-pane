@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23 (**#91** fixes from its second challenge in `f3de73e`, updated with `main` in `85f6dc7`; third challenge running. Production checked: v0.3.0 up, healthy, nightly backup OK; still not redeployed, the owner runs it. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23 (**#92** merged: copy/paste and Ctrl+click links in the browser terminal. **#91** fixes from its second challenge in `f3de73e`, updated with `main` in `85f6dc7`; third challenge running. Production checked: v0.3.0 up, healthy, nightly backup OK; still not redeployed, the owner runs it. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 
@@ -93,6 +93,7 @@ Last updated: 2026-10-23 (**#91** fixes from its second challenge in `f3de73e`, 
 | `ci/release-packages` (local, D-020) | Release workflow: build every platform on a `v*` tag, smoke-test `install.sh`, publish to `cockpit.harshsaw.ca/downloads`. The server side (nginx `/downloads/`, the `ro-release` upload account) and the GitHub secrets, variables and `downloads` environment are set up | Push refused: the token lacks `workflow` scope. Owner runs `gh auth refresh -h github.com -s workflow` |
 | `ci/harden-workflow` (local) | CI: workflow_dispatch, main concurrency, build checks; plus the `lint:names` and tmux CI steps | Owner to push (token scope) |
 | `ui/radix-primitives` / #56 `ui/radix-beautify` | Radix/Lucide in `@ro/ui` and the dashboard restyle | **#56 merged 18 Oct** (`22382a6`), with CodeRabbit's 9 threads fixed. The stale local `ui/radix-primitives` branch and its stash are superseded and can be deleted |
+| #92 `ui/terminal-copy-links` | Browser terminal: Ctrl+C with a selection / Ctrl+Shift+C copy (Cmd+C on a Mac), Ctrl+V pastes, URLs and OSC 8 links open on Ctrl/Cmd+click (OSC 8 asks first, http(s) only), Shift/Option+drag selects past mouse reporting. Challenger failed the first push (click-to-open on drag-select, OSC 8 spoofing), passed `2559a0f` | **Merged 23 Oct** (`205b412`). Follow-ups: let OSC 8 through tmux (`terminal-features hyperlinks` in `go/internal/worker/pty/tmux.go`); a way to open links on touch screens |
 
 **Worktrees (18 Oct):**
 - `.worktrees/docs` holds docs on `main` (detached HEAD).
