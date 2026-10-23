@@ -832,6 +832,98 @@ deploys (it runs pull requests' code in its cgroup); root reading GitHub;
 deploying a commit that is not the head of `main`, or one older than what
 runs; workers following a dev build or `LATEST` directly.
 
+## D-041 · 2026-10-22 · Automatic deploys retry what changed nothing, and are bounded in time
+
+From the challenge of #89 (D-040), before it is installed on the host.
+Changes D-040's answers; the rest of D-040 stands. Spec §6.1, §6.2 and §6.7
+of `docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
+
+- **A fourth answer, `retry` (exit 76):** root changed nothing (the fetch
+  or the backup failed, another deploy held the lock, or root did not see
+  the commit as the head of `main`; D-040 called that last one `skipped`).
+  `ro-release` asks for the same head again after 1 minute, doubling up to
+  15, and gives up after 6 asks (`gave-up`). `ro-release-build` retries a
+  tag's deploy 4 times. A real update failure (`failed`) stays final.
+- **No answer is bounded:** `ro-release` waits 150 minutes, longer than
+  `ro-deploy-request.service` may run (100 to start, 30 to stop), asks once
+  more, then records `timeout`.
+- **`ro-deploy` bounds its own steps** (lock 10 minutes, fetch 5, backup
+  20, each `install.sh update` 25) and rolls back when one runs over. It
+  refuses limits that would not fit the service's (a step at most 27
+  minutes; everything, with a rollback, at most 95). A TERM, INT or HUP
+  (a dropped SSH session) during an update still ends in the update
+  finished or the previous deploy, and its journal output (tee,
+  systemd-cat) ignores all three, so the rollback is not killed by a
+  broken pipe; one before the update ends in `retry`, nothing changed.
+- **One lock for every deploy:** `install.sh app` and `update` take
+  `/run/ro-deploy.lock` too. Every `ro-deploy`, D-033's and D-040's
+  included, holds it on fd 9 and runs `install.sh` with that fd open:
+  `install.sh` goes on when its fd 9 is the lock file and holds the lock,
+  and waits for anyone else.
+- **`ro-deploy` keeps itself installed:** after deploying a ref whose
+  `ro-deploy` is older (`RO_DEPLOY_API`; one without the line, as D-033's
+  and D-040's, counts as older), it puts its own copy back.
+- **Root's answer is written safely:** beside, then renamed in, in a folder
+  that must be root's own; the CI installer makes `/var/lib/ro-deploy`
+  afresh. When it cannot be written, the unit fails with an ERROR in its
+  journal. It fetches only `main` and the release asked for, forced.
+
+**Why:** the challenge found that a hung deploy was killed with no
+rollback and then asked for forever; that one moved tag upstream failed
+every fetch; that a passing glitch (a network error, a deploy by hand) left
+production behind `main` until the next merge; and that a rollback to an
+old release silently ended main deploys.
+**Rules out:** retrying a deploy that changed the site and failed;
+unbounded waits or asks; an update by hand outside the lock; trusting
+`/var/lib/ro-deploy` as found.
+
+## D-042 · 2026-10-23 · A read or search that names no path goes to a human; paths are resolved on the host before the policy decides
+
+From review findings on #43 (A2). D-041 is taken by #91.
+
+- **Path-less reads and searches.** Under `ask` and `read-only`, a `read` or
+  `search` tool call whose permission request carries no path (ACP
+  `locations` empty) is sent to a human, like an edit with no path already
+  was. `trusted` still allows it.
+- **Symlinks.** The approval policy (`domain/approval`) stays pure and
+  compares paths as written. On the worker, `executor.Classify` resolves
+  the worktree and every path on the host first: it follows each symlink as
+  the kernel does (`..` after a link steps out of where the link led),
+  places a file not yet created by its deepest existing ancestor, and also
+  checks a path with `..` as an adapter that cleans it first would open
+  it. A path it cannot resolve (dangling or looping link, `..` after a
+  missing directory, an unreadable directory) is never inside, so it goes
+  to a human. The A7 approver must classify through it.
+- **Paths a tool may expand.** A path with a leading `~` or any `$`
+  (`~/.bashrc`, `$HOME/.ssh/authorized_keys`) is never inside, in the pure
+  policy and before resolving: taken as written it is a new file in the
+  worktree, expanded it is in the home directory. A path longer than
+  PATH_MAX (4096 bytes) is not resolved and goes to a human. A worktree of
+  `/` places nothing inside it. Some real names then go to a human too,
+  most often route files (`routes/posts.$slug.tsx` in Remix and TanStack
+  Router), also `Foo$Bar.class` and `~$doc.docx`; that errs toward asking.
+  Globs (`out*/x`, `[slug]`) are taken as literal names: the agents' file
+  tools take literal paths, and treating `[` as special would send every
+  Next.js `[slug]` file to a human. If A0 shows an adapter sending a
+  pattern as a path, this is revisited. There is no bound on the total
+  resolve time of a call with many paths; a slow one only delays the
+  agent's own request.
+
+**Why:** the session's cwd is pinned to the worktree (`session/new` with
+`cwd` = the worktree), but nothing shows the agent's read and search tools
+are confined to it: the ACP spike (#40) ran no real prompt, so what the
+adapters put in `kind` and `locations` is untested (plan task A0), both
+adapters advertise `additionalDirectories`, and a search tool takes any
+directory. An agent usually asks before reading only when the read is
+outside its working directory, so asking costs little. A symlink committed
+in the repository made an edit outside the worktree look inside, and was
+allowed under `ask`.
+**Rules out:** allowing a path-less read or search on the assumption that
+it is scoped to the worktree, until A0 shows what the adapters send;
+calling `approval.Policy.Classify` on a host without resolving paths. Not
+covered, and the policy stays advisory (D-023): a link swapped in between
+the check and the action, and hard links.
+
 ## D-043 · 2026-10-23 · Terminal clipboard: agent copies need a recent key or click; links ride OSC 8 through tmux
 
 The owner reported that copying in Claude Code never reached the browser
@@ -868,3 +960,31 @@ clipboard and that long links opened cut short (#93).
     - before 3.2 an unknown flag aborts the whole command and the agent
       would not start.
 - OSC 8 links ask before opening and only open `http(s)`, as #92 set.
+
+## D-044 · 2026-10-23 · The public product name is Run Control
+
+Chosen by the owner with Codex on 22 Oct, confirmed to Claude Code on
+23 Oct. Spec `docs/superpowers/specs/2026-10-22-run-control-brand-design.md`,
+plan `docs/superpowers/plans/2026-10-22-run-control-brand.md`.
+
+- The name everywhere a person reads it in `apps/web` is **Run Control**:
+  page titles, the signed-in header, the landing page, `/install`, and the
+  sign-in, sign-up, setup and connect pages. The tagline is "Run coding
+  agents on your machines. Keep control."
+- The mark is a bounded terminal: a graphite rounded square, an incomplete
+  blue boundary, a white prompt chevron and a short control bar. One SVG is
+  the source; the favicon and the React component follow its geometry. The
+  mark always sits next to the visible name.
+- Internal names stay: the repository, binaries, `ro` and `ro-worker`, the
+  `RO_*` variables, packages, API routes, protobufs and the data model. The
+  host name stays `cockpit.harshsaw.ca` (D-019) until the owner moves it.
+- Codex's "Cockpit" icon (22 Oct, never committed) is the starting sketch,
+  not the brand. It is kept in `~/worktree-archive/2026-10-23/` and in a
+  stash.
+
+**Why:** "Remote Orchestrator" names the architecture, not the benefit. The
+product's promise is that the operator stays in control of agents on
+machines they own.
+**Rules out:** "Cockpit" or "Remote Orchestrator" as the public name; robot,
+brain, sparkle, shield or padlock marks; copy that claims a sandbox,
+guaranteed safety or policy enforcement the product does not have.
