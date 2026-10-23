@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23 (**#92** merged: copy/paste and Ctrl+click links in the browser terminal. **#91** fixes from its second challenge in `f3de73e`, updated with `main` in `85f6dc7`; third challenge running. Production checked: v0.3.0 up, healthy, nightly backup OK; still not redeployed, the owner runs it. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23, later (**#91 ready to merge, waiting on the owner:** third challenge PASS with one MEDIUM (HUP from a dropped SSH session during a deploy by hand) and three LOW, all fixed in `d11ba78`; fourth challenge PASS, no HIGH or MEDIUM; five checks green by hand on `d11ba78`. Claude Code's permission check refused the admin merge, so the owner merges. Five LOW follow-ups listed on #91. Production still v0.3.0, healthy. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 
