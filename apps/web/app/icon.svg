@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" fill="none">
+  <!-- The Run Control mark (D-044). This file is the canonical source: Next.js
+       serves it as the favicon, and RunControlIcon (app/components/run-control-icon.tsx)
+       draws the same shapes, checked by run-control-icon.test.ts. -->
+  <rect width="32" height="32" rx="7" fill="#111827"/>
+  <path d="M26 10V10.5A4.5 4.5 0 0 0 21.5 6H10.5A4.5 4.5 0 0 0 6 10.5V21.5A4.5 4.5 0 0 0 10.5 26H21.5A4.5 4.5 0 0 0 26 21.5V22" stroke="#3b82f6" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="M11 11.5L15.5 16L11 20.5" stroke="#ffffff" stroke-width="2.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M26 14V18" stroke="#7dd3fc" stroke-width="3" stroke-linecap="round"/>
+</svg>

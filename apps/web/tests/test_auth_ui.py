@@ -221,6 +221,21 @@ def main():
             assert page.is_visible("text=Where this is going")
             print("  ✓ Landing page shown to a signed-out visitor")
 
+            # 1a. The public brand (D-044): the name in the navigation and the
+            #     browser title, and the mark served as an SVG icon.
+            print("  Checking the Run Control brand on the landing page...")
+            assert page.is_visible("header >> text=Run Control")
+            assert page.title() == "Run Control", f"Landing title is {page.title()!r}"
+            assert page.is_visible("text=Run coding agents on your machines. Keep control.")
+            assert page.locator("text=Remote Orchestrator").count() == 0
+            icon = page.locator("link[rel=icon]").first
+            assert icon.get_attribute("type") == "image/svg+xml"
+            icon_res = page.request.get(f"http://127.0.0.1:{WEB_PORT}{icon.get_attribute('href')}")
+            assert icon_res.status == 200, f"Icon returned {icon_res.status}"
+            assert icon_res.headers["content-type"].startswith("image/svg+xml")
+            assert b"<svg" in icon_res.body()
+            print("  ✓ Run Control name, title, tagline and SVG icon")
+
             # 1b. The landing offers the install guide, which must show this
             #     deployment's own address in the join command.
             print("  Following the landing's install link to /install...")
@@ -231,6 +246,8 @@ def main():
             assert page.is_visible("text=What you need")
             assert page.is_visible(f"text=http://127.0.0.1:{WEB_PORT}/downloads/install.sh")
             assert page.is_visible("text=tmux")
+            assert page.is_visible("header >> text=Run Control")
+            assert page.title() == "Install and use · Run Control", f"Install title is {page.title()!r}"
             print("  ✓ Install guide shown, with this deployment's join command")
             page.go_back()
             page.wait_for_selector("[data-testid=landing-primary-cta]")
@@ -241,6 +258,7 @@ def main():
             page.wait_for_url("**/setup", timeout=10000)
             assert "/setup" in page.url, f"Expected /setup, got {page.url}"
             page.wait_for_selector("text=Initial Setup")
+            assert page.is_visible("text=Run Control")
             print("  ✓ /login redirected to /setup while setup is open")
 
             # 2. Fill setup form
@@ -256,7 +274,8 @@ def main():
             assert page.url == f"http://127.0.0.1:{WEB_PORT}/", f"Expected home, got {page.url}"
             page.wait_for_selector("text=admin@example.com")
             assert page.is_visible("text=admin@example.com")
-            assert page.is_visible("text=Remote Orchestrator")
+            assert page.is_visible("header >> text=Run Control")
+            assert page.title() == "Run Control", f"Home title is {page.title()!r}"
             assert page.is_visible("text=+ Add Worker")
             # Empty dashboard state card
             page.wait_for_selector("text=Connect your first machine")
@@ -313,6 +332,7 @@ def main():
             assert "/login" in page.url, f"Expected /login, got {page.url}"
             page.wait_for_selector("text=Sign In")
             assert page.is_visible("text=Sign In")
+            assert page.is_visible("text=Run Control")
             print("  ✓ Successfully signed out and redirected to /login")
 
             # 7. Sign in again
