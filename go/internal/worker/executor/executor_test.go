@@ -297,11 +297,17 @@ func TestDispatchRefusals(t *testing.T) {
 	}
 }
 
-// The agent's environment carries none of the worker's RO_ settings and
-// points at the execution's own config directory.
+// The agent's environment carries none of the worker's RO_ settings, no
+// ambient credential or session bus (D-045), and points at the execution's
+// own config directory. Its provider sign-in and toolchain stay.
 func TestAgentEnvironmentIsIsolated(t *testing.T) {
 	t.Setenv("RO_WORKER_STATE_DIR", "/should/not/leak")
 	t.Setenv("ACPTEST_CONFIG_DIR", "/the/users/own/config")
+	for _, k := range withheldByTest {
+		t.Setenv(k, "/should/not/leak")
+	}
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-stays")
+	t.Setenv("GOPATH", "/toolchain/stays")
 	h := newHarness(t)
 	d := h.dispatch("scenario:tool")
 	// Read the agent's environment from /proc while it runs.
@@ -319,6 +325,12 @@ func TestAgentEnvironmentIsIsolated(t *testing.T) {
 	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "RO_WORKER_") }) {
 		t.Fatalf("worker setting leaked into the agent: %v", env)
 	}
+	assertWithheld(t, env)
+	for _, kv := range []string{"ANTHROPIC_API_KEY=sk-ant-stays", "GOPATH=/toolchain/stays"} {
+		if !slices.Contains(env, kv) {
+			t.Fatalf("env lacks %s: %v", kv, env)
+		}
+	}
 	wantCfg := "ACPTEST_CONFIG_DIR=" + filepath.Join(h.cfg.WorkspaceRoot, d.ExecutionID, "agent-config")
 	if !slices.Contains(env, wantCfg) || !slices.Contains(env, "RO_EXECUTION_ID="+d.ExecutionID) {
 		t.Fatalf("env lacks %s or the execution tag: %v", wantCfg, env)
@@ -327,6 +339,21 @@ func TestAgentEnvironmentIsIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.wait(d.ExecutionID)
+}
+
+// withheldByTest are worker variables the agent must not inherit (D-045).
+var withheldByTest = []string{"SSH_AUTH_SOCK", "SSH_AGENT_PID", "GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN",
+	"GIT_ASKPASS", "DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"}
+
+// assertWithheld fails if the agent's environment sets any of
+// withheldByTest.
+func assertWithheld(t *testing.T, env []string) {
+	t.Helper()
+	for _, k := range withheldByTest {
+		if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, k+"=") }) {
+			t.Fatalf("%s leaked into the agent: %v", k, env)
+		}
+	}
 }
 
 // An unknown approval policy refuses the dispatch: it must never reach an

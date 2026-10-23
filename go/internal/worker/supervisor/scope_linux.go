@@ -91,10 +91,33 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 		"--description=supervised execution " + spec.ExecutionID,
 		"-p", "RuntimeMaxSec=" + seconds(spec.RuntimeMax),
 		"-p", "TimeoutStopSec=" + seconds(s.TimeoutStop),
-		"--", spec.Path,
+		"--",
 	}
+	runEnv, unset := scopeEnv(spec.Env, os.Environ())
+	if len(unset) > 0 {
+		// systemd-run execs the command with its own environment, so the
+		// variables lent to it are unset again by env(1), which execs the
+		// agent in turn: the agent keeps systemd-run's PID and starts with
+		// exactly spec.Env. env takes an operand with '=' as a variable,
+		// even after "--", so such a path cannot be passed through it.
+		envProg, err := exec.LookPath("env")
+		if err != nil {
+			return nil, nothingStarted(fmt.Errorf("find env(1) to start the agent without the user bus: %w", err))
+		}
+		if strings.Contains(spec.Path, "=") {
+			return nil, nothingStarted(fmt.Errorf("agent path %q contains '='", spec.Path))
+		}
+		args = append(args, envProg)
+		for _, k := range unset {
+			args = append(args, "-u", k)
+		}
+		args = append(args, "--")
+	}
+	args = append(args, spec.Path)
 	cmd := exec.Command("systemd-run", append(args, spec.Args...)...)
-	p, err := startPiped(cmd, spec)
+	runSpec := spec
+	runSpec.Env = runEnv
+	p, err := startPiped(cmd, runSpec)
 	if err != nil {
 		return nil, nothingStarted(err)
 	}
@@ -111,6 +134,42 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	}
 	p.Handle = Handle{Kind: KindSystemdScope, PID: cmd.Process.Pid, Unit: unit, CGroup: cg}
 	return p, nil
+}
+
+// userBusEnv names the variables systemd-run needs to reach the user
+// manager. sd-bus reads DBUS_SESSION_BUS_ADDRESS, or else
+// $XDG_RUNTIME_DIR/bus, and gives up if neither is set.
+var userBusEnv = []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"}
+
+// scopeEnv returns the environment systemd-run starts with, and the
+// variables to unset again before the agent runs. The agent's environment
+// (agent) may lack the user bus on purpose (D-045), while systemd-run cannot
+// create the scope without it. Each user-bus variable the agent lacks and
+// the worker (worker) has is lent to systemd-run and listed in unset; one the
+// agent's environment already has is left as it is.
+func scopeEnv(agent, worker []string) (env, unset []string) {
+	env = agent
+	for _, k := range userBusEnv {
+		if lookupEnv(agent, k) {
+			continue
+		}
+		for _, kv := range worker {
+			if strings.HasPrefix(kv, k+"=") {
+				if len(unset) == 0 {
+					env = slices.Clone(agent)
+				}
+				env = append(env, kv)
+				unset = append(unset, k)
+				break
+			}
+		}
+	}
+	return env, unset
+}
+
+// lookupEnv reports whether env sets k.
+func lookupEnv(env []string, k string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, k+"=") })
 }
 
 func seconds(d time.Duration) string {
