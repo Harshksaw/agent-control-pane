@@ -181,7 +181,7 @@ function RenameForm({
       {/* Icon */}
       <fieldset className="space-y-2">
         <legend className="text-xs font-medium text-zinc-600 dark:text-zinc-300">Icon</legend>
-        <div className="grid grid-cols-8 gap-1.5">
+        <div className="grid grid-cols-6 sm:grid-cols-8 gap-1.5">
           {ICON_GLYPHS.map((glyph) => {
             const Glyph = GLYPHS[glyph];
             const selected = icon.glyph === glyph;
@@ -195,7 +195,7 @@ function RenameForm({
                 title={glyph}
                 onClick={() => setIcon({ ...icon, glyph })}
                 className={cn(
-                  "flex h-9 items-center justify-center rounded-lg border transition-colors",
+                  "flex h-9 items-center justify-center rounded-lg border transition-colors touch-manipulation",
                   selected
                     ? cn("border-transparent", COLOR_CLASSES[icon.color].tile)
                     : "border-zinc-200 text-zinc-500 hover:border-zinc-400 hover:text-zinc-800 dark:border-zinc-800 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:text-zinc-100",
@@ -219,7 +219,7 @@ function RenameForm({
                 title={color}
                 onClick={() => setIcon({ ...icon, color })}
                 className={cn(
-                  "h-6 w-6 rounded-full ring-offset-2 ring-offset-white transition-shadow dark:ring-offset-zinc-950",
+                  "h-6 w-6 rounded-full ring-offset-2 ring-offset-white transition-shadow dark:ring-offset-zinc-950 touch-manipulation",
                   COLOR_CLASSES[color].swatch,
                   selected
                     ? "ring-2 ring-zinc-900 dark:ring-zinc-100"
@@ -241,14 +241,15 @@ function RenameForm({
         </p>
       )}
 
-      <DialogFooter className="gap-2">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
+      <DialogFooter className="gap-2 flex-col-reverse sm:flex-row">
+        <Button type="button" variant="outline" onClick={onCancel} disabled={saving} className="w-full sm:w-auto">
           Cancel
         </Button>
         <Button
           type="submit"
           data-testid="rename-save-button"
           disabled={saving || problem !== null || !changed}
+          className="w-full sm:w-auto"
         >
           {saving ? "Saving…" : "Save"}
         </Button>

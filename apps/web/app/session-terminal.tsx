@@ -209,6 +209,8 @@ export function TerminalView({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const statusCallbackRef = useRef(onStatusChange);
+  const sendInputRef = useRef<((input: string) => void) | null>(null);
+
   useEffect(() => {
     statusCallbackRef.current = onStatusChange;
   });
@@ -352,6 +354,10 @@ export function TerminalView({
           send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff))),
         );
 
+        sendInputRef.current = (input: string) => {
+          send(encodeInput(encoder.encode(input)));
+        };
+
         let fitTimer: ReturnType<typeof setTimeout> | undefined;
         const observer = new ResizeObserver(() => {
           clearTimeout(fitTimer);
@@ -365,6 +371,7 @@ export function TerminalView({
         connect();
 
         cleanup = () => {
+          sendInputRef.current = null;
           clearTimeout(retry);
           clearTimeout(fitTimer);
           observer.disconnect();
@@ -400,7 +407,7 @@ export function TerminalView({
 
   return (
     <div
-      className={`mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
+      className={`mt-2 sm:mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
         isFullscreen ? "flex h-screen flex-col" : ""
       }`}
     >
@@ -408,7 +415,7 @@ export function TerminalView({
       <p
         role="status"
         aria-live="polite"
-        className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
+        className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-xs sm:text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
           notice !== null ? "block" : "sr-only"
         }`}
       >
@@ -421,7 +428,7 @@ export function TerminalView({
           return (
             <div
               data-testid="terminal-activity-line"
-              className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/60 px-3 py-1 font-mono text-xs text-zinc-300"
+              className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/60 px-2.5 py-1 sm:px-3 sm:py-1 font-mono text-[11px] sm:text-xs text-zinc-300"
             >
               {act === "working" && (
                 <>
@@ -447,14 +454,74 @@ export function TerminalView({
 
       <div
         ref={hostRef}
-        className={`${isFullscreen ? "min-h-0 flex-1" : "h-[70vh] min-h-80"} w-full p-2`}
+        className={`${
+          isFullscreen
+            ? "min-h-0 flex-1"
+            : "h-[50vh] xs:h-[58vh] sm:h-[70vh] min-h-[260px] sm:min-h-80"
+        } w-full p-1.5 sm:p-2`}
       />
 
+      {/* Mobile Virtual Helper Keys (phone/touch screens < sm) */}
+      <div className="flex sm:hidden items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 px-2 py-1 font-mono text-[11px] text-zinc-300">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\x1b")}
+            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 active:bg-blue-600 active:text-white"
+            title="Escape"
+          >
+            ESC
+          </button>
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\t")}
+            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 active:bg-blue-600 active:text-white"
+            title="Tab"
+          >
+            TAB
+          </button>
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\x03")}
+            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white"
+            title="Send Ctrl+C (SIGINT)"
+          >
+            ^C
+          </button>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\x1b[A")}
+            className="rounded bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 active:bg-blue-600 active:text-white"
+            title="Up arrow"
+          >
+            ↑
+          </button>
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\x1b[B")}
+            className="rounded bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 active:bg-blue-600 active:text-white"
+            title="Down arrow"
+          >
+            ↓
+          </button>
+          <button
+            type="button"
+            onClick={() => sendInputRef.current?.("\r")}
+            className="rounded bg-blue-600/90 px-2.5 py-1 text-[11px] font-semibold text-white active:bg-blue-500"
+            title="Return / Enter"
+          >
+            ↵
+          </button>
+        </div>
+      </div>
+
       {status !== null && (
-        <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-1">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between border-t border-zinc-800 px-2.5 py-1 sm:px-3 sm:py-1">
+          <div className="flex items-center gap-2 min-w-0">
             <ActivityDot status={status} />
-            <p className="font-mono text-xs text-zinc-400">
+            <p className="font-mono text-[10px] xs:text-[11px] sm:text-xs text-zinc-400 truncate max-w-[200px] xs:max-w-[300px] sm:max-w-none">
               {status.state.replace(/^STATE_/, "").toLowerCase()}
               {status.lastOutputUnixMs === 0
                 ? " · no output yet"
@@ -465,7 +532,7 @@ export function TerminalView({
             type="button"
             onClick={toggleFullscreen}
             title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1"
+            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 shrink-0"
           >
             {isFullscreen ? (
               <svg

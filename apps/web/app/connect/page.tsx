@@ -132,8 +132,8 @@ export default function ConnectPage() {
   };
 
   return (
-    <main className="flex min-h-screen items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+    <main className="flex min-h-screen items-center justify-center p-3 sm:p-4">
+      <div className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 sm:p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
         <h1 className="text-2xl font-semibold tracking-tight">Connect a machine</h1>
 
         {(state.kind === "checking" || state.kind === "loading") && (
