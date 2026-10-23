@@ -381,7 +381,7 @@ export function TerminalView({
       // in this page, as when the user runs the agent's copy command. Any
       // other OSC 52 waits on the Copy button: with set-clipboard or
       // allow-passthrough on in a tmux.conf, or tmux before 3.3, a program
-      // that prints one gets it this far (D-042). So does a write the
+      // that prints one gets it this far (D-043). So does a write the
       // browser refuses. Only the latest copy counts.
       let copySeq = 0;
       const onClipboard = term.parser.registerOscHandler(52, (data) => {

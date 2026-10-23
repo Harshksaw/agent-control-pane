@@ -475,7 +475,7 @@ func TestHyperlinksReachTheViewer(t *testing.T) {
 // Claude Code copies with tmux load-buffer -w, which reaches the viewer as
 // OSC 52. With tmux's defaults a program that prints OSC 52 itself does not
 // set the viewer's clipboard. A tmux.conf can change that (set-clipboard on,
-// allow-passthrough on); the browser asks for a click then (D-042).
+// allow-passthrough on); the browser asks for a click then (D-043).
 func TestOnlyTmuxCopiesReachTheViewerClipboard(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
