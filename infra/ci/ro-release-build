@@ -23,7 +23,9 @@
 # (/opt/ro-ci/toolchain/bin), RO_RELEASE_DOWNLOADS (/var/www/ro-downloads),
 # RO_RELEASE_ETC (/etc/ro-release: signing.key, release.env),
 # RO_DEPLOY_RESULT (/var/lib/ro-deploy/result), RO_RELEASE_DEPLOY_WAIT
-# (seconds, 1800).
+# (seconds, 9000: longer than ro-deploy-request.service may run),
+# RO_RELEASE_DEPLOY_TRIES (4) and RO_RELEASE_DEPLOY_BACKOFF (seconds, 60,
+# doubled each time) for a deploy root answers "retry": nothing changed.
 set -euo pipefail
 
 usage() { echo "usage: ro-release-build vX.Y.Z[-pre] SHA" >&2; exit 2; }
@@ -38,7 +40,9 @@ toolchain=${RO_CI_TOOLCHAIN:-/opt/ro-ci/toolchain/bin}
 downloads=${RO_RELEASE_DOWNLOADS:-/var/www/ro-downloads}
 etc=${RO_RELEASE_ETC:-/etc/ro-release}
 result=${RO_DEPLOY_RESULT:-/var/lib/ro-deploy/result}
-deploy_wait=${RO_RELEASE_DEPLOY_WAIT:-1800}
+deploy_wait=${RO_RELEASE_DEPLOY_WAIT:-9000}
+deploy_tries=${RO_RELEASE_DEPLOY_TRIES:-4}
+deploy_backoff=${RO_RELEASE_DEPLOY_BACKOFF:-60}
 
 say() { printf '\n== %s\n' "$*"; }
 fail() { echo "ro-release-build: $*" >&2; exit 1; }
@@ -119,23 +123,41 @@ curl -fsS -o /dev/null "$url/install.sh"
 served=$(curl -fsS "$url/LATEST")
 [ "$served" = "$tag" ] || fail "$url/LATEST serves '$served', want $tag"
 
-say "deploy $tag"
-printf '%s\n' "$tag" >"$home/deploy-request"
-for _ in $(seq "$deploy_wait"); do
-	# Only a result written after this request counts, not an earlier try's.
-	if [ ! "$result" -nt "$home/deploy-request" ]; then
+# ask_deploy: write the request, then print root's answer for this tag
+# (ok, failed, retry), or "none" if none came within deploy_wait.
+ask_deploy() {
+	printf '%s\n' "$tag" >"$home/deploy-request"
+	for _ in $(seq "$deploy_wait"); do
+		# Only a result written after this request counts, not an earlier try's.
+		if [ "$result" -nt "$home/deploy-request" ]; then
+			case $(cat "$result" 2>/dev/null) in
+			"ok $tag") echo ok; return ;;
+			"failed $tag") echo failed; return ;;
+			"retry $tag") echo retry; return ;;
+			esac
+		fi
 		sleep 1
-		continue
-	fi
-	case $(cat "$result" 2>/dev/null) in
-	"ok $tag")
+	done
+	echo none
+}
+
+wait_s=$deploy_backoff
+for try in $(seq "$deploy_tries"); do
+	say "deploy $tag (try $try of $deploy_tries)"
+	case $(ask_deploy) in
+	ok)
 		say "deployed $tag"
 		exit 0
 		;;
-	"failed $tag")
-		fail "deploying $tag failed and the previous release was put back; see journalctl -t ro-deploy"
+	failed) fail "deploying $tag failed and the previous release was put back; see journalctl -t ro-deploy" ;;
+	none) fail "the deploy of $tag did not finish within ${deploy_wait}s; see journalctl -u ro-deploy-request -t ro-deploy" ;;
+	retry)
+		# Nothing changed (a fetch, the lock or the backup): ask again later.
+		[ "$try" -lt "$deploy_tries" ] || break
+		echo "ro-release-build: the deploy of $tag could not start; nothing changed. Asking again in ${wait_s}s"
+		sleep "$wait_s"
+		wait_s=$((wait_s * 2))
 		;;
 	esac
-	sleep 1
 done
-fail "the deploy of $tag did not finish within ${deploy_wait}s; see journalctl -u ro-deploy-request -t ro-deploy"
+fail "the deploy of $tag could not start after $deploy_tries tries; nothing changed. See journalctl -t ro-deploy, then: ro-ci release-retry $tag"

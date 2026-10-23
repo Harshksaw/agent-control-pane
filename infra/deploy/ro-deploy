@@ -25,9 +25,17 @@
 # commit is built again, so workers are offered the new release.
 #
 # Exit status: 0 deployed or already deployed; 75 nothing done on purpose
-# (commit deploys are off, or the commit is no longer the head of main);
-# anything else failed.
+# (commit deploys are off); 76 nothing changed, try again later (the fetch
+# or the backup failed, another deploy holds the lock, or root does not see
+# the commit as the head of main yet); anything else failed, and the
+# previous deploy was put back. Each install.sh run is bounded by
+# RO_DEPLOY_STEP_TIMEOUT; a TERM or INT during it (systemd's own timeout,
+# say) still puts the previous deploy back before exiting.
 set -euo pipefail
+
+# Deploys this script cannot do are not installed over it: a rollback to a
+# ref older than this API gets this copy back (see keep_self).
+RO_DEPLOY_API=2
 
 U=ubuntu
 ROOT=/opt/remote-orchestrator
@@ -37,11 +45,14 @@ INFO=$ROOT/DEPLOYED_INFO
 LATEST=/var/www/ro-downloads/LATEST
 ENV_FILE=/etc/remote-orchestrator/deploy.env
 LOCK=/run/ro-deploy.lock
+SBIN_DEPLOY=/usr/local/sbin/ro-deploy
 SKIPPED=75
+RETRY=76
 
 log() { printf 'ro-deploy: %s\n' "$*"; }
 fail() { log "$*" >&2; exit 1; }
 skip() { log "$*"; exit "$SKIPPED"; }
+retry() { log "$* (nothing changed; try again later)" >&2; exit "$RETRY"; }
 
 # Everything also goes to the journal, as ro-deploy.
 if command -v systemd-cat >/dev/null 2>&1; then
@@ -65,6 +76,15 @@ fi
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 : "${RO_HOST:?RO_HOST is not set in $ENV_FILE}"
+# Bounds, in seconds. ro-deploy-request.service allows them all, and
+# ro-release waits longer than the service may run (ro-deploy-request.service).
+LOCK_WAIT=${RO_DEPLOY_LOCK_WAIT:-600}
+FETCH_TIMEOUT=${RO_DEPLOY_FETCH_TIMEOUT:-300}
+BACKUP_TIMEOUT=${RO_DEPLOY_BACKUP_TIMEOUT:-1200}
+STEP_TIMEOUT=${RO_DEPLOY_STEP_TIMEOUT:-1500}
+for n in "$LOCK_WAIT" "$FETCH_TIMEOUT" "$BACKUP_TIMEOUT" "$STEP_TIMEOUT"; do
+	[[ $n =~ ^[1-9][0-9]{0,5}$ ]] || fail "deploy timeouts in $ENV_FILE must be whole seconds, not '$n'"
+done
 
 if [ "$kind" = release ]; then
 	latest=$(cat "$LATEST" 2>/dev/null || true)
@@ -78,7 +98,13 @@ else
 fi
 
 exec 9>"$LOCK"
-flock -w 600 9 || fail "another deploy is still running"
+flock -w "$LOCK_WAIT" 9 || retry "another deploy is still running"
+
+# This script's own text, read before any update can replace the installed
+# copy.
+self=$(mktemp)
+trap 'rm -f "$self"' EXIT
+cat -- "${BASH_SOURCE[0]}" >"$self"
 
 as_u() { runuser -u "$U" -- env HOME=/home/$U "$@"; }
 # commit_of REF: the commit a recorded or requested ref names, or nothing.
@@ -99,9 +125,13 @@ if [ "$kind" = release ] && [ "$current" = "$ref" ]; then
 	exit 0
 fi
 
-as_u git -C "$SRC" fetch -q --tags origin
+# Only main, and the release asked for. Forced, so a tag moved upstream
+# updates here instead of failing the fetch ("would clobber existing tag").
+refspecs=(+refs/heads/main:refs/remotes/origin/main)
+[ "$kind" = commit ] || refspecs+=("+refs/tags/$ref:refs/tags/$ref")
+as_u timeout "$FETCH_TIMEOUT" git -C "$SRC" fetch -q --no-tags origin "${refspecs[@]}" || retry "fetching from origin failed"
 main=$(commit_of origin/main)
-[ -n "$main" ] || fail "cannot read origin/main"
+[ -n "$main" ] || retry "cannot read origin/main"
 current_commit=
 [ -z "$current" ] || current_commit=$(commit_of "$current")
 
@@ -125,7 +155,9 @@ else
 		log "$ref is already deployed${current:+ (as $current)}"
 		exit 0
 	fi
-	[ "$ref" = "$main" ] || skip "not deploying $ref: the head of main is now ${main:0:12}, which deploys once its checks pass"
+	# Either main moved on (the newer head deploys once its checks pass) or
+	# this host's fetch is behind ro-release's: nothing done either way.
+	[ "$ref" = "$main" ] || retry "not deploying $ref: origin/main here is ${main:0:12}"
 	if [ -n "$current" ]; then
 		[ -n "$current_commit" ] || fail "refusing $ref: cannot find the deployed $current, so cannot tell it is older"
 		is_ancestor "$current_commit" "$ref" ||
@@ -144,9 +176,27 @@ deploy() {
 		log "cannot read infra/deploy/install.sh at $ref"
 		return 1
 	fi
-	RO_HOST=$RO_HOST RO_DEPLOY_REF=$ref bash "$script" update || rc=$?
+	# Bounded, so a hang ends in a rollback here rather than in systemd
+	# killing the service half way. RO_DEPLOY_LOCKED: install.sh's own
+	# lock is this one, held already.
+	timeout --kill-after=60 "$STEP_TIMEOUT" \
+		env RO_HOST="$RO_HOST" RO_DEPLOY_REF="$ref" RO_DEPLOY_LOCKED=1 bash "$script" update || rc=$?
 	rm -f "$script"
+	[ "$rc" != 124 ] || log "install.sh update of $ref did not finish within ${STEP_TIMEOUT}s"
 	return $rc
+}
+
+# keep_self: a ref from before this script's API (a rollback to an old
+# release) installs its own, older ro-deploy, which cannot deploy commits.
+# Put this one back, so deploys of main do not silently stop.
+keep_self() {
+	local installed
+	installed=$(sed -n 's/^RO_DEPLOY_API=//p' "$SBIN_DEPLOY" 2>/dev/null | head -n 1)
+	[[ $installed =~ ^[0-9]+$ ]] || installed=0
+	if [ "$installed" -lt "$RO_DEPLOY_API" ]; then
+		log "putting this ro-deploy back in $SBIN_DEPLOY (the deployed ref installed an older one)"
+		install -m 0755 -o root -g root "$self" "$SBIN_DEPLOY" || log "could not reinstall $SBIN_DEPLOY; run infra/ci/install.sh"
+	fi
 }
 
 # record REF: DEPLOYED holds the ref to redeploy if the next deploy fails.
@@ -167,17 +217,31 @@ record() {
 
 log "deploying $target (now: ${current:-unknown})"
 log "backup first"
-systemctl start ro-backup.service || fail "the backup failed; nothing was deployed"
+timeout "$BACKUP_TIMEOUT" systemctl start ro-backup.service || retry "the backup failed; nothing was deployed"
 
-if deploy "$target"; then
+# From here the site changes. A TERM or INT (systemd's timeout, Ctrl-C)
+# ends the running install.sh; bash runs this trap once it has, and the
+# steps below still put the previous deploy back.
+interrupted=
+trap 'interrupted=1; log "interrupted: finishing the deploy safely first"' TERM INT
+
+if [ -z "$interrupted" ] && deploy "$target"; then
 	record "$target"
+	keep_self
 	log "deployed $target"
 	exit 0
 fi
 
 log "deploying $target failed"
 if [ -n "$current" ]; then
-	log "deploying $current again"
+	if [ "$(commit_of "$current")" = "$(commit_of "$target")" ]; then
+		# Building the deployed commit again (to offer a release) failed:
+		# there is no other build to go back to, so build it once more as
+		# it ran before.
+		log "$target is what ran before; building it once more"
+	else
+		log "deploying $current again"
+	fi
 	if deploy "$current"; then
 		record "$current"
 		log "back on $current; the database keeps $target's migrations (restore the backup by hand if needed)"
@@ -185,4 +249,5 @@ if [ -n "$current" ]; then
 		log "redeploying $current failed too; the site needs attention"
 	fi
 fi
+keep_self
 exit 1

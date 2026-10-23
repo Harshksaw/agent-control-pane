@@ -64,9 +64,26 @@ A build of `main` is `0.0.0-dev+<commit>`; workers stay on the newest
 release it contains, which the control plane offers them, and move only
 when a tag is released.
 
-A commit that failed to deploy is not tried again; the next commit on
-`main` is. To deploy the head now (after a fix outside the repository, or
-after switching back on): `sudo /usr/local/sbin/ro-deploy <full sha>`.
+What happens to a head that does not go out:
+
+| Root's answer | Means | Then |
+|---|---|---|
+| `retry` | Nothing changed: the fetch or the backup failed, a deploy by hand held the lock, or root did not see the commit as the head yet | Asked for again after 1, 2, 4, 8, 15 min; after 6 asks, `gave-up` |
+| `failed` | The update failed, and the previous deploy was put back | Not tried again; the next commit on `main` is |
+| no answer in 150 min | The deploy service hung or was killed | Asked once more, then `timeout` |
+| `skipped` | Main deploys are off on this host | Not asked for again |
+
+To deploy the head now (after a fix outside the repository, after
+`gave-up`, or after switching back on): `sudo /usr/local/sbin/ro-deploy
+<full sha>`.
+
+Time limits: `ro-deploy` gives the lock 10 minutes, the fetch 5, the
+backup 20 and each `install.sh update` 25 (a rollback is a second one); a
+step that runs over is ended and the previous deploy put back. The
+service's own limit (100 minutes, then 30 to stop) is never what ends a
+deploy, and if it ever is, `ro-deploy` still puts the previous deploy
+back. `ro-release` waits 150 minutes for an answer. A deploy by hand,
+`ro-deploy` or `install.sh update`, takes the same lock (`/run/ro-deploy.lock`).
 
 **Switch it off** in `/etc/remote-orchestrator/deploy.env`, read on every
 deploy (no restart):
@@ -79,6 +96,43 @@ Each new head is then answered "skipped" in the journal. Releases still
 deploy. `on` turns it back on from the next commit. To stop `ro-release`
 asking at all, `sudo systemctl edit ro-release` and add
 `Environment=RO_RELEASE_DEPLOY_MAIN=off` under `[Service]`.
+
+### First install: checklist
+
+The first deploy after `install.sh` takes production from what runs now
+(v0.3.0, 17 Oct) straight to the head of `main`, migrations included.
+
+1. Check the backups work before turning anything on:
+   `sudo systemctl start ro-backup.service && ls -lt ~ubuntu/backups/remote-orchestrator/ | head -3`
+   (a fresh `.dump` of a sensible size). `ro-deploy` takes another one
+   first, and refuses to deploy if that fails.
+2. To control when the jump happens, put `RO_DEPLOY_MAIN=off` in
+   `/etc/remote-orchestrator/deploy.env` before running `install.sh`, then
+   deploy by hand when ready: `sudo /usr/local/sbin/ro-deploy <head sha>`.
+   Set it back to `on` afterwards.
+3. Watch the first one: `journalctl -fu ro-release -t ro-deploy`. It ends
+   with "deployed <sha>" or "back on <ref>".
+4. Check `cat /opt/remote-orchestrator/DEPLOYED_INFO`, sign in at the
+   dashboard, and check a worker reconnects.
+5. If it went wrong: switch it off (below). `ro-deploy` has already put the
+   previous ref back; the database keeps the new migrations (restore the
+   backup by hand only if needed: `infra/deploy/README.md`).
+
+### Left over from D-033
+
+D-033's SSH deploy was never set up, but this host has a `ro-deploy`
+system user (uid 995) from that time. `infra/ci/install.sh` no longer
+trusts `/var/lib/ro-deploy` (it is made afresh, root-owned). Remove the
+rest by hand, checking each first:
+
+```sh
+getent passwd ro-deploy                       # the user, and its home
+sudo ls -l /etc/sudoers.d/                    # a D-033 rule naming ro-deploy?
+sudo cat ~ro-deploy/.ssh/authorized_keys      # its forced-command key, if any
+sudo find / -xdev -user ro-deploy 2>/dev/null # anything else it owns
+sudo rm -f /etc/sudoers.d/<the ro-deploy rule> && sudo visudo -c
+sudo userdel -r ro-deploy                     # the user, its home and key
+```
 
 ## Cutting a release
 

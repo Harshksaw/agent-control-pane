@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 
@@ -71,6 +72,7 @@ class InstallerTests(unittest.TestCase):
         self.opt = self.root / "opt"
         self.opt.mkdir()
         self.downloads = self.root / "downloads"
+        self.lock = self.root / "ro-deploy.lock"
 
     def run_stage(self, stage, *args, host="app.review.invalid", extra="", **settings):
         etc = self.root / "etc"
@@ -90,6 +92,7 @@ class InstallerTests(unittest.TestCase):
         for old, new in (
             ("ROOT=/opt/remote-orchestrator", f"ROOT={self.opt}"),
             ("DOWNLOADS=/var/www/ro-downloads", f"DOWNLOADS={self.downloads}"),
+            ("LOCK=/run/ro-deploy.lock", f"LOCK={self.lock}"),
         ):
             self.assertIn(old, script)
             script = script.replace(old, new)
@@ -182,6 +185,39 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.opt / "DEPLOYED").read_text(), "v1.0.0\n")
         self.assertIn("ref=v1.0.0\ncommit=" + "a" * 40, (self.opt / "DEPLOYED_INFO").read_text())
+
+    def hold_lock(self):
+        """Holds the deploy lock, as a running ro-deploy does, until the
+        test ends."""
+        holder = subprocess.Popen(
+            ["flock", str(self.lock), "sleep", "60"], stdout=subprocess.DEVNULL,
+        )
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        deadline = time.time() + 10
+        while subprocess.run(["flock", "-n", str(self.lock), "true"]).returncode == 0:
+            self.assertLess(time.time(), deadline, "the lock was never taken")
+            time.sleep(0.02)
+
+    def test_update_by_hand_waits_for_a_running_deploy(self):
+        self.hold_lock()
+        result = self.run_stage("update", RO_DEPLOY_LOCK_WAIT="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("another deploy is running", result.stderr)
+        self.assertNotIn(["systemctl", "restart", "ro-control-plane", "ro-web"], self.commands() if self.calls.exists() else [])
+        self.assertFalse((self.opt / "DEPLOYED").exists())
+
+    def test_update_run_by_ro_deploy_uses_its_lock(self):
+        self.hold_lock()
+        result = self.run_stage("update", RO_DEPLOY_LOCKED="1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.opt / "DEPLOYED").exists())
+
+    def test_ro_deploy_locked_is_not_believed_without_the_lock(self):
+        result = self.run_stage("update", RO_DEPLOY_LOCKED="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("nothing holds", result.stderr)
+        self.assertFalse((self.opt / "DEPLOYED").exists())
 
     def offered(self, head, latest, published):
         """offered_release for the commit tagged head, with LATEST and the

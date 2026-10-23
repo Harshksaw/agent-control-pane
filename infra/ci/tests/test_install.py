@@ -240,6 +240,32 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.run_install(stdin="").returncode, 0)
         self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\nRO_DEPLOY_MAIN=off\n")
 
+    def test_the_switch_goes_on_a_line_of_its_own(self):
+        shared = self.root / "etc/remote-orchestrator"
+        shared.mkdir(parents=True)
+        (shared / "deploy.env").write_text("RO_HOST=kept.invalid")  # no newline at the end
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\nRO_DEPLOY_MAIN=on\n")
+
+    def test_the_deploy_answers_folder_is_made_afresh(self):
+        state = self.root / "var/ro-deploy"
+        state.mkdir(parents=True)
+        (state / "result").write_text("ok v9.9.9\n")  # left by someone else
+        (state / "planted").write_text("x\n")
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertTrue(state.is_dir() and not state.is_symlink())
+        self.assertEqual(list(state.iterdir()), [])
+
+        # A symlink there is removed, not followed.
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "keep").write_text("x\n")
+        state.rmdir()
+        state.symlink_to(elsewhere)
+        self.assertEqual(self.run_install(stdin="").returncode, 0)
+        self.assertTrue(state.is_dir() and not state.is_symlink())
+        self.assertEqual((elsewhere / "keep").read_text(), "x\n")
+
     def test_needs_the_host(self):
         result = self.run_install(RO_HOST="")
         self.assertNotEqual(result.returncode, 0)

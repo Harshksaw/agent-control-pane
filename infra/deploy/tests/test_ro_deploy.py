@@ -5,13 +5,14 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 
 DEPLOY = Path(__file__).resolve().parents[1]
 
-# Logs every call; systemctl fails when TEST_BACKUP_FAILURE is set, runuser
-# runs what follows "--" as the current user.
+# Logs every call; systemctl fails when TEST_BACKUP_FAILURE is set, install
+# copies (no chown), runuser runs what follows "--" as the current user.
 FAKE_COMMAND = r'''#!/usr/bin/python3
 import json
 import os
@@ -24,17 +25,23 @@ with open(os.environ["TEST_CALLS"], "a") as log:
     log.write(json.dumps([name, *args]) + "\n")
 if name == "systemctl":
     sys.exit(1 if os.environ.get("TEST_BACKUP_FAILURE") else 0)
+if name == "install":
+    Path(args[-1]).write_bytes(Path(args[-2]).read_bytes())
 if name == "runuser":
     rest = args[args.index("--") + 1:]
     os.execvp(rest[0], rest)
 '''
 
 # The release's own install.sh: records the update, fails for the ref in
-# TEST_FAIL_REF, and, like install.sh since D-040, writes DEPLOYED_INFO when
+# TEST_FAIL_REF, hangs for TEST_HANG_REF, installs an old ro-deploy for
+# TEST_OLD_REF, and, like install.sh since D-040, writes DEPLOYED_INFO when
 # TEST_INFO names it (worker_release from TEST_RELEASE).
 FAKE_INSTALL = r'''#!/usr/bin/env bash
 echo "[\"update\", \"$RO_DEPLOY_REF\", \"$RO_HOST\", \"$1\"]" >>"$TEST_CALLS"
 [ "$RO_DEPLOY_REF" != "${TEST_FAIL_REF:-}" ] || exit 1
+[ "$RO_DEPLOY_REF" != "${TEST_HANG_REF:-}" ] || { sleep 30; exit 0; }
+# A ref from before D-040 installs its own, older ro-deploy.
+[ "$RO_DEPLOY_REF" != "${TEST_OLD_REF:-}" ] || echo "old ro-deploy" >"$TEST_SBIN"
 if [ -n "${TEST_INFO:-}" ]; then
 	printf 'ref=%s\ncommit=%s\nversion=fake\nworker_release=%s\n' "$RO_DEPLOY_REF" \
 		"$(git -C "$TEST_SRC" rev-parse "$RO_DEPLOY_REF^{commit}")" "${TEST_RELEASE:-}" >"$TEST_INFO"
@@ -104,8 +111,18 @@ class RoDeployTests(unittest.TestCase):
         self.latest = self.root / "LATEST"
         self.deployed = self.opt / "DEPLOYED"
         self.info = self.opt / "DEPLOYED_INFO"
+        self.origin = origin
+        self.sbin = self.root / "sbin-ro-deploy"
+        self.sbin.write_text("#!/bin/bash\nRO_DEPLOY_API=2\n")
 
     def run_deploy(self, tag, latest=None, deployed="v1.0.0", **settings):
+        path, environment = self.prepare(tag, latest, deployed, **settings)
+        return subprocess.run(
+            ["bash", str(path), tag], text=True, capture_output=True,
+            env=environment, timeout=60,
+        )
+
+    def prepare(self, tag, latest=None, deployed="v1.0.0", **settings):
         if latest is not None:
             self.latest.write_text(latest + "\n")
         if deployed is not None:
@@ -118,6 +135,7 @@ class RoDeployTests(unittest.TestCase):
             ("LOCK=/run/ro-deploy.lock", f"LOCK={self.root / 'lock'}"),
             ("command -v systemd-cat", "command -v no-systemd-cat-in-tests"),
             ("HOME=/home/$U", f"HOME={self.root}"),
+            ("SBIN_DEPLOY=/usr/local/sbin/ro-deploy", f"SBIN_DEPLOY={self.sbin}"),
         ):
             self.assertIn(old, script)
             script = script.replace(old, new)
@@ -128,13 +146,11 @@ class RoDeployTests(unittest.TestCase):
             PATH=f"{self.bin}:/usr/bin:/bin",
             TEST_CALLS=str(self.calls),
             TEST_SRC=str(self.opt / "src"),
+            TEST_SBIN=str(self.sbin),
             GIT_CONFIG_NOSYSTEM="1",
             **settings,
         )
-        return subprocess.run(
-            ["bash", str(path), tag], text=True, capture_output=True,
-            env=environment, timeout=30,
-        )
+        return path, environment
 
     def commands(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()]
@@ -183,7 +199,7 @@ class RoDeployTests(unittest.TestCase):
 
     def test_a_failed_backup_deploys_nothing(self):
         result = self.run_deploy("v1.1.0", latest="v1.1.0", TEST_BACKUP_FAILURE="1")
-        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.returncode, 76)
         self.assertIn("backup failed", result.stderr)
         self.assertEqual(self.updates(), [])
         self.assertEqual(self.deployed.read_text().strip(), "v1.0.0")
@@ -238,17 +254,18 @@ class RoDeployTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
         self.assertIn("version=fake\nworker_release=v1.1.0\n", self.info.read_text())
 
-    def test_a_commit_that_is_no_longer_the_head_is_skipped(self):
+    def test_a_commit_that_is_no_longer_the_head_is_retried_later(self):
         result = self.run_deploy(self.main[0], deployed="v1.1.0")
-        self.assertEqual(result.returncode, 75, result.stderr + result.stdout)
-        self.assertIn("head of main is now", result.stdout)
+        self.assertEqual(result.returncode, 76, result.stderr + result.stdout)
+        self.assertIn("origin/main here is", result.stderr)
+        self.assertIn("nothing changed", result.stderr)
         self.assertEqual(self.backups(), [])
         self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
 
     def test_an_older_commit_never_replaces_a_newer_one(self):
-        # c3 is older than the deployed c4: not the head, so skipped.
+        # c3 is older than the deployed c4: not the head, so nothing done.
         result = self.run_deploy(self.main[0], deployed=self.head)
-        self.assertEqual(result.returncode, 75)
+        self.assertEqual(result.returncode, 76)
         # The head, when what runs is not part of it (deployed from a side
         # branch): refused, nothing done.
         result = self.run_deploy(self.head, deployed=self.side)
@@ -340,6 +357,104 @@ class RoDeployTests(unittest.TestCase):
         result = self.run_deploy("v1.1.0", latest="v1.1.0", deployed=v100)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.updates(), ["v1.1.0"])
+
+    # ---- hardening (D-040 follow-up) ------------------------------------------
+
+    def test_a_tag_moved_upstream_does_not_fail_the_fetch(self):
+        # Another tag re-pointed upstream: `fetch --tags` would refuse to
+        # clobber it; only main and the requested tag are fetched.
+        git(self.origin, "tag", "-f", "-a", "v1.0.0", "-m", "moved", self.main[0])
+        result = self.run_deploy(self.head, deployed="v1.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(self.updates(), [self.head])
+        # The requested tag itself moved: it is updated here, forced.
+        git(self.origin, "tag", "-f", "-a", "v1.1.0", "-m", "moved", self.main[0])
+        self.calls.write_text("")
+        result = self.run_deploy("v1.1.0", latest="v1.1.0", deployed="v1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(rev_parse(self.opt / "src", "v1.1.0^{commit}"), self.main[0])
+
+    def test_a_failed_fetch_changes_nothing_and_asks_for_a_retry(self):
+        git(self.opt / "src", "remote", "set-url", "origin", str(self.root / "gone"))
+        result = self.run_deploy(self.head, deployed="v1.1.0")
+        self.assertEqual(result.returncode, 76, result.stderr + result.stdout)
+        self.assertIn("fetching from origin failed", result.stderr)
+        self.assertEqual(self.backups(), [])
+        self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+
+    def test_a_held_lock_changes_nothing_and_asks_for_a_retry(self):
+        holder = subprocess.Popen(["flock", str(self.root / "lock"), "sleep", "60"])
+        self.addCleanup(holder.wait)
+        self.addCleanup(holder.kill)
+        while subprocess.run(["flock", "-n", str(self.root / "lock"), "true"]).returncode == 0:
+            time.sleep(0.02)
+        result = self.run_deploy(self.head, deployed="v1.1.0", RO_DEPLOY_LOCK_WAIT="1")
+        self.assertEqual(result.returncode, 76, result.stderr + result.stdout)
+        self.assertIn("another deploy is still running", result.stderr)
+        self.assertEqual(self.commands(), [])
+
+    def test_bad_timeouts_are_refused_before_anything(self):
+        result = self.run_deploy(self.head, deployed="v1.1.0", RO_DEPLOY_STEP_TIMEOUT="1;id")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("whole seconds", result.stderr)
+        self.assertEqual(self.commands(), [])
+
+    def test_a_hanging_update_is_ended_and_rolled_back(self):
+        result = self.run_deploy(self.head, deployed="v1.1.0", TEST_HANG_REF=self.head, RO_DEPLOY_STEP_TIMEOUT="1")
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertIn("did not finish within 1s", result.stdout)
+        self.assertEqual(self.updates(), [self.head, "v1.1.0"])
+        self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+
+    def test_term_during_the_update_still_rolls_back(self):
+        # systemd's stop sends TERM to every process of the service.
+        path, environment = self.prepare(self.head, deployed="v1.1.0", TEST_HANG_REF=self.head)
+        proc = subprocess.Popen(
+            ["bash", str(path), self.head], env=environment, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
+        )
+        deadline = time.time() + 20
+        while self.head not in self.updates():
+            self.assertLess(time.time(), deadline, "the update never started")
+            time.sleep(0.05)
+        time.sleep(0.2)
+        subprocess.run(["pkill", "-TERM", "-s", str(proc.pid)])
+        out, err = proc.communicate(timeout=30)
+        self.assertEqual(proc.returncode, 1, out + err)
+        self.assertIn("interrupted", out)
+        self.assertEqual(self.updates(), [self.head, "v1.1.0"])
+        self.assertIn("back on v1.1.0", out)
+        self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+
+    def test_a_rollback_to_an_old_ref_puts_this_ro_deploy_back(self):
+        result = self.run_deploy(self.head, deployed="v1.1.0", TEST_FAIL_REF=self.head, TEST_OLD_REF="v1.1.0")
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.updates(), [self.head, "v1.1.0"])
+        installed = self.sbin.read_text()
+        self.assertIn("RO_DEPLOY_API=2", installed)
+        self.assertIn("SBIN_DEPLOY=", installed)  # this script, not the old one
+        self.assertIn("putting this ro-deploy back", result.stdout)
+
+    def test_a_newer_installed_ro_deploy_is_left_alone(self):
+        self.sbin.write_text("#!/bin/bash\nRO_DEPLOY_API=3\n")
+        result = self.run_deploy(self.head, deployed="v1.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.sbin.read_text(), "#!/bin/bash\nRO_DEPLOY_API=3\n")
+
+    def test_a_failed_rebuild_of_the_deployed_commit_builds_it_once_more(self):
+        result = self.run_deploy("v1.1.0", latest="v1.1.0", deployed=self.head, TEST_FAIL_REF=self.head)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(self.updates(), [self.head, self.head])
+        self.assertIn("what ran before; building it once more", result.stdout)
+        self.assertNotIn("deploying " + self.head + " again", result.stdout)
+        self.assertEqual(self.deployed.read_text(), self.head + "\n")
+
+    def test_a_deployed_commit_off_main_does_not_keep_a_release_out(self):
+        # The side commit contains v1.1.0 but is not on main: v1.1.0 deploys.
+        result = self.run_deploy("v1.1.0", latest="v1.1.0", deployed=self.side)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual(self.updates(), ["v1.1.0"])
+        self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
 
 
 if __name__ == "__main__":

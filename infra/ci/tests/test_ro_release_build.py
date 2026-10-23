@@ -108,15 +108,17 @@ class ReleaseBuildTests(unittest.TestCase):
         self.home = self.root / "home"
         self.result = self.root / "deploy-result"
 
-    def run_build(self, tag, sha=None, wait="3", answer=None):
-        """Runs ro-release-build; answer ("ok" or "failed") plays
-        ro-deploy-request, writing the result once the request comes."""
+    def run_build(self, tag, sha=None, wait="3", answer=None, **settings):
+        """Runs ro-release-build; answer ("ok", "failed", "retry", or a list
+        of them, one per request) plays ro-deploy-request, writing the
+        result once each request comes."""
         env = {
             "PATH": os.environ["PATH"], "TEST_DOWNLOADS": str(self.downloads),
             "RO_RELEASE_HOME": str(self.home), "RO_RELEASE_MIRROR": str(self.mirror),
             "RO_CI_TOOLCHAIN": str(self.tools), "RO_RELEASE_DOWNLOADS": str(self.downloads),
             "RO_RELEASE_ETC": str(self.etc), "RO_DEPLOY_RESULT": str(self.result),
-            "RO_RELEASE_DEPLOY_WAIT": wait,
+            "RO_RELEASE_DEPLOY_WAIT": wait, "RO_RELEASE_DEPLOY_BACKOFF": "0",
+            **settings,
         }
         request = self.home / "deploy-request"
         before = request.stat().st_mtime_ns if request.exists() else 0
@@ -124,14 +126,15 @@ class ReleaseBuildTests(unittest.TestCase):
             [str(CI / "ro-release-build"), tag, sha or self.sha],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
         )
-        if answer:
-            deadline = time.time() + 30
-            while proc.poll() is None and time.time() < deadline:
-                if request.exists() and request.stat().st_mtime_ns > before:
-                    time.sleep(0.05)
-                    self.result.write_text(f"{answer} {tag}\n")
-                    break
-                time.sleep(0.02)
+        answers = [answer] if isinstance(answer, str) else list(answer or [])
+        deadline = time.time() + 30
+        while answers and proc.poll() is None and time.time() < deadline:
+            if request.exists() and request.stat().st_mtime_ns > before:
+                before = request.stat().st_mtime_ns
+                time.sleep(0.05)
+                self.result.write_text(f"{answers.pop(0)} {tag}\n")
+                continue
+            time.sleep(0.02)
         out, err = proc.communicate(timeout=60)
         return subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
 
@@ -170,6 +173,18 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertIn("already published", result.stdout)
         self.assertEqual({p.name: p.read_bytes() for p in (self.downloads / "v0.4.0").iterdir()}, published)
         self.assertEqual(self.result.read_text(), "ok v0.4.0\n")
+
+    def test_a_deploy_that_could_not_start_is_asked_for_again(self):
+        result = self.run_build("v0.4.0", answer=["retry", "retry", "ok"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("try 3 of 4", result.stdout)
+        self.assertIn("nothing changed", result.stdout)
+
+    def test_a_deploy_that_never_starts_gives_up_after_its_tries(self):
+        result = self.run_build("v0.4.0", answer=["retry", "retry"], RO_RELEASE_DEPLOY_TRIES="2")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("could not start after 2 tries", result.stderr)
+        self.assertIn("release-retry v0.4.0", result.stderr)
 
     def test_a_stale_result_is_not_taken_for_this_deploy(self):
         self.result.write_text("ok v0.4.0\n")
@@ -281,9 +296,61 @@ class DeployRequestTests(unittest.TestCase):
         self.assertEqual(self.run_request().returncode, 0)
         self.assertEqual(self.result.read_text(), f"skipped {sha}\n")
 
+        # 76: nothing changed; ro-release asks again later.
+        (self.root / "rc").write_text("76")
+        self.assertEqual(self.run_request().returncode, 0)
+        self.assertEqual(self.result.read_text(), f"retry {sha}\n")
+
         (self.root / "rc").write_text("1")
         self.assertNotEqual(self.run_request().returncode, 0)
         self.assertEqual(self.result.read_text(), f"failed {sha}\n")
+        self.assertEqual(self.result.stat().st_mode & 0o777, 0o644)
+        self.assertEqual([p.name for p in self.root.glob(".result.*")], [])
+
+    def test_a_symlink_at_the_result_is_replaced_not_followed(self):
+        victim = self.root / "victim"
+        victim.write_text("precious\n")
+        self.result.symlink_to(victim)
+        self.request.write_text("v1.2.3\n")
+        self.assertEqual(self.run_request().returncode, 0)
+        self.assertEqual(victim.read_text(), "precious\n")
+        self.assertFalse(self.result.is_symlink())
+        self.assertEqual(self.result.read_text(), "ok v1.2.3\n")
+
+    def test_refuses_a_result_folder_it_does_not_own_or_that_is_a_symlink(self):
+        real = self.root / "real"
+        real.mkdir()
+        link = self.root / "link"
+        link.symlink_to(real)
+        self.request.write_text("v1.2.3\n")
+        for folder in (link, Path("/")):
+            with self.subTest(folder=folder):
+                result = subprocess.run(
+                    [str(CI / "ro-deploy-request"), str(self.request), str(folder / "result")],
+                    env=self.env, capture_output=True, text=True, timeout=30,
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("is not a folder owned by", result.stderr)
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((real / "result").exists())
+
+    def test_term_waits_for_ro_deploy_and_still_answers(self):
+        deploy = self.root / "slow-deploy"
+        deploy.write_text(f'#!/bin/bash\ntrap "" TERM\necho "$@" >>{self.calls}\nsleep 1\nexit 1\n')
+        deploy.chmod(0o755)
+        self.request.write_text("v1.2.3\n")
+        proc = subprocess.Popen(
+            [str(CI / "ro-deploy-request"), str(self.request), str(self.result)],
+            env=dict(self.env, RO_DEPLOY=str(deploy)), stderr=subprocess.PIPE, text=True,
+        )
+        deadline = time.time() + 10
+        while not self.calls.exists():
+            self.assertLess(time.time(), deadline)
+            time.sleep(0.02)
+        proc.terminate()
+        _, err = proc.communicate(timeout=30)
+        self.assertIn("waiting for ro-deploy", err)
+        self.assertEqual(self.result.read_text(), "failed v1.2.3\n")
 
     def test_passes_on_nothing_else_and_echoes_nothing_it_read(self):
         secret = "root:$6$secret-hash:19000:0:99999:7:::"

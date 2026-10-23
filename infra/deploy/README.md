@@ -104,7 +104,8 @@ path unit runs `ro-deploy <full sha>`.
   contains it (main went out first), that commit is built again instead,
   so workers are offered the release and the site never goes back;
 - a full 40-hex commit that is the head of `origin/main` after a fetch,
-  and contains what runs. Not the head any more: nothing done (exit 75).
+  and contains what runs. Not the head (yet): nothing done (exit 76,
+  "retry"), as for a failed fetch or backup or a held lock.
   Main deploys are off with `RO_DEPLOY_MAIN=off` in
   `/etc/remote-orchestrator/deploy.env`.
 
@@ -113,9 +114,10 @@ fails, deploys the ref in `DEPLOYED` again. It never restores the
 database. It logs to the journal (`journalctl -t ro-deploy`). A deploy by
 hand is `sudo /usr/local/sbin/ro-deploy v1.2.3` or
 `sudo /usr/local/sbin/ro-deploy <full sha>` (the same checks), or
-`install.sh update` as before. After a rollback to a ref from before
-D-040, run `infra/ci/install.sh` again: that ref's `ro-deploy` refuses
-commits.
+`install.sh update`, which takes the same lock (`/run/ro-deploy.lock`),
+so it waits for a deploy ro-deploy is running and the reverse. After a
+rollback to a ref from before D-040, `ro-deploy` puts its own copy back in
+`/usr/local/sbin`, since that ref's would refuse commits.
 
 A published version is never overwritten: bump the version instead.
 

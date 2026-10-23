@@ -11,8 +11,12 @@
 #   ro-deploy-request [REQUEST [RESULT]]
 #     REQUEST  default /var/lib/ro-release/deploy-request
 #     RESULT   default /var/lib/ro-deploy/result: "ok REF", "failed REF",
-#              or "skipped REF" (nothing done on purpose: main deploys are
-#              off, or main moved on)
+#              "skipped REF" (nothing done on purpose: main deploys are
+#              off), or "retry REF" (nothing changed; ask again later)
+#
+# RESULT's folder must be a real folder owned by this user (root), so no
+# one else can swap the answer; it is written beside, then renamed in, so
+# a symlink left at RESULT is replaced, never followed.
 set -uo pipefail
 
 request=${1:-/var/lib/ro-release/deploy-request}
@@ -24,13 +28,29 @@ if [[ ! $ref =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]]; then
 	echo "ro-deploy-request: the request is neither a final release tag nor a full commit; nothing deployed" >&2
 	exit 1
 fi
+dir=$(dirname -- "$result")
+if [ ! -d "$dir" ] || [ -L "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$(id -u)" ]; then
+	echo "ro-deploy-request: $dir is not a folder owned by $(id -un); nothing deployed (run infra/ci/install.sh)" >&2
+	exit 1
+fi
+answer() {
+	local tmp
+	tmp=$(mktemp "$dir/.result.XXXXXX") || return 1
+	printf '%s %s\n' "$1" "$ref" >"$tmp" && chmod 0644 "$tmp" && mv -f -T -- "$tmp" "$result" || { rm -f -- "$tmp"; return 1; }
+}
+
+# systemd's stop sends TERM to every process here, ro-deploy included. A
+# handler (not an ignored signal, which ro-deploy would inherit) lets this
+# wait for ro-deploy to put things right and still write the answer.
+trap 'echo "ro-deploy-request: stopping; waiting for ro-deploy to finish" >&2' TERM INT
 rc=0
 "$deploy" "$ref" || rc=$?
 case $rc in
-0) printf 'ok %s\n' "$ref" >"$result" ;;
-75) printf 'skipped %s\n' "$ref" >"$result" ;;
+0) answer ok ;;
+75) answer skipped ;;
+76) answer retry ;;
 *)
-	printf 'failed %s\n' "$ref" >"$result"
+	answer failed
 	exit 1
 	;;
 esac

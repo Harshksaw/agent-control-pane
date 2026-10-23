@@ -831,3 +831,38 @@ that would race `ro-release` on the request file); `ro-ci` asking for
 deploys (it runs pull requests' code in its cgroup); root reading GitHub;
 deploying a commit that is not the head of `main`, or one older than what
 runs; workers following a dev build or `LATEST` directly.
+
+## D-041 · 2026-10-22 · Automatic deploys retry what changed nothing, and are bounded in time
+
+From the challenge of #89 (D-040), before it is installed on the host.
+Changes D-040's answers; the rest of D-040 stands. Spec §6.1, §6.2 and §6.7
+of `docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
+
+- **A fourth answer, `retry` (exit 76):** root changed nothing (the fetch
+  or the backup failed, another deploy held the lock, or root did not see
+  the commit as the head of `main`; D-040 called that last one `skipped`).
+  `ro-release` asks for the same head again after 1 minute, doubling up to
+  15, and gives up after 6 asks (`gave-up`). `ro-release-build` retries a
+  tag's deploy 4 times. A real update failure (`failed`) stays final.
+- **No answer is bounded:** `ro-release` waits 150 minutes, longer than
+  `ro-deploy-request.service` may run (100 to start, 30 to stop), asks once
+  more, then records `timeout`.
+- **`ro-deploy` bounds its own steps** (lock 10 minutes, fetch 5, backup
+  20, each `install.sh update` 25) and rolls back when one runs over. A TERM
+  or INT during an update still ends in the previous deploy.
+- **One lock for every deploy:** `install.sh app` and `update` take
+  `/run/ro-deploy.lock` too.
+- **`ro-deploy` keeps itself installed:** after deploying a ref whose
+  `ro-deploy` is older (`RO_DEPLOY_API`), it puts its own copy back.
+- **Root's answer is written safely:** beside, then renamed in, in a folder
+  that must be root's own; the CI installer makes `/var/lib/ro-deploy`
+  afresh. It fetches only `main` and the release asked for, forced.
+
+**Why:** the challenge found that a hung deploy was killed with no
+rollback and then asked for forever; that one moved tag upstream failed
+every fetch; that a passing glitch (a network error, a deploy by hand) left
+production behind `main` until the next merge; and that a rollback to an
+old release silently ended main deploys.
+**Rules out:** retrying a deploy that changed the site and failed;
+unbounded waits or asks; an update by hand outside the lock; trusting
+`/var/lib/ro-deploy` as found.

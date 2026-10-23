@@ -25,6 +25,7 @@ NODEBIN=/home/ubuntu/.nvm/versions/node/v22.23.3/bin
 REPO=https://github.com/Harshksaw/agent-control-pane.git
 DEPLOY_REF=${RO_DEPLOY_REF:-origin/main}
 DOWNLOADS=/var/www/ro-downloads
+LOCK=/run/ro-deploy.lock
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 as_u() { runuser -u "$U" -- env HOME=/home/$U PATH="$NODEBIN:/usr/local/bin:/usr/bin:/bin" "$@"; }
@@ -91,6 +92,22 @@ fetch_and_build() {
 	ls -l $ROOT/bin
 }
 
+# lock_deploys: one deploy at a time (D-040). An update by hand waits for a
+# deploy ro-deploy is running, and the reverse. ro-deploy holds the lock
+# already when it runs update, and says so with RO_DEPLOY_LOCKED=1; that is
+# believed only while something does hold it.
+lock_deploys() {
+	if [ "${RO_DEPLOY_LOCKED:-}" = 1 ]; then
+		if flock -n "$LOCK" true 2>/dev/null; then
+			echo "RO_DEPLOY_LOCKED=1, but nothing holds $LOCK" >&2
+			exit 1
+		fi
+		return 0
+	fi
+	exec 8>"$LOCK"
+	flock -w "${RO_DEPLOY_LOCK_WAIT:-600}" 8 || { echo "another deploy is running (it holds $LOCK); try again later" >&2; exit 1; }
+}
+
 # offered_release: the release workers are offered (D-033, D-040): the
 # newest final release that is part of the commit being built, is published
 # here, and is not newer than LATEST. Nothing when there is none, so a
@@ -127,6 +144,7 @@ migrate() {
 }
 
 stage_app() {
+	lock_deploys
 	fetch_and_build
 
 	say "database: restart policy, role and database ro_prod"
@@ -260,6 +278,7 @@ stage_worker() {
 }
 
 stage_update() {
+	lock_deploys
 	fetch_and_build
 	migrate
 	install -m 0644 $DEP/systemd/*.service $DEP/systemd/*.timer /etc/systemd/system/

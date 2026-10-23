@@ -2,10 +2,19 @@
 # final release tag or a full commit; ro-deploy checks a tag is LATEST and
 # on main, or a commit is the head of main and newer than what runs, backs
 # up, deploys, and puts the previous deploy back if the checks fail.
+#
+# Time limits (D-040): ro-deploy bounds its own steps (lock 10 min, fetch
+# 5, backup 20, each install.sh run 25: 85 min at most, a rollback
+# included), so this start limit is never what ends a deploy. If it ever
+# does, systemd sends TERM and ro-deploy puts the previous deploy back
+# within the stop limit. ro-release waits 150 min for the answer, longer
+# than start and stop together, so it never asks again while this runs (a
+# path trigger that arrives while this runs is dropped).
 [Unit]
 Description=Deploy the release or commit ro-release asked for
 
 [Service]
 Type=oneshot
 ExecStart=/usr/local/sbin/ro-deploy-request
-TimeoutStartSec=30min
+TimeoutStartSec=100min
+TimeoutStopSec=30min

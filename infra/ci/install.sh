@@ -224,6 +224,10 @@ id ro-release >/dev/null 2>&1 || useradd --system --user-group --home-dir "$RELE
 usermod -a -G ro-gh ro-release
 install -d -m 0750 -o ro-release -g ro-release "$RELEASE_STATE" "$RELEASE_STATE/logs"
 install -d -m 0755 -o ro-release -g ro-release "$DOWNLOADS"
+# Root's answers to ro-release. Made afresh: a folder left by D-033's
+# retired ro-deploy user (or anything else) is not trusted, and a symlink
+# here is removed, not followed.
+rm -rf -- "$DEPLOY_STATE"
 install -d -m 0755 -o root -g root "$DEPLOY_STATE"
 install -d -m 0750 -o root -g ro-release "$RELEASE_ETC"
 printf 'RO_RELEASE_DOWNLOAD_URL=https://%s/downloads\n' "$HOST" >"$RELEASE_ETC/release.env"
@@ -248,7 +252,11 @@ install -m 0755 -o root -g root "$REPO/infra/ci/ro-deploy-request" "$SBIN/ro-dep
 [ -s "$DEPLOY_ETC/deploy.env" ] || printf 'RO_HOST=%s\n' "$HOST" >"$DEPLOY_ETC/deploy.env"
 # The switch for deploying each green commit of main (D-040): on unless it
 # says off. Added once, so it is there to find; an owner's value is kept.
-grep -q '^RO_DEPLOY_MAIN=' "$DEPLOY_ETC/deploy.env" || printf 'RO_DEPLOY_MAIN=on\n' >>"$DEPLOY_ETC/deploy.env"
+if ! grep -q '^RO_DEPLOY_MAIN=' "$DEPLOY_ETC/deploy.env"; then
+	# On a line of its own, even when the file does not end in a newline.
+	[ -z "$(tail -c 1 "$DEPLOY_ETC/deploy.env")" ] || printf '\n' >>"$DEPLOY_ETC/deploy.env"
+	printf 'RO_DEPLOY_MAIN=on\n' >>"$DEPLOY_ETC/deploy.env"
+fi
 chmod 0644 "$DEPLOY_ETC/deploy.env"
 for unit in ro-release.service ro-deploy-request.path ro-deploy-request.service; do
 	install -m 0644 "$REPO/infra/ci/$unit" "$UNIT_DIR/$unit"
