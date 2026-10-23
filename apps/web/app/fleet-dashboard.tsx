@@ -158,36 +158,39 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   // Empty state (§4)
   if (workers.length === 0) {
     return (
-      <div className="mx-auto max-w-2xl py-8">
-        <div className="rounded-2xl border border-zinc-200 bg-white p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="mx-auto max-w-2xl py-4 sm:py-8">
+        <div className="rounded-2xl border border-zinc-200 bg-white p-4 sm:p-8 shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
           <div className="flex items-center justify-between">
-            <h2 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               Connect your first machine
             </h2>
             <span className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
               <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
-              waiting for your machine…
+              <span className="hidden xs:inline">waiting for your machine…</span>
+              <span className="xs:hidden">waiting…</span>
             </span>
           </div>
 
-          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="mt-2 text-xs sm:text-sm text-zinc-500 dark:text-zinc-400">
             Run this command on any Linux or macOS machine to connect it to your fleet:
           </p>
 
-          <div className="mt-4 flex items-center justify-between rounded-xl bg-zinc-950 p-3.5 font-mono text-xs text-zinc-100 border border-blue-900/40 shadow-sm shadow-blue-500/5">
-            <code className="truncate mr-3 select-all text-blue-200">{installCommand}</code>
+          <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 sm:gap-3 rounded-xl bg-zinc-950 p-3 sm:p-3.5 font-mono text-xs text-zinc-100 border border-blue-900/40 shadow-sm shadow-blue-500/5">
+            <code className="truncate select-all text-blue-200 text-[11px] sm:text-xs mr-0 sm:mr-3">
+              {installCommand}
+            </code>
             <Button
               type="button"
               variant="secondary"
               size="sm"
               onClick={copyInstallCommand}
-              className="shrink-0 text-xs py-1 h-7 bg-blue-600 hover:bg-blue-500 text-white border-transparent"
+              className="shrink-0 text-xs py-1 h-7 bg-blue-600 hover:bg-blue-500 text-white border-transparent self-end sm:self-auto"
             >
               {copied ? "Copied!" : "Copy"}
             </Button>
           </div>
 
-          <div className="mt-6 flex items-center justify-between border-t border-zinc-100 pt-4 dark:border-zinc-800 text-xs">
+          <div className="mt-5 sm:mt-6 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-1.5 sm:gap-0 border-t border-zinc-100 pt-3.5 sm:pt-4 dark:border-zinc-800 text-xs">
             <span className="text-zinc-500 dark:text-zinc-400">Prefer a single-use join code?</span>
             <button
               type="button"
@@ -204,10 +207,10 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 sm:space-y-6">
       {/* Summary line & filter (§4) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
-        <div className="flex items-center gap-2 font-mono text-xs text-zinc-600 dark:text-zinc-300">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-zinc-200 pb-3 sm:pb-4 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300">
           <span className="font-semibold text-zinc-950 dark:text-zinc-50">
             {totalCount} {totalCount === 1 ? "worker" : "workers"}
           </span>
@@ -232,15 +235,15 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
         </div>
 
         {/* Filter controls and Add Worker action */}
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
+          <div className="flex items-center gap-0.5 sm:gap-1 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900">
             {(["all", "online", "offline"] as const).map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => setFilter(opt)}
                 data-testid={`filter-${opt}`}
-                className={`rounded-md px-2.5 py-1 capitalize transition-all ${
+                className={`rounded-md px-2 sm:px-2.5 py-1 capitalize transition-all text-xs ${
                   filter === opt
                     ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-600 dark:text-white"
                     : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
@@ -257,7 +260,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
             size="sm"
             data-testid="fleet-add-worker-button"
             onClick={onAddWorker || openAddWorker}
-            className="h-7 gap-1 px-2.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-all"
+            className="h-7 gap-1 px-2.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-all shrink-0"
           >
             <span>+</span>
             <span>Add worker</span>
@@ -267,11 +270,11 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
 
       {/* Cards Grid */}
       {filteredWorkers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-zinc-300 p-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
+        <div className="rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
           No {filter} workers found
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filteredWorkers.map((worker) => {
             const sessions = sessionsByWorker[worker.id] || [];
             const live = sessions.find((s) => s.status === "running") ?? sessions[0];

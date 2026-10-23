@@ -343,8 +343,9 @@ def main():
             print("  6. Checking Sessions tab...")
             page.click("[data-testid=tab-sessions]")
             page.wait_for_selector("[data-testid=sessions-tab-content]")
-            assert page.is_visible("text=ro-main")
-            assert page.is_visible("text=ro-old")
+            # Below sm the same sessions render as cards; at 1280px the table shows.
+            assert page.is_visible("[data-testid=sessions-tab-content] table >> text=ro-main")
+            assert page.is_visible("[data-testid=sessions-tab-content] table >> text=ro-old")
             print("  ✓ Sessions tab lists running and exited sessions")
 
             # 7. Details tab and Revoke dialog

@@ -84,7 +84,7 @@ function Cursor() {
 /** Architecture flow diagram — pure CSS/SVG, no deps */
 function ArchDiagram() {
   return (
-    <div className="relative w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950 p-6 font-mono text-xs select-none shadow-xl shadow-zinc-950/40">
+    <div className="relative w-full overflow-hidden rounded-2xl border border-zinc-800/90 bg-zinc-950 p-4 sm:p-6 font-mono text-xs select-none shadow-xl shadow-zinc-950/40">
       {/* Grid bg */}
       <div
         className="pointer-events-none absolute inset-0 opacity-[0.06]"
@@ -95,7 +95,7 @@ function ArchDiagram() {
         }}
       />
 
-      <div className="relative flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+      <div className="relative flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         {/* Browser */}
         <div className="flex flex-col items-center gap-2">
           <div className="rounded-xl border border-zinc-700/80 bg-zinc-900/95 px-4 py-3 text-center shadow-lg ring-1 ring-zinc-600/30">
@@ -272,9 +272,9 @@ export function Landing({
       : { href: "/login", label: "Open the dashboard" };
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-16">
+    <main className="mx-auto max-w-6xl px-4 py-8 sm:py-16">
       {/* ── Nav ─────────────────────────────────────────────── */}
-      <header className="flex flex-wrap items-center justify-between gap-4">
+      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <span className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-500 shadow-sm shadow-blue-500/25 ring-1 ring-white/20">
             <span className="text-xs font-black text-white">RO</span>
@@ -283,17 +283,17 @@ export function Landing({
             Remote Orchestrator
           </span>
         </span>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <Link
             href="/install"
             data-testid="landing-install-link"
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            className="rounded-lg border border-zinc-300 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
             Install and use
           </Link>
           <Link
             href={setupNeeded ? "/setup" : "/login"}
-            className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+            className="rounded-lg border border-zinc-300 bg-white px-2.5 sm:px-3 py-1.5 text-xs font-medium text-zinc-700 shadow-sm transition hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
           >
             {setupNeeded ? "Set up this control plane" : "Sign in"}
           </Link>
@@ -301,37 +301,37 @@ export function Landing({
       </header>
 
       {/* ── Hero ────────────────────────────────────────────── */}
-      <section className="mt-20 max-w-3xl">
+      <section className="mt-10 sm:mt-20 max-w-3xl">
         <p className="inline-flex items-center gap-2 rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700 dark:border-indigo-900/60 dark:bg-indigo-950/40 dark:text-indigo-300">
           <span className="h-1.5 w-1.5 rounded-full bg-indigo-500" />
           Self-hosted control plane for coding agents
         </p>
-        <h1 className="mt-5 text-4xl font-semibold tracking-tight sm:text-5xl">
+        <h1 className="mt-4 sm:mt-5 text-3xl font-semibold tracking-tight sm:text-5xl">
           Run Claude Code and Codex on your own machines —{" "}
           <span className="text-zinc-400">and watch them work.</span>
         </h1>
-        <p className="mt-6 text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
+        <p className="mt-4 sm:mt-6 text-base sm:text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
           Remote Orchestrator starts the agent on a machine you own and streams its live terminal to
           your browser. Open a tab from anywhere, type into the same session, and close it without
           stopping the work.
         </p>
-        <div className="mt-8 flex flex-wrap items-center gap-3">
+        <div className="mt-6 sm:mt-8 flex flex-wrap items-center gap-2.5 sm:gap-3">
           <Link
             href={primary.href}
             data-testid="landing-primary-cta"
-            className="rounded-lg bg-zinc-900 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
+            className="rounded-lg bg-zinc-900 px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-white transition hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200"
           >
             {primary.label} →
           </Link>
           <Link
             href="/install"
-            className="rounded-lg border border-zinc-300 px-5 py-2.5 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
+            className="rounded-lg border border-zinc-300 px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-zinc-700 transition hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800"
           >
             Install and use
           </Link>
           <a
             href="#today"
-            className="rounded-lg px-5 py-2.5 text-sm font-medium text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
+            className="rounded-lg px-4 sm:px-5 py-2 sm:py-2.5 text-xs sm:text-sm font-medium text-zinc-500 transition hover:text-zinc-900 dark:hover:text-zinc-100"
           >
             See what runs today
           </a>

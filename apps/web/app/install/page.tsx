@@ -46,10 +46,10 @@ function Section({
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="mt-20 scroll-mt-8">
+    <section id={id} className="mt-10 sm:mt-20 scroll-mt-8">
       <h2 className="text-xs font-medium uppercase tracking-wider text-zinc-400">{kicker}</h2>
-      <h3 className="mt-2 text-2xl font-semibold tracking-tight">{title}</h3>
-      <div className="mt-6 space-y-6">{children}</div>
+      <h3 className="mt-2 text-xl sm:text-2xl font-semibold tracking-tight">{title}</h3>
+      <div className="mt-4 sm:mt-6 space-y-4 sm:space-y-6">{children}</div>
     </section>
   );
 }
@@ -79,8 +79,8 @@ export default async function InstallPage() {
   const origin = `${forwarded ?? (local ? "http" : "https")}://${host}`;
 
   return (
-    <main className="mx-auto max-w-3xl px-4 py-16">
-      <header className="flex flex-wrap items-center justify-between gap-4">
+    <main className="mx-auto max-w-3xl px-4 py-8 sm:py-16">
+      <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
         <Link href="/" className="text-sm font-semibold tracking-tight">
           Remote Orchestrator
         </Link>
@@ -92,14 +92,14 @@ export default async function InstallPage() {
         </Link>
       </header>
 
-      <div className="mt-16 max-w-2xl">
+      <div className="mt-8 sm:mt-16 max-w-2xl">
         <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
           Install and use
         </p>
-        <h1 className="mt-3 text-4xl font-semibold tracking-tight">
+        <h1 className="mt-3 text-3xl sm:text-4xl font-semibold tracking-tight">
           Add a machine, then watch the agent work.
         </h1>
-        <p className="mt-6 text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
+        <p className="mt-4 sm:mt-6 text-base sm:text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
           There are two jobs here: <strong className="font-semibold">the control plane</strong>,
           which holds your state and serves this dashboard, and{" "}
           <strong className="font-semibold">a worker</strong>, which runs the agent on a machine you

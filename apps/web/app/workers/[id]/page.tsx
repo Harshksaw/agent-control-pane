@@ -272,24 +272,24 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
 
   return (
     <AppShell account={account} currentWorkerId={worker.id} onWorkerAdded={loadWorkerData}>
-      <div className="space-y-6">
+      <div className="space-y-4 sm:space-y-6">
         {/* Workspace Header (§5.1) */}
-        <div className="flex flex-wrap items-center justify-between gap-4 border-b border-zinc-200 pb-4 dark:border-zinc-800">
-          <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4 border-b border-zinc-200 pb-3 sm:pb-4 dark:border-zinc-800">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3">
             <Link
               href="/"
-              className="text-xs font-semibold text-zinc-600 hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400 transition-colors"
+              className="text-xs font-semibold text-zinc-600 hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400 transition-colors shrink-0"
             >
               ← Fleet
             </Link>
 
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <WorkerAvatar icon={iconOf(worker)} size="md" />
               <h1
                 data-testid="workspace-worker-name"
-                className="text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50"
+                className="text-lg sm:text-xl font-bold tracking-tight text-zinc-950 dark:text-zinc-50 truncate max-w-[130px] xs:max-w-[190px] sm:max-w-none"
                 title={
                   worker.host_name !== worker.display_name
                     ? `Host name: ${worker.host_name}`
@@ -304,13 +304,16 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 onClick={() => setShowRenameDialog(true)}
                 aria-label="Rename worker"
                 title="Rename"
-                className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 shrink-0"
               >
                 <Pencil className="h-3.5 w-3.5" />
               </button>
             </div>
 
-            <Badge variant={isOnline ? "success" : "outline"} className="font-mono text-xs gap-1.5">
+            <Badge
+              variant={isOnline ? "success" : "outline"}
+              className="font-mono text-xs gap-1.5 shrink-0"
+            >
               <span
                 className={`h-2 w-2 rounded-full ${
                   isOnline
@@ -321,11 +324,11 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               <span>{isOnline ? "online" : "offline"}</span>
             </Badge>
 
-            <span className="text-zinc-300 dark:text-zinc-700">·</span>
+            <span className="hidden xs:inline text-zinc-300 dark:text-zinc-700">·</span>
 
             {/* Agent label and activity state (§5.1, §6.2) */}
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="text-xs sm:text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                 {agentLabel}
               </span>
               <ActivityDot
@@ -340,7 +343,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
         </div>
 
         {/* Tab Navigation (§5.2) */}
-        <div className="flex items-center gap-1 border-b border-zinc-200 dark:border-zinc-800 text-sm font-medium">
+        <div className="flex items-center gap-1 border-b border-zinc-200 dark:border-zinc-800 text-xs sm:text-sm font-medium overflow-x-auto scrollbar-none -mx-3 px-3 sm:mx-0 sm:px-0">
           {(
             [
               { id: "terminal", label: "Terminal" },
@@ -354,7 +357,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               type="button"
               data-testid={`tab-${tab.id}`}
               onClick={() => setTab(tab.id)}
-              className={`border-b-2 px-4 py-2.5 transition-colors ${
+              className={`border-b-2 px-3 py-2 sm:px-4 sm:py-2.5 transition-colors shrink-0 whitespace-nowrap ${
                 activeTab === tab.id
                   ? "border-blue-600 font-bold text-blue-600 dark:border-blue-400 dark:text-blue-400"
                   : "border-transparent text-zinc-600 hover:border-zinc-300 hover:text-zinc-900 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200"
@@ -366,7 +369,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
         </div>
 
         {/* Tab Content & Right Rail Layout (§5.3, U6) */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-4">
           {/* Main workspace column */}
           <div className={`${activeTab === "terminal" ? "lg:col-span-3" : "lg:col-span-4"}`}>
             {/* 1. Terminal Tab */}
@@ -450,7 +453,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 data-testid="sessions-tab-content"
                 className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 shadow-sm"
               >
-                <div className="p-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+                <div className="p-3.5 sm:p-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
                   <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-100">
                     Terminal Sessions
                   </h3>
@@ -461,88 +464,144 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                     No terminal sessions recorded yet.
                   </div>
                 ) : (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="border-b border-zinc-100 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50 text-zinc-500 uppercase tracking-wider font-mono text-[10px]">
-                        <tr>
-                          <th className="px-4 py-3">Agent</th>
-                          <th className="px-4 py-3">Tmux Name</th>
-                          <th className="px-4 py-3">Started</th>
-                          <th className="px-4 py-3">Status / Ended</th>
-                          <th className="px-4 py-3">Duration</th>
-                          <th className="px-4 py-3 text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 font-mono">
-                        {sessions.map((s) => {
-                          const isLive = s.status === "running";
-                          const startMs = new Date(s.started_at).getTime();
-                          const endMs = s.ended_at ? new Date(s.ended_at).getTime() : undefined;
-                          return (
-                            <tr
-                              key={s.id}
-                              className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30"
-                            >
-                              <td className="px-4 py-3 font-sans font-medium text-zinc-900 dark:text-zinc-100">
+                  <>
+                    {/* Mobile Card List for < sm */}
+                    <div className="sm:hidden divide-y divide-zinc-100 dark:divide-zinc-800 font-mono">
+                      {sessions.map((s) => {
+                        const isLive = s.status === "running";
+                        const startMs = new Date(s.started_at).getTime();
+                        const endMs = s.ended_at ? new Date(s.ended_at).getTime() : undefined;
+                        return (
+                          <div key={s.id} className="p-3.5 space-y-2">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-sans font-semibold text-zinc-900 dark:text-zinc-100">
                                 {formatAgentLabel(s.agent_type)}
-                              </td>
-                              <td className="px-4 py-3 text-zinc-500">{s.tmux_name}</td>
-                              <td className="px-4 py-3 text-zinc-500">
+                              </span>
+                              {isLive ? (
+                                <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                  running
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400 text-[11px]">
+                                  exited{" "}
+                                  {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
+                              <span className="text-zinc-700 dark:text-zinc-300 font-medium">
+                                {s.tmux_name}
+                              </span>
+                              <span>{formatDuration(startMs, endMs)}</span>
+                            </div>
+                            <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-0.5">
+                              <span>
+                                Started{" "}
                                 {new Date(s.started_at).toLocaleTimeString([], {
                                   hour: "2-digit",
                                   minute: "2-digit",
                                 })}
-                              </td>
-                              <td className="px-4 py-3">
-                                {isLive ? (
-                                  <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                    running
-                                  </span>
-                                ) : (
-                                  <span className="text-zinc-400">
-                                    exited{" "}
-                                    {s.ended_at
-                                      ? formatTimeAgo(new Date(s.ended_at).getTime())
-                                      : ""}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="px-4 py-3 text-zinc-500">
-                                {formatDuration(startMs, endMs)}
-                              </td>
-                              <td className="px-4 py-3 text-right font-sans">
-                                {isLive ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => setTab("terminal")}
-                                    className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
-                                  >
-                                    Open →
-                                  </button>
-                                ) : (
-                                  <span className="text-zinc-300 dark:text-zinc-700">—</span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
+                              </span>
+                              {isLive && (
+                                <button
+                                  type="button"
+                                  onClick={() => setTab("terminal")}
+                                  className="font-sans font-semibold text-xs text-blue-600 dark:text-blue-400 hover:underline"
+                                >
+                                  Open →
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Desktop Table for >= sm */}
+                    <div className="hidden sm:block overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="border-b border-zinc-100 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50 text-zinc-500 uppercase tracking-wider font-mono text-[10px]">
+                          <tr>
+                            <th className="px-4 py-3">Agent</th>
+                            <th className="px-4 py-3">Tmux Name</th>
+                            <th className="px-4 py-3">Started</th>
+                            <th className="px-4 py-3">Status / Ended</th>
+                            <th className="px-4 py-3">Duration</th>
+                            <th className="px-4 py-3 text-right">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 font-mono">
+                          {sessions.map((s) => {
+                            const isLive = s.status === "running";
+                            const startMs = new Date(s.started_at).getTime();
+                            const endMs = s.ended_at ? new Date(s.ended_at).getTime() : undefined;
+                            return (
+                              <tr
+                                key={s.id}
+                                className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30"
+                              >
+                                <td className="px-4 py-3 font-sans font-medium text-zinc-900 dark:text-zinc-100">
+                                  {formatAgentLabel(s.agent_type)}
+                                </td>
+                                <td className="px-4 py-3 text-zinc-500">{s.tmux_name}</td>
+                                <td className="px-4 py-3 text-zinc-500">
+                                  {new Date(s.started_at).toLocaleTimeString([], {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </td>
+                                <td className="px-4 py-3">
+                                  {isLive ? (
+                                    <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
+                                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                      running
+                                    </span>
+                                  ) : (
+                                    <span className="text-zinc-400">
+                                      exited{" "}
+                                      {s.ended_at
+                                        ? formatTimeAgo(new Date(s.ended_at).getTime())
+                                        : ""}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3 text-zinc-500">
+                                  {formatDuration(startMs, endMs)}
+                                </td>
+                                <td className="px-4 py-3 text-right font-sans">
+                                  {isLive ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setTab("terminal")}
+                                      className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
+                                    >
+                                      Open →
+                                    </button>
+                                  ) : (
+                                    <span className="text-zinc-300 dark:text-zinc-700">—</span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
                 )}
               </div>
             )}
 
             {/* 4. Details Tab (§5.2, U5) */}
             {activeTab === "details" && (
-              <div data-testid="details-tab-content" className="space-y-6">
+              <div data-testid="details-tab-content" className="space-y-4 sm:space-y-6">
                 {/* Machine Facts */}
-                <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm">
+                <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm">
                   <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 border-b border-zinc-100 dark:border-zinc-800 pb-3">
                     Machine Facts
                   </h3>
-                  <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 text-xs">
+                  <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-3 sm:gap-y-4 sm:grid-cols-2 text-xs">
                     <div>
                       <dt className="text-zinc-400 font-mono">Worker ID</dt>
                       <dd className="mt-1 flex items-center gap-2 font-mono text-zinc-900 dark:text-zinc-100">
@@ -637,12 +696,12 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 </div>
 
                 {/* Connection History (§5.2 Phase 1) */}
-                <div className="rounded-xl border border-zinc-200 bg-white p-6 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm">
+                <div className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-6 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm">
                   <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-100 border-b border-zinc-100 dark:border-zinc-800 pb-3">
                     Current Connection Session
                   </h3>
                   {worker.session ? (
-                    <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2 text-xs font-mono">
+                    <dl className="mt-4 grid grid-cols-1 gap-x-6 gap-y-3 sm:gap-y-4 sm:grid-cols-2 text-xs font-mono">
                       <div>
                         <dt className="text-zinc-400">Session ID</dt>
                         <dd className="mt-1 text-zinc-900 dark:text-zinc-100 truncate">
@@ -684,7 +743,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 </div>
 
                 {/* Danger Zone (§5.2 Revoke) */}
-                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-6 dark:border-rose-950 dark:bg-rose-950/20 shadow-sm">
+                <div className="rounded-xl border border-rose-200 bg-rose-50/50 p-4 sm:p-6 dark:border-rose-950 dark:bg-rose-950/20 shadow-sm">
                   <h3 className="font-semibold text-sm text-rose-900 dark:text-rose-200">
                     Danger Zone
                   </h3>

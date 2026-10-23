@@ -200,6 +200,38 @@ export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = 
   );
 }
 
+/** Keys a phone keyboard lacks, shown under the terminal below `sm`. */
+interface HelperKey {
+  label: string;
+  title: string;
+  input: string;
+  /** The final byte of an arrow key, which changes with the cursor-key mode. */
+  arrow?: "A" | "B";
+}
+
+const HELPER_KEYS: { left: HelperKey[]; right: HelperKey[] } = {
+  left: [
+    { label: "ESC", title: "Escape", input: "\x1b" },
+    { label: "TAB", title: "Tab", input: "\t" },
+    { label: "^C", title: "Send Ctrl+C (SIGINT)", input: "\x03" },
+  ],
+  right: [
+    { label: "↑", title: "Up arrow", input: "\x1b[A", arrow: "A" },
+    { label: "↓", title: "Down arrow", input: "\x1b[B", arrow: "B" },
+    { label: "↵", title: "Return / Enter", input: "\r" },
+  ],
+};
+
+function helperKeyClass(key: HelperKey): string {
+  if (key.input === "\r") {
+    return "rounded bg-blue-600/90 px-2.5 py-1.5 text-[11px] font-semibold text-white active:bg-blue-500";
+  }
+  if (key.input === "\x03") {
+    return "rounded bg-zinc-800 px-2 py-1.5 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
+  }
+  return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
+}
+
 export function TerminalView({
   sessionId,
   onStatusChange,
@@ -209,6 +241,8 @@ export function TerminalView({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const statusCallbackRef = useRef(onStatusChange);
+  const sendInputRef = useRef<((key: HelperKey) => void) | null>(null);
+
   useEffect(() => {
     statusCallbackRef.current = onStatusChange;
   });
@@ -352,6 +386,13 @@ export function TerminalView({
           send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff))),
         );
 
+        // Arrows follow the cursor-key mode the agent set, as a real keyboard would.
+        sendInputRef.current = (key: HelperKey) => {
+          const input =
+            key.arrow && term.modes.applicationCursorKeysMode ? `\x1bO${key.arrow}` : key.input;
+          send(encodeInput(encoder.encode(input)));
+        };
+
         let fitTimer: ReturnType<typeof setTimeout> | undefined;
         const observer = new ResizeObserver(() => {
           clearTimeout(fitTimer);
@@ -365,6 +406,7 @@ export function TerminalView({
         connect();
 
         cleanup = () => {
+          sendInputRef.current = null;
           clearTimeout(retry);
           clearTimeout(fitTimer);
           observer.disconnect();
@@ -400,7 +442,7 @@ export function TerminalView({
 
   return (
     <div
-      className={`mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
+      className={`mt-2 sm:mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
         isFullscreen ? "flex h-screen flex-col" : ""
       }`}
     >
@@ -408,7 +450,7 @@ export function TerminalView({
       <p
         role="status"
         aria-live="polite"
-        className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
+        className={`border-b border-amber-300/30 bg-amber-100 px-3 py-1.5 text-xs sm:text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200 transition-all ${
           notice !== null ? "block" : "sr-only"
         }`}
       >
@@ -421,7 +463,7 @@ export function TerminalView({
           return (
             <div
               data-testid="terminal-activity-line"
-              className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/60 px-3 py-1 font-mono text-xs text-zinc-300"
+              className="flex items-center gap-2 border-b border-zinc-800 bg-zinc-900/60 px-2.5 py-1 sm:px-3 sm:py-1 font-mono text-[11px] sm:text-xs text-zinc-300"
             >
               {act === "working" && (
                 <>
@@ -447,14 +489,38 @@ export function TerminalView({
 
       <div
         ref={hostRef}
-        className={`${isFullscreen ? "min-h-0 flex-1" : "h-[70vh] min-h-80"} w-full p-2`}
+        className={`${
+          isFullscreen
+            ? "min-h-0 flex-1"
+            : "h-[50vh] xs:h-[58vh] sm:h-[70vh] min-h-[260px] sm:min-h-80"
+        } w-full p-1.5 sm:p-2`}
       />
 
+      {/* Keys a phone keyboard lacks (below sm). A tap keeps focus in the terminal. */}
+      <div className="flex sm:hidden items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 px-2 py-1 font-mono text-[11px] text-zinc-300">
+        {[HELPER_KEYS.left, HELPER_KEYS.right].map((group) => (
+          <div key={group[0]?.label} className="flex items-center gap-1.5">
+            {group.map((key) => (
+              <button
+                key={key.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => sendInputRef.current?.(key)}
+                className={helperKeyClass(key)}
+                title={key.title}
+              >
+                {key.label}
+              </button>
+            ))}
+          </div>
+        ))}
+      </div>
+
       {status !== null && (
-        <div className="flex items-center justify-between border-t border-zinc-800 px-3 py-1">
-          <div className="flex items-center gap-2">
+        <div className="flex items-center justify-between border-t border-zinc-800 px-2.5 py-1 sm:px-3 sm:py-1">
+          <div className="flex items-center gap-2 min-w-0">
             <ActivityDot status={status} />
-            <p className="font-mono text-xs text-zinc-400">
+            <p className="font-mono text-[10px] xs:text-[11px] sm:text-xs text-zinc-400 truncate max-w-[200px] xs:max-w-[300px] sm:max-w-none">
               {status.state.replace(/^STATE_/, "").toLowerCase()}
               {status.lastOutputUnixMs === 0
                 ? " · no output yet"
@@ -465,7 +531,7 @@ export function TerminalView({
             type="button"
             onClick={toggleFullscreen}
             title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1"
+            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 shrink-0"
           >
             {isFullscreen ? (
               <svg

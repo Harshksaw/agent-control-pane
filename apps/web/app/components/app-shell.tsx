@@ -121,12 +121,12 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
     <div className="min-h-screen bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* Top Bar (§3) */}
       <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/80 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/80">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-4 sm:px-6">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between px-3 sm:px-6">
           {/* Left: Product link & Worker Switcher */}
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 sm:gap-4 min-w-0">
             <Link
               href="/"
-              className="flex items-center gap-2.5 font-semibold tracking-tight text-zinc-900 hover:opacity-90 dark:text-zinc-100 transition-opacity"
+              className="flex items-center gap-2 font-semibold tracking-tight text-zinc-900 hover:opacity-90 dark:text-zinc-100 transition-opacity shrink-0"
             >
               <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-500 text-xs font-black text-white shadow-sm shadow-blue-500/25 ring-1 ring-white/20">
                 RO
@@ -139,7 +139,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
             <span className="text-zinc-300 dark:text-zinc-700">/</span>
 
             {/* Worker Switcher Dropdown */}
-            <div className="relative" ref={switcherRef}>
+            <div className="relative min-w-0" ref={switcherRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -149,7 +149,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                     setTimeout(() => searchInputRef.current?.focus(), 50);
                   }
                 }}
-                className="flex items-center gap-2 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-2.5 py-1.5 text-xs font-medium text-zinc-800 hover:border-blue-400 hover:bg-white dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:border-blue-500 dark:hover:bg-zinc-800 transition-all shadow-2xs"
+                className="flex items-center gap-1.5 sm:gap-2 rounded-lg border border-zinc-200/90 bg-zinc-50/80 px-2 py-1.5 sm:px-2.5 text-xs font-medium text-zinc-800 hover:border-blue-400 hover:bg-white dark:border-zinc-800 dark:bg-zinc-800/80 dark:text-zinc-200 dark:hover:border-blue-500 dark:hover:bg-zinc-800 transition-all shadow-2xs max-w-full"
                 aria-haspopup="true"
                 aria-expanded={switcherOpen}
                 data-testid="worker-switcher-button"
@@ -157,12 +157,12 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                 {currentWorker ? (
                   <>
                     <span
-                      className={`h-2 w-2 rounded-full ${
+                      className={`h-2 w-2 shrink-0 rounded-full ${
                         currentWorker.status === "online" ? "bg-emerald-500" : "bg-zinc-400"
                       }`}
                     />
                     <WorkerAvatar icon={iconOf(currentWorker)} size="sm" />
-                    <span className="max-w-[140px] truncate sm:max-w-[200px]">
+                    <span className="max-w-[70px] xs:max-w-[120px] sm:max-w-[200px] truncate">
                       {currentWorker.display_name}
                     </span>
                   </>
@@ -172,7 +172,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                   </>
                 )}
                 <svg
-                  className="h-3 w-3 text-zinc-400"
+                  className="h-3 w-3 text-zinc-400 shrink-0"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -191,7 +191,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
 
               {/* Worker Switcher Menu */}
               {switcherOpen && (
-                <div className="absolute left-0 mt-2 w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                <div className="fixed inset-x-3 top-14 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
                   <div className="mb-2">
                     <input
                       ref={searchInputRef}
@@ -274,16 +274,19 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
           </div>
 
           {/* Right: + Add Worker & Account Menu */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <Button
               type="button"
               variant="secondary"
               size="sm"
               data-testid="header-add-worker-button"
+              aria-label="Add Worker"
               onClick={() => setShowAddWorker(true)}
-              className="gap-1.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
+              className="gap-1 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
             >
-              + Add Worker
+              {/* The spaces keep the text "+ Add Worker" while narrow screens show less. */}
+              <span>+</span> <span className="hidden xs:inline">Add</span>{" "}
+              <span className="hidden sm:inline">Worker</span>
             </Button>
 
             {/* Account Menu Popover */}
@@ -292,16 +295,16 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
                 type="button"
                 data-testid="account-menu-button"
                 onClick={() => setAccountMenuOpen((prev) => !prev)}
-                className="flex items-center gap-2 rounded-full border border-zinc-200 bg-white py-1 pl-2.5 pr-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 transition-colors"
+                className="flex items-center gap-1.5 sm:gap-2 rounded-full border border-zinc-200 bg-white py-1 pl-2 sm:pl-2.5 pr-1.5 sm:pr-2 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800/80 transition-colors"
                 aria-haspopup="true"
                 aria-expanded={accountMenuOpen}
               >
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span className="max-w-[120px] truncate sm:max-w-[180px] font-mono text-[11px]">
+                <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                <span className="max-w-[65px] xs:max-w-[105px] sm:max-w-[180px] truncate font-mono text-[11px]">
                   {account.email}
                 </span>
                 <svg
-                  className="h-3 w-3 text-zinc-400"
+                  className="h-3 w-3 text-zinc-400 shrink-0"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -316,7 +319,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               </button>
 
               {accountMenuOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-lg border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                <div className="absolute right-0 mt-2 w-[calc(100vw-1.5rem)] max-w-xs sm:w-80 rounded-lg border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 z-50">
                   <div className="border-b border-zinc-100 pb-2 dark:border-zinc-800">
                     <p className="text-[11px] font-medium text-zinc-400 uppercase tracking-wider">
                       Account
@@ -369,7 +372,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               size="sm"
               onClick={handleSignOut}
               disabled={signingOut}
-              className="text-xs text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
+              className="hidden md:inline-flex text-xs text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
             >
               {signingOut ? "Signing out…" : "Sign out"}
             </Button>
@@ -379,7 +382,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
 
       {/* Main Content */}
       <AddWorkerContext.Provider value={() => setShowAddWorker(true)}>
-        <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6">{children}</main>
+        <main className="mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-8">{children}</main>
       </AddWorkerContext.Provider>
 
       {/* Add Worker Modal */}
