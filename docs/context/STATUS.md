@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23, late (**two PRs ready, both waiting on the owner's admin merge** (Claude Code's permission check refuses merges): **#91** (D-041, deploy hardening, four challenges) and **#94** (A2 findings + `~`/`$`/PATH_MAX paths, D-042; two challenges PASS; five checks green on `83b0863`, then a docs-only `2dca0f1`). Production runs `main` at `ef4983f`, healthy. No release until C5. Next in the queue: the agent's environment (`SSH_AUTH_SOCK`, `GH_TOKEN`, user bus), then A4 backoff. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23, evening (**next-step order agreed with the owner** (below). Root checkout cleaned and on `main`; D-041/D-042 moved to `main` so #91 and #94 merge cleanly again; D-044: the public name is **Run Control**. **Waiting on the owner:** admin-merge #94, #91, #93, then install the VPS CI (C5). Builders running: agent environment (A5-4) and the Run Control rebrand. Earlier: see the log)
 
 ## Where we are
 
@@ -95,102 +95,81 @@ Last updated: 2026-10-23, late (**two PRs ready, both waiting on the owner's adm
 | `ui/radix-primitives` / #56 `ui/radix-beautify` | Radix/Lucide in `@ro/ui` and the dashboard restyle | **#56 merged 18 Oct** (`22382a6`), with CodeRabbit's 9 threads fixed. The stale local `ui/radix-primitives` branch and its stash are superseded and can be deleted |
 | #92 `ui/terminal-copy-links` | Browser terminal: Ctrl+C with a selection / Ctrl+Shift+C copy (Cmd+C on a Mac), Ctrl+V pastes, URLs and OSC 8 links open on Ctrl/Cmd+click (OSC 8 asks first, http(s) only), Shift/Option+drag selects past mouse reporting. Challenger failed the first push (click-to-open on drag-select, OSC 8 spoofing), passed `2559a0f` | **Merged 23 Oct** (`205b412`). Follow-ups: let OSC 8 through tmux (`terminal-features hyperlinks` in `go/internal/worker/pty/tmux.go`); a way to open links on touch screens |
 
-**Worktrees (18 Oct):**
-- `.worktrees/docs` holds docs on `main` (detached HEAD).
-- The D-029 worktrees (`signup`, `connect`, `worker-connect`, `e2e-check`)
-  and `release` belong to branches that have merged; they can be removed
-  with `git worktree remove`.
-- The old `.claude/worktrees` were saved as patches in
-  `~/worktree-archive/2026-10-16/` and removed. `.worktrees/land` is gone.
+**Worktrees (23 Oct):** only the main checkout, on `main`, plus the
+builder agents' own worktrees under `.claude/worktrees/` while they run.
+The others were removed (no force; all were clean). Codex's uncommitted
+Cockpit/responsive edits from the root checkout are archived in
+`~/worktree-archive/2026-10-23/` (patch, untracked brand files, spec and
+plan) and in `stash@{0}`; the responsive part was already on `main`
+(`ui/mobile-responsive`), and the rest was older than `main` (it lacked
+#92).
 
-**Branches (18 Oct):**
-- GitHub has `main` (`316a7b7`), `runs/a8-service`, and the heads of merged
-  PRs not yet deleted: `auth/open-signup`, `auth/browser-connect`,
-  `worker/browser-connect`, `test/e2e-signup-connect`, `ci/release-workflow`,
-  `ui/radix-beautify`, `ui/public-landing`, `ui/signup-connect` and
-  `ui/fleet-and-workspace`.
-- Local, not merged: `runs/a8-service` (adds WIP commit `b5585ce`),
-  `runs/a6-with-a5-fix` (superseded by #47),
-  `fix/real-test-inconclusive`, `ci/harden-workflow`, and
-  `ci/release-packages` (superseded by #58). `ui/radix-primitives` and
-  `ui/beautify-and-improve` are stale and superseded by #56.
-- Deleted (all fully in `main`): `deploy/infra-files`,
-  `spike/acp-compatibility`, `fix/announce-gap-offline`, `dev`,
-  `design/supervised-runs`, `runs/a2-domain`, `runs/a3-store`,
-  `runs/a4-protocol`, `runs/a5-executor`, `runs/a6-stopping`,
-  `runs/land-a2-a5`, `runs/a6-stop-hardening` and `fix/gateway-drain-race`.
-
-**Next for supervised runs:** fix the remaining A2–A6 findings (Open work),
-one PR at a time. Then wire the worker's reconnect side (review F-22) and
-A7/A8.
+**Branches (23 Oct):** 47 merged local branches deleted with `git branch -d`.
+- Open PRs: `deploy/auto-main-hardening` (#91),
+  `terminal/clipboard-and-hyperlinks` (#93), `fix/runs-a2-findings` (#94).
+- Kept: `runs/a8-service` (WIP, see Open work).
+- Superseded, waiting for the owner to force-delete (`git branch -D`; the
+  permission check refuses it): `ui/mobile-responsive` (in `main`; local
+  copy ahead of its GitHub copy), `ci/release-packages` (#58),
+  `ci/harden-workflow` (Actions retired, D-036), `ui/radix-primitives` and
+  `stash@{2}` (#56), `runs/a6-with-a5-fix` (content in `main`).
+- Unique commits, owner to decide: `fix/real-test-inconclusive` (3-line
+  ACP experiment test fix), `ci/cd-hardening-design` (plan doc, likely
+  superseded by D-040/D-041), `release/github-publish-design` (Codex's
+  dual-destination release design; D-020 rules out GitHub Releases for
+  now), `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
+- Merged heads still on GitHub, to delete (`git push origin --delete`):
+  `deploy/auto-main`, `fix/executor-recovery-release`,
+  `fix/executor-stop-lifecycle`, `fix/runs-a3-tenancy`,
+  `fix/terminals-command-race`, `ui/mobile-responsive`,
+  `ui/terminal-copy-links`.
 
 ## Next steps, in order
 
-0. **D-029 (hosted service first): S4 done 18 Oct.** v0.2.0 and v0.2.1
-   are released (`LATEST` is `v0.2.1`). Production runs `9a184f5` with
-   `/signup` and `/connect`. `RO_SIGNUP=open` is set (the owner ran it; the
-   env file was backed up to `control-plane.env.bak-2026-10-18`).
-   Sign-up is open to anyone, with no email verification or reset yet
-   (spec C1): fine for invited testers, not for advertising.
-   Next: the hand test below, as a new account.
-1. **Phase 1 hand test on the VPS** (owner), now with login: SSH tunnel to
-   `127.0.0.1:3000` (the dashboard binds loopback, #35), set up the first
-   account, Add worker, `ro-worker join`, open the terminal. Port 8080 is
-   taken here (`acp-hub-1`). Checklist: Phase 1 plan "Manual verification"
-   and the auth plan's list.
-2. **Deploy (D-014, D-019), in progress at `cockpit.harshsaw.ca`:**
-   - **Done 15 Oct:** the app stage is installed from `main`, with #39's
-     files, under `/opt/remote-orchestrator`.
-     - The control plane (127.0.0.1:8180) and the dashboard
-       (127.0.0.1:3000) run as systemd units.
-     - The database is `ro_prod` in the existing Postgres container, which
-       now has `--restart unless-stopped`. Migrations 1–3 are applied.
-     - The nightly backup timer is on; the first dump is written.
-   - **Done 15 Oct, later:** DNS fixed in IONOS. The `tls` stage got a
-     Let's Encrypt certificate (renewal dry run passes), installed the
-     nginx site and closed port 3000. **https://cockpit.harshsaw.ca is
-     live**; headless Chrome renders `/setup`.
-   - **Waiting on the owner:** `/setup` (token in `journalctl -u
-     ro-control-plane`), then Add worker, then the `worker` stage.
-   - **Updated 17 Oct** to `9af826a` (#51) with
-     `RO_HOST=cockpit.harshsaw.ca infra/deploy/install.sh update`.
-     - A backup was taken first; migration 4 (runs tables, D-021) is
-       applied.
-     - `RO_DOWNLOAD_URL=https://cockpit.harshsaw.ca/downloads` is set, so
-       Add worker shows the installer line.
-     - The binaries report `0.0.0-dev`: the deploy build stamps no version
-       (review F-31).
-     - **Updated again 17 Oct** to `283fbed`: the public landing page
-       (`ui/public-landing`) is live for signed-out visitors. There were no
-       migrations; a backup was taken first.
-   - **Release v0.1.0 published** (17 Oct, from `9af826a`, tag `v0.1.0`).
-     It is at `/var/www/ro-downloads/v0.1.0/` with `LATEST` and
-     `install.sh`, published by hand, owned by `ro-release`.
-     - Smoke-tested before publishing, and installed again from the public
-       URL.
-     - Add a machine: `curl -fsSL
-       https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code
-       XXXX-XXXX`; the guide is `docs/install.md`. The guided `install.sh`
-       (#52) was republished from `6cea995`.
-   - The VPS is ready for managed runs (checked 17 Oct):
-     - cgroup v2, with `cpu memory pids` delegated to the user.
-     - Lingering is on.
-     - `systemd-run --user --scope` works, and stopping a scope kills a
-       `setsid` child.
-     - Three failed test scopes make `systemctl --user` show "degraded";
-       `systemctl --user reset-failed` clears them.
-3. **Supervised runs:** land A2–A6 (Open work) and fix their findings.
-   Spec §13 is approved (D-021–D-028). Allow A0 (spends quota) only after
-   the credential boundary is designed.
-4. **Before the deploy's `worker` stage (review F-01):** run `ro-worker`,
-   and so the agent, as a dedicated user outside `sudo`, `docker` and
-   `adm`. Today an agent prompt runs with `ubuntu`'s passwordless sudo.
-   Separate production Postgres from the dev compose stack (F-20).
-5. **UI follow-ups for Gemini/Codex (D-017):** a 401 or a stream closed
-   with 1008 "signed out" should go to `/login`; the setup form's token
-   placeholder says `7Q4M-2XRA`, but the real token is 32 hex characters; `/login` → `/setup` while
-   setup is open; the auth UI test's mock to match the API; Phase 1 Task 12
-   (the activity dot).
+Agreed with the owner on 23 Oct (Claude Code's and Codex's lists merged).
+Production runs `main` at `ef4983f`; workers are offered v0.3.0.
+
+0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
+   archived. D-041 and D-042 moved to `main` (as D-043 had), so #91 and #94
+   no longer conflict in `DECISIONS.md`; `main` was merged into both and
+   the five checks are being re-run on the new heads. D-044 records Run
+   Control, with Codex's spec and plan.
+1. **Owner: admin-merge #94, #91 and #93** (`gh pr merge N --merge
+   --admin`; Claude Code's permission check refuses merges).
+2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
+   `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
+   up-to-date `main`, with the first-install checklist in
+   `infra/ci/README.md`. Remove the stale D-033 `ro-deploy` user (commands
+   in #91). Install only after #91 merges.
+3. **C5 part 2 (Claude Code):** the VPS signing key's public half into
+   `keys.go`; branch protection takes `ro-ci`'s statuses.
+4. **Automatic deploys and the first release since v0.3.0:** green `main`
+   deploys (D-040/D-041); a `v*` tag cuts a release, so workers get
+   parallel terminals (D-035) and self-update.
+5. **The agent's environment (Claude Code, builder running 23 Oct):** strip
+   `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
+   executions (A5-4). Then the credential-boundary design (#41-2: files
+   such as `~/.config/gh/hosts.yml`, a separate user, review F-01) before
+   any real-agent run (A0).
+6. **Reconnect and backoff (A4):** A4-1 and A4-2, the worker's reconnect
+   side (review F-22), and #87's follow-ups (an execution answered
+   `unknown` stays held; `ErrRecovering` from Stop).
+7. **Supervised-run service and routes:** rebase `runs/a8-service` (see
+   Open work for what changes after D-038), then A7/A8.
+8. **Run UI:** start a run, approvals, diff review, budget, and the
+   five-second completion review (`docs/product.md`).
+9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9),
+   tags and notes (N3), dashboard Phase 1.5 (U11–U18).
+10. **In parallel with 5–7: the Run Control rebrand** (D-044; builder
+    running 23 Oct, `ui/run-control-brand`).
+11. **Email verification and password reset** before sign-up is advertised
+    (spec C1).
+
+Also open: production Postgres still shares the dev compose container
+(F-20); `ro-worker` on this VPS runs as `ubuntu`, which has passwordless
+sudo (F-01). Smaller UI follow-ups: a 401 or a stream closed with 1008
+should go to `/login`; the setup form's token placeholder; `/login` →
+`/setup` while setup is open; OSC 8 links on touch screens.
 
 Risks found ahead: `docs/roadmap.md` §6.
 
