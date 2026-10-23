@@ -193,10 +193,15 @@ export type ExecutionEventsAck = Message<"orchestrator.execution.v1.ExecutionEve
   /**
    * The execution's ExecutionEnded is stored and so is every event up to
    * its last_seq: the control plane sets it only when last_contiguous_seq
-   * >= ExecutionEnded.last_seq. The worker may then reset the execution's
+   * >= ExecutionEnded.last_seq. The exception is an end reported by an
+   * instance other than the one that accepted the execution (the recovery
+   * end report): events are taken only from the accepting instance, so
+   * what it did not deliver can never be stored, and end_recorded is set
+   * once the end is stored. The worker may then reset the execution's
    * scope and forget the execution's buffered events. A worker that gets
-   * end_recorded with last_contiguous_seq below last_seq keeps the
-   * execution held, and its events, until last_contiguous_seq catches up.
+   * end_recorded with last_contiguous_seq below last_seq for an execution
+   * its own instance accepted keeps it held, and its events, until
+   * last_contiguous_seq catches up.
    *
    * @generated from field: bool end_recorded = 3;
    */
@@ -1028,7 +1033,8 @@ export const DiffSummarySchema: GenMessage<DiffSummary> = /*@__PURE__*/
 /**
  * Sent after every welcome that lists "managed_runs", before any other
  * execution message: the executions this worker holds a record of and has
- * not had end_recorded for, with every event up to last_seq acknowledged.
+ * not had end_recorded for (with every event up to last_seq acknowledged,
+ * for an execution this instance accepted).
  * An empty list is sent too, so the control plane knows the list is
  * complete.
  *

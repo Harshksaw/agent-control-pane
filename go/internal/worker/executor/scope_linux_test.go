@@ -180,13 +180,11 @@ func TestRestartedWorkerStopsTheOrphanedScope(t *testing.T) {
 			t.Fatalf("pid %d survived recovery", pid)
 		}
 	}
-	// The restarted instance adds no event of its own: what it hands over
-	// is the dead instance's buffer, and then the recovery report.
-	sent, _ := h.sender.snapshot()
-	for _, ev := range sent {
-		if ev.Kind == executor.KindCancelRequested || ev.Kind == executor.KindLimitReached || ev.Seq > e.LastSeq {
-			t.Fatalf("the restarted instance added %s (seq %d, end at %d)", ev.Kind, ev.Seq, e.LastSeq)
-		}
+	// The restarted instance sends no event: it adds none of its own, and
+	// the control plane would refuse the dead instance's from it. It hands
+	// over only the recovery report.
+	if sent, _ := h.sender.snapshot(); len(sent) != 0 {
+		t.Fatalf("the restarted instance sent events: %v", kinds(sent))
 	}
 }
 
