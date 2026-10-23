@@ -131,10 +131,11 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 
 0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
    archived. D-041 and D-042 moved to `main` (as D-043 had), so #91 and #94
-   no longer conflict in `DECISIONS.md`; `main` was merged into both and
-   the five checks are being re-run on the new heads. D-044 records Run
+   no longer conflict in `DECISIONS.md`; `main` was merged into both, and the five
+   checks passed by hand on the new heads, #91 `f3b6a1b` and #94 `4028305`
+   (throwaway Postgres on :5441/:5442). D-044 records Run
    Control, with Codex's spec and plan.
-1. **Owner: admin-merge #94, #91 and #93** (`gh pr merge N --merge
+1. **Owner: admin-merge #94, #91 and #93** (all three ready, checks green) (`gh pr merge N --merge
    --admin`; Claude Code's permission check refuses merges).
 2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
    `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
