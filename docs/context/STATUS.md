@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-21 (D-037: Claude Code builds UI for now and merges after a challenger pass; #85 merged, A3 tenancy fixed; #86 merged, terminals race fixed; T3 executor flake + stop lifecycle in #87, fixing the challenger's findings (D-039). Production still on v0.3.0; ro-ci not installed. Earlier: 2026-10-18 history in the log)
+Last updated: 2026-10-22 (#87 merged (T3 executor stop lifecycle), #88 merged (mobile), #89 merged (every green commit on main deploys, D-040); D-039's recovery exception for the worker was left out of #87 and is in **#90** `fix/executor-recovery-release`, five checks green by hand. Earlier: 2026-10-21, see the log)
 
 ## Where we are
 
