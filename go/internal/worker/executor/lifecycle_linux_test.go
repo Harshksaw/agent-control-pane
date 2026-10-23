@@ -353,3 +353,58 @@ func TestStuckReleaseDoesNotStallTheStart(t *testing.T) {
 		t.Fatalf("released=%v, attempts=%d", rec.Released, rr.count(d.ExecutionID))
 	}
 }
+
+// A restarted worker is a new instance, and the control plane takes events
+// only from the instance that accepted the execution. So the new instance
+// never sends the earlier one's undelivered events, only its end report,
+// and the end's acknowledgement alone releases the execution: the missing
+// events can never be stored.
+func TestAnotherInstancesExecutionSendsNoEventsAndReleasesOnTheEnd(t *testing.T) {
+	for _, ackBeforeRestart := range []bool{false, true} {
+		rr := &releaseRecorder{}
+		h := newHarness(t, withReleaseRecorder(rr))
+		d, rec := h.run("scenario:tool")
+		h.sender.waitEnds(t, 1)
+		if err := h.ex.Ack(d.ExecutionID, 2); err != nil {
+			t.Fatal(err)
+		}
+		if ackBeforeRestart {
+			if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.sender.reset()
+		h.cfg.InstanceID = "instance-b"
+		h.restart()
+
+		if !ackBeforeRestart {
+			// Only the end report is handed over, also after a reconnect.
+			h.sender.waitEnds(t, 1)
+			if err := h.ex.Resume(d.ExecutionID, 2); err != nil {
+				t.Fatal(err)
+			}
+			h.sender.waitEnds(t, 2)
+			if sent, _ := h.sender.snapshot(); len(sent) != 0 {
+				t.Fatalf("sent events of another instance's execution: %v", kinds(sent))
+			}
+			if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n := rr.count(d.ExecutionID); n != 1 {
+			t.Fatalf("ackBeforeRestart=%v: released %d times with events 3..%d undeliverable", ackBeforeRestart, n, rec.End.LastSeq)
+		}
+		if n := openFiles(t, h.eventsFile(d.ExecutionID)); n != 0 {
+			t.Fatalf("ackBeforeRestart=%v: buffer still open", ackBeforeRestart)
+		}
+		if held := h.ex.Held(); len(held) != 0 {
+			t.Fatalf("ackBeforeRestart=%v: held = %+v", ackBeforeRestart, held)
+		}
+		if sent, _ := h.sender.snapshot(); len(sent) != 0 {
+			t.Fatalf("ackBeforeRestart=%v: sent events of another instance's execution: %v", ackBeforeRestart, kinds(sent))
+		}
+		if err := h.ex.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

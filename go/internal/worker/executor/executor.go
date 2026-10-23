@@ -271,6 +271,10 @@ func (e *Executor) releasable(rec *Record) (bool, error) {
 		return true, nil
 	case !rec.EndAcked || rec.End == nil:
 		return false, nil
+	case rec.InstanceID != e.cfg.InstanceID:
+		// The control plane takes no event from this instance: what the
+		// earlier one did not deliver can never be stored.
+		return true, nil
 	}
 	acked, err := readAcked(filepath.Join(e.store.dir(rec.Dispatch.ExecutionID), ackedFile))
 	if err != nil {
@@ -461,12 +465,13 @@ func (e *Executor) Events(executionID string, after uint64) ([]Event, error) {
 
 // EndAcked records that the control plane holds the execution's end
 // report (ExecutionEventsAck.end_recorded). Once it also holds every event
-// up to the end's LastSeq, now or with a later Ack, the execution is no
-// longer held and is released: its buffered events are forgotten, its
-// buffer file is closed, its sender pump ends and its containment is
-// released. Until then it stays held, so a reconnect resends the missing
-// events. The record stays, so a repeat dispatch is still answered. A
-// repeat is harmless.
+// up to the end's LastSeq, now or with a later Ack (or at once, for an
+// execution another instance accepted, whose events this instance cannot
+// deliver), the execution is no longer held and is released: its buffered
+// events are forgotten, its buffer file is closed, its sender pump ends
+// and its containment is released. Until then it stays held, so a
+// reconnect resends the missing events. The record stays, so a repeat
+// dispatch is still answered. A repeat is harmless.
 func (e *Executor) EndAcked(executionID string) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -487,10 +492,15 @@ func (e *Executor) EndAcked(executionID string) error {
 }
 
 // complete says whether the control plane holds the execution's end report
-// and every event up to it.
+// and every event up to it. For an execution another instance accepted the
+// end is enough: the control plane takes no event from this instance, so
+// what the earlier one did not deliver can never be stored.
 func (x *execution) complete() bool {
 	r := x.record()
-	return r.State == StateEnded && r.EndAcked && r.End != nil && x.buf.ackedSeq() >= r.End.LastSeq
+	if r.State != StateEnded || !r.EndAcked || r.End == nil {
+		return false
+	}
+	return x.otherInstance || x.buf.ackedSeq() >= r.End.LastSeq
 }
 
 // maybeRelease releases the execution if it is complete, and says whether
