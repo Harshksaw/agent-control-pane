@@ -147,7 +147,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 4. **Automatic deploys and the first release since v0.3.0:** green `main`
    deploys (D-040/D-041); a `v*` tag cuts a release, so workers get
    parallel terminals (D-035) and self-update.
-5. **The agent's environment (Claude Code, builder running 23 Oct):** strip
+5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` open, challenger running:** strip
    `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
    executions (A5-4). Then the credential-boundary design (#41-2: files
    such as `~/.config/gh/hosts.yml`, a separate user, review F-01) before
@@ -161,8 +161,12 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    five-second completion review (`docs/product.md`).
 9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9),
    tags and notes (N3), dashboard Phase 1.5 (U11–U18).
-10. **In parallel with 5–7: the Run Control rebrand** (D-044; builder
-    running 23 Oct, `ui/run-control-brand`).
+10. **In parallel with 5–7: the Run Control rebrand** (D-044): **#95**
+    `ui/run-control-brand`. First challenge FAIL on one MEDIUM (landing copy
+    "end-to-end" stream, a pre-existing claim the control plane's relay
+    contradicts) and LOWs; builder fixing. Follow-up outside `apps/web`:
+    "Remote Orchestrator" in `install.sh` output, systemd unit
+    descriptions and the OpenAPI title.
 11. **Email verification and password reset** before sign-up is advertised
     (spec C1).
 

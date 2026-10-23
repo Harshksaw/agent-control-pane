@@ -974,7 +974,10 @@ plan `docs/superpowers/plans/2026-10-22-run-control-brand.md`.
 - The mark is a bounded terminal: a graphite rounded square, an incomplete
   blue boundary, a white prompt chevron and a short control bar. One SVG is
   the source; the favicon and the React component follow its geometry. The
-  mark always sits next to the visible name.
+  mark always sits next to the visible name, with one exception: below
+  640 px the signed-in header shows the mark alone (no room beside the
+  worker switcher and account menu), and its link carries
+  `aria-label="Run Control"` (#95's challenge, 23 Oct).
 - Internal names stay: the repository, binaries, `ro` and `ro-worker`, the
   `RO_*` variables, packages, API routes, protobufs and the data model. The
   host name stays `cockpit.harshsaw.ca` (D-019) until the owner moves it.
