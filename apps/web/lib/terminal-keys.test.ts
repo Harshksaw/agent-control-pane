@@ -112,6 +112,11 @@ describe("copyPreview", () => {
     expect(copyPreview("npm test")).toBe('"npm test"');
   });
 
+  it("reads CRLF and a final newline as a terminal writes them", () => {
+    expect(copyPreview("one\r\ntwo\r\n")).toBe('"one" (2 lines)');
+    expect(copyPreview("one\n")).toBe('"one"');
+  });
+
   it("cuts a long first line and counts the lines", () => {
     expect(copyPreview(`${"x".repeat(70)}\nsecond\nthird`, 10)).toBe('"xxxxxxxxxx…" (3 lines)');
   });

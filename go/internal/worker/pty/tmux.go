@@ -86,18 +86,21 @@ const viewerFeatures = "clipboard,hyperlinks"
 
 // SupportsViewerFeatures reports whether tmux keeps OSC 8 hyperlinks, new in
 // 3.4; -T came in 3.2. Agents that detect hyperlink support turn them on
-// under tmux 3.4 by themselves. A server that is already running answers,
-// since it may be older than the tmux binary on PATH; with none, the binary
-// does. Nothing it cannot read counts as new enough.
+// under tmux 3.4 by themselves. Both the tmux binary on PATH, which reads
+// -T, and a server that is already running, which may be older, must be new
+// enough. Nothing it cannot read counts as new enough.
 func (t Tmux) SupportsViewerFeatures(ctx context.Context) bool {
 	ctx, cancel := context.WithTimeout(ctx, versionWait)
 	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "-V").Output()
+	if err != nil || !versionAtLeast(string(out), 3, 4) {
+		return false
+	}
 	args := append(t.base(), "display-message", "-p", "#{version}")
 	if out, err := exec.CommandContext(ctx, "tmux", args...).Output(); err == nil {
 		return versionAtLeast(string(out), 3, 4)
 	}
-	out, err := exec.CommandContext(ctx, "tmux", "-V").Output()
-	return err == nil && versionAtLeast(string(out), 3, 4)
+	return true // no server yet: this binary starts it
 }
 
 // versionWait bounds the version check, which must not hold up an attach.
