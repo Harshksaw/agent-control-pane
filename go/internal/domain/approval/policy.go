@@ -12,13 +12,14 @@ type PolicyName string
 
 // Policies (design §6).
 const (
-	// PolicyReadOnly allows reads and searches and denies edits, commands and
-	// deletes. Enforced by a read-only mount in a container; advisory on the
-	// host.
+	// PolicyReadOnly allows reads and searches inside the worktree and
+	// denies edits, commands and deletes. Enforced by a read-only mount in a
+	// container; advisory on the host.
 	PolicyReadOnly PolicyName = "read-only"
 	// PolicyAsk, the default, allows reads, searches and edits inside the
 	// worktree, and asks a human for every command, delete, or path outside
-	// the worktree.
+	// the worktree. A read or search that names no path is not shown to be
+	// inside, so it goes to a human too (D-042).
 	PolicyAsk PolicyName = "ask"
 	// PolicyTrusted allows everything the agent asks about. On the host this
 	// is arbitrary shell as the worker's user.
@@ -72,7 +73,13 @@ type Policy struct {
 // Classify decides one tool call. Classification uses only the call's kind
 // and paths: it is advisory on the host (see the package comment). Whatever
 // it cannot place goes to a human: an unknown kind (in every policy), an
-// unknown policy, and a path it cannot show is inside the worktree.
+// unknown policy, a path it cannot show is inside the worktree, and a read,
+// search or edit that names no path.
+//
+// Classify is pure: it compares paths as written and follows no symlink.
+// On a host the caller must resolve the worktree and every path first, and
+// pass a path it cannot resolve as "", which is never inside. The worker
+// does this in executor.Classify.
 func (p Policy) Classify(c ToolCall) Verdict {
 	switch p.Name {
 	case PolicyReadOnly, PolicyAsk, PolicyTrusted:
@@ -81,8 +88,9 @@ func (p Policy) Classify(c ToolCall) Verdict {
 	}
 	switch c.Kind {
 	case KindRead, KindSearch:
-		// Reads with no paths (a search of the workspace) stay inside it.
-		if p.Name == PolicyTrusted || p.inWorktree(c.Paths) {
+		// A read or search that names no path could be of anything: the
+		// agent's tools are not confined to its working directory (D-042).
+		if p.Name == PolicyTrusted || (len(c.Paths) > 0 && p.inWorktree(c.Paths)) {
 			return VerdictAllow
 		}
 		return VerdictAsk
@@ -123,8 +131,8 @@ func (p Policy) Classify(c ToolCall) Verdict {
 }
 
 // inWorktree reports whether every path is inside the worktree. Relative
-// paths are taken from the worktree. Symlinks are not resolved: this is a
-// pure check, and on the host the policy is advisory.
+// paths are taken from the worktree. Symlinks are not resolved here: this
+// is a pure check, and the caller resolves them (see Classify).
 func (p Policy) inWorktree(paths []string) bool {
 	if !filepath.IsAbs(p.Worktree) {
 		return false

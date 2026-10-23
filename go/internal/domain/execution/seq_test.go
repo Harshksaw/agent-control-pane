@@ -2,6 +2,7 @@ package execution
 
 import (
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -30,6 +31,10 @@ func TestAdmit(t *testing.T) {
 		{"gap ending at last", 7, 3, gap(3, 7), AdmitIgnore, SeqRange{}},
 		{"gap wholly below last", 7, 2, gap(2, 4), AdmitIgnore, SeqRange{}},
 		{"gap ahead", 4, 6, gap(6, 9), AdmitEarly, SeqRange{}},
+
+		{"event at the largest seq", MaxSeq - 1, MaxSeq, nil, AdmitNext, SeqRange{MaxSeq, MaxSeq}},
+		{"gap to the largest seq", 4, 5, gap(5, MaxSeq), AdmitNext, SeqRange{5, MaxSeq}},
+		{"repeat of the largest seq", MaxSeq, MaxSeq, nil, AdmitRepeat, SeqRange{}},
 	}
 	for _, c := range cases {
 		got, applied, err := Admit(c.last, c.seq, c.covers)
@@ -48,10 +53,33 @@ func TestAdmitRejectsBadSeqs(t *testing.T) {
 		"gap at zero":          {0, &SeqRange{0, 3}},
 		"gap not at its start": {4, &SeqRange{3, 9}},
 		"gap ending first":     {9, &SeqRange{9, 3}},
+		// Past MaxSeq, last_contiguous_seq + 1 could wrap to 0, and the seq
+		// no longer fits a bigint or a JSON number.
+		"seq past the largest":     {MaxSeq + 1, nil},
+		"largest uint64 seq":       {math.MaxUint64, nil},
+		"gap ending past largest":  {3, &SeqRange{3, MaxSeq + 1}},
+		"gap ending at max uint64": {3, &SeqRange{3, math.MaxUint64}},
+		"gap of max uint64s":       {math.MaxUint64, &SeqRange{math.MaxUint64, math.MaxUint64}},
 	}
 	for name, c := range cases {
 		if _, _, err := Admit(2, c.seq, c.covers); !errors.Is(err, ErrInvalidSeq) {
 			t.Errorf("%s: err = %v, want ErrInvalidSeq", name, err)
+		}
+	}
+}
+
+// TestAdmitNeverWraps: whatever a worker sends, an admitted event leaves
+// last_contiguous_seq at most MaxSeq, so last + 1 never wraps to 0.
+func TestAdmitNeverWraps(t *testing.T) {
+	for _, last := range []uint64{0, 2, MaxSeq - 1, MaxSeq} {
+		for _, to := range []uint64{MaxSeq, MaxSeq + 1, math.MaxInt64, math.MaxUint64 - 1, math.MaxUint64} {
+			adm, applied, err := Admit(last, last+1, &SeqRange{last + 1, to})
+			if err == nil && adm == AdmitNext && (applied.To > MaxSeq || applied.To+1 == 0) {
+				t.Errorf("last %d, gap to %d: admitted up to %d", last, to, applied.To)
+			}
+			if to > MaxSeq && !errors.Is(err, ErrInvalidSeq) {
+				t.Errorf("last %d, gap to %d: err = %v, want ErrInvalidSeq", last, to, err)
+			}
 		}
 	}
 }

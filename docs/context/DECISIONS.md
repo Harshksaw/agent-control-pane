@@ -831,3 +831,36 @@ that would race `ro-release` on the request file); `ro-ci` asking for
 deploys (it runs pull requests' code in its cgroup); root reading GitHub;
 deploying a commit that is not the head of `main`, or one older than what
 runs; workers following a dev build or `LATEST` directly.
+
+## D-042 · 2026-10-23 · A read or search that names no path goes to a human; paths are resolved on the host before the policy decides
+
+From review findings on #43 (A2). D-041 is taken by #91.
+
+- **Path-less reads and searches.** Under `ask` and `read-only`, a `read` or
+  `search` tool call whose permission request carries no path (ACP
+  `locations` empty) is sent to a human, like an edit with no path already
+  was. `trusted` still allows it.
+- **Symlinks.** The approval policy (`domain/approval`) stays pure and
+  compares paths as written. On the worker, `executor.Classify` resolves
+  the worktree and every path on the host first: it follows each symlink as
+  the kernel does (`..` after a link steps out of where the link led),
+  places a file not yet created by its deepest existing ancestor, and also
+  checks a path with `..` as an adapter that cleans it first would open
+  it. A path it cannot resolve (dangling or looping link, `..` after a
+  missing directory, an unreadable directory) is never inside, so it goes
+  to a human. The A7 approver must classify through it.
+
+**Why:** the session's cwd is pinned to the worktree (`session/new` with
+`cwd` = the worktree), but nothing shows the agent's read and search tools
+are confined to it: the ACP spike (#40) ran no real prompt, so what the
+adapters put in `kind` and `locations` is untested (plan task A0), both
+adapters advertise `additionalDirectories`, and a search tool takes any
+directory. An agent usually asks before reading only when the read is
+outside its working directory, so asking costs little. A symlink committed
+in the repository made an edit outside the worktree look inside, and was
+allowed under `ask`.
+**Rules out:** allowing a path-less read or search on the assumption that
+it is scoped to the worktree, until A0 shows what the adapters send;
+calling `approval.Policy.Classify` on a host without resolving paths. Not
+covered, and the policy stays advisory (D-023): a link swapped in between
+the check and the action, and hard links.

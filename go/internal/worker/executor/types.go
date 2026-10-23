@@ -151,6 +151,12 @@ type Reply struct {
 	// State is the record's state. It is empty when the dispatch is
 	// refused.
 	State State `json:"state,omitempty"`
+	// InstanceID is the worker process that accepted the execution, as its
+	// record says. A restarted process answering a repeat dispatch names
+	// the earlier one, so the control plane keeps that one as the writer
+	// and takes only a recovery end report from this one (failure model
+	// F12). Empty when the dispatch is refused.
+	InstanceID string `json:"instance_id,omitempty"`
 	// Refused says why nothing was accepted (unknown agent, no such
 	// repository, invalid dispatch).
 	Refused string `json:"refused,omitempty"`

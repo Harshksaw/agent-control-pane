@@ -394,7 +394,7 @@ func (e *Executor) Dispatch(d Dispatch) Reply {
 		defer e.wg.Done()
 		e.run(x, spec)
 	}()
-	reply.State = StateAccepted
+	reply.State, reply.InstanceID = StateAccepted, rec.InstanceID
 	return reply
 }
 

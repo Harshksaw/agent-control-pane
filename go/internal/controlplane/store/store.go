@@ -328,7 +328,10 @@ type Tx interface {
 	// ignored and a different one is an integrity error, counted on the
 	// execution. Only the accepting instance may send events. Events that
 	// arrive after the execution was recorded lost are stored and mark it
-	// received_late. Implementations serialise calls for one execution.
+	// received_late. A malformed seq (0, past execution.MaxSeq, or a gap
+	// that is not one) refuses the whole batch with
+	// execution.ErrInvalidSeq, and nothing of it is stored.
+	// Implementations serialise calls for one execution.
 	AppendExecutionEvents(ctx context.Context, id string, rep Reporter, evts ...ExecutionEvent) (EventIngest, error)
 
 	// InsertApprovalRequest stores a request the worker sent. It is fenced

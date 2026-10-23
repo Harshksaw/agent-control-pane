@@ -2,6 +2,17 @@ package execution
 
 import "fmt"
 
+// MaxSeq is the largest event seq the control plane accepts, 2^53 - 1.
+//
+// Seqs are stored as Postgres bigints, and a gap's range is stored in its
+// JSON payload and read by the browser, where a number is exact only up to
+// 2^53 - 1 (Number.MAX_SAFE_INTEGER). Bounding every seq, and a gap's end,
+// also keeps last_contiguous_seq + 1 from wrapping to 0. No execution comes
+// near it: the worker numbers events one by one from 1, and a gap only
+// covers seqs it numbered, so a million events a second would take 285
+// years to reach it.
+const MaxSeq uint64 = 1<<53 - 1
+
 // SeqRange is an inclusive range of event seqs. A gap event covers one.
 type SeqRange struct{ From, To uint64 }
 
@@ -32,9 +43,17 @@ const (
 // Only last + 1 is accepted. A gap may overlap events already stored, after
 // a lost ack: those are kept, the gap takes only the seqs past last, and
 // last advances to its end. Accepted content is never replaced.
+//
+// A seq, or a gap's end, past MaxSeq is ErrInvalidSeq, so last never
+// exceeds MaxSeq.
 func Admit(last, seq uint64, covers *SeqRange) (Admission, SeqRange, error) {
-	if seq == 0 {
+	switch {
+	case seq == 0:
 		return 0, SeqRange{}, fmt.Errorf("%w: seqs start at 1", ErrInvalidSeq)
+	case seq > MaxSeq:
+		return 0, SeqRange{}, fmt.Errorf("%w: seq %d is past the largest, %d", ErrInvalidSeq, seq, MaxSeq)
+	case covers != nil && covers.To > MaxSeq:
+		return 0, SeqRange{}, fmt.Errorf("%w: gap %d ends at %d, past the largest seq, %d", ErrInvalidSeq, seq, covers.To, MaxSeq)
 	}
 	if covers == nil {
 		switch {

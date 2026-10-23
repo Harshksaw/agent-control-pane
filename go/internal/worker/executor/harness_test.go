@@ -166,7 +166,7 @@ func (h *harness) dispatch(task string) executor.Dispatch {
 func (h *harness) run(task string) (executor.Dispatch, executor.Record) {
 	h.t.Helper()
 	d := h.dispatch(task)
-	if r := h.ex.Dispatch(d); r.State != executor.StateAccepted {
+	if r := h.ex.Dispatch(d); r.State != executor.StateAccepted || r.InstanceID != h.cfg.InstanceID {
 		h.t.Fatalf("dispatch: %+v", r)
 	}
 	return d, h.wait(d.ExecutionID)
