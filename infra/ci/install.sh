@@ -246,6 +246,9 @@ install -m 0755 -o root -g root "$REPO/infra/ci/ro-deploy-request" "$SBIN/ro-dep
 # join reads worker.env from it as ubuntu): never change an existing one.
 [ -d "$DEPLOY_ETC" ] || install -d -m 0750 -o root -g ubuntu "$DEPLOY_ETC"
 [ -s "$DEPLOY_ETC/deploy.env" ] || printf 'RO_HOST=%s\n' "$HOST" >"$DEPLOY_ETC/deploy.env"
+# The switch for deploying each green commit of main (D-040): on unless it
+# says off. Added once, so it is there to find; an owner's value is kept.
+grep -q '^RO_DEPLOY_MAIN=' "$DEPLOY_ETC/deploy.env" || printf 'RO_DEPLOY_MAIN=on\n' >>"$DEPLOY_ETC/deploy.env"
 chmod 0644 "$DEPLOY_ETC/deploy.env"
 for unit in ro-release.service ro-deploy-request.path ro-deploy-request.service; do
 	install -m 0644 "$REPO/infra/ci/$unit" "$UNIT_DIR/$unit"
@@ -276,7 +279,7 @@ for unit in ro-ci ro-release ro-deploy-request.path; do
 	for _ in $(seq 10); do systemctl is-active --quiet "$unit" && break; sleep 1; done
 	systemctl is-active --quiet "$unit" || { systemctl --no-pager --lines=20 status "$unit" >&2 || true; echo "FAIL: $unit is not running" >&2; exit 1; }
 done
-say "done: ro-ci is checking and ro-release is watching for tags. Follow them with: journalctl -fu ro-ci -u ro-release"
+say "done: ro-ci is checking, and ro-release releases tags and deploys main once green (RO_DEPLOY_MAIN in $DEPLOY_ETC/deploy.env). Follow them with: journalctl -fu ro-ci -u ro-release"
 cat <<EOF
 
 The release signing key's public half (put it in go/internal/worker/update/keys.go

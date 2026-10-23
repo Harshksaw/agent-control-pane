@@ -19,7 +19,8 @@ case $url in https://*) ;; *) echo "download url must be https, got $url" >&2; e
 root=$(cd "$(dirname "$0")/../.." && pwd)
 commit=$(git -C "$root" rev-parse --short=12 HEAD)
 pkg=github.com/Harshksaw/agent-control-pane/go/internal/platform/version
-ldflags="-s -w -X $pkg.Version=$version -X $pkg.Commit=$commit"
+# A control plane from a release offers its workers that release (D-040).
+ldflags="-s -w -X $pkg.Version=$version -X $pkg.Commit=$commit -X $pkg.WorkerRelease=$version"
 rel=$out/$version
 rm -rf "$rel" && mkdir -p "$rel"
 rel=$(cd "$rel" && pwd)

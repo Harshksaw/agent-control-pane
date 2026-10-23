@@ -184,6 +184,7 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	log.Info("registered with control plane",
 		slog.String("protocol_version", welcome.GetSelectedProtocolVersion()),
 		slog.String("server_version", welcome.GetServerVersion()),
+		slog.String("worker_release", welcome.GetWorkerRelease()),
 		slog.Uint64("heartbeat_interval_seconds", uint64(welcome.GetHeartbeatIntervalSeconds())))
 	if cfg.OnWelcome != nil {
 		cfg.OnWelcome(welcome)

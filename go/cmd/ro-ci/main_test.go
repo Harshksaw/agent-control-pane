@@ -104,3 +104,16 @@ func TestUsageAndBadArguments(t *testing.T) {
 		t.Errorf("no token file = %v", err)
 	}
 }
+
+func TestReleaseRefusesAnUnknownMainDeploySetting(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	env := config.FromMap(map[string]string{"RO_CI_TOKEN_FILE": token, "RO_RELEASE_DEPLOY_MAIN": "yes"})
+	err := run(context.Background(), []string{"release"}, env, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "RO_RELEASE_DEPLOY_MAIN") {
+		t.Fatalf("run = %v, want the setting refused", err)
+	}
+}

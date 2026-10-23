@@ -119,12 +119,14 @@ class WorkerWelcome(_message.Message):
     SELECTED_PROTOCOL_VERSION_FIELD_NUMBER: _ClassVar[int]
     HEARTBEAT_INTERVAL_SECONDS_FIELD_NUMBER: _ClassVar[int]
     FEATURES_FIELD_NUMBER: _ClassVar[int]
+    WORKER_RELEASE_FIELD_NUMBER: _ClassVar[int]
     worker_session_id: str
     server_version: str
     selected_protocol_version: str
     heartbeat_interval_seconds: int
     features: _containers.RepeatedScalarFieldContainer[str]
-    def __init__(self, worker_session_id: _Optional[str] = ..., server_version: _Optional[str] = ..., selected_protocol_version: _Optional[str] = ..., heartbeat_interval_seconds: _Optional[int] = ..., features: _Optional[_Iterable[str]] = ...) -> None: ...
+    worker_release: str
+    def __init__(self, worker_session_id: _Optional[str] = ..., server_version: _Optional[str] = ..., selected_protocol_version: _Optional[str] = ..., heartbeat_interval_seconds: _Optional[int] = ..., features: _Optional[_Iterable[str]] = ..., worker_release: _Optional[str] = ...) -> None: ...
 
 class WorkerRejected(_message.Message):
     __slots__ = ()

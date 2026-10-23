@@ -1,29 +1,36 @@
 #!/usr/bin/env bash
-# Deploy the release ro-release asked for (D-036). ro-deploy-request.path
-# runs this as root, outside ro-release's sandbox, when ro-release writes
-# the tag to its request file. It passes on only a final release tag and
-# never echoes anything else it read, so a request file pointed at some
-# other file leaks nothing. ro-deploy keeps its own checks (the tag is
-# LATEST and on main), backup and rollback. The result goes to a
-# root-owned file ro-release can read:
+# Deploy what ro-release asked for (D-036, D-040). ro-deploy-request.path
+# runs this as root, outside ro-release's sandbox, when ro-release writes a
+# release tag or a commit of main to its request file. It passes on only a
+# final release tag or a full 40-hex commit, and never echoes anything else
+# it read, so a request file pointed at some other file leaks nothing.
+# ro-deploy keeps its own checks (a tag is LATEST and on main; a commit is
+# the head of main and newer than what runs), backup and rollback. The
+# result goes to a root-owned file ro-release can read:
 #
 #   ro-deploy-request [REQUEST [RESULT]]
 #     REQUEST  default /var/lib/ro-release/deploy-request
-#     RESULT   default /var/lib/ro-deploy/result: "ok vX.Y.Z" or "failed vX.Y.Z"
+#     RESULT   default /var/lib/ro-deploy/result: "ok REF", "failed REF",
+#              or "skipped REF" (nothing done on purpose: main deploys are
+#              off, or main moved on)
 set -uo pipefail
 
 request=${1:-/var/lib/ro-release/deploy-request}
 result=${2:-/var/lib/ro-deploy/result}
 deploy=${RO_DEPLOY:-/usr/local/sbin/ro-deploy}
 
-tag=$(head -c 64 -- "$request" 2>/dev/null | head -n 1)
-if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-	echo "ro-deploy-request: the request is not a final release tag; nothing deployed" >&2
+ref=$(head -c 64 -- "$request" 2>/dev/null | head -n 1)
+if [[ ! $ref =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]]; then
+	echo "ro-deploy-request: the request is neither a final release tag nor a full commit; nothing deployed" >&2
 	exit 1
 fi
-if "$deploy" "$tag"; then
-	printf 'ok %s\n' "$tag" >"$result"
-else
-	printf 'failed %s\n' "$tag" >"$result"
+rc=0
+"$deploy" "$ref" || rc=$?
+case $rc in
+0) printf 'ok %s\n' "$ref" >"$result" ;;
+75) printf 'skipped %s\n' "$ref" >"$result" ;;
+*)
+	printf 'failed %s\n' "$ref" >"$result"
 	exit 1
-fi
+	;;
+esac

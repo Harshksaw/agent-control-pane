@@ -88,7 +88,7 @@ func New(ctx context.Context, cfg Config, ready func(version string)) *Updater {
 	return &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}}
 }
 
-// Offer is called with the control plane's version on every welcome. It
+// Offer is called with the release the control plane offers on every welcome. It
 // returns at once; the update, if any, runs in the background.
 func (u *Updater) Offer(serverVersion string) {
 	u.mu.Lock()

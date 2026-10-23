@@ -188,7 +188,8 @@ class InstallTests(unittest.TestCase):
         self.assertIn(["chmod", "0640", str(etc / "signing.key")], calls)
         self.assertIn("PUBKEY", result.stdout)
         self.assertEqual((etc / "release.env").read_text(), "RO_RELEASE_DOWNLOAD_URL=https://ci.review.invalid/downloads\n")
-        self.assertEqual((self.root / "etc/remote-orchestrator/deploy.env").read_text(), "RO_HOST=ci.review.invalid\n")
+        self.assertEqual((self.root / "etc/remote-orchestrator/deploy.env").read_text(),
+                         "RO_HOST=ci.review.invalid\nRO_DEPLOY_MAIN=on\n")
         for program in ("ro-deploy", "ro-deploy-request"):
             self.assertTrue((self.root / "sbin" / program).exists(), program)
         self.assertTrue((self.opt / "bin/ro-release-build").exists())
@@ -233,7 +234,11 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(self.run_install(stdin="").returncode, 0)
         self.assertFalse(any(c[0] == "install" and str(shared) in c for c in self.commands()),
                          "an existing shared folder was re-owned")
-        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\n")
+        # The main-deploy switch is added once; a value already there is kept.
+        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\nRO_DEPLOY_MAIN=on\n")
+        (shared / "deploy.env").write_text("RO_HOST=kept.invalid\nRO_DEPLOY_MAIN=off\n")
+        self.assertEqual(self.run_install(stdin="").returncode, 0)
+        self.assertEqual((shared / "deploy.env").read_text(), "RO_HOST=kept.invalid\nRO_DEPLOY_MAIN=off\n")
 
     def test_needs_the_host(self):
         result = self.run_install(RO_HOST="")

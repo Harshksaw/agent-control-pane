@@ -1,60 +1,137 @@
 #!/usr/bin/env bash
-# Deploy one published release to this host (D-033, D-036). ro-release asks
-# for it once a release is published: ro-deploy-request.path runs
-# ro-deploy-request as root, which passes on only a final tag. It is
-# deployed only if it is a final release (vX.Y.Z), is the published
-# LATEST, and is on main.
+# Deploy a release, or the head of main, to this host (D-033, D-036, D-040).
+# ro-release asks for both through ro-deploy-request.path, which runs
+# ro-deploy-request as root; that passes on only a final tag or a full
+# commit. By hand:
+#
+#   sudo /usr/local/sbin/ro-deploy v1.2.3      a release: final, the published LATEST, on main
+#   sudo /usr/local/sbin/ro-deploy <40-hex>    a commit: the head of main, newer than what runs
 #
 # Installed root-owned by infra/ci/install.sh and by infra/deploy/install.sh's
-# app and update stages. By hand:  sudo /usr/local/sbin/ro-deploy v1.2.3
+# app and update stages.
 #
-# Steps: lock, skip if already deployed, back up the database, run the
-# release's own `install.sh update`, record it in DEPLOYED. If the update
-# fails, the version in DEPLOYED is deployed again and this exits non-zero.
-# The database is never restored here: migrations are additive, so the
-# previous code runs on the new schema. Restoring a backup stays manual.
+# Steps: check the input before anything else, lock, skip if already
+# deployed, back up the database, run that ref's own `install.sh update`,
+# record it in DEPLOYED. If the update fails, the ref in DEPLOYED is
+# deployed again and this exits non-zero. The database is never restored
+# here: migrations are additive, so the previous code runs on the new
+# schema. Restoring a backup stays manual.
+#
+# A commit is deployed only if it is the head of origin/main after a fetch,
+# and what is deployed is part of it, so nothing older replaces something
+# newer. RO_DEPLOY_MAIN=off in deploy.env turns commit deploys off. A
+# release whose commit is already part of the deployed commit (main moved
+# on before the release was published) does not take the site back: that
+# commit is built again, so workers are offered the new release.
+#
+# Exit status: 0 deployed or already deployed; 75 nothing done on purpose
+# (commit deploys are off, or the commit is no longer the head of main);
+# anything else failed.
 set -euo pipefail
 
 U=ubuntu
 ROOT=/opt/remote-orchestrator
 SRC=$ROOT/src
 DEPLOYED=$ROOT/DEPLOYED
+INFO=$ROOT/DEPLOYED_INFO
 LATEST=/var/www/ro-downloads/LATEST
 ENV_FILE=/etc/remote-orchestrator/deploy.env
 LOCK=/run/ro-deploy.lock
+SKIPPED=75
 
 log() { printf 'ro-deploy: %s\n' "$*"; }
 fail() { log "$*" >&2; exit 1; }
+skip() { log "$*"; exit "$SKIPPED"; }
 
 # Everything also goes to the journal, as ro-deploy.
 if command -v systemd-cat >/dev/null 2>&1; then
 	exec > >(tee >(systemd-cat -t ro-deploy)) 2>&1
 fi
 
-tag=${1:-}
-# The forced command passes SSH's requested command as one word; anything
-# else (spaces, options, shell syntax) fails this check.
-[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "refusing '$tag': only a final release like v1.2.3 is deployed"
+TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
+SHA_RE='^[0-9a-f]{40}$'
+
+ref=${1:-}
+# One word, nothing else: spaces, options and shell syntax fail here.
+if [[ $ref =~ $TAG_RE ]]; then
+	kind=release
+elif [[ $ref =~ $SHA_RE ]]; then
+	kind=commit
+else
+	fail "refusing '$ref': only a final release like v1.2.3 or a full commit of main (40 hex digits) is deployed"
+fi
+[ $# -le 1 ] || fail "refusing: one argument only"
 [ -r "$ENV_FILE" ] || fail "$ENV_FILE is missing (run infra/ci/install.sh)"
 # shellcheck disable=SC1090
 . "$ENV_FILE"
 : "${RO_HOST:?RO_HOST is not set in $ENV_FILE}"
 
-latest=$(cat "$LATEST" 2>/dev/null || true)
-[ "$tag" = "$latest" ] || fail "refusing $tag: the published LATEST is '${latest:-nothing}'"
+if [ "$kind" = release ]; then
+	latest=$(cat "$LATEST" 2>/dev/null || true)
+	[ "$ref" = "$latest" ] || fail "refusing $ref: the published LATEST is '${latest:-nothing}'"
+else
+	case ${RO_DEPLOY_MAIN:-on} in
+	on) ;;
+	off) skip "main deploys are off (RO_DEPLOY_MAIN=off in $ENV_FILE); $ref not deployed" ;;
+	*) fail "RO_DEPLOY_MAIN in $ENV_FILE must be on or off, not '$RO_DEPLOY_MAIN'" ;;
+	esac
+fi
 
 exec 9>"$LOCK"
 flock -w 600 9 || fail "another deploy is still running"
 
-current=$(cat "$DEPLOYED" 2>/dev/null || true)
-if [ "$current" = "$tag" ]; then
-	log "$tag is already deployed"
+as_u() { runuser -u "$U" -- env HOME=/home/$U "$@"; }
+# commit_of REF: the commit a recorded or requested ref names, or nothing.
+commit_of() { as_u git -C "$SRC" rev-parse --verify -q "$1^{commit}" 2>/dev/null || true; }
+is_ancestor() { as_u git -C "$SRC" merge-base --is-ancestor "$1" "$2"; }
+# info KEY: a value from DEPLOYED_INFO, which install.sh writes.
+info() { sed -n "s/^$1=//p" "$INFO" 2>/dev/null | head -n 1; }
+
+# What runs now: DEPLOYED's first line, if it is a ref this script deploys.
+current=$(head -n 1 "$DEPLOYED" 2>/dev/null || true)
+if [ -n "$current" ] && ! [[ $current =~ $TAG_RE || $current =~ $SHA_RE ]]; then
+	log "ignoring DEPLOYED: '$current' is neither a release nor a commit"
+	current=
+fi
+
+if [ "$kind" = release ] && [ "$current" = "$ref" ]; then
+	log "$ref is already deployed"
 	exit 0
 fi
 
-as_u() { runuser -u "$U" -- env HOME=/home/$U "$@"; }
 as_u git -C "$SRC" fetch -q --tags origin
-as_u git -C "$SRC" merge-base --is-ancestor "$tag" origin/main || fail "refusing $tag: not on main"
+main=$(commit_of origin/main)
+[ -n "$main" ] || fail "cannot read origin/main"
+current_commit=
+[ -z "$current" ] || current_commit=$(commit_of "$current")
+
+target=$ref
+if [ "$kind" = release ]; then
+	is_ancestor "$ref" origin/main || fail "refusing $ref: not on main"
+	tag_commit=$(commit_of "$ref")
+	if [ -n "$current_commit" ] && [ "$current_commit" != "$tag_commit" ] &&
+		is_ancestor "$tag_commit" "$current_commit" && is_ancestor "$current_commit" origin/main; then
+		# main went out past the tag before it was published: keep that
+		# code, and build it again so workers are offered the release.
+		if [ "$(info commit)" = "$current_commit" ] && [ "$(info worker_release)" = "$ref" ]; then
+			log "$ref is already offered to workers by ${current_commit:0:12}, which contains it"
+			exit 0
+		fi
+		target=$current_commit
+		log "${current_commit:0:12} is deployed and already contains $ref: building it again so workers are offered $ref"
+	fi
+else
+	if [ -n "$current_commit" ] && [ "$current_commit" = "$ref" ]; then
+		log "$ref is already deployed${current:+ (as $current)}"
+		exit 0
+	fi
+	[ "$ref" = "$main" ] || skip "not deploying $ref: the head of main is now ${main:0:12}, which deploys once its checks pass"
+	if [ -n "$current" ]; then
+		[ -n "$current_commit" ] || fail "refusing $ref: cannot find the deployed $current, so cannot tell it is older"
+		is_ancestor "$current_commit" "$ref" ||
+			fail "refusing $ref: the deployed $current is not part of it, so this would go backwards or sideways; deploy by hand"
+	fi
+fi
 
 # deploy REF: run REF's own install.sh, so changes to it take effect now.
 # Called as an `if` condition, where set -e does not apply, so every step
@@ -72,21 +149,38 @@ deploy() {
 	return $rc
 }
 
-log "deploying $tag (now: ${current:-unknown})"
+# record REF: DEPLOYED holds the ref to redeploy if the next deploy fails.
+# install.sh writes DEPLOYED_INFO; one from before D-040 does not, so it is
+# written here when it does not describe REF.
+record() {
+	local ref=$1 commit
+	commit=$(commit_of "$ref")
+	printf '%s\n' "$ref" >"$DEPLOYED.new" && mv -f "$DEPLOYED.new" "$DEPLOYED"
+	if [ "$(info commit)" != "$commit" ]; then
+		{
+			printf 'ref=%s\ncommit=%s\nversion=unknown\n' "$ref" "$commit"
+			if [[ $ref =~ $TAG_RE ]]; then printf 'worker_release=%s\n' "$ref"; else printf 'worker_release=\n'; fi
+			printf 'deployed_at=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+		} >"$INFO.new" && mv -f "$INFO.new" "$INFO"
+	fi
+}
+
+log "deploying $target (now: ${current:-unknown})"
 log "backup first"
 systemctl start ro-backup.service || fail "the backup failed; nothing was deployed"
 
-if deploy "$tag"; then
-	echo "$tag" >"$DEPLOYED"
-	log "deployed $tag"
+if deploy "$target"; then
+	record "$target"
+	log "deployed $target"
 	exit 0
 fi
 
-log "deploying $tag failed"
+log "deploying $target failed"
 if [ -n "$current" ]; then
 	log "deploying $current again"
 	if deploy "$current"; then
-		log "back on $current; the database keeps $tag's migrations (restore the backup by hand if needed)"
+		record "$current"
+		log "back on $current; the database keeps $target's migrations (restore the backup by hand if needed)"
 	else
 		log "redeploying $current failed too; the site needs attention"
 	fi

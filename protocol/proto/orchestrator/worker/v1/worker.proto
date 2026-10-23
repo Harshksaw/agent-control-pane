@@ -127,6 +127,12 @@ message WorkerWelcome {
   // A worker uses a feature only if it is listed here, so a new worker never
   // sends a message an older control plane would reject.
   repeated string features = 5;
+  // The published release this control plane offers its workers, which
+  // update themselves to it (D-033, D-040); empty offers none. A worker reads
+  // it only when features lists "worker_release", and otherwise follows
+  // server_version. server_version stays the control plane's own build,
+  // which between releases is a dev version workers never follow.
+  string worker_release = 6;
 }
 
 // Control plane refused the hello. The connection closes after this frame.

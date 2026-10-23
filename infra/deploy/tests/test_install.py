@@ -68,6 +68,9 @@ class InstallerTests(unittest.TestCase):
         ):
             (self.bin / command).symlink_to(stub)
         self.calls = self.root / "calls.jsonl"
+        self.opt = self.root / "opt"
+        self.opt.mkdir()
+        self.downloads = self.root / "downloads"
 
     def run_stage(self, stage, *args, host="app.review.invalid", extra="", **settings):
         etc = self.root / "etc"
@@ -84,7 +87,17 @@ class InstallerTests(unittest.TestCase):
         script = (DEPLOY / "install.sh").read_text().split('\ncase "${1:-}" in', 1)[0]
         script = script.replace("/etc/", str(etc) + "/")
         script = script.replace("DEP=$ROOT/deploy", f"DEP={DEPLOY}")
-        script += "\nfetch_and_build() { :; }\nmigrate() { :; }\ninstall() { :; }\n"
+        for old, new in (
+            ("ROOT=/opt/remote-orchestrator", f"ROOT={self.opt}"),
+            ("DOWNLOADS=/var/www/ro-downloads", f"DOWNLOADS={self.downloads}"),
+        ):
+            self.assertIn(old, script)
+            script = script.replace(old, new)
+        script += (
+            "\nfetch_and_build() { DEPLOY_COMMIT=" + "a" * 40
+            + " DEPLOY_VERSION=0.0.0-dev+aaaaaaaaaaaa WORKER_RELEASE=v1.0.0; }"
+            "\nmigrate() { :; }\ninstall() { :; }\n"
+        )
         script += extra
         quoted = " ".join("'" + a.replace("'", "'\\''") + "'" for a in (args or ("TEST-CODE",)))
         script += f"stage_{stage.replace('-', '_')} {quoted}\n"
@@ -154,6 +167,75 @@ class InstallerTests(unittest.TestCase):
         result = self.run_stage("update", TEST_WORKER_FAILED="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn(["systemctl", "restart", "ro-worker"], self.commands())
+
+    def test_update_records_what_runs(self):
+        result = self.run_stage("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "DEPLOYED").read_text(), "a" * 40 + "\n")
+        info = (self.opt / "DEPLOYED_INFO").read_text()
+        self.assertIn("ref=" + "a" * 40 + "\ncommit=" + "a" * 40 + "\n", info)
+        self.assertIn("version=0.0.0-dev+aaaaaaaaaaaa\nworker_release=v1.0.0\n", info)
+        self.assertRegex(info, r"deployed_at=\d{4}-\d\d-\d\dT")
+
+    def test_update_of_a_release_records_the_tag(self):
+        result = self.run_stage("update", RO_DEPLOY_REF="v1.0.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.opt / "DEPLOYED").read_text(), "v1.0.0\n")
+        self.assertIn("ref=v1.0.0\ncommit=" + "a" * 40, (self.opt / "DEPLOYED_INFO").read_text())
+
+    def offered(self, head, latest, published):
+        """offered_release for the commit tagged head, with LATEST and the
+        published versions given."""
+        src = self.opt / "src"
+        if not src.exists():
+            src.mkdir(parents=True)
+            run_git(src, "init", "-q", "-b", "main")
+            # v1.10.0 sorts after v1.9.0, and the rc is never offered.
+            for tag in ("v1.0.0", "v1.1.0", "v1.9.0", "v1.10.0", "v1.11.0-rc1", "v2.0.0"):
+                run_git(src, "commit", "-q", "--allow-empty", "-m", tag)
+                run_git(src, "tag", tag)
+        run_git(src, "checkout", "-q", "--detach", head)
+        if self.downloads.exists():
+            for f in sorted(self.downloads.rglob("*"), reverse=True):
+                f.rmdir() if f.is_dir() else f.unlink()
+            self.downloads.rmdir()
+        self.downloads.mkdir()
+        if latest is not None:
+            (self.downloads / "LATEST").write_text(latest + "\n")
+        for version in published:
+            (self.downloads / version).mkdir()
+            (self.downloads / version / "SHA256SUMS").write_text("x  y\n")
+        result = self.run_stage("offered", extra="as_u() { \"$@\"; }\nstage_offered() { echo \"[$(offered_release)]\"; }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def test_offered_release(self):
+        everything = ("v1.0.0", "v1.1.0", "v1.9.0", "v1.10.0", "v1.11.0-rc1", "v2.0.0")
+        for head, latest, published, want in (
+            ("v2.0.0", "v2.0.0", everything, "v2.0.0"),
+            # main past v1.10.0 (the rc is not final): v1.10.0, not v1.9.0.
+            ("v1.11.0-rc1", "v1.10.0", everything, "v1.10.0"),
+            # v2.0.0 is tagged but not published yet, LATEST still v1.10.0.
+            ("v2.0.0", "v1.10.0", everything[:-1], "v1.10.0"),
+            # Published but not yet LATEST: not offered.
+            ("v2.0.0", "v1.10.0", everything, "v1.10.0"),
+            # A release that failed to publish is passed over.
+            ("v1.10.0", "v1.10.0", ("v1.0.0", "v1.1.0"), "v1.1.0"),
+            # An older commit (a rollback): never newer than the code.
+            ("v1.1.0", "v2.0.0", everything, "v1.1.0"),
+            ("v1.0.0", None, everything, ""),
+            ("v1.0.0", "garbage", everything, ""),
+            ("v1.0.0", "v1.0.0", (), ""),
+        ):
+            with self.subTest(head=head, latest=latest, published=published):
+                self.assertEqual(self.offered(head, latest, published), f"[{want}]")
+
+
+def run_git(cwd, *args):
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=cwd, check=True, capture_output=True, text=True,
+    )
 
 
 if __name__ == "__main__":

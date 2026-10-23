@@ -163,6 +163,14 @@ reconnects and gets the new `server_version` within seconds. No new
 protocol field is needed: `server_version` has been in `WorkerWelcome`
 since v1. A worker that was offline catches up on its next connect.
 
+**Changed by D-040 (22 Oct):** production now also runs builds of `main`
+(`0.0.0-dev+<sha>`), so the release offered is no longer the control
+plane's own version. The welcome carries `worker_release` (field 6,
+feature `worker_release`): the newest published final release in the
+deployed code, stamped at build time. A worker compares that, by the rules
+above, and falls back to `server_version` only when the feature is not
+listed. See §6.4 of `2026-10-18-in-house-ci-design.md`.
+
 ### 5.2 How
 
 New package `go/internal/worker/update`:

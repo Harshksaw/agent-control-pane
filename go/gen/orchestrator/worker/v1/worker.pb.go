@@ -1094,7 +1094,13 @@ type WorkerWelcome struct {
 	// "managed_runs".
 	// A worker uses a feature only if it is listed here, so a new worker never
 	// sends a message an older control plane would reject.
-	Features      []string `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
+	Features []string `protobuf:"bytes,5,rep,name=features,proto3" json:"features,omitempty"`
+	// The published release this control plane offers its workers, which
+	// update themselves to it (D-033, D-040); empty offers none. A worker reads
+	// it only when features lists "worker_release", and otherwise follows
+	// server_version. server_version stays the control plane's own build,
+	// which between releases is a dev version workers never follow.
+	WorkerRelease string `protobuf:"bytes,6,opt,name=worker_release,json=workerRelease,proto3" json:"worker_release,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1162,6 +1168,13 @@ func (x *WorkerWelcome) GetFeatures() []string {
 		return x.Features
 	}
 	return nil
+}
+
+func (x *WorkerWelcome) GetWorkerRelease() string {
+	if x != nil {
+		return x.WorkerRelease
+	}
+	return ""
 }
 
 // Control plane refused the hello. The connection closes after this frame.
@@ -2239,13 +2252,14 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x15max_terminal_sessions\x18\x04 \x01(\rR\x13maxTerminalSessions\"Q\n" +
 	"\x0fWorkerResources\x12\x1b\n" +
 	"\tcpu_count\x18\x01 \x01(\rR\bcpuCount\x12!\n" +
-	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\"\xf8\x01\n" +
+	"\fmemory_bytes\x18\x02 \x01(\x04R\vmemoryBytes\"\x9f\x02\n" +
 	"\rWorkerWelcome\x12*\n" +
 	"\x11worker_session_id\x18\x01 \x01(\tR\x0fworkerSessionId\x12%\n" +
 	"\x0eserver_version\x18\x02 \x01(\tR\rserverVersion\x12:\n" +
 	"\x19selected_protocol_version\x18\x03 \x01(\tR\x17selectedProtocolVersion\x12<\n" +
 	"\x1aheartbeat_interval_seconds\x18\x04 \x01(\rR\x18heartbeatIntervalSeconds\x12\x1a\n" +
-	"\bfeatures\x18\x05 \x03(\tR\bfeatures\"\x95\x02\n" +
+	"\bfeatures\x18\x05 \x03(\tR\bfeatures\x12%\n" +
+	"\x0eworker_release\x18\x06 \x01(\tR\rworkerRelease\"\x95\x02\n" +
 	"\x0eWorkerRejected\x12E\n" +
 	"\x06reason\x18\x01 \x01(\x0e2-.orchestrator.worker.v1.WorkerRejected.ReasonR\x06reason\x12\x16\n" +
 	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xa3\x01\n" +

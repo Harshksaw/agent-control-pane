@@ -244,7 +244,12 @@ class DeployRequestTests(unittest.TestCase):
         self.result = self.root / "result"
         self.calls = self.root / "calls"
         deploy = self.root / "ro-deploy"
-        deploy.write_text(f'#!/bin/sh\necho "$@" >>{self.calls}\n[ ! -e {self.root}/fail ]\n')
+        # Exits with the number in rc, if there is one.
+        deploy.write_text(
+            f'#!/bin/sh\necho "$@" >>{self.calls}\n'
+            f'[ -e {self.root}/rc ] && exit "$(cat {self.root}/rc)"\n'
+            f'[ ! -e {self.root}/fail ]\n'
+        )
         deploy.chmod(0o755)
         self.env = dict(os.environ, RO_DEPLOY=str(deploy))
 
@@ -264,9 +269,30 @@ class DeployRequestTests(unittest.TestCase):
         self.assertNotEqual(self.run_request().returncode, 0)
         self.assertEqual(self.result.read_text(), "failed v1.2.3\n")
 
+    def test_deploys_a_full_commit_and_reports(self):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        self.request.write_text(sha + "\n")
+        self.assertEqual(self.run_request().returncode, 0)
+        self.assertEqual(self.calls.read_text(), sha + "\n")
+        self.assertEqual(self.result.read_text(), f"ok {sha}\n")
+
+        # 75: ro-deploy did nothing on purpose (off, or main moved on).
+        (self.root / "rc").write_text("75")
+        self.assertEqual(self.run_request().returncode, 0)
+        self.assertEqual(self.result.read_text(), f"skipped {sha}\n")
+
+        (self.root / "rc").write_text("1")
+        self.assertNotEqual(self.run_request().returncode, 0)
+        self.assertEqual(self.result.read_text(), f"failed {sha}\n")
+
     def test_passes_on_nothing_else_and_echoes_nothing_it_read(self):
         secret = "root:$6$secret-hash:19000:0:99999:7:::"
-        for content in ("v1.2.3-rc1\n", "v1.2.3 --force\n", "", secret + "\n", "../v1.2.3\n"):
+        sha = "0123456789abcdef0123456789abcdef01234567"
+        for content in (
+            "v1.2.3-rc1\n", "v1.2.3 --force\n", "", secret + "\n", "../v1.2.3\n",
+            sha[:39] + "\n", sha + "0\n", sha.upper() + "\n", sha + " --force\n",
+            "origin/main\n", "HEAD\n", "-" + sha[1:] + "\n",
+        ):
             with self.subTest(content=content):
                 self.request.write_text(content)
                 result = self.run_request()

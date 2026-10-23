@@ -30,6 +30,9 @@ type Releaser struct {
 	// release, deployed).
 	LogDir string
 	Log    *slog.Logger
+	// Main, when set, deploys the head of main once its checks pass
+	// (D-040), whenever no tag is ready to release.
+	Main *MainDeploy
 }
 
 // Tag is a release tag and the commit it names.
@@ -212,6 +215,12 @@ func (r *Releaser) Watch(ctx context.Context, interval time.Duration) error {
 				continue // another tag may be ready
 			} else if ctx.Err() == nil {
 				r.Log.Warn("release", "tag", t.Name, "err", err)
+			}
+		case r.Main != nil:
+			// Tags first: a release and a main deploy are never asked for
+			// at once, and the newest head goes out after the release.
+			if r.Main.step(ctx) {
+				continue // a tag may have become ready meanwhile
 			}
 		}
 		select {

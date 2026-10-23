@@ -60,6 +60,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/release"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
@@ -275,7 +276,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		}
 	}()
 
-	var features []string
+	features := []string{workerws.FeatureWorkerRelease}
 	if h.sessions != nil {
 		features = append(features, workerws.FeatureTerminalSessions, workerws.FeatureParallelTerminals)
 	}
@@ -296,6 +297,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{Welcome: &workerv1.WorkerWelcome{
 			WorkerSessionId:          welcome.SessionID,
 			ServerVersion:            version.Version,
+			WorkerRelease:            offeredRelease(),
 			SelectedProtocolVersion:  welcome.ProtocolVersion,
 			HeartbeatIntervalSeconds: uint32(welcome.HeartbeatInterval / time.Second),
 			Features:                 features,
@@ -563,4 +565,15 @@ func helloFromProto(h *workerv1.WorkerHello) worker.Hello {
 			MemoryBytes: caps.GetResources().GetMemoryBytes(),
 		},
 	}
+}
+
+// offeredRelease is the release workers are offered (D-033, D-040): the one
+// stamped into this build if it is a final release, otherwise none. It is
+// not Version: between releases that is a dev version, and the release it
+// carries is what workers should run.
+func offeredRelease() string {
+	if v, ok := release.Parse(version.WorkerRelease); ok && v.Final() {
+		return version.WorkerRelease
+	}
+	return ""
 }

@@ -1,8 +1,9 @@
 # Started by ro-deploy-request.path. ro-deploy-request passes on only a
-# final release tag; ro-deploy checks it is LATEST and on main, backs up,
-# deploys, and puts the previous release back if the checks fail.
+# final release tag or a full commit; ro-deploy checks a tag is LATEST and
+# on main, or a commit is the head of main and newer than what runs, backs
+# up, deploys, and puts the previous deploy back if the checks fail.
 [Unit]
-Description=Deploy the release ro-release asked for
+Description=Deploy the release or commit ro-release asked for
 
 [Service]
 Type=oneshot
