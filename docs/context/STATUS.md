@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23, evening (**production runs `main` at `ef4983f`** (`0.0.0-dev+ef4983f1fb99`, worker release v0.3.0), deployed 10:09 PDT by another Claude Code session: backup first, then `install.sh update`; healthy. **#91 ready, waiting on the owner's merge** (Claude Code's permission check refuses admin merges). No release bump until C5: `ro-release` and the VPS signing key are not installed. Worktrees cleaned: only the main checkout and Codex's remain. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23, night (**#94** `fix/runs-a2-findings` open: the four A2 findings (symlinks resolved before the policy, path-less reads ask (D-042), seqs bounded at 2^53−1, `Accepted` names the instance that wrote the record; proto field `ExecutionAccepted.instance_id = 4`); challenger running. **#91 still open on GitHub**: the owner's merge did not land (protection needs an admin merge). Production runs `main` at `ef4983f`, healthy. No release until C5. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 
