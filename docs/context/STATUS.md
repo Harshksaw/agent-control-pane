@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23, evening (**production runs `main` at `ef4983f`** (`0.0.0-dev+ef4983f1fb99`, worker release v0.3.0), deployed 10:09 PDT by another Claude Code session: backup first, then `install.sh update`; healthy. **#91 ready, waiting on the owner's merge** (Claude Code's permission check refuses admin merges). No release bump until C5: `ro-release` and the VPS signing key are not installed. Worktrees cleaned: only the main checkout and Codex's remain. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23, late (**two PRs ready, both waiting on the owner's admin merge** (Claude Code's permission check refuses merges): **#91** (D-041, deploy hardening, four challenges) and **#94** (A2 findings + `~`/`$`/PATH_MAX paths, D-042; two challenges PASS; five checks green on `83b0863`, then a docs-only `2dca0f1`). Production runs `main` at `ef4983f`, healthy. No release until C5. Next in the queue: the agent's environment (`SSH_AUTH_SOCK`, `GH_TOKEN`, user bus), then A4 backoff. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 

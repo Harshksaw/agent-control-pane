@@ -832,6 +832,51 @@ deploys (it runs pull requests' code in its cgroup); root reading GitHub;
 deploying a commit that is not the head of `main`, or one older than what
 runs; workers following a dev build or `LATEST` directly.
 
+## D-041 · 2026-10-22 · Automatic deploys retry what changed nothing, and are bounded in time
+
+From the challenge of #89 (D-040), before it is installed on the host.
+Changes D-040's answers; the rest of D-040 stands. Spec §6.1, §6.2 and §6.7
+of `docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
+
+- **A fourth answer, `retry` (exit 76):** root changed nothing (the fetch
+  or the backup failed, another deploy held the lock, or root did not see
+  the commit as the head of `main`; D-040 called that last one `skipped`).
+  `ro-release` asks for the same head again after 1 minute, doubling up to
+  15, and gives up after 6 asks (`gave-up`). `ro-release-build` retries a
+  tag's deploy 4 times. A real update failure (`failed`) stays final.
+- **No answer is bounded:** `ro-release` waits 150 minutes, longer than
+  `ro-deploy-request.service` may run (100 to start, 30 to stop), asks once
+  more, then records `timeout`.
+- **`ro-deploy` bounds its own steps** (lock 10 minutes, fetch 5, backup
+  20, each `install.sh update` 25) and rolls back when one runs over. It
+  refuses limits that would not fit the service's (a step at most 27
+  minutes; everything, with a rollback, at most 95). A TERM, INT or HUP
+  (a dropped SSH session) during an update still ends in the update
+  finished or the previous deploy, and its journal output (tee,
+  systemd-cat) ignores all three, so the rollback is not killed by a
+  broken pipe; one before the update ends in `retry`, nothing changed.
+- **One lock for every deploy:** `install.sh app` and `update` take
+  `/run/ro-deploy.lock` too. Every `ro-deploy`, D-033's and D-040's
+  included, holds it on fd 9 and runs `install.sh` with that fd open:
+  `install.sh` goes on when its fd 9 is the lock file and holds the lock,
+  and waits for anyone else.
+- **`ro-deploy` keeps itself installed:** after deploying a ref whose
+  `ro-deploy` is older (`RO_DEPLOY_API`; one without the line, as D-033's
+  and D-040's, counts as older), it puts its own copy back.
+- **Root's answer is written safely:** beside, then renamed in, in a folder
+  that must be root's own; the CI installer makes `/var/lib/ro-deploy`
+  afresh. When it cannot be written, the unit fails with an ERROR in its
+  journal. It fetches only `main` and the release asked for, forced.
+
+**Why:** the challenge found that a hung deploy was killed with no
+rollback and then asked for forever; that one moved tag upstream failed
+every fetch; that a passing glitch (a network error, a deploy by hand) left
+production behind `main` until the next merge; and that a rollback to an
+old release silently ended main deploys.
+**Rules out:** retrying a deploy that changed the site and failed;
+unbounded waits or asks; an update by hand outside the lock; trusting
+`/var/lib/ro-deploy` as found.
+
 ## D-042 · 2026-10-23 · A read or search that names no path goes to a human; paths are resolved on the host before the policy decides
 
 From review findings on #43 (A2). D-041 is taken by #91.
@@ -878,3 +923,68 @@ it is scoped to the worktree, until A0 shows what the adapters send;
 calling `approval.Policy.Classify` on a host without resolving paths. Not
 covered, and the policy stays advisory (D-023): a link swapped in between
 the check and the action, and hard links.
+
+## D-043 · 2026-10-23 · Terminal clipboard: agent copies need a recent key or click; links ride OSC 8 through tmux
+
+The owner reported that copying in Claude Code never reached the browser
+clipboard and that long links opened cut short (#93).
+
+- **Copy.** Claude Code copies inside tmux with `tmux load-buffer -w`.
+  tmux sends that to the attached client as OSC 52, byte for byte, and the
+  browser terminal now takes it.
+  - It takes **writes only**. A `?` read is refused, so the agent never
+    sees the user's clipboard.
+  - It writes **at once only straight after a key or click in the page**
+    (`navigator.userActivation.isActive`), as when the user runs the
+    agent's copy command. Any other OSC 52 waits on the terminal's Copy
+    button, whose title previews the text. Why: tmux drops a program's own
+    OSC 52 by default (`set-clipboard external`), but a `tmux.conf` with
+    `set-clipboard on` or `allow-passthrough on` lets it through, and so
+    does tmux before 3.3. In those cases `cat` on a hostile file could
+    otherwise fill the clipboard unseen. The worker uses the user's tmux
+    server, so their config applies.
+  - The **residual risk**, accepted: an OSC 52 that a program sends within
+    about 5 s of the user's own key press, under such a config, is copied
+    without a click.
+- **Links.** Claude Code hard-wraps long URLs, so only OSC 8 carries all of
+  one, and tmux drops OSC 8 for a client without the `hyperlinks` feature.
+  - On tmux 3.4 or later (a running server's `#{version}` first, else
+    `tmux -V`), the worker's client declares `-T clipboard,hyperlinks`.
+    This is **per client**: the server's options and other sessions are
+    untouched.
+  - Claude Code turns hyperlinks on by itself under tmux 3.4.
+  - Rules out `FORCE_HYPERLINK` and server-wide `terminal-features`:
+    - on tmux 3.2 and 3.3, `FORCE_HYPERLINK` made Claude Code print a
+      markdown link's label and no URL;
+    - a server option would change a developer's own tmux;
+    - before 3.2 an unknown flag aborts the whole command and the agent
+      would not start.
+- OSC 8 links ask before opening and only open `http(s)`, as #92 set.
+
+## D-044 · 2026-10-23 · The public product name is Run Control
+
+Chosen by the owner with Codex on 22 Oct, confirmed to Claude Code on
+23 Oct. Spec `docs/superpowers/specs/2026-10-22-run-control-brand-design.md`,
+plan `docs/superpowers/plans/2026-10-22-run-control-brand.md`.
+
+- The name everywhere a person reads it in `apps/web` is **Run Control**:
+  page titles, the signed-in header, the landing page, `/install`, and the
+  sign-in, sign-up, setup and connect pages. The tagline is "Run coding
+  agents on your machines. Keep control."
+- The mark is a bounded terminal: a graphite rounded square, an incomplete
+  blue boundary, a white prompt chevron and a short control bar. One SVG is
+  the source; the favicon and the React component follow its geometry. The
+  mark always sits next to the visible name.
+- Internal names stay: the repository, binaries, `ro` and `ro-worker`, the
+  `RO_*` variables, packages, API routes, protobufs and the data model. The
+  host name stays `cockpit.harshsaw.ca` (D-019) until the owner moves it.
+- Codex's "Cockpit" icon (22 Oct, never committed) is the starting sketch,
+  not the brand. It is kept in `~/worktree-archive/2026-10-23/` and in a
+  stash.
+
+**Why:** "Remote Orchestrator" names the architecture, not the benefit. The
+product's promise is that the operator stays in control of agents on
+machines they own.
+**Rules out:** "Cockpit" or "Remote Orchestrator" as the public name; robot,
+brain, sparkle, shield or padlock marks; copy that claims a sandbox,
+guaranteed safety or policy enforcement the product does not have.
