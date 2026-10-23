@@ -155,6 +155,8 @@ cmp apps/web/app/icon.svg apps/web/public/icon.svg
 
 Expected: `cmp` exits 0 and the full UI test passes.
 
+As built there is no `public/icon.svg` to compare. The `cmp` is replaced by the SVG parity test, `apps/web/app/components/run-control-icon.test.ts`, which fails if `RunControlIcon` draws different shapes or root attributes from `apps/web/app/icon.svg`; `test_auth_ui.py` checks the served `/icon.svg`.
+
 ### Task 3: Verify the complete web rebrand
 
 **Files:**
@@ -169,11 +171,11 @@ Expected: `cmp` exits 0 and the full UI test passes.
 Run:
 
 ```bash
-rg -n "Remote Orchestrator|Cockpit|CockpitIcon" apps/web --glob '!**/node_modules/**'
+rg -n "Remote Orchestrator|Cockpit|CockpitIcon" apps/web --glob '!**/node_modules/**' --glob '!apps/web/tests/**'
 rg -n "RO_[A-Z_]+|@ro/|ro-worker" apps/web --glob '!**/node_modules/**'
 ```
 
-Expected: The first command returns no matches; the second still finds the existing internal configuration, package, and worker identifiers.
+Expected: The first command returns no matches in the rendered sources (the UI tests are excluded, because `test_auth_ui.py` asserts that "Remote Orchestrator" is absent); the second still finds the existing internal configuration, package, and worker identifiers.
 
 - [x] **Step 2: Run unit tests**
 
