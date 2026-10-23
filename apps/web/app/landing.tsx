@@ -55,7 +55,7 @@ const TODAY = [
   {
     icon: "📭",
     title: "Your terminal stays yours",
-    body: "Terminal output is never stored, and input is only counted, never recorded — the same bytes in and out, nothing kept.",
+    body: "The control plane never stores terminal output, and input is only counted, never recorded. Scrollback stays in tmux on your machine.",
   },
   {
     icon: "🏠",
