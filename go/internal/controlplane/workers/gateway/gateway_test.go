@@ -24,6 +24,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
@@ -258,8 +259,9 @@ func TestWelcomeListsTerminalSessionsOnlyWithAHandler(t *testing.T) {
 	t.Run("no handler", func(t *testing.T) {
 		url, _ := startGateway(t, nil)
 		w := dialWorker(t, url, ids.New(ids.Worker))
-		if f := w.welcome.GetFeatures(); len(f) != 0 {
-			t.Fatalf("features = %v, want none", f)
+		if f := w.welcome.GetFeatures(); slices.Contains(f, workerws.FeatureTerminalSessions) ||
+			slices.Contains(f, workerws.FeatureParallelTerminals) {
+			t.Fatalf("features = %v, want no terminal features", f)
 		}
 	})
 	t.Run("with handler", func(t *testing.T) {
@@ -767,5 +769,33 @@ func TestRevokeBeforeHelloIsRejected(t *testing.T) {
 	}
 	if !errors.Is(reg.Send(id, &workerv1.ControlPlaneMessage{}), gateway.ErrWorkerOffline) {
 		t.Error("the revoked connection was registered")
+	}
+}
+
+// The welcome offers workers the release stamped into the build, not the
+// build's own version: a build of main between releases is a dev version,
+// and its workers must still follow the last release in it (D-040).
+func TestWelcomeOffersTheStampedRelease(t *testing.T) {
+	prevVersion, prevRelease := version.Version, version.WorkerRelease
+	t.Cleanup(func() { version.Version, version.WorkerRelease = prevVersion, prevRelease })
+	for _, tc := range []struct{ version, stamped, want string }{
+		{"0.0.0-dev+abc123", "v1.2.0", "v1.2.0"},
+		{"v1.2.0", "v1.2.0", "v1.2.0"},
+		{"0.0.0-dev+abc123", "", ""},
+		{"v1.3.0-rc1", "v1.3.0-rc1", ""}, // workers never follow a pre-release
+		{"0.0.0-dev", "garbage", ""},
+	} {
+		version.Version, version.WorkerRelease = tc.version, tc.stamped
+		url, _ := startGateway(t, nil)
+		w := dialWorker(t, url, ids.New(ids.Worker))
+		if !slices.Contains(w.welcome.GetFeatures(), workerws.FeatureWorkerRelease) {
+			t.Errorf("features = %v, want %q", w.welcome.GetFeatures(), workerws.FeatureWorkerRelease)
+		}
+		if got := w.welcome.GetWorkerRelease(); got != tc.want {
+			t.Errorf("version %s stamped %q: worker_release = %q, want %q", tc.version, tc.stamped, got, tc.want)
+		}
+		if got := w.welcome.GetServerVersion(); got != tc.version {
+			t.Errorf("server_version = %q, want the build's own %q", got, tc.version)
+		}
 	}
 }

@@ -289,7 +289,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 }
 
 // selfUpdate returns the welcome hook that records a finished update and
-// offers the control plane's version to the updater (D-033).
+// offers the release the control plane offers to the updater (D-033, D-040).
 func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) func(*workerv1.WorkerWelcome) {
 	if cfg.Binary == "" {
 		return nil
@@ -323,9 +323,19 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 			log.Info("updated", slog.String("from", from), slog.String("to", cfg.Version))
 		}
 		if u != nil {
-			u.Offer(w.GetServerVersion())
+			u.Offer(offeredRelease(w))
 		}
 	}
+}
+
+// offeredRelease is the release the control plane offers: worker_release
+// when it lists the feature (D-040), otherwise its own version, as a control
+// plane from before D-040 offers.
+func offeredRelease(w *workerv1.WorkerWelcome) string {
+	if slices.Contains(w.GetFeatures(), workerws.FeatureWorkerRelease) {
+		return w.GetWorkerRelease()
+	}
+	return w.GetServerVersion()
 }
 
 // helloFeatures lists what this worker can do. managed_runs is listed only

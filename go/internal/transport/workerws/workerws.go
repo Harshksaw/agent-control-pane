@@ -45,6 +45,11 @@ const FeatureManagedRuns = "managed_runs"
 // both did.
 const FeatureParallelTerminals = "parallel_terminals"
 
+// FeatureWorkerRelease is listed in WorkerWelcome.features by a control
+// plane that sets WorkerWelcome.worker_release, the release its workers
+// update to (D-040). A worker follows server_version only without it.
+const FeatureWorkerRelease = "worker_release"
+
 // executionPackage is the protobuf package of the supervised-runs messages.
 const executionPackage protoreflect.FullName = "orchestrator.execution.v1"
 

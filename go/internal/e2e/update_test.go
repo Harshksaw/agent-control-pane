@@ -26,7 +26,7 @@ import (
 )
 
 // TestWorkerUpdatesItselfToTheControlPlanesVersion: a v0.0.1 worker connects
-// to a control plane that announces v0.0.2, fetches the signed v0.0.2
+// to a control plane (a dev build of main, D-040) that offers v0.0.2, fetches the signed v0.0.2
 // release, puts it in place and asks to be restarted. Started again as
 // v0.0.2, it records the update and reconnects, and its terminal session is
 // the same one (D-033).
@@ -34,11 +34,12 @@ func TestWorkerUpdatesItselfToTheControlPlanesVersion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell-script binaries")
 	}
-	// The control plane announces version.Version; the worker's version
-	// comes from its config. Not parallel: it changes a package variable.
-	prev := version.Version
-	version.Version = "v0.0.2"
-	t.Cleanup(func() { version.Version = prev })
+	// The control plane is a dev build of main (D-040) that carries the
+	// published v0.0.2 and offers it; the worker's version comes from its
+	// config. Not parallel: it changes package variables.
+	prevVersion, prevRelease := version.Version, version.WorkerRelease
+	version.Version, version.WorkerRelease = "0.0.0-dev+0123456789ab", "v0.0.2"
+	t.Cleanup(func() { version.Version, version.WorkerRelease = prevVersion, prevRelease })
 
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {

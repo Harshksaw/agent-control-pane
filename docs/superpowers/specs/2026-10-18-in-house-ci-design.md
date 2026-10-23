@@ -3,7 +3,8 @@
 Status: approved by the owner, 18 Oct (D-036). Replaces the CI workflow
 (`.github/workflows/ci.yml`), the release workflow (`release.yml`) and
 D-033's deploy over SSH. Workers updating themselves (the rest of D-033)
-is unchanged.
+is unchanged. §6, added 22 Oct (D-040): every green commit on `main`
+deploys too.
 
 ## 1. Why
 
@@ -203,3 +204,115 @@ an admin override. No release is cut until C5.
 - **Running the commit's code as the user that holds the token,** or as
   `ubuntu`.
 - **The `ro_prod` Postgres container for tests.**
+
+## 6. Deploying `main` (D-040, 22 Oct)
+
+The owner's choice: every new commit on `main` deploys to production once
+its five checks are green; `vX.Y.Z` tags keep cutting releases as in §2.2.
+
+```
+ro-release (every 30 s)
+  1. a tag ready?  → ro-release-build → request "vX.Y.Z"   (§2.2, unchanged)
+  2. otherwise: main's head (ro-release's mirror)
+       not asked for before, all five statuses success?
+       → request "<40-hex commit>" → wait for "ok|failed|skipped <commit>"
+root: ro-deploy-request.path → ro-deploy-request → ro-deploy <ref>
+```
+
+### 6.1 Who asks
+
+`ro-release`, not `ro-ci` and not a new timer. It already polls every 30 s,
+holds the token, reads statuses, and owns the request file root acts on.
+Asking for both kinds of deploy from one loop, tags first, means a release
+deploy and a main deploy are never in flight at once, and the request file
+has one writer. `ro-ci` stays out: it runs pull requests' code inside its
+own cgroup. A separate 5-minute timer would be a second writer racing
+`ro-release` and slower than the poll that already exists.
+
+`ro-release` keeps the last head it asked for, and the answer, in
+`/var/lib/ro-release/logs/main-deploy` (`<sha> ok|failed|skipped`), and does
+not ask for that head again. A red or pending head is not recorded and is
+looked at again on the next pass, so `ro-ci run <sha>` that turns a flaky
+check green deploys it. No answer within 30 minutes records nothing; the
+head is asked for again.
+
+### 6.2 What root checks (`ro-deploy <commit>`)
+
+Before anything else: exactly one argument, `^[0-9a-f]{40}$`; `deploy.env`
+readable with `RO_HOST`; `RO_DEPLOY_MAIN` `on` (the default) or `off` (exit
+75, nothing done). Then, under `/run/ro-deploy.lock`, after `git fetch`:
+
+| Case | Result |
+|---|---|
+| The deployed ref (in `DEPLOYED`) names this commit | `ok`, nothing done |
+| Not the head of `origin/main` | `skipped` (75): the newer head comes next |
+| `DEPLOYED` names something that cannot be found | refused |
+| The deployed commit is not part of this one | refused: it would go back or sideways |
+| Otherwise | backup, that commit's `install.sh update`, record; on failure the previous ref again |
+
+Root trusts `ro-release` that the checks passed, as it does for a release
+(where `LATEST` is `ro-release`'s). What root fetches itself bounds that
+trust: only the head of `main`, merged under branch protection, can be
+deployed.
+
+### 6.3 A release and main together
+
+`ro-deploy vX.Y.Z` keeps its checks (final, `LATEST`, on `main`). When the
+deployed commit already contains the tag's commit, deploying the tag would
+take the site back, so `ro-deploy` builds the deployed commit again instead;
+that build offers workers the new release (§6.4). If `DEPLOYED_INFO` already
+says that commit offers the tag, it does nothing. When the tag *is* the
+deployed commit, it is built again as the release, so `DEPLOYED` reads
+`vX.Y.Z`; main's next request for that commit is then a no-op. No order of
+events flips the site between two commits.
+
+### 6.4 What workers are offered
+
+A build of a commit reports `0.0.0-dev+<commit>`, and workers never follow
+a dev build (D-033). So the control plane no longer offers workers its own
+version: `WorkerWelcome.worker_release` (field 6, listed with the feature
+`worker_release`) carries `version.WorkerRelease`, which `install.sh`
+stamps at build time as the newest final release that is part of the
+commit, published under `/var/www/ro-downloads/<tag>/SHA256SUMS`, and not
+newer than `LATEST`. A worker is therefore never sent to a release it
+cannot download or that is newer than the control plane's code. A worker
+reads `worker_release` only when the feature is listed and otherwise falls
+back to `server_version`; `server_version` stays the build's own version.
+Release tarballs (`scripts/release/build.sh`) stamp their own version.
+
+### 6.5 Records
+
+- `/opt/remote-orchestrator/DEPLOYED`: one line, the ref `ro-deploy`
+  redeploys if the next deploy fails: `vX.Y.Z` or a full commit.
+- `/opt/remote-orchestrator/DEPLOYED_INFO`: `ref=`, `commit=`, `version=`,
+  `worker_release=`, `deployed_at=`. Written by `install.sh`; `ro-deploy`
+  writes it when an older ref's `install.sh` did not.
+- `/var/lib/ro-deploy/result`: root's last answer, `ok|failed|skipped <ref>`.
+
+### 6.6 Switching it off
+
+`RO_DEPLOY_MAIN=off` in `/etc/remote-orchestrator/deploy.env` (the CI
+installer adds `RO_DEPLOY_MAIN=on` once). Read on every deploy; no restart.
+Each new head is then answered `skipped` once and not asked for again;
+after switching back on, the next commit deploys, or deploy the head now
+with `sudo ro-deploy <sha>`. To stop `ro-release` asking at all:
+`RO_RELEASE_DEPLOY_MAIN=off` in its unit (`systemctl edit ro-release`).
+Releases deploy either way.
+
+### 6.7 Known limits
+
+- A rollback to a ref from before D-040 installs that ref's `ro-deploy`,
+  which refuses commits: main deploys then fail until the next release
+  deploys or `infra/ci/install.sh` runs again.
+- A failed main deploy is not retried for that commit; the next commit
+  on `main` is, or `sudo ro-deploy <sha>` by hand.
+- A deploy by hand that holds the lock for more than 10 minutes makes a
+  requested deploy fail rather than wait.
+
+Tests: `go/internal/ci/deploy_test.go` (gate, coalescing, answers, tags
+before main), `infra/deploy/tests/test_ro_deploy.py` (commit input,
+ordering, the switch, release over main, rollback),
+`infra/deploy/tests/test_install.py` (`offered_release`, records),
+`infra/ci/tests/test_ro_release_build.py` (`ro-deploy-request` for
+commits), gateway and daemon tests, and the e2e self-update test against a
+dev control plane that offers a release.

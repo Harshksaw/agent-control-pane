@@ -74,8 +74,13 @@ failures also fail their stage; an inactive worker stays stopped during
 an update.
 
 The build stamps its version: the release tag when `RO_DEPLOY_REF` is one
-(`RO_DEPLOY_REF=v1.2.3`), otherwise `0.0.0-dev+<commit>`. A healthy deploy
-of a release writes it to `/opt/remote-orchestrator/DEPLOYED`.
+(`RO_DEPLOY_REF=v1.2.3`), otherwise `0.0.0-dev+<commit>`. It also stamps
+the release the control plane offers workers (D-040): the newest final
+release that is part of the commit, published under
+`/var/www/ro-downloads/`, and not newer than `LATEST`. A healthy update
+writes what runs to `/opt/remote-orchestrator/DEPLOYED` (one line: the
+release tag, or the full commit) and `DEPLOYED_INFO` (`ref`, `commit`,
+`version`, `worker_release`, `deployed_at`).
 
 ## Releases and deploys (D-036)
 
@@ -88,14 +93,29 @@ builds and smoke-tests it, signs `SHA256SUMS`, publishes it under
 `install.sh` and then `LATEST`, and asks for the deploy. A root path unit
 runs `ro-deploy` with the tag.
 
-`ro-deploy` (root-owned, from this directory) deploys only a version that
-is `vX.Y.Z`, equals `/var/www/ro-downloads/LATEST`, is on `main`, and is
-not already in `DEPLOYED`. It takes a backup, runs that release's own
-`install.sh update`, and if that fails, deploys the version in `DEPLOYED`
-again. It never restores the database. It logs to the journal
-(`journalctl -t ro-deploy`). A deploy by hand is
-`sudo /usr/local/sbin/ro-deploy v1.2.3` (the same checks), or
-`install.sh update` as before.
+Between releases, every commit on `main` whose five checks are green is
+deployed the same way (D-040): `ro-release` asks for the commit, and the
+path unit runs `ro-deploy <full sha>`.
+
+`ro-deploy` (root-owned, from this directory) deploys:
+
+- a release `vX.Y.Z` that equals `/var/www/ro-downloads/LATEST`, is on
+  `main`, and is not already in `DEPLOYED`. If the deployed commit already
+  contains it (main went out first), that commit is built again instead,
+  so workers are offered the release and the site never goes back;
+- a full 40-hex commit that is the head of `origin/main` after a fetch,
+  and contains what runs. Not the head any more: nothing done (exit 75).
+  Main deploys are off with `RO_DEPLOY_MAIN=off` in
+  `/etc/remote-orchestrator/deploy.env`.
+
+It takes a backup, runs that ref's own `install.sh update`, and if that
+fails, deploys the ref in `DEPLOYED` again. It never restores the
+database. It logs to the journal (`journalctl -t ro-deploy`). A deploy by
+hand is `sudo /usr/local/sbin/ro-deploy v1.2.3` or
+`sudo /usr/local/sbin/ro-deploy <full sha>` (the same checks), or
+`install.sh update` as before. After a rollback to a ref from before
+D-040, run `infra/ci/install.sh` again: that ref's `ro-deploy` refuses
+commits.
 
 A published version is never overwritten: bump the version instead.
 

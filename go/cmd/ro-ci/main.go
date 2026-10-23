@@ -24,6 +24,12 @@
 //	RO_RELEASE_DOWNLOADS where releases are published    default /var/www/ro-downloads
 //	RO_RELEASE_COMMAND   what builds, signs, publishes and deploys one tag, given the tag and its commit
 //	                     default /opt/ro-ci/bin/ro-release-build
+//	RO_RELEASE_DEPLOY_MAIN  on: ro-ci release also deploys the head of main once its checks pass (D-040)
+//	                     default on; root's switch is RO_DEPLOY_MAIN in /etc/remote-orchestrator/deploy.env
+//	RO_RELEASE_DEPLOY_REQUEST  the request file root's ro-deploy-request.path watches
+//	                     default /var/lib/ro-release/deploy-request
+//	RO_DEPLOY_RESULT     root's answer to it                default /var/lib/ro-deploy/result
+//	RO_RELEASE_DEPLOY_WAIT  how long to wait for that answer   default 30m
 //
 // ro-release's unit sets RO_CI_LOG_DIR and RO_CI_MIRROR to its own
 // directories.
@@ -123,7 +129,26 @@ func run(ctx context.Context, args []string, env *config.Env, out, errOut io.Wri
 		if len(args) != 1 || len(releaser.Command) == 0 {
 			return errors.New(usage)
 		}
-		log.Info("releasing tags", "downloads", releaser.Downloads, "interval", interval.String())
+		switch on := env.String("RO_RELEASE_DEPLOY_MAIN", "on"); on {
+		case "on":
+			releaser.Main = &ci.MainDeploy{
+				GitHub:  s.GitHub,
+				Mirror:  mirror,
+				Request: env.String("RO_RELEASE_DEPLOY_REQUEST", "/var/lib/ro-release/deploy-request"),
+				Result:  env.String("RO_DEPLOY_RESULT", "/var/lib/ro-deploy/result"),
+				State:   filepath.Join(logDir, "main-deploy"),
+				Wait:    env.Duration("RO_RELEASE_DEPLOY_WAIT", 30*time.Minute),
+				Poll:    time.Second,
+				Log:     log,
+			}
+			if err := env.Err(); err != nil {
+				return err
+			}
+		case "off":
+		default:
+			return fmt.Errorf("RO_RELEASE_DEPLOY_MAIN must be on or off, got %q", on)
+		}
+		log.Info("releasing tags", "downloads", releaser.Downloads, "interval", interval.String(), "deploy_main", releaser.Main != nil)
 		return releaser.Watch(ctx, interval)
 	case "release-retry":
 		if len(args) != 2 {

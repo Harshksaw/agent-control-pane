@@ -8,8 +8,9 @@
 #              (no DNS needed; everything binds 127.0.0.1)
 #   tls        after DNS resolves: certificate, nginx site, close port 3000
 #   worker CODE  after /setup and "Add worker": join this VPS and start it
-#   update     pull main, rebuild, restart (later deploys; a release is
-#              deployed through ro-deploy, which runs this: D-036)
+#   update     pull main, rebuild, restart (later deploys; a release or a
+#              commit of main is deployed through ro-deploy, which runs
+#              this: D-036, D-040)
 set -euo pipefail
 
 HOST=${RO_HOST:?set RO_HOST to the dashboard host name, e.g. cockpit.harshsaw.ca}
@@ -23,6 +24,7 @@ PG=remote-orchestrator-postgres-1
 NODEBIN=/home/ubuntu/.nvm/versions/node/v22.23.3/bin
 REPO=https://github.com/Harshksaw/agent-control-pane.git
 DEPLOY_REF=${RO_DEPLOY_REF:-origin/main}
+DOWNLOADS=/var/www/ro-downloads
 
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 as_u() { runuser -u "$U" -- env HOME=/home/$U PATH="$NODEBIN:/usr/local/bin:/usr/bin:/bin" "$@"; }
@@ -68,16 +70,20 @@ fetch_and_build() {
 	rm -rf $DEP && install -d -o $U -g $U $DEP
 	as_u sh -c "git -C $SRC archive $DEPLOY_REF infra/deploy | tar -x -C $DEP --strip-components=2"
 
-	# The version the binaries report, and the control plane announces to
-	# workers (which update to it, D-033): the release tag when the ref is
-	# one, otherwise a dev version workers never follow.
+	# The version the binaries report: the release tag when the ref is
+	# one, otherwise a dev version workers never follow. The control plane
+	# offers workers (which update to it, D-033) the release in
+	# WORKER_RELEASE instead, so a build of main keeps them on the newest
+	# release it contains (D-040).
 	local commit
 	commit=$(as_u git -C $SRC rev-parse --short=12 HEAD)
+	DEPLOY_COMMIT=$(as_u git -C $SRC rev-parse HEAD)
 	DEPLOY_VERSION=$(as_u git -C $SRC describe --tags --exact-match HEAD 2>/dev/null || true)
 	case $DEPLOY_VERSION in v[0-9]*.[0-9]*.[0-9]*) ;; *) DEPLOY_VERSION=0.0.0-dev+$commit ;; esac
+	WORKER_RELEASE=$(offered_release)
 	local vpkg=github.com/Harshksaw/agent-control-pane/go/internal/platform/version
-	say "build $DEPLOY_VERSION (Go binaries, then the dashboard)"
-	as_u bash -c "cd $SRC/go && go build -ldflags '-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit' -o $ROOT/bin/ ./cmd/..."
+	say "build $DEPLOY_VERSION, offering workers ${WORKER_RELEASE:-no release} (Go binaries, then the dashboard)"
+	as_u bash -c "cd $SRC/go && go build -ldflags '-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit -X $vpkg.WorkerRelease=$WORKER_RELEASE' -o $ROOT/bin/ ./cmd/..."
 	as_u bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
 	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
 	# Root-owned: ro-deploy-request runs it as root for ro-release (D-036).
@@ -85,13 +91,34 @@ fetch_and_build() {
 	ls -l $ROOT/bin
 }
 
-# record_deployed: after a healthy deploy of a release, note its version;
-# ro-deploy redeploys it if the next one fails.
+# offered_release: the release workers are offered (D-033, D-040): the
+# newest final release that is part of the commit being built, is published
+# here, and is not newer than LATEST. Nothing when there is none, so a
+# worker is never sent to a release it cannot download or that is newer
+# than the control plane.
+offered_release() {
+	local latest tag
+	latest=$(head -n 1 "$DOWNLOADS/LATEST" 2>/dev/null || true)
+	[[ $latest =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || return 0
+	while read -r tag; do
+		[[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || continue
+		[ -s "$DOWNLOADS/$tag/SHA256SUMS" ] || continue
+		[ "$(printf '%s\n%s\n' "$tag" "$latest" | sort -V | tail -n 1)" = "$latest" ] || continue
+		echo "$tag"
+		return 0
+	done < <(as_u git -C $SRC tag --merged HEAD --list 'v*' --sort=-version:refname)
+}
+
+# record_deployed: after a healthy deploy, note what runs. DEPLOYED is the
+# ref ro-deploy redeploys if the next deploy fails: the release tag when
+# that was the ref, otherwise the full commit. DEPLOYED_INFO says the rest.
 record_deployed() {
-	case ${DEPLOY_VERSION:-} in
-	v[0-9]*.[0-9]*.[0-9]*-*) ;;
-	v[0-9]*.[0-9]*.[0-9]*) echo "$DEPLOY_VERSION" >$ROOT/DEPLOYED ;;
-	esac
+	local ref=$DEPLOY_COMMIT
+	[[ $DEPLOY_REF =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && ref=$DEPLOY_REF
+	printf '%s\n' "$ref" >$ROOT/DEPLOYED.new && mv -f $ROOT/DEPLOYED.new $ROOT/DEPLOYED
+	printf 'ref=%s\ncommit=%s\nversion=%s\nworker_release=%s\ndeployed_at=%s\n' \
+		"$ref" "$DEPLOY_COMMIT" "$DEPLOY_VERSION" "${WORKER_RELEASE:-}" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+		>$ROOT/DEPLOYED_INFO.new && mv -f $ROOT/DEPLOYED_INFO.new $ROOT/DEPLOYED_INFO
 }
 
 migrate() {

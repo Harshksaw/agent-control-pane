@@ -770,3 +770,64 @@ never stored (a database blip or a dropped send), making the timeline
 permanently incomplete.
 **Rules out:** acknowledging an end while events are missing; releasing on
 `end_recorded` alone.
+
+## D-040 · 2026-10-22 · Every green commit on `main` deploys to production; tags still cut releases
+
+Asked for by the owner on 22 Oct: "make deployment automatic on changes or a
+version bump … a cron/service, maybe a 5-minute check". Given the choice,
+the owner picked: every new commit on `main` deploys once its five checks
+are green, and `vX.Y.Z` tags keep cutting releases for workers as D-036
+does. Extends D-036, which deployed only release tags. Design: §6 of
+`docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
+
+- **`ro-release` asks for it,** in the same 30-second loop that releases
+  tags, after them: when no tag is ready and the head of `main` (its own
+  mirror) has all five statuses `success` and was not asked for before, it
+  writes the commit to the same request file a release uses, and root's
+  `ro-deploy-request.path` runs `ro-deploy <commit>`. Root never holds the
+  GitHub token. One loop asks for both kinds, one at a time, so a release
+  and a main deploy never race; `ro-deploy`'s lock covers deploys by hand.
+- **`ro-deploy` takes a full 40-hex commit** as well as a final tag, checked
+  before anything else. A commit deploys only if it is the head of
+  `origin/main` after a fetch and the deployed commit is part of it;
+  otherwise it does nothing (exit 75, "skipped") or refuses. Same lock,
+  backup, `install.sh update` of that commit, record and rollback as a
+  release.
+- **Coalescing:** only the current head is ever considered. A head that
+  moved on is never deployed; a red or pending head is not asked for (and
+  is looked at again, so a re-run that turns it green deploys it); a
+  deployed, failed or skipped head is not asked for again, the next commit
+  is.
+- **A release never takes the site back.** If the deployed commit already
+  contains a newly published tag (main went out first), `ro-deploy <tag>`
+  builds that deployed commit again rather than the older tag; if the tag
+  is the deployed commit, it rebuilds it as the release. Main's next
+  request for a commit that is deployed is a no-op.
+- **Workers follow releases, not main.** A build of `main` stays
+  `0.0.0-dev+<commit>` (D-033: workers never follow a dev build). The
+  control plane now offers workers `WorkerWelcome.worker_release` (field 6,
+  with the feature `worker_release`): the newest final release that is part
+  of the deployed commit, published, and not newer than `LATEST`, stamped
+  at build time by `install.sh`. A worker without the feature still follows
+  `server_version`.
+- **Records:** `DEPLOYED` keeps one line, the ref to redeploy (a tag, or now
+  a full commit); `DEPLOYED_INFO` adds `ref`, `commit`, `version`,
+  `worker_release` and `deployed_at`.
+- **Off switch:** `RO_DEPLOY_MAIN=off` in
+  `/etc/remote-orchestrator/deploy.env` (root's; read on every deploy, no
+  restart). `RO_RELEASE_DEPLOY_MAIN=off` in `ro-release`'s unit stops it
+  asking at all. Releases deploy either way.
+
+**Why:** merged work waited for a hand deploy or a release, so production
+lagged `main` by days. `ro-release` already polls, holds the token,
+checks statuses and owns the one root request path; reusing it keeps D-036's
+trust split (root acts only on the head of `main`, which it fetches
+itself, so a compromised `ro-release` could at most deploy merged code
+early) and needs no new unit. Polling every 30 s is faster than the 5
+minutes the owner suggested, at the cost of one statuses call per poll
+while the head is not yet deployed.
+**Rules out:** a separate systemd timer or cron job (a second requester
+that would race `ro-release` on the request file); `ro-ci` asking for
+deploys (it runs pull requests' code in its cgroup); root reading GitHub;
+deploying a commit that is not the head of `main`, or one older than what
+runs; workers following a dev build or `LATEST` directly.
