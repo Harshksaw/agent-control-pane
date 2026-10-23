@@ -310,7 +310,10 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               </button>
             </div>
 
-            <Badge variant={isOnline ? "success" : "outline"} className="font-mono text-xs gap-1.5 shrink-0">
+            <Badge
+              variant={isOnline ? "success" : "outline"}
+              className="font-mono text-xs gap-1.5 shrink-0"
+            >
               <span
                 className={`h-2 w-2 rounded-full ${
                   isOnline
@@ -482,19 +485,20 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                               ) : (
                                 <span className="text-zinc-400 text-[11px]">
                                   exited{" "}
-                                  {s.ended_at
-                                    ? formatTimeAgo(new Date(s.ended_at).getTime())
-                                    : ""}
+                                  {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
                                 </span>
                               )}
                             </div>
                             <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                              <span className="text-zinc-700 dark:text-zinc-300 font-medium">{s.tmux_name}</span>
+                              <span className="text-zinc-700 dark:text-zinc-300 font-medium">
+                                {s.tmux_name}
+                              </span>
                               <span>{formatDuration(startMs, endMs)}</span>
                             </div>
                             <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-0.5">
                               <span>
-                                Started {new Date(s.started_at).toLocaleTimeString([], {
+                                Started{" "}
+                                {new Date(s.started_at).toLocaleTimeString([], {
                                   hour: "2-digit",
                                   minute: "2-digit",
                                 })}

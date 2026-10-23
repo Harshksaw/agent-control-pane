@@ -242,7 +242,13 @@ function RenameForm({
       )}
 
       <DialogFooter className="gap-2 flex-col-reverse sm:flex-row">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={saving} className="w-full sm:w-auto">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onCancel}
+          disabled={saving}
+          className="w-full sm:w-auto"
+        >
           Cancel
         </Button>
         <Button

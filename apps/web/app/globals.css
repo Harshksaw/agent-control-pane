@@ -2,10 +2,14 @@
 /* Shared components live outside this app; tell Tailwind to scan them. */
 @source "../../../packages/ts/ui/src";
 
+/* Large phones (416px) and up; Tailwind has no breakpoint below sm. */
+@theme {
+  --breakpoint-xs: 26rem;
+}
+
 @utility scrollbar-none {
   scrollbar-width: none;
   &::-webkit-scrollbar {
     display: none;
   }
 }
-

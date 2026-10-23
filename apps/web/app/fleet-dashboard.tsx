@@ -176,7 +176,9 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           </p>
 
           <div className="mt-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 sm:gap-3 rounded-xl bg-zinc-950 p-3 sm:p-3.5 font-mono text-xs text-zinc-100 border border-blue-900/40 shadow-sm shadow-blue-500/5">
-            <code className="truncate select-all text-blue-200 text-[11px] sm:text-xs mr-0 sm:mr-3">{installCommand}</code>
+            <code className="truncate select-all text-blue-200 text-[11px] sm:text-xs mr-0 sm:mr-3">
+              {installCommand}
+            </code>
             <Button
               type="button"
               variant="secondary"

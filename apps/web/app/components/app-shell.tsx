@@ -280,11 +280,12 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               variant="secondary"
               size="sm"
               data-testid="header-add-worker-button"
+              aria-label="Add Worker"
               onClick={() => setShowAddWorker(true)}
               className="gap-1 sm:gap-1.5 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
             >
-              <span>+</span>
-              <span className="hidden xs:inline">Add</span>
+              {/* The spaces keep the text "+ Add Worker" while narrow screens show less. */}
+              <span>+</span> <span className="hidden xs:inline">Add</span>{" "}
               <span className="hidden sm:inline">Worker</span>
             </Button>
 

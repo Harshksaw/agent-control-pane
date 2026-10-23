@@ -200,6 +200,38 @@ export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = 
   );
 }
 
+/** Keys a phone keyboard lacks, shown under the terminal below `sm`. */
+interface HelperKey {
+  label: string;
+  title: string;
+  input: string;
+  /** The final byte of an arrow key, which changes with the cursor-key mode. */
+  arrow?: "A" | "B";
+}
+
+const HELPER_KEYS: { left: HelperKey[]; right: HelperKey[] } = {
+  left: [
+    { label: "ESC", title: "Escape", input: "\x1b" },
+    { label: "TAB", title: "Tab", input: "\t" },
+    { label: "^C", title: "Send Ctrl+C (SIGINT)", input: "\x03" },
+  ],
+  right: [
+    { label: "↑", title: "Up arrow", input: "\x1b[A", arrow: "A" },
+    { label: "↓", title: "Down arrow", input: "\x1b[B", arrow: "B" },
+    { label: "↵", title: "Return / Enter", input: "\r" },
+  ],
+};
+
+function helperKeyClass(key: HelperKey): string {
+  if (key.input === "\r") {
+    return "rounded bg-blue-600/90 px-2.5 py-1 text-[11px] font-semibold text-white active:bg-blue-500";
+  }
+  if (key.input === "\x03") {
+    return "rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
+  }
+  return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
+}
+
 export function TerminalView({
   sessionId,
   onStatusChange,
@@ -209,7 +241,7 @@ export function TerminalView({
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const statusCallbackRef = useRef(onStatusChange);
-  const sendInputRef = useRef<((input: string) => void) | null>(null);
+  const sendInputRef = useRef<((key: HelperKey) => void) | null>(null);
 
   useEffect(() => {
     statusCallbackRef.current = onStatusChange;
@@ -354,7 +386,10 @@ export function TerminalView({
           send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff))),
         );
 
-        sendInputRef.current = (input: string) => {
+        // Arrows follow the cursor-key mode the agent set, as a real keyboard would.
+        sendInputRef.current = (key: HelperKey) => {
+          const input =
+            key.arrow && term.modes.applicationCursorKeysMode ? `\x1bO${key.arrow}` : key.input;
           send(encodeInput(encoder.encode(input)));
         };
 
@@ -461,60 +496,25 @@ export function TerminalView({
         } w-full p-1.5 sm:p-2`}
       />
 
-      {/* Mobile Virtual Helper Keys (phone/touch screens < sm) */}
+      {/* Keys a phone keyboard lacks (below sm). A tap keeps focus in the terminal. */}
       <div className="flex sm:hidden items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 px-2 py-1 font-mono text-[11px] text-zinc-300">
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\x1b")}
-            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 active:bg-blue-600 active:text-white"
-            title="Escape"
-          >
-            ESC
-          </button>
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\t")}
-            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-zinc-200 active:bg-blue-600 active:text-white"
-            title="Tab"
-          >
-            TAB
-          </button>
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\x03")}
-            className="rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white"
-            title="Send Ctrl+C (SIGINT)"
-          >
-            ^C
-          </button>
-        </div>
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\x1b[A")}
-            className="rounded bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 active:bg-blue-600 active:text-white"
-            title="Up arrow"
-          >
-            ↑
-          </button>
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\x1b[B")}
-            className="rounded bg-zinc-800 px-2.5 py-1 text-[11px] font-bold text-zinc-200 active:bg-blue-600 active:text-white"
-            title="Down arrow"
-          >
-            ↓
-          </button>
-          <button
-            type="button"
-            onClick={() => sendInputRef.current?.("\r")}
-            className="rounded bg-blue-600/90 px-2.5 py-1 text-[11px] font-semibold text-white active:bg-blue-500"
-            title="Return / Enter"
-          >
-            ↵
-          </button>
-        </div>
+        {[HELPER_KEYS.left, HELPER_KEYS.right].map((group) => (
+          <div key={group[0]?.label} className="flex items-center gap-1.5">
+            {group.map((key) => (
+              <button
+                key={key.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => sendInputRef.current?.(key)}
+                className={helperKeyClass(key)}
+                title={key.title}
+                aria-label={key.title}
+              >
+                {key.label}
+              </button>
+            ))}
+          </div>
+        ))}
       </div>
 
       {status !== null && (
