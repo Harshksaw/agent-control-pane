@@ -53,14 +53,14 @@ const TODAY = [
     body: "The worker connects to this control plane and keeps a session open. You open no inbound ports and expose no public SSH.",
   },
   {
-    icon: "🔒",
+    icon: "📭",
     title: "Your terminal stays yours",
     body: "Terminal output is never stored, and input is only counted, never recorded — the same bytes in and out, nothing kept.",
   },
   {
     icon: "🏠",
     title: "Yours to run",
-    body: "The control plane and its database run on your own server. Nothing sits between you and the machines you own.",
+    body: "The control plane and its database run on your own server. No third-party service sits between you and the machines you own.",
   },
 ];
 
@@ -348,8 +348,8 @@ export function Landing({
         </p>
         <p className="mt-2 text-sm text-zinc-500 max-w-xl">
           Your browser talks only to this control plane. Workers dial out — you open no inbound
-          ports, expose no SSH, and the terminal stream is end-to-end between your tab and your
-          machine.
+          ports, expose no SSH, and the control plane relays the terminal stream between your tab
+          and your machine without storing it.
         </p>
         <div className="mt-6">
           <ArchDiagram />

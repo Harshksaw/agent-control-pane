@@ -283,6 +283,19 @@ def main():
             assert page.is_visible("text=curl -fsSL")
             print("  ✓ Setup completed, landed on home page with account email badge and connect command card")
 
+            # 3b. The header's product link: named "Run Control" and drawn
+            #     with the mark, at desktop and at phone width (where the
+            #     visible name is hidden and the link keeps it as its label).
+            for width in (1280, 375):
+                page.set_viewport_size({"width": width, "height": 800})
+                brand = page.locator("header").get_by_role("link", name="Run Control", exact=True)
+                assert brand.count() == 1, f"No header link named Run Control at {width}px"
+                assert brand.is_visible(), f"Header product link hidden at {width}px"
+                mark = brand.locator("svg[aria-hidden=true]")
+                assert mark.count() == 1 and mark.is_visible(), f"No mark in the header link at {width}px"
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("  ✓ Header product link named Run Control, with its mark, at 1280px and 375px")
+
             # 4. Open Add Worker Modal from Header
             print("  Testing '+ Add Worker' modal from header...")
             page.click("[data-testid=header-add-worker-button]")

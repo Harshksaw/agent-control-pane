@@ -299,9 +299,9 @@ sudo -E bash infra/deploy/install.sh update  # later: pull, rebuild, migrate, re
           <Panel>
             <h4 className="text-sm font-semibold tracking-tight">The live terminal</h4>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-              What you see is exactly what the agent draws: bytes travel end to end and are never
-              parsed or rewritten. Close the tab and the work continues; reopen it and you rejoin
-              the same session, scrollback intact.
+              What you see is exactly what the agent draws: the bytes pass through unchanged and are
+              never parsed or rewritten. Close the tab and the work continues; reopen it and you
+              rejoin the same session, scrollback intact.
             </p>
           </Panel>
 

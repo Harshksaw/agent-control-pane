@@ -41,9 +41,14 @@ describe("RunControlIcon", () => {
     expect(shapes(rendered)).toEqual(shapes(canonical));
   });
 
-  it("uses the same canvas as app/icon.svg", () => {
-    expect(rootAttrs(rendered).viewBox).toBe(rootAttrs(canonical).viewBox);
-    expect(rootAttrs(rendered).fill).toBe(rootAttrs(canonical).fill);
+  it("sets the same root attributes as app/icon.svg", () => {
+    // Size and accessibility belong to where the mark is used, not to the
+    // drawing; every other attribute on <svg> must match.
+    const usage = new Set(["width", "height", "xmlns", "aria-hidden", "focusable"]);
+    const drawing = (svg: string) =>
+      Object.fromEntries(Object.entries(rootAttrs(svg)).filter(([k]) => !usage.has(k)));
+    expect(drawing(canonical)).toHaveProperty("viewBox");
+    expect(drawing(rendered)).toEqual(drawing(canonical));
   });
 
   it("is hidden from assistive technology", () => {

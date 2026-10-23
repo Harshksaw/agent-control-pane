@@ -136,15 +136,15 @@ Expected: PASS for asset delivery. This is a characterization check because the 
 
 Create `run-control-icon.tsx` by simplifying the existing prototype into a 32-by-32 mark with a graphite rounded-square field, incomplete operational-blue boundary, white terminal chevron, and short control bar. Preserve `size`, `withBackground`, forwarded SVG props, and decorative accessibility behavior.
 
-- [x] **Step 4: Replace component imports and remove the prototype component**
+- [ ] **Step 4: Replace component imports and remove the prototype component** — n/a (see Built note)
 
 Update the shell, landing page, and install page to import and render `RunControlIcon`, then remove `cockpit-icon.tsx`. Do not change surrounding responsive classes.
 
-- [x] **Step 5: Update canonical SVG and favicon deliveries**
+- [ ] **Step 5: Update canonical SVG and favicon deliveries** — n/a (see Built note)
 
 Apply the same reviewed geometry to `apps/web/app/icon.svg` and `apps/web/public/icon.svg`, treating `apps/web/app/icon.svg` as canonical. Regenerate both ICO files at 16, 32, 48, and 64 pixels from the canonical SVG using the available image conversion tool.
 
-- [x] **Step 6: Verify icon assets and UI behavior**
+- [ ] **Step 6: Verify icon assets and UI behavior** — n/a (see Built note)
 
 Run:
 
