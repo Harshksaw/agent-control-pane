@@ -191,7 +191,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
 
               {/* Worker Switcher Menu */}
               {switcherOpen && (
-                <div className="absolute left-0 mt-2 w-[calc(100vw-1.5rem)] max-w-xs sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                <div className="fixed inset-x-3 top-14 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
                   <div className="mb-2">
                     <input
                       ref={searchInputRef}
@@ -282,7 +282,7 @@ export function AppShell({ account, currentWorkerId, children, onWorkerAdded }: 
               data-testid="header-add-worker-button"
               aria-label="Add Worker"
               onClick={() => setShowAddWorker(true)}
-              className="gap-1 sm:gap-1.5 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
+              className="gap-1 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
             >
               {/* The spaces keep the text "+ Add Worker" while narrow screens show less. */}
               <span>+</span> <span className="hidden xs:inline">Add</span>{" "}

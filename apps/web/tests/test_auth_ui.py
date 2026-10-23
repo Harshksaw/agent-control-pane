@@ -272,6 +272,27 @@ def main():
             assert page.is_visible("text=7Q4M-2XRA")
             assert page.is_visible("text=ro-worker join")
             print("  ✓ Join code and copy command visible in modal")
+            # A long command must scroll inside its own box, not push Copy
+            # and Done out of the dialog (at desktop and phone widths).
+            for width in (1280, 375):
+                page.set_viewport_size({"width": width, "height": 800})
+                fits = page.evaluate(
+                    """() => {
+                        const d = document.querySelector('[role=dialog]');
+                        const r = d.getBoundingClientRect();
+                        const inside = (el) => {
+                            const b = el.getBoundingClientRect();
+                            return b.left >= r.left && b.right <= r.right;
+                        };
+                        const btn = (t) => [...d.querySelectorAll('button')]
+                            .find((b) => b.textContent.trim() === t);
+                        return d.scrollWidth <= d.clientWidth
+                            && inside(btn('Copy')) && inside(btn('Done'));
+                    }"""
+                )
+                assert fits, f"Add Worker dialog overflows at {width}px"
+            page.set_viewport_size({"width": 1280, "height": 800})
+            print("  ✓ Dialog content fits at 1280px and 375px")
             page.click("button:has-text('Done')")
             page.wait_for_selector("text=Add a Worker Machine", state="hidden")
             print("  ✓ Modal closed cleanly")

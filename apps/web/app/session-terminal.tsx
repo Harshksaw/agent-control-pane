@@ -224,12 +224,12 @@ const HELPER_KEYS: { left: HelperKey[]; right: HelperKey[] } = {
 
 function helperKeyClass(key: HelperKey): string {
   if (key.input === "\r") {
-    return "rounded bg-blue-600/90 px-2.5 py-1 text-[11px] font-semibold text-white active:bg-blue-500";
+    return "rounded bg-blue-600/90 px-2.5 py-1.5 text-[11px] font-semibold text-white active:bg-blue-500";
   }
   if (key.input === "\x03") {
-    return "rounded bg-zinc-800 px-2 py-1 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
+    return "rounded bg-zinc-800 px-2 py-1.5 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
   }
-  return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
+  return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
 }
 
 export function TerminalView({
@@ -508,7 +508,6 @@ export function TerminalView({
                 onClick={() => sendInputRef.current?.(key)}
                 className={helperKeyClass(key)}
                 title={key.title}
-                aria-label={key.title}
               >
                 {key.label}
               </button>
