@@ -135,7 +135,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    checks passed by hand on the new heads, #91 `f3b6a1b` and #94 `4028305`
    (throwaway Postgres on :5441/:5442). D-044 records Run
    Control, with Codex's spec and plan.
-1. **Owner: admin-merge #94, #91 and #93** (all three ready, checks green) (`gh pr merge N --merge
+1. **Owner: admin-merge #94, #91, #93 and #95** (all ready, checks green) (`gh pr merge N --merge
    --admin`; Claude Code's permission check refuses merges).
 2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
    `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
@@ -162,11 +162,14 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9),
    tags and notes (N3), dashboard Phase 1.5 (U11–U18).
 10. **In parallel with 5–7: the Run Control rebrand** (D-044): **#95**
-    `ui/run-control-brand`. First challenge FAIL on one MEDIUM (landing copy
-    "end-to-end" stream, a pre-existing claim the control plane's relay
-    contradicts) and LOWs; builder fixing. Follow-up outside `apps/web`:
-    "Remote Orchestrator" in `install.sh` output, systemd unit
-    descriptions and the OpenAPI title.
+    `ui/run-control-brand` **ready, owner to merge** (head `53a5601`). Second
+    challenge PASS on `70ca7d8` (the "end-to-end" stream claim, "nothing sits
+    between", tests for the header label and mark, icon drift test, padlock
+    emoji all fixed; mutations fail as they should); `53a5601` is a one-line
+    copy fix after it (scrollback stays in tmux), web lint, tests, build and
+    auth UI test green. Follow-up outside `apps/web`: "Remote Orchestrator"
+    in `install.sh` output, systemd unit descriptions and the OpenAPI title;
+    `/install` overflows by 206 px at 375 px (already so on `main`).
 11. **Email verification and password reset** before sign-up is advertised
     (spec C1).
 
