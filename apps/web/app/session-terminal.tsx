@@ -8,7 +8,7 @@ import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
 import { activity } from "@/lib/status";
-import { clipboardKey, safeLink } from "@/lib/terminal-keys";
+import { clipboardKey, opensLink, safeLink } from "@/lib/terminal-keys";
 import {
   type Notice,
   pickSession,
@@ -274,9 +274,21 @@ export function TerminalView({
       import("@xterm/addon-web-links"),
     ]).then(([{ Terminal }, { FitAddon }, { WebLinksAddon }]) => {
       if (disposed) return;
-      const openLink = (_ev: MouseEvent, uri: string) => {
+      const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+      const linkHint = isMac ? "Cmd+click" : "Ctrl+click";
+      // OSC 8 links can show one URL and point at another, so those ask
+      // first, naming the real target. Plain URLs are what they show.
+      const openLink = (ev: MouseEvent, uri: string, ask = false) => {
         const url = safeLink(uri);
-        if (url) window.open(url, "_blank", "noopener,noreferrer");
+        if (!url || !opensLink(ev, isMac)) return;
+        if (ask && !window.confirm(`Open this link?\n\n${url}`)) return;
+        window.open(url, "_blank", "noopener,noreferrer");
+      };
+      const showLink = (_ev: MouseEvent, uri: string) => {
+        host.title = `${linkHint} to open ${uri}`;
+      };
+      const hideLink = () => {
+        host.title = "";
       };
       const term = new Terminal({
         cursorBlink: true,
@@ -286,35 +298,45 @@ export function TerminalView({
         theme: { background: "#09090b" },
         // An agent that turns on mouse reporting gets every drag, so there
         // is nothing to copy. Shift+drag (Option+drag on a Mac) selects
-        // anyway.
+        // anyway. On a Mac this gives up Option+drag column selection.
         macOptionClickForcesSelection: true,
         // OSC 8 hyperlinks, which some agents print.
-        linkHandler: { activate: openLink, allowNonHttpProtocols: false },
+        linkHandler: {
+          activate: (ev, uri) => openLink(ev, uri, true),
+          hover: showLink,
+          leave: hideLink,
+          allowNonHttpProtocols: false,
+        },
       });
       const fit = new FitAddon();
       term.loadAddon(fit);
       // Plain URLs in the output.
-      term.loadAddon(new WebLinksAddon(openLink));
+      term.loadAddon(new WebLinksAddon(openLink, { hover: showLink, leave: hideLink }));
       term.open(host);
       fit.fit();
 
       // Without this, Ctrl+C and Ctrl+V reach the agent as ^C and ^V.
-      // Returning false hands the key back to the browser, whose copy and
-      // paste events xterm.js already handles.
-      const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+      // Returning false hands paste back to the browser, whose paste event
+      // xterm.js already handles.
       term.attachCustomKeyEventHandler((ev) => {
         const action = clipboardKey(ev, term.hasSelection(), isMac);
         if (action === null) return true;
-        if (
-          action === "copy" &&
-          term.hasSelection() &&
-          navigator.clipboard &&
-          window.isSecureContext
-        ) {
-          // Clearing the selection makes the next Ctrl+C interrupt again.
+        if (action === "copy") {
+          // Ctrl+Shift+C is no browser copy key (it opens the inspector), so
+          // every copy is done here.
           ev.preventDefault();
-          void navigator.clipboard.writeText(term.getSelection()).catch(() => {});
-          term.clearSelection();
+          if (!term.hasSelection()) return false;
+          // Clearing the selection makes the next Ctrl+C interrupt again.
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(term.getSelection()).then(
+              () => term.clearSelection(),
+              () => {},
+            );
+          } else {
+            // Plain http has no clipboard API. The copy event this fires is
+            // filled from the selection by xterm.js.
+            if (document.execCommand("copy")) term.clearSelection();
+          }
         }
         return false;
       });

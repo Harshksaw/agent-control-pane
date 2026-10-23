@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { clipboardKey, safeLink } from "./terminal-keys";
+import { clipboardKey, opensLink, safeLink } from "./terminal-keys";
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
   type: "keydown",
   key: k,
+  code: /^[a-z]$/i.test(k) ? `Key${k.toUpperCase()}` : "",
   ctrlKey: false,
   metaKey: false,
   shiftKey: false,
@@ -34,10 +35,42 @@ describe("clipboardKey", () => {
     expect(clipboardKey(key("v", { ctrlKey: true }), false, true)).toBeNull();
   });
 
+  it("goes by the physical key on a non-Latin layout", () => {
+    expect(clipboardKey(key("с", { code: "KeyC", ctrlKey: true }), true, false)).toBe("copy");
+    expect(clipboardKey(key("м", { code: "KeyV", ctrlKey: true }), false, false)).toBe("paste");
+    expect(clipboardKey(key("в", { code: "KeyD", ctrlKey: true }), true, false)).toBeNull();
+  });
+
   it("ignores key-up, other keys and Alt combinations", () => {
     expect(clipboardKey({ ...key("c", { ctrlKey: true }), type: "keyup" }, true, false)).toBeNull();
     expect(clipboardKey(key("d", { ctrlKey: true }), true, false)).toBeNull();
     expect(clipboardKey(key("c", { ctrlKey: true, altKey: true }), true, false)).toBeNull();
+  });
+});
+
+describe("opensLink", () => {
+  const click = (mods: Partial<MouseEvent> = {}) => ({
+    button: 0,
+    ctrlKey: false,
+    metaKey: false,
+    ...mods,
+  });
+
+  it("opens on Ctrl+click, or Cmd+click on a Mac", () => {
+    expect(opensLink(click({ ctrlKey: true }), false)).toBe(true);
+    expect(opensLink(click({ metaKey: true }), true)).toBe(true);
+  });
+
+  it("ignores a plain click, which ends every drag-select", () => {
+    expect(opensLink(click(), false)).toBe(false);
+    expect(opensLink(click(), true)).toBe(false);
+  });
+
+  it("ignores the other buttons and the other platform's modifier", () => {
+    expect(opensLink(click({ button: 1, ctrlKey: true }), false)).toBe(false);
+    expect(opensLink(click({ button: 2, ctrlKey: true }), false)).toBe(false);
+    expect(opensLink(click({ ctrlKey: true }), true)).toBe(false);
+    expect(opensLink(click({ metaKey: true }), false)).toBe(false);
   });
 });
 
