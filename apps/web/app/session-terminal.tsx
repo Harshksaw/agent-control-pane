@@ -8,6 +8,7 @@ import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
 import { activity } from "@/lib/status";
+import { clipboardKey, opensLink, safeLink } from "@/lib/terminal-keys";
 import {
   type Notice,
   pickSession,
@@ -267,158 +268,215 @@ export function TerminalView({
 
     // xterm.js touches the DOM when it loads, so it is imported here, in the
     // browser, rather than at the top of a file the server also renders.
-    void Promise.all([import("@xterm/xterm"), import("@xterm/addon-fit")]).then(
-      ([{ Terminal }, { FitAddon }]) => {
-        if (disposed) return;
-        const term = new Terminal({
-          cursorBlink: true,
-          fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
-          fontSize: 13,
-          scrollback: 10_000,
-          theme: { background: "#09090b" },
-        });
-        const fit = new FitAddon();
-        term.loadAddon(fit);
-        term.open(host);
-        fit.fit();
+    void Promise.all([
+      import("@xterm/xterm"),
+      import("@xterm/addon-fit"),
+      import("@xterm/addon-web-links"),
+    ]).then(([{ Terminal }, { FitAddon }, { WebLinksAddon }]) => {
+      if (disposed) return;
+      const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
+      const linkHint = isMac ? "Cmd+click" : "Ctrl+click";
+      // OSC 8 links can show one URL and point at another, so those ask
+      // first, naming the real target. Plain URLs are what they show.
+      const openLink = (ev: MouseEvent, uri: string, ask = false) => {
+        const url = safeLink(uri);
+        if (!url || !opensLink(ev, isMac)) return;
+        if (ask && !window.confirm(`Open this link?\n\n${url}`)) return;
+        window.open(url, "_blank", "noopener,noreferrer");
+      };
+      const showLink = (_ev: MouseEvent, uri: string) => {
+        host.title = `${linkHint} to open ${uri}`;
+      };
+      const hideLink = () => {
+        host.title = "";
+      };
+      const term = new Terminal({
+        cursorBlink: true,
+        fontFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
+        fontSize: 13,
+        scrollback: 10_000,
+        theme: { background: "#09090b" },
+        // An agent that turns on mouse reporting gets every drag, so there
+        // is nothing to copy. Shift+drag (Option+drag on a Mac) selects
+        // anyway. On a Mac this gives up Option+drag column selection.
+        macOptionClickForcesSelection: true,
+        // OSC 8 hyperlinks, which some agents print.
+        linkHandler: {
+          activate: (ev, uri) => openLink(ev, uri, true),
+          hover: showLink,
+          leave: hideLink,
+          allowNonHttpProtocols: false,
+        },
+      });
+      const fit = new FitAddon();
+      term.loadAddon(fit);
+      // Plain URLs in the output.
+      term.loadAddon(new WebLinksAddon(openLink, { hover: showLink, leave: hideLink }));
+      term.open(host);
+      fit.fit();
 
-        const stream = new TerminalStream();
-        const encoder = new TextEncoder();
-        let ws: WebSocket | null = null;
-        let attempt = 0;
-        let retry: ReturnType<typeof setTimeout> | undefined;
-        let sentSize = "";
-        let focused = false;
+      // Without this, Ctrl+C and Ctrl+V reach the agent as ^C and ^V.
+      // Returning false hands paste back to the browser, whose paste event
+      // xterm.js already handles.
+      term.attachCustomKeyEventHandler((ev) => {
+        const action = clipboardKey(ev, term.hasSelection(), isMac);
+        if (action === null) return true;
+        if (action === "copy") {
+          // Ctrl+Shift+C is no browser copy key (it opens the inspector), so
+          // every copy is done here.
+          ev.preventDefault();
+          if (!term.hasSelection()) return false;
+          // Clearing the selection makes the next Ctrl+C interrupt again.
+          if (navigator.clipboard && window.isSecureContext) {
+            navigator.clipboard.writeText(term.getSelection()).then(
+              () => term.clearSelection(),
+              () => {},
+            );
+          } else {
+            // Plain http has no clipboard API. The copy event this fires is
+            // filled from the selection by xterm.js.
+            if (document.execCommand("copy")) term.clearSelection();
+          }
+        }
+        return false;
+      });
 
-        const send = (frame: Uint8Array) => {
-          if (ws?.readyState === WebSocket.OPEN) ws.send(frame);
+      const stream = new TerminalStream();
+      const encoder = new TextEncoder();
+      let ws: WebSocket | null = null;
+      let attempt = 0;
+      let retry: ReturnType<typeof setTimeout> | undefined;
+      let sentSize = "";
+      let focused = false;
+
+      const send = (frame: Uint8Array) => {
+        if (ws?.readyState === WebSocket.OPEN) ws.send(frame);
+      };
+      const sendSize = () => {
+        const size = `${term.cols}x${term.rows}`;
+        if (size === sentSize || ws?.readyState !== WebSocket.OPEN) return;
+        try {
+          ws.send(encodeResize(term.cols, term.rows));
+          sentSize = size;
+        } catch {
+          // A zero size while the page is hidden; the next fit sends it.
+        }
+      };
+
+      const apply = (actions: StreamAction[]) => {
+        for (const a of actions) {
+          switch (a.type) {
+            case "write":
+              term.write(a.data);
+              break;
+            case "redraw":
+              term.write(FULL_RESET);
+              // Focus once the first snapshot is drawn, so there is a
+              // screen to type into; keys typed before it would reach the
+              // agent unseen.
+              term.write(a.data, () => {
+                if (disposed || focused) return;
+                focused = true;
+                term.focus();
+              });
+              break;
+            case "resync":
+              term.write(RESYNC_NOTICE);
+              reopen();
+              break;
+            case "notice":
+              setNotice(a.notice);
+              break;
+            case "status":
+              setStatus(a.status);
+              statusCallbackRef.current?.(a.status);
+              break;
+          }
+        }
+      };
+
+      const connect = () => {
+        stream.reset();
+        sentSize = "";
+        const sock = new WebSocket(streamUrl(window.location, sessionId));
+        sock.binaryType = "arraybuffer";
+        ws = sock;
+        // The control plane wants the tab's size as its first frame.
+        sock.onopen = () => {
+          attempt = 0;
+          sendSize();
         };
-        const sendSize = () => {
-          const size = `${term.cols}x${term.rows}`;
-          if (size === sentSize || ws?.readyState !== WebSocket.OPEN) return;
+        sock.onmessage = (ev: MessageEvent) => {
+          // A socket replaced by reopen() can still deliver frames while it
+          // closes; they belong to the old stream, not the reset one.
+          if (ws !== sock || !(ev.data instanceof ArrayBuffer)) return;
           try {
-            ws.send(encodeResize(term.cols, term.rows));
-            sentSize = size;
-          } catch {
-            // A zero size while the page is hidden; the next fit sends it.
+            apply(stream.receive(decodeServer(new Uint8Array(ev.data))));
+          } catch (err) {
+            console.warn("terminal: unreadable frame", err);
           }
         };
-
-        const apply = (actions: StreamAction[]) => {
-          for (const a of actions) {
-            switch (a.type) {
-              case "write":
-                term.write(a.data);
-                break;
-              case "redraw":
-                term.write(FULL_RESET);
-                // Focus once the first snapshot is drawn, so there is a
-                // screen to type into; keys typed before it would reach the
-                // agent unseen.
-                term.write(a.data, () => {
-                  if (disposed || focused) return;
-                  focused = true;
-                  term.focus();
-                });
-                break;
-              case "resync":
-                term.write(RESYNC_NOTICE);
-                reopen();
-                break;
-              case "notice":
-                setNotice(a.notice);
-                break;
-              case "status":
-                setStatus(a.status);
-                statusCallbackRef.current?.(a.status);
-                break;
-            }
+        sock.onclose = (ev: CloseEvent) => {
+          if (ws !== sock || disposed) return;
+          // 1008 Policy Violation = signed out; send the user to /login.
+          if (ev.code === WS_POLICY_VIOLATION) {
+            // Sign-out: a full reload clears in-memory state.
+            // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+            window.location.assign("/login");
+            return;
           }
+          setNotice((n) => (n === "exited" ? n : "reconnecting"));
+          // Full jitter within the backoff step
+          const base = BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)] ?? 8000;
+          const delay = Math.floor(Math.random() * base) + 1;
+          retry = setTimeout(connect, delay);
         };
-
-        const connect = () => {
-          stream.reset();
-          sentSize = "";
-          const sock = new WebSocket(streamUrl(window.location, sessionId));
-          sock.binaryType = "arraybuffer";
-          ws = sock;
-          // The control plane wants the tab's size as its first frame.
-          sock.onopen = () => {
-            attempt = 0;
-            sendSize();
-          };
-          sock.onmessage = (ev: MessageEvent) => {
-            // A socket replaced by reopen() can still deliver frames while it
-            // closes; they belong to the old stream, not the reset one.
-            if (ws !== sock || !(ev.data instanceof ArrayBuffer)) return;
-            try {
-              apply(stream.receive(decodeServer(new Uint8Array(ev.data))));
-            } catch (err) {
-              console.warn("terminal: unreadable frame", err);
-            }
-          };
-          sock.onclose = (ev: CloseEvent) => {
-            if (ws !== sock || disposed) return;
-            // 1008 Policy Violation = signed out; send the user to /login.
-            if (ev.code === WS_POLICY_VIOLATION) {
-              // Sign-out: a full reload clears in-memory state.
-              // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-              window.location.assign("/login");
-              return;
-            }
-            setNotice((n) => (n === "exited" ? n : "reconnecting"));
-            // Full jitter within the backoff step
-            const base = BACKOFF_MS[Math.min(attempt++, BACKOFF_MS.length - 1)] ?? 8000;
-            const delay = Math.floor(Math.random() * base) + 1;
-            retry = setTimeout(connect, delay);
-          };
-        };
-        const reopen = () => {
-          const old = ws;
-          ws = null;
-          old?.close();
-          clearTimeout(retry);
-          connect();
-        };
-
-        const onData = term.onData((d) => send(encodeInput(encoder.encode(d))));
-        const onBinary = term.onBinary((d) =>
-          send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff))),
-        );
-
-        // Arrows follow the cursor-key mode the agent set, as a real keyboard would.
-        sendInputRef.current = (key: HelperKey) => {
-          const input =
-            key.arrow && term.modes.applicationCursorKeysMode ? `\x1bO${key.arrow}` : key.input;
-          send(encodeInput(encoder.encode(input)));
-        };
-
-        let fitTimer: ReturnType<typeof setTimeout> | undefined;
-        const observer = new ResizeObserver(() => {
-          clearTimeout(fitTimer);
-          fitTimer = setTimeout(() => {
-            fit.fit();
-            sendSize();
-          }, FIT_DEBOUNCE_MS);
-        });
-        observer.observe(host);
-
+      };
+      const reopen = () => {
+        const old = ws;
+        ws = null;
+        old?.close();
+        clearTimeout(retry);
         connect();
+      };
 
-        cleanup = () => {
-          sendInputRef.current = null;
-          clearTimeout(retry);
-          clearTimeout(fitTimer);
-          observer.disconnect();
-          onData.dispose();
-          onBinary.dispose();
-          const sock = ws;
-          ws = null;
-          sock?.close();
-          term.dispose();
-        };
-      },
-    );
+      const onData = term.onData((d) => send(encodeInput(encoder.encode(d))));
+      const onBinary = term.onBinary((d) =>
+        send(encodeInput(Uint8Array.from(d, (c) => c.charCodeAt(0) & 0xff))),
+      );
+
+      // Arrows follow the cursor-key mode the agent set, as a real keyboard would.
+      sendInputRef.current = (key: HelperKey) => {
+        const input =
+          key.arrow && term.modes.applicationCursorKeysMode ? `\x1bO${key.arrow}` : key.input;
+        send(encodeInput(encoder.encode(input)));
+      };
+
+      let fitTimer: ReturnType<typeof setTimeout> | undefined;
+      const observer = new ResizeObserver(() => {
+        clearTimeout(fitTimer);
+        fitTimer = setTimeout(() => {
+          fit.fit();
+          sendSize();
+        }, FIT_DEBOUNCE_MS);
+      });
+      observer.observe(host);
+
+      connect();
+
+      cleanup = () => {
+        sendInputRef.current = null;
+        clearTimeout(retry);
+        clearTimeout(fitTimer);
+        observer.disconnect();
+        onData.dispose();
+        onBinary.dispose();
+        const sock = ws;
+        ws = null;
+        sock?.close();
+        term.dispose();
+      };
+    });
 
     return () => {
       disposed = true;

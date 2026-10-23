@@ -876,3 +876,115 @@ old release silently ended main deploys.
 **Rules out:** retrying a deploy that changed the site and failed;
 unbounded waits or asks; an update by hand outside the lock; trusting
 `/var/lib/ro-deploy` as found.
+
+## D-042 · 2026-10-23 · A read or search that names no path goes to a human; paths are resolved on the host before the policy decides
+
+From review findings on #43 (A2). D-041 is taken by #91.
+
+- **Path-less reads and searches.** Under `ask` and `read-only`, a `read` or
+  `search` tool call whose permission request carries no path (ACP
+  `locations` empty) is sent to a human, like an edit with no path already
+  was. `trusted` still allows it.
+- **Symlinks.** The approval policy (`domain/approval`) stays pure and
+  compares paths as written. On the worker, `executor.Classify` resolves
+  the worktree and every path on the host first: it follows each symlink as
+  the kernel does (`..` after a link steps out of where the link led),
+  places a file not yet created by its deepest existing ancestor, and also
+  checks a path with `..` as an adapter that cleans it first would open
+  it. A path it cannot resolve (dangling or looping link, `..` after a
+  missing directory, an unreadable directory) is never inside, so it goes
+  to a human. The A7 approver must classify through it.
+- **Paths a tool may expand.** A path with a leading `~` or any `$`
+  (`~/.bashrc`, `$HOME/.ssh/authorized_keys`) is never inside, in the pure
+  policy and before resolving: taken as written it is a new file in the
+  worktree, expanded it is in the home directory. A path longer than
+  PATH_MAX (4096 bytes) is not resolved and goes to a human. A worktree of
+  `/` places nothing inside it. Some real names then go to a human too,
+  most often route files (`routes/posts.$slug.tsx` in Remix and TanStack
+  Router), also `Foo$Bar.class` and `~$doc.docx`; that errs toward asking.
+  Globs (`out*/x`, `[slug]`) are taken as literal names: the agents' file
+  tools take literal paths, and treating `[` as special would send every
+  Next.js `[slug]` file to a human. If A0 shows an adapter sending a
+  pattern as a path, this is revisited. There is no bound on the total
+  resolve time of a call with many paths; a slow one only delays the
+  agent's own request.
+
+**Why:** the session's cwd is pinned to the worktree (`session/new` with
+`cwd` = the worktree), but nothing shows the agent's read and search tools
+are confined to it: the ACP spike (#40) ran no real prompt, so what the
+adapters put in `kind` and `locations` is untested (plan task A0), both
+adapters advertise `additionalDirectories`, and a search tool takes any
+directory. An agent usually asks before reading only when the read is
+outside its working directory, so asking costs little. A symlink committed
+in the repository made an edit outside the worktree look inside, and was
+allowed under `ask`.
+**Rules out:** allowing a path-less read or search on the assumption that
+it is scoped to the worktree, until A0 shows what the adapters send;
+calling `approval.Policy.Classify` on a host without resolving paths. Not
+covered, and the policy stays advisory (D-023): a link swapped in between
+the check and the action, and hard links.
+
+## D-043 · 2026-10-23 · Terminal clipboard: agent copies need a recent key or click; links ride OSC 8 through tmux
+
+The owner reported that copying in Claude Code never reached the browser
+clipboard and that long links opened cut short (#93).
+
+- **Copy.** Claude Code copies inside tmux with `tmux load-buffer -w`.
+  tmux sends that to the attached client as OSC 52, byte for byte, and the
+  browser terminal now takes it.
+  - It takes **writes only**. A `?` read is refused, so the agent never
+    sees the user's clipboard.
+  - It writes **at once only straight after a key or click in the page**
+    (`navigator.userActivation.isActive`), as when the user runs the
+    agent's copy command. Any other OSC 52 waits on the terminal's Copy
+    button, whose title previews the text. Why: tmux drops a program's own
+    OSC 52 by default (`set-clipboard external`), but a `tmux.conf` with
+    `set-clipboard on` or `allow-passthrough on` lets it through, and so
+    does tmux before 3.3. In those cases `cat` on a hostile file could
+    otherwise fill the clipboard unseen. The worker uses the user's tmux
+    server, so their config applies.
+  - The **residual risk**, accepted: an OSC 52 that a program sends within
+    about 5 s of the user's own key press, under such a config, is copied
+    without a click.
+- **Links.** Claude Code hard-wraps long URLs, so only OSC 8 carries all of
+  one, and tmux drops OSC 8 for a client without the `hyperlinks` feature.
+  - On tmux 3.4 or later (a running server's `#{version}` first, else
+    `tmux -V`), the worker's client declares `-T clipboard,hyperlinks`.
+    This is **per client**: the server's options and other sessions are
+    untouched.
+  - Claude Code turns hyperlinks on by itself under tmux 3.4.
+  - Rules out `FORCE_HYPERLINK` and server-wide `terminal-features`:
+    - on tmux 3.2 and 3.3, `FORCE_HYPERLINK` made Claude Code print a
+      markdown link's label and no URL;
+    - a server option would change a developer's own tmux;
+    - before 3.2 an unknown flag aborts the whole command and the agent
+      would not start.
+- OSC 8 links ask before opening and only open `http(s)`, as #92 set.
+
+## D-044 · 2026-10-23 · The public product name is Run Control
+
+Chosen by the owner with Codex on 22 Oct, confirmed to Claude Code on
+23 Oct. Spec `docs/superpowers/specs/2026-10-22-run-control-brand-design.md`,
+plan `docs/superpowers/plans/2026-10-22-run-control-brand.md`.
+
+- The name everywhere a person reads it in `apps/web` is **Run Control**:
+  page titles, the signed-in header, the landing page, `/install`, and the
+  sign-in, sign-up, setup and connect pages. The tagline is "Run coding
+  agents on your machines. Keep control."
+- The mark is a bounded terminal: a graphite rounded square, an incomplete
+  blue boundary, a white prompt chevron and a short control bar. One SVG is
+  the source; the favicon and the React component follow its geometry. The
+  mark always sits next to the visible name.
+- Internal names stay: the repository, binaries, `ro` and `ro-worker`, the
+  `RO_*` variables, packages, API routes, protobufs and the data model. The
+  host name stays `cockpit.harshsaw.ca` (D-019) until the owner moves it.
+- Codex's "Cockpit" icon (22 Oct, never committed) is the starting sketch,
+  not the brand. It is kept in `~/worktree-archive/2026-10-23/` and in a
+  stash.
+
+**Why:** "Remote Orchestrator" names the architecture, not the benefit. The
+product's promise is that the operator stays in control of agents on
+machines they own.
+**Rules out:** "Cockpit" or "Remote Orchestrator" as the public name; robot,
+brain, sparkle, shield or padlock marks; copy that claims a sandbox,
+guaranteed safety or policy enforcement the product does not have.
