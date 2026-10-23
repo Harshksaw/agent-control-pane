@@ -51,6 +51,12 @@ type execution struct {
 	quitOnce sync.Once
 	pumpDone chan struct{}
 
+	// otherInstance marks an execution another worker process accepted.
+	// The control plane takes events only from the accepting instance, so
+	// this one never sends its events: only its end report, which may be
+	// the one recovery end report (failure model F12).
+	otherInstance bool
+
 	// Stopping (stop.go). recovering marks an execution an earlier worker
 	// process ran: this instance never adds events to it.
 	recovering bool
@@ -73,7 +79,8 @@ type execution struct {
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 	return &execution{
 		e: e, id: rec.Dispatch.ExecutionID, buf: buf, rec: *rec,
-		cursor: buf.ackedSeq(),
+		cursor:        buf.ackedSeq(),
+		otherInstance: rec.InstanceID != e.cfg.InstanceID,
 		// A record loaded ended takes no event and no stop.
 		ended:      rec.State == StateEnded,
 		settled:    rec.State == StateEnded,
@@ -133,16 +140,20 @@ func (x *execution) emitLocked(ev Event) {
 func (x *execution) startPump() { go x.pump() }
 
 // pump hands synced events to the sender in seq order, then the end report
-// once every event before it was handed.
+// once every event before it was handed. For an execution another instance
+// accepted it hands only the end report: its events would be refused.
 func (x *execution) pump() {
 	defer close(x.pumpDone)
 	for {
 		x.mu.Lock()
 		cur, gen := x.cursor, x.gen
 		x.mu.Unlock()
-		evs, err := x.buf.after(cur)
-		if err != nil {
-			x.e.log.Error("cannot sync the event buffer", "execution_id", x.id, "err", err)
+		var evs []Event
+		if !x.otherInstance {
+			var err error
+			if evs, err = x.buf.after(cur); err != nil {
+				x.e.log.Error("cannot sync the event buffer", "execution_id", x.id, "err", err)
+			}
 		}
 		for _, ev := range evs {
 			x.mu.Lock()
@@ -171,7 +182,7 @@ func (x *execution) pump() {
 func (x *execution) maybeSendEnd() {
 	x.mu.Lock()
 	r := x.rec
-	ready := r.End != nil && !r.Silent && !r.EndAcked && !x.endSent && x.cursor >= x.buf.lastSeq()
+	ready := r.End != nil && !r.Silent && !r.EndAcked && !x.endSent && (x.otherInstance || x.cursor >= x.buf.lastSeq())
 	if ready {
 		x.endSent = true
 	}
