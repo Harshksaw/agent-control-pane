@@ -16,11 +16,22 @@ import "strings"
 // not guess at (ANTHROPIC_API_KEY, OPENAI_API_KEY, base URLs, Bedrock's and
 // Vertex's cloud credentials; design §8). Those stay.
 //
-// This is not a boundary. The agent runs as the worker's user, so the files
-// behind these variables stay readable (~/.ssh, ~/.config/gh/hosts.yml,
-// ~/.git-credentials) and the sockets stay reachable by their usual paths
-// (/run/user/<uid>/bus); see #41-2. It takes away the defaults, so an agent
-// that reaches for the owner's credentials has to go looking for them.
+// This is not a boundary, nor containment. The agent runs as the worker's
+// user, so (#41-2):
+//   - the files behind these variables stay readable (~/.ssh,
+//     ~/.config/gh/hosts.yml, ~/.git-credentials), and the sockets stay
+//     reachable by their usual paths: the agent can set XDG_RUNTIME_DIR
+//     itself and reach /run/user/<uid>/bus;
+//   - /proc/<pid>/environ of the worker, the agent's parent, is readable to
+//     the agent and holds every variable withheld here, verbatim
+//     (cat /proc/$PPID/environ);
+//   - the owner's default tmux server (/tmp/tmux-<uid>/default), which
+//     terminal sessions use, takes `tmux send-keys` from the agent: the
+//     command then runs outside the agent's scope, with the owner's full
+//     environment, and a verified stop does not reach it.
+//
+// It takes away the defaults, so an agent that reaches for the owner's
+// credentials has to go looking for them.
 var withheldEnv = map[string]bool{
 	// The SSH agent: push and sign in anywhere the owner's keys are
 	// accepted.
@@ -36,6 +47,15 @@ var withheldEnv = map[string]bool{
 	// withheld by prefix).
 	"GIT_CONFIG_PARAMETERS": true,
 	"GIT_CONFIG_COUNT":      true,
+	// Git configuration files and SSH commands chosen by the environment: a
+	// global or system file with a credential helper, an ssh -i with a
+	// deploy key.
+	"GIT_CONFIG_GLOBAL": true,
+	"GIT_CONFIG_SYSTEM": true,
+	"GIT_SSH_COMMAND":   true,
+	"GIT_SSH":           true,
+	// Kerberos tickets.
+	"KRB5CCNAME": true,
 	// Forge tokens, read by gh, glab, tea and most forge clients.
 	"GH_TOKEN":                true,
 	"GITHUB_TOKEN":            true,
@@ -56,13 +76,37 @@ var withheldEnv = map[string]bool{
 	"UV_PUBLISH_TOKEN":     true,
 	"UV_PUBLISH_PASSWORD":  true,
 	"GEM_HOST_API_KEY":     true,
-	// The owner's session bus and runtime directory. Through them the agent
-	// reaches the user manager (start, stop or escape units, including its
-	// own scope) and the session's keyring. sd-bus falls back from
-	// DBUS_SESSION_BUS_ADDRESS to $XDG_RUNTIME_DIR/bus, so both go. The
-	// worker keeps both: systemd-run needs them to create the scope, and the
-	// scope lends them to systemd-run alone (supervisor.SystemdScope).
+	// Secrets and cloud or hosting platform tokens (TF_TOKEN_<host> by
+	// prefix). Not a model provider's: Bedrock's and Vertex's AWS_* and
+	// Google credentials stay.
+	"VAULT_TOKEN":               true,
+	"CLOUDFLARE_API_TOKEN":      true,
+	"DIGITALOCEAN_ACCESS_TOKEN": true,
+	"HCLOUD_TOKEN":              true,
+	"VERCEL_TOKEN":              true,
+	"NETLIFY_AUTH_TOKEN":        true,
+	"FLY_API_TOKEN":             true,
+	"HEROKU_API_KEY":            true,
+	"HF_TOKEN":                  true,
+	// Channels into programs the owner is running: an editor's CLI hook, the
+	// tmux server and pane the worker was started from, and the messaging
+	// channel of a Claude Code session the worker was started from. Claude
+	// Code's own sign-in (CLAUDE_CODE_OAUTH_TOKEN, CLAUDE_CODE_USE_*) stays.
+	"VSCODE_IPC_HOOK_CLI":          true,
+	"TMUX":                         true,
+	"TMUX_PANE":                    true,
+	"CLAUDE_CODE_MESSAGING_SOCKET": true,
+	"CLAUDE_CODE_MESSAGING_TOKEN":  true,
+	// The owner's session bus and runtime directory. Through them, by
+	// default, the agent reaches the user manager (start, stop or escape
+	// units, including its own scope) and the session's keyring. sd-bus
+	// falls back from DBUS_SESSION_BUS_ADDRESS to $XDG_RUNTIME_DIR/bus, so
+	// both go. The worker keeps both: systemd-run needs them to create the
+	// scope, so the scope lends them to systemd-run alone and /usr/bin/env
+	// unsets them before the agent runs (supervisor.SystemdScope).
+	// DBUS_STARTER_ADDRESS is the bus a D-Bus-activated worker came from.
 	"DBUS_SESSION_BUS_ADDRESS": true,
+	"DBUS_STARTER_ADDRESS":     true,
 	"XDG_RUNTIME_DIR":          true,
 }
 
@@ -76,6 +120,7 @@ var withheldPrefixes = []string{
 	"VSCODE_GIT_",        // VS Code's askpass channel to its GitHub sign-in
 	"POETRY_PYPI_TOKEN_", // Poetry's per-repository publish tokens
 	"POETRY_HTTP_BASIC_", // and passwords
+	"TF_TOKEN_",          // Terraform's per-host API tokens
 }
 
 // withheld reports whether the agent must not inherit the worker's variable
