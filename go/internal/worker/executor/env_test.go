@@ -65,6 +65,12 @@ func TestAgentEnv(t *testing.T) {
 			want: []string{"GH_HOST=github.com", "CLAUDE_CONFIG_DIR=/ws/agent-config"},
 		},
 		{
+			name: "container registry credentials go",
+			base: []string{`DOCKER_AUTH_CONFIG={"auths":{"registry.example.com":{"auth":"dTpw"}}}`, "DOCKER_CONFIG=/home/u/.docker"},
+			spec: spec,
+			want: []string{"DOCKER_CONFIG=/home/u/.docker", "CLAUDE_CONFIG_DIR=/ws/agent-config"},
+		},
+		{
 			name: "git config files, SSH commands and Kerberos tickets go",
 			base: []string{"GIT_CONFIG_GLOBAL=/home/u/.gitconfig-work", "GIT_CONFIG_SYSTEM=/etc/gitconfig", "GIT_SSH_COMMAND=ssh -i ~/.ssh/deploy",
 				"GIT_SSH=/usr/bin/ssh", "KRB5CCNAME=FILE:/tmp/krb5cc_1000", "GIT_EDITOR=vi"},

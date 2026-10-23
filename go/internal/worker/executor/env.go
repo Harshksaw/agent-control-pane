@@ -76,6 +76,9 @@ var withheldEnv = map[string]bool{
 	"UV_PUBLISH_TOKEN":     true,
 	"UV_PUBLISH_PASSWORD":  true,
 	"GEM_HOST_API_KEY":     true,
+	// Container registry credentials (a docker config.json's auths, as
+	// GitLab CI and others pass them): pushing images as the owner.
+	"DOCKER_AUTH_CONFIG": true,
 	// Secrets and cloud or hosting platform tokens (TF_TOKEN_<host> by
 	// prefix). Not a model provider's: Bedrock's and Vertex's AWS_* and
 	// Google credentials stay.
