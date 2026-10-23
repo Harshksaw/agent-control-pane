@@ -229,8 +229,10 @@ func TestNewSessionArgsWithoutAHistoryLimitLeavesTmuxDefault(t *testing.T) {
 		t.Fatalf("args = %v, want no history-limit when none is set", args)
 	}
 	_, args = pty.Tmux{Session: "s", HistoryLimit: 500}.NewSessionArgs("/w", "claude", nil)
-	want := []string{"start-server", ";", "set-option", "-g", "history-limit", "500", ";",
-		"new-session", "-A", "-s", "s", "-c", "/w", "claude"}
+	want := []string{"start-server", ";",
+		"set-option", "-s", "terminal-features[90]", "*:clipboard:hyperlinks", ";",
+		"set-option", "-g", "history-limit", "500", ";",
+		"new-session", "-A", "-s", "s", "-e", "FORCE_HYPERLINK=1", "-c", "/w", "claude"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("args = %q, want %q", args, want)
 	}
@@ -391,5 +393,77 @@ func waitFor(t *testing.T, ok func() bool) {
 			t.Fatal("condition not met within 5s")
 		}
 		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// tmux drops OSC 8 for a client it does not know supports it, so a URL the
+// agent wraps over several rows opened only its first row in the viewer. The
+// server here was started by someone else first, as a developer's would be.
+func TestHyperlinksReachTheViewer(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	if out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "-f", "/dev/null",
+		"new-session", "-d", "-s", "other", "sleep 30").CombinedOutput(); err != nil {
+		t.Fatalf("start another session: %v: %s", err, out)
+	}
+
+	script := `printf 'fh=%s;\n' "$FORCE_HYPERLINK"; ` +
+		`printf '\033]8;;https://example.com/wrapped/target\033\\link\033]8;;\033\\\n'; sleep 30`
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", script})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	got := readUntil(t, s, "https://example.com/wrapped/target")
+	if !strings.Contains(got, "fh=1;") {
+		t.Fatalf("output = %q, want the agent to see FORCE_HYPERLINK=1", got)
+	}
+}
+
+// Claude Code copies with tmux load-buffer -w, which reaches the viewer as
+// OSC 52. A program that prints OSC 52 itself must not set the viewer's
+// clipboard: catting a file could otherwise replace it.
+func TestOnlyTmuxCopiesReachTheViewerClipboard(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+
+	// base64: raw-copy, tmux-copy.
+	script := `printf '\033]52;c;cmF3LWNvcHk=\a'; printf tmux-copy | tmux load-buffer -w -; ` +
+		`sleep 0.2; printf 'copy-done\n'; sleep 30`
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", script})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	got := readUntil(t, s, "copy-done")
+	if !strings.Contains(got, "dG11eC1jb3B5") {
+		t.Fatalf("output = %q, want tmux's copy as OSC 52", got)
+	}
+	if strings.Contains(got, "cmF3LWNvcHk=") {
+		t.Fatalf("output = %q, want a program's own OSC 52 dropped", got)
+	}
+}
+
+func TestReattachDoesNotRepeatTheViewerFeatures(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	for range 2 {
+		prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "printf 'up\\n'; sleep 30"})
+		s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		readUntil(t, s, "up")
+		_ = s.Close()
+	}
+	out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket,
+		"show-options", "-s", "terminal-features").Output()
+	if err != nil {
+		t.Fatalf("show-options: %v", err)
+	}
+	if n := strings.Count(string(out), "hyperlinks"); n != 1 {
+		t.Fatalf("terminal-features = %q, want the viewer's entry once", out)
 	}
 }

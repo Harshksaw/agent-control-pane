@@ -52,19 +52,39 @@ func (t Tmux) base() []string {
 // With -A attaching to an existing session they are set again, so pass them
 // only when their values describe that session too. args must not contain
 // a lone ";", which tmux reads as the end of the command.
+//
+// The viewer is always xterm.js, whatever TERM says, so the same invocation
+// tells tmux it supports OSC 8 hyperlinks and the clipboard (viewerFeatures).
+// Without hyperlinks tmux drops OSC 8, and a URL the agent wraps over several
+// rows opens only its first row. A session the worker creates gets
+// FORCE_HYPERLINK=1, since agents that detect hyperlink support see tmux and
+// leave them off.
 func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption) (string, []string) {
-	out := t.base()
+	out := append(t.base(), "start-server", ";",
+		"set-option", "-s", viewerFeaturesSlot, viewerFeatures, ";")
 	if t.HistoryLimit > 0 {
-		out = append(out, "start-server", ";",
-			"set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
+		out = append(out, "set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
 	}
-	out = append(out, "new-session", "-A", "-s", t.Session, "-c", dir, prog)
+	out = append(out, "new-session", "-A", "-s", t.Session, "-e", "FORCE_HYPERLINK=1", "-c", dir, prog)
 	out = append(out, args...)
 	for _, o := range opts {
 		out = append(out, ";", "set-option", "-t", t.exact(), o.Name, o.Value)
 	}
 	return "tmux", out
 }
+
+// viewerFeatures are the terminal features tmux assumes of every client.
+// clipboard lets tmux's own copies (copy mode, and load-buffer -w, which
+// Claude Code's copy uses) reach the viewer as OSC 52. It does not let a
+// program that prints OSC 52 set the viewer's clipboard: set-clipboard stays
+// at its default, external.
+//
+// The option is a server-wide array. A fixed index, rather than appending,
+// keeps every reattach from adding another copy.
+const (
+	viewerFeaturesSlot = "terminal-features[90]"
+	viewerFeatures     = "*:clipboard:hyperlinks"
+)
 
 // UserOption is a tmux user option ("@name") set on a session. The worker
 // uses them to record what a session runs (D-035), since tmux outlives the

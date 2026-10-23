@@ -54,3 +54,25 @@ export function safeLink(uri: string): string | null {
     return null;
   }
 }
+
+/** The largest OSC 52 payload taken, in base64 characters (3 MiB of text). */
+const OSC52_MAX = 4 * 1024 * 1024;
+
+/**
+ * Returns the text an OSC 52 sequence asks to copy, or null. Its data is
+ * "targets;base64". A "?" asks to read the clipboard, which the agent must
+ * never see, so it is refused like an empty payload (clear) or one that does
+ * not decode.
+ */
+export function osc52Text(data: string): string | null {
+  const sep = data.indexOf(";");
+  if (sep < 0) return null;
+  const b64 = data.slice(sep + 1);
+  if (b64 === "" || b64 === "?" || b64.length > OSC52_MAX) return null;
+  try {
+    const bin = atob(b64);
+    return new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0)));
+  } catch {
+    return null;
+  }
+}
