@@ -854,8 +854,15 @@ From review findings on #43 (A2). D-041 is taken by #91.
   policy and before resolving: taken as written it is a new file in the
   worktree, expanded it is in the home directory. A path longer than
   PATH_MAX (4096 bytes) is not resolved and goes to a human. A worktree of
-  `/` places nothing inside it. Some real names (`Foo$Bar.class`) then go
-  to a human too; that errs toward asking.
+  `/` places nothing inside it. Some real names then go to a human too,
+  most often route files (`routes/posts.$slug.tsx` in Remix and TanStack
+  Router), also `Foo$Bar.class` and `~$doc.docx`; that errs toward asking.
+  Globs (`out*/x`, `[slug]`) are taken as literal names: the agents' file
+  tools take literal paths, and treating `[` as special would send every
+  Next.js `[slug]` file to a human. If A0 shows an adapter sending a
+  pattern as a path, this is revisited. There is no bound on the total
+  resolve time of a call with many paths; a slow one only delays the
+  agent's own request.
 
 **Why:** the session's cwd is pinned to the worktree (`session/new` with
 `cwd` = the worktree), but nothing shows the agent's read and search tools
