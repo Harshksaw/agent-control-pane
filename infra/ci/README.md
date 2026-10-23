@@ -82,7 +82,9 @@ backup 20 and each `install.sh update` 25 (a rollback is a second one); a
 step that runs over is ended and the previous deploy put back. The
 service's own limit (100 minutes, then 30 to stop) is never what ends a
 deploy, and if it ever is, `ro-deploy` still puts the previous deploy
-back. `ro-release` waits 150 minutes for an answer. A deploy by hand,
+back. Limits that would not fit the service's are refused. If root cannot
+write its answer, `ro-deploy-request.service` fails with an ERROR in
+`journalctl -u ro-deploy-request` (ro-release only sees no answer). `ro-release` waits 150 minutes for an answer. A deploy by hand,
 `ro-deploy` or `install.sh update`, takes the same lock (`/run/ro-deploy.lock`).
 
 **Switch it off** in `/etc/remote-orchestrator/deploy.env`, read on every

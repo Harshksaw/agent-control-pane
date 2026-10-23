@@ -848,15 +848,24 @@ of `docs/superpowers/specs/2026-10-18-in-house-ci-design.md`.
   `ro-deploy-request.service` may run (100 to start, 30 to stop), asks once
   more, then records `timeout`.
 - **`ro-deploy` bounds its own steps** (lock 10 minutes, fetch 5, backup
-  20, each `install.sh update` 25) and rolls back when one runs over. A TERM
-  or INT during an update still ends in the previous deploy.
+  20, each `install.sh update` 25) and rolls back when one runs over. It
+  refuses limits that would not fit the service's (a step at most 28
+  minutes; everything, with a rollback, at most 95). A TERM or INT during
+  an update still ends in the previous deploy, and its journal output
+  (tee, systemd-cat) ignores both so the rollback is not killed by a
+  broken pipe; one before the update ends in `retry`, nothing changed.
 - **One lock for every deploy:** `install.sh app` and `update` take
-  `/run/ro-deploy.lock` too.
+  `/run/ro-deploy.lock` too. Every `ro-deploy`, D-033's and D-040's
+  included, holds it on fd 9 and runs `install.sh` with that fd open:
+  `install.sh` goes on when its fd 9 is the lock file and holds the lock,
+  and waits for anyone else.
 - **`ro-deploy` keeps itself installed:** after deploying a ref whose
-  `ro-deploy` is older (`RO_DEPLOY_API`), it puts its own copy back.
+  `ro-deploy` is older (`RO_DEPLOY_API`; one without the line, as D-033's
+  and D-040's, counts as older), it puts its own copy back.
 - **Root's answer is written safely:** beside, then renamed in, in a folder
   that must be root's own; the CI installer makes `/var/lib/ro-deploy`
-  afresh. It fetches only `main` and the release asked for, forced.
+  afresh. When it cannot be written, the unit fails with an ERROR in its
+  journal. It fetches only `main` and the release asked for, forced.
 
 **Why:** the challenge found that a hung deploy was killed with no
 rollback and then asked for forever; that one moved tag upstream failed

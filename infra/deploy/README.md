@@ -115,7 +115,12 @@ database. It logs to the journal (`journalctl -t ro-deploy`). A deploy by
 hand is `sudo /usr/local/sbin/ro-deploy v1.2.3` or
 `sudo /usr/local/sbin/ro-deploy <full sha>` (the same checks), or
 `install.sh update`, which takes the same lock (`/run/ro-deploy.lock`),
-so it waits for a deploy ro-deploy is running and the reverse. After a
+so it waits for a deploy ro-deploy is running and the reverse. By hand,
+Ctrl-C does not stop a running `install.sh update` under ro-deploy (it
+runs under `timeout`, in its own process group): ro-deploy lets that step
+finish or time out (25 minutes), puts the previous deploy back if it
+failed, and then exits. Before the update, Ctrl-C stops it with nothing
+changed. After a
 rollback to a ref from before D-040, `ro-deploy` puts its own copy back in
 `/usr/local/sbin`, since that ref's would refuse commits.
 

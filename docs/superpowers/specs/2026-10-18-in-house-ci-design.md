@@ -313,24 +313,36 @@ Releases deploy either way.
 
 `ro-deploy` bounds each step itself: the lock 10 minutes, the fetch 5, the
 backup 20, each `install.sh update` 25 (`RO_DEPLOY_*_TIMEOUT` in
-`deploy.env`). An update that runs over is ended and the previous ref
+`deploy.env`; refused unless a step is at most 1680 s and lock + fetch +
+backup + 2 × (step + 60) at most 5700 s, inside the service's limits). An
+update that runs over is ended and the previous ref
 deployed again, so a hang ends in a rollback. `ro-deploy-request.service`
 allows 100 minutes to start and 30 to stop, more than those steps
 together; if its limit is ever reached, systemd's TERM ends the running
 `install.sh`, and `ro-deploy` (and `ro-deploy-request`, which waits for it
-and still writes the answer) puts the previous ref back first. `ro-release`
+and still writes the answer) puts the previous ref back first. Its
+journal pipeline (tee, systemd-cat) ignores TERM and INT, so that output
+cannot kill it with SIGPIPE. A TERM or INT before the update (lock, fetch,
+backup) ends in `retry`: nothing changed. By hand, Ctrl-C does not reach
+an `install.sh` running under `timeout` (its own process group): the step
+finishes or times out first, then the rollback if it failed. `ro-release`
 waits 150 minutes, longer than the service may run, so it never writes a
 request while one runs (a path trigger then would be dropped).
 `ro-release-build` answers `retry` for a tag the same way: asked again after
 1, 2, 4 minutes, then the release is marked failed.
 
 `install.sh app` and `update` take the same lock, so a deploy by hand and
-an automatic one never overlap; `ro-deploy` holds it already and says so
-(`RO_DEPLOY_LOCKED=1`, believed only while the lock is held).
+an automatic one never overlap. Every `ro-deploy` (D-033's and D-040's
+too) holds it on fd 9 and runs `install.sh` with that fd open;
+`install.sh` goes on when its fd 9 is the lock file and `flock -n 9`
+succeeds (the same open file), and otherwise waits, so an unrelated holder
+always blocks it.
 
 A rollback to a ref from before D-040 installs that ref's `ro-deploy`,
 which refuses commits. `ro-deploy` keeps a copy of itself and puts it back
-when the installed one has a lower `RO_DEPLOY_API`. When the release path
+when the installed one has a lower `RO_DEPLOY_API` (no such line, as in
+D-033's and D-040's, counts as lower; a test keeps the line in the
+shipped file). When the release path
 rebuilds the deployed commit and that fails, there is no other build to go
 back to: it builds that commit once more as it ran before.
 

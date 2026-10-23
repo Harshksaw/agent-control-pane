@@ -28,15 +28,25 @@ if [[ ! $ref =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|[0-9a-f]{40})$ ]]; then
 	echo "ro-deploy-request: the request is neither a final release tag nor a full commit; nothing deployed" >&2
 	exit 1
 fi
+# loud: ro-release cannot be told (it waits out its 150 minutes), so say it
+# where the owner looks: the unit fails (systemctl --failed), and its
+# journal (journalctl -u ro-deploy-request) says why, as an ERROR.
+loud() {
+	echo "ro-deploy-request: ERROR: $*" >&2
+	exit 1
+}
 dir=$(dirname -- "$result")
 if [ ! -d "$dir" ] || [ -L "$dir" ] || [ "$(stat -c %u -- "$dir")" != "$(id -u)" ]; then
-	echo "ro-deploy-request: $dir is not a folder owned by $(id -un); nothing deployed (run infra/ci/install.sh)" >&2
-	exit 1
+	loud "$dir is not a folder owned by $(id -un); nothing deployed, and ro-release gets no answer (run infra/ci/install.sh)"
 fi
 answer() {
 	local tmp
-	tmp=$(mktemp "$dir/.result.XXXXXX") || return 1
-	printf '%s %s\n' "$1" "$ref" >"$tmp" && chmod 0644 "$tmp" && mv -f -T -- "$tmp" "$result" || { rm -f -- "$tmp"; return 1; }
+	if tmp=$(mktemp "$dir/.result.XXXXXX") &&
+		printf '%s %s\n' "$1" "$ref" >"$tmp" && chmod 0644 "$tmp" && mv -f -T -- "$tmp" "$result"; then
+		return 0
+	fi
+	[ -z "${tmp:-}" ] || rm -f -- "$tmp"
+	loud "could not write '$1 $ref' to $result; ro-release gets no answer. See journalctl -t ro-deploy for what happened"
 }
 
 # systemd's stop sends TERM to every process here, ro-deploy included. A

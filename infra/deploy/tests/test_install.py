@@ -74,7 +74,11 @@ class InstallerTests(unittest.TestCase):
         self.downloads = self.root / "downloads"
         self.lock = self.root / "ro-deploy.lock"
 
-    def run_stage(self, stage, *args, host="app.review.invalid", extra="", **settings):
+    def run_stage(self, stage, *args, host="app.review.invalid", extra="", parent_fd9=None, **settings):
+        """Runs a stage. parent_fd9 "lock" runs it as every ro-deploy does:
+        from a parent that holds the deploy lock on fd 9 and passes no
+        setting; "lockfile" has fd 9 on the lock file without holding it;
+        "other" opens fd 9 on another file."""
         etc = self.root / "etc"
         for directory in (
             "nginx/sites-available", "nginx/sites-enabled", "iptables",
@@ -112,8 +116,15 @@ class InstallerTests(unittest.TestCase):
             TEST_CALLS=str(self.calls),
             **settings,
         )
+        command = ["bash"]
+        if parent_fd9 == "lock":
+            command = ["bash", "-c", 'exec 9>"$1"; flock -n 9 || exit 99; exec bash', "parent", str(self.lock)]
+        elif parent_fd9 == "lockfile":  # the lock file, but not its lock
+            command = ["bash", "-c", 'exec 9>"$1"; exec bash', "parent", str(self.lock)]
+        elif parent_fd9 == "other":
+            command = ["bash", "-c", 'exec 9>"$1"; exec bash', "parent", str(self.root / "not-the-lock")]
         return subprocess.run(
-            ["bash"], input=script, text=True, capture_output=True,
+            command, input=script, text=True, capture_output=True,
             env=environment, timeout=10,
         )
 
@@ -208,16 +219,35 @@ class InstallerTests(unittest.TestCase):
         self.assertFalse((self.opt / "DEPLOYED").exists())
 
     def test_update_run_by_ro_deploy_uses_its_lock(self):
-        self.hold_lock()
-        result = self.run_stage("update", RO_DEPLOY_LOCKED="1")
+        # Any ro-deploy, D-033's and D-040's included, holds the lock on fd 9
+        # and sets nothing: install.sh goes on at once.
+        result = self.run_stage("update", parent_fd9="lock", RO_DEPLOY_LOCK_WAIT="1")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((self.opt / "DEPLOYED").exists())
 
-    def test_ro_deploy_locked_is_not_believed_without_the_lock(self):
-        result = self.run_stage("update", RO_DEPLOY_LOCKED="1")
+    def test_an_unrelated_holder_still_blocks_whatever_fd9_or_settings_say(self):
+        self.hold_lock()
+        # No fd 9, fd 9 on another file, or on the lock file without its
+        # lock; RO_DEPLOY_LOCKED (D-041's first try) means nothing.
+        for parent in (None, "other", "lockfile"):
+            with self.subTest(parent=parent):
+                result = self.run_stage("update", parent_fd9=parent, RO_DEPLOY_LOCK_WAIT="1", RO_DEPLOY_LOCKED="1")
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("another deploy is running", result.stderr)
+                self.assertFalse((self.opt / "DEPLOYED").exists())
+
+    def test_fd9_on_another_file_takes_the_lock_itself(self):
+        result = self.run_stage("update", parent_fd9="other",
+                                extra='record_deployed() { flock -n "$LOCK" true && echo FREE >&2 || echo HELD >&2; }\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("HELD", result.stderr)
+
+    def test_app_takes_the_lock_too(self):
+        self.hold_lock()
+        result = self.run_stage("app", RO_DEPLOY_LOCK_WAIT="1")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("nothing holds", result.stderr)
-        self.assertFalse((self.opt / "DEPLOYED").exists())
+        self.assertIn("another deploy is running", result.stderr)
+        self.assertFalse(any(c[0] == "docker" for c in self.commands()) if self.calls.exists() else False)
 
     def offered(self, head, latest, published):
         """offered_release for the commit tagged head, with LATEST and the

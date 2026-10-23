@@ -24,6 +24,9 @@ args = sys.argv[1:]
 with open(os.environ["TEST_CALLS"], "a") as log:
     log.write(json.dumps([name, *args]) + "\n")
 if name == "systemctl":
+    if os.environ.get("TEST_BACKUP_SLEEP"):
+        import time
+        time.sleep(float(os.environ["TEST_BACKUP_SLEEP"]))
     sys.exit(1 if os.environ.get("TEST_BACKUP_FAILURE") else 0)
 if name == "install":
     Path(args[-1]).write_bytes(Path(args[-2]).read_bytes())
@@ -42,6 +45,9 @@ echo "[\"update\", \"$RO_DEPLOY_REF\", \"$RO_HOST\", \"$1\"]" >>"$TEST_CALLS"
 [ "$RO_DEPLOY_REF" != "${TEST_HANG_REF:-}" ] || { sleep 30; exit 0; }
 # A ref from before D-040 installs its own, older ro-deploy.
 [ "$RO_DEPLOY_REF" != "${TEST_OLD_REF:-}" ] || echo "old ro-deploy" >"$TEST_SBIN"
+# How install.sh's lock_deploys sees fd 9: the parent's lock, held.
+if [ /proc/self/fd/9 -ef "$TEST_LOCK" ] && flock -n 9; then fd9=held; else fd9=no; fi
+echo "[\"fd9\", \"$fd9\"]" >>"$TEST_CALLS"
 if [ -n "${TEST_INFO:-}" ]; then
 	printf 'ref=%s\ncommit=%s\nversion=fake\nworker_release=%s\n' "$RO_DEPLOY_REF" \
 		"$(git -C "$TEST_SRC" rev-parse "$RO_DEPLOY_REF^{commit}")" "${TEST_RELEASE:-}" >"$TEST_INFO"
@@ -112,17 +118,24 @@ class RoDeployTests(unittest.TestCase):
         self.deployed = self.opt / "DEPLOYED"
         self.info = self.opt / "DEPLOYED_INFO"
         self.origin = origin
+        self.journal = self.root / "journal"
+        systemd_cat = self.bin / "systemd-cat"
+        systemd_cat.write_text('#!/bin/sh\nexec cat >>"$TEST_JOURNAL"\n')
+        systemd_cat.chmod(0o755)
         self.sbin = self.root / "sbin-ro-deploy"
         self.sbin.write_text("#!/bin/bash\nRO_DEPLOY_API=2\n")
 
-    def run_deploy(self, tag, latest=None, deployed="v1.0.0", **settings):
-        path, environment = self.prepare(tag, latest, deployed, **settings)
+    def run_deploy(self, tag, latest=None, deployed="v1.0.0", journal=False, **settings):
+        path, environment = self.prepare(tag, latest, deployed, journal, **settings)
         return subprocess.run(
             ["bash", str(path), tag], text=True, capture_output=True,
             env=environment, timeout=60,
         )
 
-    def prepare(self, tag, latest=None, deployed="v1.0.0", **settings):
+    def prepare(self, tag, latest=None, deployed="v1.0.0", journal=False, **settings):
+        """journal keeps the logging pipeline (tee and systemd-cat) on, with
+        a fake systemd-cat that drains into self.journal, as the real one
+        does into the journal."""
         if latest is not None:
             self.latest.write_text(latest + "\n")
         if deployed is not None:
@@ -133,12 +146,14 @@ class RoDeployTests(unittest.TestCase):
             ("LATEST=/var/www/ro-downloads/LATEST", f"LATEST={self.latest}"),
             ("ENV_FILE=/etc/remote-orchestrator/deploy.env", f"ENV_FILE={self.etc / 'deploy.env'}"),
             ("LOCK=/run/ro-deploy.lock", f"LOCK={self.root / 'lock'}"),
-            ("command -v systemd-cat", "command -v no-systemd-cat-in-tests"),
             ("HOME=/home/$U", f"HOME={self.root}"),
             ("SBIN_DEPLOY=/usr/local/sbin/ro-deploy", f"SBIN_DEPLOY={self.sbin}"),
         ):
             self.assertIn(old, script)
             script = script.replace(old, new)
+        if not journal:
+            self.assertIn("command -v systemd-cat", script)
+            script = script.replace("command -v systemd-cat", "command -v no-systemd-cat-in-tests")
         path = self.root / "ro-deploy"
         path.write_text(script)
         environment = dict(
@@ -147,6 +162,8 @@ class RoDeployTests(unittest.TestCase):
             TEST_CALLS=str(self.calls),
             TEST_SRC=str(self.opt / "src"),
             TEST_SBIN=str(self.sbin),
+            TEST_LOCK=str(self.root / "lock"),
+            TEST_JOURNAL=str(self.journal),
             GIT_CONFIG_NOSYSTEM="1",
             **settings,
         )
@@ -406,25 +423,91 @@ class RoDeployTests(unittest.TestCase):
         self.assertEqual(self.updates(), [self.head, "v1.1.0"])
         self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
 
-    def test_term_during_the_update_still_rolls_back(self):
-        # systemd's stop sends TERM to every process of the service.
-        path, environment = self.prepare(self.head, deployed="v1.1.0", TEST_HANG_REF=self.head)
-        proc = subprocess.Popen(
+    def start(self, **settings):
+        path, environment = self.prepare(self.head, deployed="v1.1.0", journal=True, **settings)
+        return subprocess.Popen(
             ["bash", str(path), self.head], env=environment, text=True,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True,
         )
+
+    def wait_for(self, what, cond):
         deadline = time.time() + 20
-        while self.head not in self.updates():
-            self.assertLess(time.time(), deadline, "the update never started")
+        while not cond():
+            self.assertLess(time.time(), deadline, what)
             time.sleep(0.05)
         time.sleep(0.2)
-        subprocess.run(["pkill", "-TERM", "-s", str(proc.pid)])
-        out, err = proc.communicate(timeout=30)
-        self.assertEqual(proc.returncode, 1, out + err)
-        self.assertIn("interrupted", out)
-        self.assertEqual(self.updates(), [self.head, "v1.1.0"])
-        self.assertIn("back on v1.1.0", out)
-        self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+
+    def test_a_signal_during_the_update_still_rolls_back_with_the_journal_on(self):
+        # systemd's stop sends TERM to every process of the service, tee and
+        # systemd-cat included; Ctrl-C sends INT to the foreground group.
+        # Both here go to every process of the session.
+        for signal in ("TERM", "INT"):
+            with self.subTest(signal=signal):
+                self.calls.write_text("")
+                self.journal.write_text("")
+                proc = self.start(TEST_HANG_REF=self.head)
+                self.wait_for("the update never started", lambda: self.head in self.updates())
+                subprocess.run(["pkill", f"-{signal}", "-s", str(proc.pid)])
+                out, err = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 1, out + err)
+                self.assertIn("interrupted", out)
+                self.assertEqual(self.updates(), [self.head, "v1.1.0"])
+                self.assertIn("back on v1.1.0", out)
+                self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+                # The journal saw the rollback too: the pipeline outlived the signal.
+                self.wait_for("the journal missed the rollback", lambda: "back on v1.1.0" in self.journal.read_text())
+
+    def test_a_signal_before_the_update_changes_nothing_and_asks_for_a_retry(self):
+        # To every process: the backup is killed. To ro-deploy alone (the
+        # backup finishes): it still stops before the update.
+        for target in ("session", "ro-deploy"):
+            with self.subTest(target=target):
+                self.calls.write_text("")
+                proc = self.start(TEST_BACKUP_SLEEP="2")
+                self.wait_for("the backup never started", lambda: bool(self.backups()))
+                if target == "session":
+                    subprocess.run(["pkill", "-TERM", "-s", str(proc.pid)])
+                else:
+                    os.kill(proc.pid, 15)
+                out, err = proc.communicate(timeout=30)
+                self.assertEqual(proc.returncode, 76, out + err)
+                self.assertEqual(self.updates(), [])
+                self.assertEqual(self.deployed.read_text(), "v1.1.0\n")
+                self.assertIn("before anything changed" if target == "ro-deploy" else "the backup failed", out)
+
+    def test_install_sh_inherits_the_held_lock_on_fd9(self):
+        result = self.run_deploy(self.head, deployed="v1.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["fd9", "held"], self.commands())
+        self.assertNotIn("RO_DEPLOY_LOCKED", (DEPLOY / "ro-deploy").read_text())
+
+    def test_timeouts_must_fit_the_service_limits(self):
+        for settings, why in (
+            ({"RO_DEPLOY_STEP_TIMEOUT": "1681"}, "at most 1680"),
+            ({"RO_DEPLOY_LOCK_WAIT": "2400"}, "add up to"),
+            ({"RO_DEPLOY_BACKUP_TIMEOUT": "1500", "RO_DEPLOY_STEP_TIMEOUT": "1680"}, "add up to"),
+        ):
+            with self.subTest(settings=settings):
+                self.calls.write_text("")
+                result = self.run_deploy(self.head, deployed="v1.1.0", **settings)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(why, result.stderr)
+                self.assertEqual(self.commands(), [])
+        # The largest step with the other defaults fits.
+        result = self.run_deploy(self.head, deployed="v1.1.0", RO_DEPLOY_STEP_TIMEOUT="1680")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_the_shipped_ro_deploy_states_its_api(self):
+        lines = [l for l in (DEPLOY / "ro-deploy").read_text().splitlines() if l.startswith("RO_DEPLOY_API=")]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertGreaterEqual(int(lines[0].split("=", 1)[1]), 2)
+
+    def test_an_installed_ro_deploy_without_an_api_line_is_replaced(self):
+        # As D-033's and D-040's are: both older than this one.
+        self.sbin.write_text("#!/usr/bin/env bash\n# D-040's ro-deploy\nSHA_RE='^[0-9a-f]{40}$'\n")
+        result = self.run_deploy(self.head, deployed="v1.1.0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("RO_DEPLOY_API=2", self.sbin.read_text())
 
     def test_a_rollback_to_an_old_ref_puts_this_ro_deploy_back(self):
         result = self.run_deploy(self.head, deployed="v1.1.0", TEST_FAIL_REF=self.head, TEST_OLD_REF="v1.1.0")

@@ -334,6 +334,22 @@ class DeployRequestTests(unittest.TestCase):
         self.assertFalse(self.calls.exists())
         self.assertFalse((real / "result").exists())
 
+    def test_an_answer_that_cannot_be_written_fails_loudly(self):
+        answers = self.root / "answers"
+        answers.mkdir(mode=0o555)
+        self.request.write_text("v1.2.3\n")
+        try:
+            result = subprocess.run(
+                [str(CI / "ro-deploy-request"), str(self.request), str(answers / "result")],
+                env=self.env, capture_output=True, text=True, timeout=30,
+            )
+        finally:
+            answers.chmod(0o755)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("ERROR: could not write 'ok v1.2.3'", result.stderr)
+        self.assertEqual(self.calls.read_text(), "v1.2.3\n")  # deployed, but unanswered: said so
+        self.assertEqual(list(answers.iterdir()), [])
+
     def test_term_waits_for_ro_deploy_and_still_answers(self):
         deploy = self.root / "slow-deploy"
         deploy.write_text(f'#!/bin/bash\ntrap "" TERM\necho "$@" >>{self.calls}\nsleep 1\nexit 1\n')

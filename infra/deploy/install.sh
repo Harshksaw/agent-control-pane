@@ -92,16 +92,14 @@ fetch_and_build() {
 	ls -l $ROOT/bin
 }
 
-# lock_deploys: one deploy at a time (D-040). An update by hand waits for a
-# deploy ro-deploy is running, and the reverse. ro-deploy holds the lock
-# already when it runs update, and says so with RO_DEPLOY_LOCKED=1; that is
-# believed only while something does hold it.
+# lock_deploys: one deploy at a time (D-040, D-041). An update by hand waits
+# for a deploy ro-deploy is running, and the reverse. Every ro-deploy, D-033's
+# included, holds the lock on fd 9 and runs this with that fd open: a fd 9
+# that is the lock file and holds its lock (taking it again on the same open
+# file succeeds) is the parent's, so this goes on. Anyone else holding the
+# lock makes this wait.
 lock_deploys() {
-	if [ "${RO_DEPLOY_LOCKED:-}" = 1 ]; then
-		if flock -n "$LOCK" true 2>/dev/null; then
-			echo "RO_DEPLOY_LOCKED=1, but nothing holds $LOCK" >&2
-			exit 1
-		fi
+	if [ /proc/self/fd/9 -ef "$LOCK" ] && flock -n 9; then
 		return 0
 	fi
 	exec 8>"$LOCK"

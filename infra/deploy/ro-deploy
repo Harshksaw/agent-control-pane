@@ -30,7 +30,15 @@
 # the commit as the head of main yet); anything else failed, and the
 # previous deploy was put back. Each install.sh run is bounded by
 # RO_DEPLOY_STEP_TIMEOUT; a TERM or INT during it (systemd's own timeout,
-# say) still puts the previous deploy back before exiting.
+# say) still puts the previous deploy back before exiting, and one before
+# anything changed exits 76.
+#
+# By hand, Ctrl-C does not stop a running install.sh: it runs under
+# `timeout`, in a process group of its own, so the terminal's INT does not
+# reach it. ro-deploy notes the INT, lets that step finish or time out
+# (RO_DEPLOY_STEP_TIMEOUT), puts the previous deploy back if it failed, and
+# then exits. Before the update starts, Ctrl-C stops it with nothing
+# changed.
 set -euo pipefail
 
 # Deploys this script cannot do are not installed over it: a rollback to a
@@ -49,15 +57,32 @@ SBIN_DEPLOY=/usr/local/sbin/ro-deploy
 SKIPPED=75
 RETRY=76
 
-log() { printf 'ro-deploy: %s\n' "$*"; }
+# Never fatal: a log line that cannot be written must not stop a rollback.
+log() { printf 'ro-deploy: %s\n' "$*" 2>/dev/null || true; }
 fail() { log "$*" >&2; exit 1; }
 skip() { log "$*"; exit "$SKIPPED"; }
 retry() { log "$* (nothing changed; try again later)" >&2; exit "$RETRY"; }
 
-# Everything also goes to the journal, as ro-deploy.
+# Everything also goes to the journal, as ro-deploy. systemd's stop sends
+# TERM to every process of the service, and Ctrl-C sends INT to the whole
+# foreground group: tee and systemd-cat ignore both, so the output, and the
+# rollback that writes it, outlive the signal instead of dying of SIGPIPE.
 if command -v systemd-cat >/dev/null 2>&1; then
-	exec > >(tee >(systemd-cat -t ro-deploy)) 2>&1
+	exec > >(
+		trap '' TERM INT
+		exec tee >(
+			trap '' TERM INT
+			exec systemd-cat -t ro-deploy
+		)
+	) 2>&1
 fi
+
+# A TERM or INT is noted, never fatal: before the update it ends in
+# "nothing changed" (76); during it, in the previous deploy put back.
+interrupted=
+trap 'interrupted=1; log "interrupted: stopping safely"' TERM INT
+# not_interrupted: a checkpoint before each step that would change the site.
+not_interrupted() { [ -z "$interrupted" ] || retry "stopped by a TERM or INT before anything changed"; }
 
 TAG_RE='^v[0-9]+\.[0-9]+\.[0-9]+$'
 SHA_RE='^[0-9a-f]{40}$'
@@ -85,6 +110,12 @@ STEP_TIMEOUT=${RO_DEPLOY_STEP_TIMEOUT:-1500}
 for n in "$LOCK_WAIT" "$FETCH_TIMEOUT" "$BACKUP_TIMEOUT" "$STEP_TIMEOUT"; do
 	[[ $n =~ ^[1-9][0-9]{0,5}$ ]] || fail "deploy timeouts in $ENV_FILE must be whole seconds, not '$n'"
 done
+# Within ro-deploy-request.service's limits: a rollback (one step, plus
+# timeout's 60 s grace) fits in its 30-minute stop, and everything, an
+# update and a rollback included, in its 100-minute start, with room over.
+[ "$STEP_TIMEOUT" -le 1680 ] || fail "RO_DEPLOY_STEP_TIMEOUT is ${STEP_TIMEOUT}s; at most 1680 (28 min), so a rollback fits in the service's 30-minute stop"
+total=$((LOCK_WAIT + FETCH_TIMEOUT + BACKUP_TIMEOUT + 2 * (STEP_TIMEOUT + 60)))
+[ "$total" -le 5700 ] || fail "the deploy timeouts add up to ${total}s (lock + fetch + backup + 2 x (step + 60)); at most 5700, under the service's 100-minute limit"
 
 if [ "$kind" = release ]; then
 	latest=$(cat "$LATEST" 2>/dev/null || true)
@@ -177,10 +208,10 @@ deploy() {
 		return 1
 	fi
 	# Bounded, so a hang ends in a rollback here rather than in systemd
-	# killing the service half way. RO_DEPLOY_LOCKED: install.sh's own
-	# lock is this one, held already.
+	# killing the service half way. install.sh inherits fd 9, the lock
+	# this holds, and knows it by that.
 	timeout --kill-after=60 "$STEP_TIMEOUT" \
-		env RO_HOST="$RO_HOST" RO_DEPLOY_REF="$ref" RO_DEPLOY_LOCKED=1 bash "$script" update || rc=$?
+		env RO_HOST="$RO_HOST" RO_DEPLOY_REF="$ref" bash "$script" update || rc=$?
 	rm -f "$script"
 	[ "$rc" != 124 ] || log "install.sh update of $ref did not finish within ${STEP_TIMEOUT}s"
 	return $rc
@@ -216,16 +247,15 @@ record() {
 }
 
 log "deploying $target (now: ${current:-unknown})"
+not_interrupted
 log "backup first"
 timeout "$BACKUP_TIMEOUT" systemctl start ro-backup.service || retry "the backup failed; nothing was deployed"
 
-# From here the site changes. A TERM or INT (systemd's timeout, Ctrl-C)
-# ends the running install.sh; bash runs this trap once it has, and the
-# steps below still put the previous deploy back.
-interrupted=
-trap 'interrupted=1; log "interrupted: finishing the deploy safely first"' TERM INT
-
-if [ -z "$interrupted" ] && deploy "$target"; then
+# From here the site changes. A TERM or INT (systemd's timeout) ends the
+# running install.sh; bash runs the trap once it has, and the steps below
+# still put the previous deploy back.
+not_interrupted
+if deploy "$target"; then
 	record "$target"
 	keep_self
 	log "deployed $target"
