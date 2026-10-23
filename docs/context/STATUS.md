@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23, night (**#94** `fix/runs-a2-findings` open: the four A2 findings (symlinks resolved before the policy, path-less reads ask (D-042), seqs bounded at 2^53−1, `Accepted` names the instance that wrote the record; proto field `ExecutionAccepted.instance_id = 4`); challenger running. **#91 still open on GitHub**: the owner's merge did not land (protection needs an admin merge). Production runs `main` at `ef4983f`, healthy. No release until C5. Earlier: 2026-10-22, see the log)
+Last updated: 2026-10-23, late (**two PRs ready, both waiting on the owner's admin merge** (Claude Code's permission check refuses merges): **#91** (D-041, deploy hardening, four challenges) and **#94** (A2 findings + `~`/`$`/PATH_MAX paths, D-042; two challenges PASS; five checks green on `83b0863`, then a docs-only `2dca0f1`). Production runs `main` at `ef4983f`, healthy. No release until C5. Next in the queue: the agent's environment (`SSH_AUTH_SOCK`, `GH_TOKEN`, user bus), then A4 backoff. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 
