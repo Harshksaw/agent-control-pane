@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clipboardKey, opensLink, osc52Text, safeLink } from "./terminal-keys";
+import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "./terminal-keys";
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
   type: "keydown",
@@ -104,5 +104,15 @@ describe("osc52Text", () => {
 
   it("refuses a payload too large to be a copy", () => {
     expect(osc52Text(`c;${"A".repeat(4 * 1024 * 1024 + 4)}`)).toBeNull();
+  });
+});
+
+describe("copyPreview", () => {
+  it("shows a short line whole", () => {
+    expect(copyPreview("npm test")).toBe('"npm test"');
+  });
+
+  it("cuts a long first line and counts the lines", () => {
+    expect(copyPreview(`${"x".repeat(70)}\nsecond\nthird`, 10)).toBe('"xxxxxxxxxx…" (3 lines)');
   });
 });

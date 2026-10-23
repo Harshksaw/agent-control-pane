@@ -8,7 +8,7 @@ import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
 import { activity } from "@/lib/status";
-import { clipboardKey, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
+import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
 import {
   type Notice,
   pickSession,
@@ -235,25 +235,27 @@ function helperKeyClass(key: HelperKey): string {
 
 /**
  * Puts text on the clipboard. Plain http has no clipboard API, so there it
- * copies from a hidden textarea, which works only during a click or key.
+ * fills the copy event itself, which works only during a click or key. Focus
+ * stays put: moving it would send the agent focus-out and focus-in when it
+ * has asked for focus reports.
  */
 async function writeClipboard(text: string): Promise<void> {
   if (navigator.clipboard && window.isSecureContext) {
     await navigator.clipboard.writeText(text);
     return;
   }
-  const prev = document.activeElement as HTMLElement | null;
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.append(area);
-  area.select();
-  const ok = document.execCommand("copy");
-  area.remove();
-  prev?.focus();
-  if (!ok) throw new Error("copy refused");
+  const fill = (ev: ClipboardEvent) => {
+    ev.clipboardData?.setData("text/plain", text);
+    ev.preventDefault();
+    // xterm.js would fill it again from its own selection.
+    ev.stopImmediatePropagation();
+  };
+  document.addEventListener("copy", fill, { capture: true });
+  try {
+    if (!document.execCommand("copy")) throw new Error("copy refused");
+  } finally {
+    document.removeEventListener("copy", fill, { capture: true });
+  }
 }
 
 export function TerminalView({
@@ -375,19 +377,31 @@ export function TerminalView({
       });
 
       // The agent's own copy (Claude Code's, tmux copy mode) arrives as
-      // OSC 52. A browser may refuse a write no click asked for; the Copy
-      // button then finishes it.
+      // OSC 52. It is written straight away only just after a key or click
+      // in this page, as when the user runs the agent's copy command. Any
+      // other OSC 52 waits on the Copy button: with set-clipboard or
+      // allow-passthrough on in a tmux.conf, or tmux before 3.3, a program
+      // that prints one gets it this far (D-042). So does a write the
+      // browser refuses. Only the latest copy counts.
+      let copySeq = 0;
       const onClipboard = term.parser.registerOscHandler(52, (data) => {
         const text = osc52Text(data);
-        if (text !== null) {
-          writeClipboard(text).then(
-            () => {
-              setAgentCopy(null);
-              setCopyNote("Copied from the terminal");
-            },
-            () => setAgentCopy(text),
-          );
+        if (text === null) return true;
+        const seq = ++copySeq;
+        if (!navigator.userActivation?.isActive) {
+          setAgentCopy(text);
+          return true;
         }
+        writeClipboard(text).then(
+          () => {
+            if (seq !== copySeq) return;
+            setAgentCopy(null);
+            setCopyNote("Copied from the terminal");
+          },
+          () => {
+            if (seq === copySeq) setAgentCopy(text);
+          },
+        );
         return true;
       });
       const onSelection = term.onSelectionChange(() => setHasSelection(term.hasSelection()));
@@ -671,7 +685,7 @@ export function TerminalView({
                 hasSelection
                   ? "Copy the selection"
                   : agentCopy !== null
-                    ? `Copy what the agent copied (${agentCopy.length} characters)`
+                    ? `Copy what the terminal sent: ${copyPreview(agentCopy)}`
                     : "Select text to copy it"
               }
               className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors disabled:cursor-default disabled:text-zinc-600 ${

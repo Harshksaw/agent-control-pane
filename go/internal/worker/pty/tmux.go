@@ -20,13 +20,11 @@ type Tmux struct {
 	// keeps. Zero leaves tmux's default (2000). It is the only record of what
 	// the agent did while no viewer was attached (D-013).
 	HistoryLimit int
-	// ViewerFeatures makes the client declare what the viewer supports (-T)
-	// and starts a new session with FORCE_HYPERLINK=1 (-e). The viewer is
-	// always xterm.js, whatever TERM says. Without it tmux drops OSC 8, so a
-	// URL the agent wraps over several rows opens only its first row, and
-	// agents that detect hyperlink support see tmux and leave them off. Both
-	// flags are per client and per session: a developer's own tmux server and
-	// its other sessions are left alone. Set it only when
+	// ViewerFeatures makes the client declare what the viewer supports (-T).
+	// The viewer is always xterm.js, whatever TERM says. Without it tmux
+	// drops OSC 8, so a URL the agent wraps over several rows opens only its
+	// first row. The flag is per client: a developer's own tmux server and
+	// its other clients are left alone. Set it only when
 	// SupportsViewerFeatures says so; older tmux refuses the whole command.
 	ViewerFeatures bool
 }
@@ -71,11 +69,7 @@ func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption
 		out = append(out, "start-server", ";",
 			"set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
 	}
-	out = append(out, "new-session", "-A", "-s", t.Session)
-	if t.ViewerFeatures {
-		out = append(out, "-e", "FORCE_HYPERLINK=1")
-	}
-	out = append(out, "-c", dir, prog)
+	out = append(out, "new-session", "-A", "-s", t.Session, "-c", dir, prog)
 	out = append(out, args...)
 	for _, o := range opts {
 		out = append(out, ";", "set-option", "-t", t.exact(), o.Name, o.Value)
@@ -87,20 +81,31 @@ func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption
 // clipboard lets tmux's own copies (copy mode, and load-buffer -w, which
 // Claude Code's copy uses) reach the viewer as OSC 52. It does not let a
 // program that prints OSC 52 set the viewer's clipboard: set-clipboard stays
-// at its default, external. tmux before 3.4 stops at hyperlinks, which it
-// does not know, so it comes last.
+// at its default, external.
 const viewerFeatures = "clipboard,hyperlinks"
 
-// SupportsViewerFeatures reports whether this tmux has the client's -T and
-// new-session's -e, both new in 3.2.
+// SupportsViewerFeatures reports whether tmux keeps OSC 8 hyperlinks, new in
+// 3.4; -T came in 3.2. Agents that detect hyperlink support turn them on
+// under tmux 3.4 by themselves. A server that is already running answers,
+// since it may be older than the tmux binary on PATH; with none, the binary
+// does. Nothing it cannot read counts as new enough.
 func (t Tmux) SupportsViewerFeatures(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, versionWait)
+	defer cancel()
+	args := append(t.base(), "display-message", "-p", "#{version}")
+	if out, err := exec.CommandContext(ctx, "tmux", args...).Output(); err == nil {
+		return versionAtLeast(string(out), 3, 4)
+	}
 	out, err := exec.CommandContext(ctx, "tmux", "-V").Output()
-	return err == nil && versionAtLeast(string(out), 3, 2)
+	return err == nil && versionAtLeast(string(out), 3, 4)
 }
 
-// versionAtLeast reads tmux -V output such as "tmux 3.2a" or "tmux next-3.6".
-// A version it cannot read, such as OpenBSD's "tmux openbsd-7.6", counts as
-// too old, which only leaves the features off.
+// versionWait bounds the version check, which must not hold up an attach.
+const versionWait = 2 * time.Second
+
+// versionAtLeast reads a tmux version: "tmux 3.4" or "tmux next-3.6" from
+// tmux -V, or "3.4" from #{version}. One it cannot read, such as OpenBSD's
+// "tmux openbsd-7.6", counts as too old, which only leaves the features off.
 func versionAtLeast(v string, major, minor int) bool {
 	m := tmuxVersion.FindStringSubmatch(v)
 	if m == nil {
@@ -111,7 +116,7 @@ func versionAtLeast(v string, major, minor int) bool {
 	return gotMajor > major || gotMajor == major && gotMinor >= minor
 }
 
-var tmuxVersion = regexp.MustCompile(`^tmux (?:next-)?(\d+)\.(\d+)`)
+var tmuxVersion = regexp.MustCompile(`^(?:tmux )?(?:next-)?(\d+)\.(\d+)`)
 
 // UserOption is a tmux user option ("@name") set on a session. The worker
 // uses them to record what a session runs (D-035), since tmux outlives the

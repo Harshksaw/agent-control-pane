@@ -239,28 +239,30 @@ func TestNewSessionArgsWithoutAHistoryLimitLeavesTmuxDefault(t *testing.T) {
 func TestNewSessionArgsWithViewerFeatures(t *testing.T) {
 	_, args := pty.Tmux{Session: "s", ViewerFeatures: true}.NewSessionArgs("/w", "claude", nil)
 	want := []string{"-T", "clipboard,hyperlinks",
-		"new-session", "-A", "-s", "s", "-e", "FORCE_HYPERLINK=1", "-c", "/w", "claude"}
+		"new-session", "-A", "-s", "s", "-c", "/w", "claude"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("args = %q, want %q", args, want)
 	}
 }
 
-// tmux before 3.2 has neither -T nor new-session -e, and refuses the whole
-// command, so the agent would not start at all.
+// tmux before 3.2 has no -T and refuses the whole command, so the agent
+// would not start at all; before 3.4 it drops OSC 8 anyway.
 func TestVersionAtLeast(t *testing.T) {
 	for v, want := range map[string]bool{
 		"tmux 3.4\n":       true,
-		"tmux 3.2a":        true,
+		"3.4\n":            true,
+		"tmux 3.5a":        true,
 		"tmux 3.10":        true,
 		"tmux next-3.6":    true,
 		"tmux 4.0":         true,
-		"tmux 3.1c":        false,
+		"tmux 3.3a":        false,
+		"3.2a":             false,
 		"tmux 2.9":         false,
 		"tmux openbsd-7.6": false,
 		"":                 false,
 	} {
-		if got := pty.VersionAtLeast(v, 3, 2); got != want {
-			t.Errorf("VersionAtLeast(%q, 3, 2) = %v, want %v", v, got, want)
+		if got := pty.VersionAtLeast(v, 3, 4); got != want {
+			t.Errorf("VersionAtLeast(%q, 3, 4) = %v, want %v", v, got, want)
 		}
 	}
 }
@@ -423,86 +425,110 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 }
 
+// isolatedEnv keeps a developer's own tmux.conf out of a test: one with
+// set-clipboard on or allow-passthrough on changes what reaches the client.
+func isolatedEnv(t *testing.T) []string {
+	t.Helper()
+	home := t.TempDir()
+	env := []string{"HOME=" + home, "XDG_CONFIG_HOME=" + home}
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "HOME=") && !strings.HasPrefix(kv, "XDG_CONFIG_HOME=") &&
+			!strings.HasPrefix(kv, "TMUX=") {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+// waitForClient, run inside the session, returns once a client is attached:
+// tmux sends a client nothing printed before it attached.
+const waitForClient = `until [ -n "$(tmux list-clients)" ]; do sleep 0.05; done; `
+
 // tmux drops OSC 8 for a client it does not know supports it, so a URL the
 // agent wraps over several rows opened only its first row in the viewer. The
 // server here was started by someone else first, as a developer's would be.
 func TestHyperlinksReachTheViewer(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
-	if !tm.SupportsViewerFeatures(ctx) {
-		t.Skip("tmux older than 3.2")
-	}
-	tm.ViewerFeatures = true
-	if out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "-f", "/dev/null",
-		"new-session", "-d", "-s", "other", "sleep 30").CombinedOutput(); err != nil {
+	env := isolatedEnv(t)
+	start := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "new-session", "-d", "-s", "other", "sleep 30")
+	start.Env = env
+	if out, err := start.CombinedOutput(); err != nil {
 		t.Fatalf("start another session: %v: %s", err, out)
 	}
+	if !tm.SupportsViewerFeatures(ctx) {
+		t.Skip("tmux older than 3.4")
+	}
+	tm.ViewerFeatures = true
 
-	script := `printf 'fh=%s;\n' "$FORCE_HYPERLINK"; ` +
+	script := waitForClient +
 		`printf '\033]8;;https://example.com/wrapped/target\033\\link\033]8;;\033\\\n'; sleep 30`
 	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", script})
-	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Env: env, Cols: 100, Rows: 30})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer func() { _ = s.Close() }()
-	got := readUntil(t, s, "https://example.com/wrapped/target")
-	if !strings.Contains(got, "fh=1;") {
-		t.Fatalf("output = %q, want the agent to see FORCE_HYPERLINK=1", got)
-	}
+	readUntil(t, s, "https://example.com/wrapped/target")
 }
 
 // Claude Code copies with tmux load-buffer -w, which reaches the viewer as
-// OSC 52. A program that prints OSC 52 itself must not set the viewer's
-// clipboard: catting a file could otherwise replace it.
+// OSC 52. With tmux's defaults a program that prints OSC 52 itself does not
+// set the viewer's clipboard. A tmux.conf can change that (set-clipboard on,
+// allow-passthrough on); the browser asks for a click then (D-042).
 func TestOnlyTmuxCopiesReachTheViewerClipboard(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
 	tm.ViewerFeatures = tm.SupportsViewerFeatures(ctx)
 
-	// base64: raw-copy, tmux-copy.
-	script := `printf '\033]52;c;cmF3LWNvcHk=\a'; printf tmux-copy | tmux load-buffer -w -; ` +
-		`sleep 0.2; printf 'copy-done\n'; sleep 30`
+	// base64: raw-copy, tmux-copy. load-buffer -w is new in tmux 3.2.
+	script := waitForClient +
+		`printf '\033]52;c;cmF3LWNvcHk=\a'; printf 'raw-done\n'; ` +
+		`printf tmux-copy | tmux load-buffer -w - || printf 'no-load-buffer-w\n'; ` +
+		`printf 'copy-done\n'; sleep 30`
 	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", script})
-	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Env: isolatedEnv(t), Cols: 100, Rows: 30})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer func() { _ = s.Close() }()
 	got := readUntil(t, s, "copy-done")
-	if !strings.Contains(got, "dG11eC1jb3B5") {
-		t.Fatalf("output = %q, want tmux's copy as OSC 52", got)
+	if !strings.Contains(got, "raw-done") {
+		t.Fatalf("output = %q, want the raw OSC 52 printed while attached", got)
 	}
 	if strings.Contains(got, "cmF3LWNvcHk=") {
 		t.Fatalf("output = %q, want a program's own OSC 52 dropped", got)
 	}
+	if strings.Contains(got, "no-load-buffer-w") {
+		t.Skip("tmux older than 3.2 has no load-buffer -w")
+	}
+	if !strings.Contains(got, "dG11eC1jb3B5") {
+		t.Fatalf("output = %q, want tmux's copy as OSC 52", got)
+	}
 }
 
-// The features belong to the worker's client and its session: a developer's
-// own tmux server, and the sessions they start on it, are left as they were.
+// The features belong to the worker's client: a developer's own tmux server
+// is left as it was.
 func TestViewerFeaturesLeaveTheServerAlone(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
 	if !tm.SupportsViewerFeatures(ctx) {
-		t.Skip("tmux older than 3.2")
+		t.Skip("tmux older than 3.4")
 	}
 	tm.ViewerFeatures = true
+	env := isolatedEnv(t)
 	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "printf 'up\\n'; sleep 30"})
-	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Env: env, Cols: 100, Rows: 30})
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	defer func() { _ = s.Close() }()
 	readUntil(t, s, "up")
 
-	tmux := func(args ...string) string {
-		out, _ := exec.CommandContext(ctx, "tmux", append([]string{"-L", tm.Socket}, args...)...).CombinedOutput()
-		return string(out)
-	}
-	if got := tmux("show-options", "-s", "terminal-features"); strings.Contains(got, "hyperlinks") {
-		t.Fatalf("server terminal-features = %q, want them untouched", got)
-	}
-	if got := tmux("show-environment", "-g", "FORCE_HYPERLINK"); strings.Contains(got, "FORCE_HYPERLINK=") {
-		t.Fatalf("global environment = %q, want FORCE_HYPERLINK only in the session", got)
+	show := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "show-options", "-s", "terminal-features")
+	show.Env = env
+	out, _ := show.CombinedOutput()
+	if strings.Contains(string(out), "hyperlinks") {
+		t.Fatalf("server terminal-features = %q, want them untouched", out)
 	}
 }

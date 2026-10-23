@@ -76,3 +76,14 @@ export function osc52Text(data: string): string | null {
     return null;
   }
 }
+
+/**
+ * Describes text waiting to be copied, so the user sees what a click puts on
+ * the clipboard: its first line, cut short, and how many lines there are.
+ */
+export function copyPreview(text: string, width = 60): string {
+  const lines = text.split("\n");
+  const first = lines[0] ?? "";
+  const head = first.length > width ? `${first.slice(0, width)}…` : first;
+  return lines.length > 1 ? `"${head}" (${lines.length} lines)` : `"${head}"`;
+}
