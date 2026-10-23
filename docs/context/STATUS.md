@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-23, evening (**next-step order agreed with the owner** (below). Root checkout cleaned and on `main`; D-041/D-042 moved to `main` so #91 and #94 merge cleanly again; D-044: the public name is **Run Control**. **Waiting on the owner:** admin-merge #94, #91, #93, then install the VPS CI (C5). Builders running: agent environment (A5-4) and the Run Control rebrand. Earlier: see the log)
+Last updated: 2026-10-23, night (**five PRs ready, all waiting on the owner's admin merge:** #94 (A2), #91 (deploy hardening), #93 (clipboard/links), #95 (Run Control, D-044) and #96 (agent environment, D-045); #95 and #96 each passed two challenges. Then the VPS CI install (C5). Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
 
 ## Where we are
 
@@ -135,7 +135,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    checks passed by hand on the new heads, #91 `f3b6a1b` and #94 `4028305`
    (throwaway Postgres on :5441/:5442). D-044 records Run
    Control, with Codex's spec and plan.
-1. **Owner: admin-merge #94, #91, #93 and #95** (all ready, checks green) (`gh pr merge N --merge
+1. **Owner: admin-merge #94, #91, #93, #95 and #96** (all ready, checks green) (`gh pr merge N --merge
    --admin`; Claude Code's permission check refuses merges).
 2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
    `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
@@ -147,7 +147,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 4. **Automatic deploys and the first release since v0.3.0:** green `main`
    deploys (D-040/D-041); a `v*` tag cuts a release, so workers get
    parallel terminals (D-035) and self-update.
-5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` open, challenger running:** strip
+5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` ready, owner to merge** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
    `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
    executions (A5-4). Then the credential-boundary design (#41-2: files
    such as `~/.config/gh/hosts.yml`, a separate user, review F-01) before
@@ -162,7 +162,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9),
    tags and notes (N3), dashboard Phase 1.5 (U11–U18).
 10. **In parallel with 5–7: the Run Control rebrand** (D-044): **#95**
-    `ui/run-control-brand` **ready, owner to merge** (head `53a5601`). Second
+    `ui/run-control-brand` **ready, owner to merge** (head `f82eda6`; `f82eda6` fixes two CodeRabbit plan-doc threads). Second
     challenge PASS on `70ca7d8` (the "end-to-end" stream claim, "nothing sits
     between", tests for the header label and mark, icon drift test, padlock
     emoji all fixed; mutations fail as they should); `53a5601` is a one-line

@@ -991,3 +991,46 @@ machines they own.
 **Rules out:** "Cockpit" or "Remote Orchestrator" as the public name; robot,
 brain, sparkle, shield or padlock marks; copy that claims a sandbox,
 guaranteed safety or policy enforcement the product does not have.
+
+## D-045 · 2026-10-23 · A supervised agent does not inherit the worker's ambient credentials or user bus
+
+From review findings A5-4 and #41-2 (`docs/reviews/notes/phase-4.md`), and the challenge of #96.
+
+- The agent of a supervised execution starts from the worker's environment, **minus a named denylist**:
+  - the worker's `RO_*`;
+  - the SSH agent (`SSH_AUTH_SOCK`, `SSH_AGENT_PID`);
+  - askpass helpers (`GIT_ASKPASS`, `SSH_ASKPASS`, `VSCODE_GIT_*`);
+  - git config and SSH commands from the environment (`GIT_CONFIG_*`, `GIT_SSH_COMMAND`, `GIT_SSH`);
+  - Kerberos tickets;
+  - forge tokens (`GH_TOKEN`, `GITHUB_TOKEN`, GitLab, Gitea, Bitbucket, `CI_JOB_TOKEN`);
+  - package-registry publish tokens and container registry credentials (`DOCKER_AUTH_CONFIG`), secrets and hosting-platform tokens;
+  - channels into the owner's programs (`VSCODE_IPC_HOOK_CLI`, `TMUX`, `TMUX_PANE`, Claude Code's messaging socket and token);
+  - the session bus: `DBUS_SESSION_BUS_ADDRESS`, `DBUS_STARTER_ADDRESS` **and** `XDG_RUNTIME_DIR`. sd-bus falls back from `DBUS_SESSION_BUS_ADDRESS` to `$XDG_RUNTIME_DIR/bus`, so withholding only the first changes nothing. `DBUS_STARTER_ADDRESS` is the bus a D-Bus-activated process came from.
+
+  The list lives in `executor/env.go`.
+- **What stays:**
+  - the agent's own provider sign-in (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `CODEX_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `CLAUDE_CODE_USE_*`, base URLs, Bedrock/Vertex cloud credentials; design §8);
+  - the toolchain;
+  - the adapter's own `AgentSpec.Env`, kept as given.
+- **The worker's environment is unchanged.** `systemd-run` is lent the worker's bus variables to create the scope. **`/usr/bin/env`** (the worker's `PATH` only if it is missing) unsets them before it execs the agent in place. So the agent keeps the scope's PID, and starts with its spec's environment plus systemd's `INVOCATION_ID`. An agent path with `=` is refused under the wrap.
+- **Interactive terminal sessions are not affected.** There the user works in their own environment on purpose.
+
+**Why:** these variables hand any tool the owner's authority by default:
+
+- `git push` uses the SSH agent;
+- `gh` uses `GH_TOKEN`;
+- `systemctl --user` reaches the user manager by default, and through it an agent could stop or escape its own scope.
+
+A denylist removes that without breaking builds, tests or provider sign-in. An allowlist would have to guess them, and buys little while the files stay readable.
+
+**Rules out:**
+
+- An allowlist environment for supervised agents, until a separate user or HOME override (#41-2) makes the environment part of a real boundary.
+- Calling this a credential boundary, or containment.
+  - Files (`~/.ssh`, `~/.config/gh/hosts.yml`, `~/.git-credentials`) and sockets at their usual paths stay reachable to the worker's user.
+  - The agent can still set `XDG_RUNTIME_DIR` itself and reach the user manager.
+  - It can type into the worker's tmux sessions (the owner's default tmux server): those commands run outside its scope with the owner's full environment.
+  - It can read the worker's `/proc/<pid>/environ`, which holds every withheld variable.
+  - A verified stop covers only the scope.
+
+  That is #41-2, open, with F-01. `PR_SET_DUMPABLE` on the worker is a listed follow-up, not part of this decision.
