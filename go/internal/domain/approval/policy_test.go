@@ -33,6 +33,12 @@ func TestClassifyPerToolKind(t *testing.T) {
 		"edit inside and outside": {KindEdit, append(inside, outside...), D, H, A},
 		"edit escaping with ..":   {KindEdit, escape, D, H, A},
 		"edit an empty path":      {KindEdit, []string{""}, D, H, A},
+		"edit under ~":            {KindEdit, []string{"~/.bashrc"}, D, H, A},
+		"edit under ~user":        {KindEdit, []string{"~root/.bashrc"}, D, H, A},
+		"edit through $HOME":      {KindEdit, []string{"$HOME/.ssh/authorized_keys"}, D, H, A},
+		"edit through ${VAR}":     {KindEdit, []string{"src/${X}/a.go"}, D, H, A},
+		"read under ~":            {KindRead, []string{"~/.ssh/id_ed25519"}, H, H, A},
+		"edit a file named a~":    {KindEdit, []string{"src/a.go~"}, D, A, A},
 		"move inside":             {KindMove, []string{"a.go", "b.go"}, D, A, A},
 		"move out":                {KindMove, []string{"a.go", "/tmp/a.go"}, D, H, A},
 		"delete inside":           {KindDelete, inside, D, H, A},
@@ -67,6 +73,10 @@ func TestClassifyFailsTowardAHuman(t *testing.T) {
 	}
 	if got := (Policy{Name: PolicyAsk, Worktree: "relative/wt"}).Classify(read); got != VerdictAsk {
 		t.Errorf("relative worktree: got %s, want ask", got)
+	}
+	// A worktree of / (a configuration error) places nothing inside it.
+	if got := (Policy{Name: PolicyAsk, Worktree: "/"}).Classify(ToolCall{Kind: KindEdit, Paths: []string{"/etc/passwd"}}); got != VerdictAsk {
+		t.Errorf("worktree /: got %s, want ask", got)
 	}
 	// A sibling directory sharing the worktree's name as a prefix is outside it.
 	edit := ToolCall{Kind: KindEdit, Paths: []string{"/srv/w-other/a.go"}}

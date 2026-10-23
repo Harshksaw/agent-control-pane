@@ -25,7 +25,9 @@ import (
 //     after a missing directory, an unreadable directory) is passed to the
 //     policy as "", which is never inside, so it goes to a human;
 //   - a path written with `..` is also checked as an adapter that cleans it
-//     first would open it, and both must be inside.
+//     first would open it, and both must be inside;
+//   - a path a tool may expand (approval.MayExpand: a leading ~, a $), or
+//     one longer than the kernel accepts, is passed as "" too.
 //
 // Relative paths are taken from the worktree, the session's cwd. The policy
 // stays advisory on the host (package approval): a link the agent swaps in
@@ -48,11 +50,18 @@ func Classify(p approval.Policy, c approval.ToolCall) approval.Verdict {
 	return resolved.Classify(call)
 }
 
+// maxPath is the kernel's PATH_MAX. Nothing longer can be opened, and
+// resolving costs grow with a path's length, so a longer one is not
+// resolved at all.
+const maxPath = 4096
+
 // hostPaths returns where path leads on this host: as the kernel walks it,
 // and, if that differs, as written after a lexical clean. It returns [""]
-// if either cannot be resolved.
+// if either cannot be resolved. A path a tool may expand is checked here,
+// as written: once joined to the worktree, its ~ no longer leads.
 func hostPaths(worktree, path string) []string {
-	if path == "" || (!filepath.IsAbs(path) && !filepath.IsAbs(worktree)) {
+	if path == "" || len(path) > maxPath || approval.MayExpand(path) ||
+		(!filepath.IsAbs(path) && !filepath.IsAbs(worktree)) {
 		return []string{""}
 	}
 	if !filepath.IsAbs(path) {

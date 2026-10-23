@@ -175,8 +175,8 @@ func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (E
 // dispatched to may report on it. Before acceptance, any of that worker's
 // instances may accept or refuse it; an acceptance must name the instance
 // that accepted it (Accepted.InstanceID), which need not be the sender.
-// Afterwards only the accepting instance may report, with one exception: one EndReport from a different instance
-// is accepted as the recovery end report of a restarted worker (failure
+// Afterwards only the accepting instance may report, with one exception:
+// one EndReport from a different instance is accepted as the recovery end report of a restarted worker (failure
 // model F4, F12), and recovery is true. After that, nothing more from the
 // recovering instance, or from any third instance, is accepted.
 //

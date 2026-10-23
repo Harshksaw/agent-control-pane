@@ -5,6 +5,7 @@ package executor_test
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
@@ -74,6 +75,12 @@ func TestClassifyFollowsSymlinks(t *testing.T) {
 		"read inside":                       {approval.KindRead, "src/main.go", A, A},
 		"search through a dir link outside": {approval.KindSearch, filepath.Join(wt, "out"), H, H},
 		"search inside":                     {approval.KindSearch, wt, A, A},
+		// Joined to the worktree, these would be new files inside it; a tool
+		// that expands them writes outside.
+		"edit under ~":         {approval.KindEdit, "~/.bashrc", D, H},
+		"edit through $HOME":   {approval.KindEdit, "$HOME/.ssh/authorized_keys", D, H},
+		"edit past PATH_MAX":   {approval.KindEdit, strings.Repeat("src/", 1100) + "x.go", D, H},
+		"edit a long new file": {approval.KindEdit, strings.Repeat("d/", 1000) + "x.go", D, A},
 	}
 	for name, c := range cases {
 		call := approval.ToolCall{Kind: c.kind, Paths: []string{c.path}}

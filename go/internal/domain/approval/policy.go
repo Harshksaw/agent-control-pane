@@ -132,14 +132,19 @@ func (p Policy) Classify(c ToolCall) Verdict {
 
 // inWorktree reports whether every path is inside the worktree. Relative
 // paths are taken from the worktree. Symlinks are not resolved here: this
-// is a pure check, and the caller resolves them (see Classify).
+// is a pure check, and the caller resolves them (see Classify). A worktree
+// of / places nothing inside it, and a path a tool may expand (MayExpand)
+// is never inside.
 func (p Policy) inWorktree(paths []string) bool {
 	if !filepath.IsAbs(p.Worktree) {
 		return false
 	}
 	root := filepath.Clean(p.Worktree)
+	if root == string(filepath.Separator) {
+		return false
+	}
 	for _, path := range paths {
-		if path == "" {
+		if path == "" || MayExpand(path) {
 			return false
 		}
 		if !filepath.IsAbs(path) {
@@ -151,4 +156,13 @@ func (p Policy) inWorktree(paths []string) bool {
 		}
 	}
 	return true
+}
+
+// MayExpand reports whether a tool or a shell could take path to somewhere
+// other than it reads: a leading ~ (a home directory) or any $ (a
+// variable). Taken as written, "~/.ssh/key" is a new file in the worktree;
+// expanded, it is the user's key. What the adapters expand is untested
+// (D-042), so such a path is never placed inside the worktree.
+func MayExpand(path string) bool {
+	return strings.HasPrefix(path, "~") || strings.Contains(path, "$")
 }

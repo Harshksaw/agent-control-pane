@@ -849,6 +849,13 @@ From review findings on #43 (A2). D-041 is taken by #91.
   it. A path it cannot resolve (dangling or looping link, `..` after a
   missing directory, an unreadable directory) is never inside, so it goes
   to a human. The A7 approver must classify through it.
+- **Paths a tool may expand.** A path with a leading `~` or any `$`
+  (`~/.bashrc`, `$HOME/.ssh/authorized_keys`) is never inside, in the pure
+  policy and before resolving: taken as written it is a new file in the
+  worktree, expanded it is in the home directory. A path longer than
+  PATH_MAX (4096 bytes) is not resolved and goes to a human. A worktree of
+  `/` places nothing inside it. Some real names (`Foo$Bar.class`) then go
+  to a human too; that errs toward asking.
 
 **Why:** the session's cwd is pinned to the worktree (`session/new` with
 `cwd` = the worktree), but nothing shows the agent's read and search tools
