@@ -831,3 +831,40 @@ that would race `ro-release` on the request file); `ro-ci` asking for
 deploys (it runs pull requests' code in its cgroup); root reading GitHub;
 deploying a commit that is not the head of `main`, or one older than what
 runs; workers following a dev build or `LATEST` directly.
+
+## D-043 · 2026-10-23 · Terminal clipboard: agent copies need a recent key or click; links ride OSC 8 through tmux
+
+The owner reported that copying in Claude Code never reached the browser
+clipboard and that long links opened cut short (#93).
+
+- **Copy.** Claude Code copies inside tmux with `tmux load-buffer -w`.
+  tmux sends that to the attached client as OSC 52, byte for byte, and the
+  browser terminal now takes it.
+  - It takes **writes only**. A `?` read is refused, so the agent never
+    sees the user's clipboard.
+  - It writes **at once only straight after a key or click in the page**
+    (`navigator.userActivation.isActive`), as when the user runs the
+    agent's copy command. Any other OSC 52 waits on the terminal's Copy
+    button, whose title previews the text. Why: tmux drops a program's own
+    OSC 52 by default (`set-clipboard external`), but a `tmux.conf` with
+    `set-clipboard on` or `allow-passthrough on` lets it through, and so
+    does tmux before 3.3. In those cases `cat` on a hostile file could
+    otherwise fill the clipboard unseen. The worker uses the user's tmux
+    server, so their config applies.
+  - The **residual risk**, accepted: an OSC 52 that a program sends within
+    about 5 s of the user's own key press, under such a config, is copied
+    without a click.
+- **Links.** Claude Code hard-wraps long URLs, so only OSC 8 carries all of
+  one, and tmux drops OSC 8 for a client without the `hyperlinks` feature.
+  - On tmux 3.4 or later (a running server's `#{version}` first, else
+    `tmux -V`), the worker's client declares `-T clipboard,hyperlinks`.
+    This is **per client**: the server's options and other sessions are
+    untouched.
+  - Claude Code turns hyperlinks on by itself under tmux 3.4.
+  - Rules out `FORCE_HYPERLINK` and server-wide `terminal-features`:
+    - on tmux 3.2 and 3.3, `FORCE_HYPERLINK` made Claude Code print a
+      markdown link's label and no URL;
+    - a server option would change a developer's own tmux;
+    - before 3.2 an unknown flag aborts the whole command and the agent
+      would not start.
+- OSC 8 links ask before opening and only open `http(s)`, as #92 set.
