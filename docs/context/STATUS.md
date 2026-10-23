@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-22, later (**#91** open: hardening of D-040 main deploys, D-041, challenger running; production still **v0.3.0**, the owner deploys `main` by hand with `install.sh update`; don't run `infra/ci/install.sh` before #91 merges. Earlier today: #87 merged (T3 executor stop lifecycle), #88 merged (mobile), #89 merged (every green commit on main deploys, D-040); D-039's recovery exception for the worker was left out of #87 and landed in **#90**, merged (`ca94351`); five checks green on `main` after it. Earlier: 2026-10-21, see the log)
+Last updated: 2026-10-23 (**#91** fixes from its second challenge in `f3de73e`, updated with `main` in `85f6dc7`; third challenge running. Production checked: v0.3.0 up, healthy, nightly backup OK; still not redeployed, the owner runs it. Earlier: 2026-10-22, see the log)
 
 ## Where we are
 
