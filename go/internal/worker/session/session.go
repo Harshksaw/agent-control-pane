@@ -272,7 +272,9 @@ func (b *TmuxBackend) Start(ctx context.Context, cols, rows uint16) (Terminal, e
 		b.Log.Info("joining the existing tmux session; it keeps the history limit it was created with",
 			slog.String("tmux_session", b.Tmux.Session), slog.Int("history_limit", b.Tmux.HistoryLimit))
 	}
-	prog, args := b.Tmux.NewSessionArgs(b.Dir, b.Prog, b.Args, b.Options...)
+	tm := b.Tmux
+	tm.ViewerFeatures = tm.SupportsViewerFeatures(ctx)
+	prog, args := tm.NewSessionArgs(b.Dir, b.Prog, b.Args, b.Options...)
 	// Not bound to ctx: exec would SIGKILL the client when ctx ends. The
 	// runtime hangs it up instead, which lets tmux detach it cleanly.
 	s, err := pty.Start(context.Background(), pty.Spec{Prog: prog, Args: args, Dir: b.Dir, Cols: cols, Rows: rows})

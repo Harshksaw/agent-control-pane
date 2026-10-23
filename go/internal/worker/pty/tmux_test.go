@@ -229,12 +229,39 @@ func TestNewSessionArgsWithoutAHistoryLimitLeavesTmuxDefault(t *testing.T) {
 		t.Fatalf("args = %v, want no history-limit when none is set", args)
 	}
 	_, args = pty.Tmux{Session: "s", HistoryLimit: 500}.NewSessionArgs("/w", "claude", nil)
-	want := []string{"start-server", ";",
-		"set-option", "-s", "terminal-features[90]", "*:clipboard:hyperlinks", ";",
-		"set-option", "-g", "history-limit", "500", ";",
+	want := []string{"start-server", ";", "set-option", "-g", "history-limit", "500", ";",
+		"new-session", "-A", "-s", "s", "-c", "/w", "claude"}
+	if !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q", args, want)
+	}
+}
+
+func TestNewSessionArgsWithViewerFeatures(t *testing.T) {
+	_, args := pty.Tmux{Session: "s", ViewerFeatures: true}.NewSessionArgs("/w", "claude", nil)
+	want := []string{"-T", "clipboard,hyperlinks",
 		"new-session", "-A", "-s", "s", "-e", "FORCE_HYPERLINK=1", "-c", "/w", "claude"}
 	if !slices.Equal(args, want) {
 		t.Fatalf("args = %q, want %q", args, want)
+	}
+}
+
+// tmux before 3.2 has neither -T nor new-session -e, and refuses the whole
+// command, so the agent would not start at all.
+func TestVersionAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{
+		"tmux 3.4\n":       true,
+		"tmux 3.2a":        true,
+		"tmux 3.10":        true,
+		"tmux next-3.6":    true,
+		"tmux 4.0":         true,
+		"tmux 3.1c":        false,
+		"tmux 2.9":         false,
+		"tmux openbsd-7.6": false,
+		"":                 false,
+	} {
+		if got := pty.VersionAtLeast(v, 3, 2); got != want {
+			t.Errorf("VersionAtLeast(%q, 3, 2) = %v, want %v", v, got, want)
+		}
 	}
 }
 
@@ -402,6 +429,10 @@ func waitFor(t *testing.T, ok func() bool) {
 func TestHyperlinksReachTheViewer(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
+	if !tm.SupportsViewerFeatures(ctx) {
+		t.Skip("tmux older than 3.2")
+	}
+	tm.ViewerFeatures = true
 	if out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket, "-f", "/dev/null",
 		"new-session", "-d", "-s", "other", "sleep 30").CombinedOutput(); err != nil {
 		t.Fatalf("start another session: %v: %s", err, out)
@@ -427,6 +458,7 @@ func TestHyperlinksReachTheViewer(t *testing.T) {
 func TestOnlyTmuxCopiesReachTheViewerClipboard(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
+	tm.ViewerFeatures = tm.SupportsViewerFeatures(ctx)
 
 	// base64: raw-copy, tmux-copy.
 	script := `printf '\033]52;c;cmF3LWNvcHk=\a'; printf tmux-copy | tmux load-buffer -w -; ` +
@@ -446,24 +478,31 @@ func TestOnlyTmuxCopiesReachTheViewerClipboard(t *testing.T) {
 	}
 }
 
-func TestReattachDoesNotRepeatTheViewerFeatures(t *testing.T) {
+// The features belong to the worker's client and its session: a developer's
+// own tmux server, and the sessions they start on it, are left as they were.
+func TestViewerFeaturesLeaveTheServerAlone(t *testing.T) {
 	ctx := context.Background()
 	tm := testTmux(t)
-	for range 2 {
-		prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "printf 'up\\n'; sleep 30"})
-		s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
-		if err != nil {
-			t.Fatalf("start: %v", err)
-		}
-		readUntil(t, s, "up")
-		_ = s.Close()
+	if !tm.SupportsViewerFeatures(ctx) {
+		t.Skip("tmux older than 3.2")
 	}
-	out, err := exec.CommandContext(ctx, "tmux", "-L", tm.Socket,
-		"show-options", "-s", "terminal-features").Output()
+	tm.ViewerFeatures = true
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "printf 'up\\n'; sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
 	if err != nil {
-		t.Fatalf("show-options: %v", err)
+		t.Fatalf("start: %v", err)
 	}
-	if n := strings.Count(string(out), "hyperlinks"); n != 1 {
-		t.Fatalf("terminal-features = %q, want the viewer's entry once", out)
+	defer func() { _ = s.Close() }()
+	readUntil(t, s, "up")
+
+	tmux := func(args ...string) string {
+		out, _ := exec.CommandContext(ctx, "tmux", append([]string{"-L", tm.Socket}, args...)...).CombinedOutput()
+		return string(out)
+	}
+	if got := tmux("show-options", "-s", "terminal-features"); strings.Contains(got, "hyperlinks") {
+		t.Fatalf("server terminal-features = %q, want them untouched", got)
+	}
+	if got := tmux("show-environment", "-g", "FORCE_HYPERLINK"); strings.Contains(got, "FORCE_HYPERLINK=") {
+		t.Fatalf("global environment = %q, want FORCE_HYPERLINK only in the session", got)
 	}
 }
