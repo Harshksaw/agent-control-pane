@@ -22,19 +22,39 @@ import (
 
 // fakeFiles records every FilesHandler call.
 type fakeFiles struct {
-	replies chan *workerv1.FilesReply
-	gone    chan string
+	replies chan filesFrom
+	gone    chan gateway.ConnID
+}
+
+type filesFrom struct {
+	conn     gateway.ConnID
+	workerID string
+	reply    *workerv1.FilesReply
 }
 
 func newFakeFiles() *fakeFiles {
-	return &fakeFiles{replies: make(chan *workerv1.FilesReply, 8), gone: make(chan string, 8)}
+	return &fakeFiles{replies: make(chan filesFrom, 8), gone: make(chan gateway.ConnID, 8)}
 }
 
-func (f *fakeFiles) FromWorker(_ context.Context, _ string, reply *workerv1.FilesReply) {
-	f.replies <- reply
+func (f *fakeFiles) FromWorker(_ context.Context, conn gateway.ConnID, workerID string, reply *workerv1.FilesReply) {
+	f.replies <- filesFrom{conn, workerID, reply}
 }
 
-func (f *fakeFiles) WorkerGone(_ context.Context, workerID string) { f.gone <- workerID }
+func (f *fakeFiles) ConnGone(_ context.Context, conn gateway.ConnID) { f.gone <- conn }
+
+// sendFiles queues a file request for the worker and returns the connection
+// it went on, retrying until the connection has registered: the welcome is
+// sent just before that.
+func sendFiles(t *testing.T, reg *gateway.Registry, workerID string) gateway.ConnID {
+	t.Helper()
+	var conn gateway.ConnID
+	eventually(t, "the connection registers", func() bool {
+		c, err := reg.SendConn(workerID, filesRequest(ids.New(ids.FilesRequest)))
+		conn = c
+		return err == nil
+	})
+	return conn
+}
 
 // startGatewayFiles is startGateway with a files handler (nil: no file
 // browser) and no session handler.
@@ -113,19 +133,20 @@ func TestFilesRepliesReachTheHandlerOnlyOnANegotiatedConnection(t *testing.T) {
 		}
 		select {
 		case r := <-files.replies:
-			t.Fatalf("handler got %v from a worker that never listed %q", r, workerws.FeatureFileBrowser)
+			t.Fatalf("handler got %v from a worker that never listed %q", r.reply, workerws.FeatureFileBrowser)
 		default:
 		}
 	})
 	t.Run("worker with the feature", func(t *testing.T) {
 		files := newFakeFiles()
-		tg, _ := startGatewayFiles(t, files)
+		tg, reg := startGatewayFiles(t, files)
 		w := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureFileBrowser)
+		conn := sendFiles(t, reg, w.id)
 		w.write(filesReply("freq_routed"))
 		select {
 		case r := <-files.replies:
-			if r.GetRequestId() != "freq_routed" {
-				t.Fatalf("reply = %v, want freq_routed", r)
+			if r.reply.GetRequestId() != "freq_routed" || r.workerID != w.id || r.conn != conn {
+				t.Fatalf("reply %v from %s on %d, want freq_routed from %s on %d", r.reply, r.workerID, r.conn, w.id, conn)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatal("the reply never reached the handler")
@@ -161,17 +182,43 @@ func TestRegistrySendsFilesRequestsOnlyOnANegotiatedConnection(t *testing.T) {
 	}
 }
 
-func TestFilesHandlerHearsTheWorkerGo(t *testing.T) {
+func TestFilesHandlerHearsTheConnectionGo(t *testing.T) {
 	files := newFakeFiles()
-	tg, _ := startGatewayFiles(t, files)
+	tg, reg := startGatewayFiles(t, files)
 	w := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureFileBrowser)
+	conn := sendFiles(t, reg, w.id)
 	_ = w.conn.CloseNow()
 	select {
-	case id := <-files.gone:
-		if id != w.id {
-			t.Fatalf("WorkerGone(%s), want %s", id, w.id)
+	case got := <-files.gone:
+		if got != conn {
+			t.Fatalf("ConnGone(%d), want %d", got, conn)
 		}
 	case <-time.After(5 * time.Second):
-		t.Fatal("WorkerGone never ran")
+		t.Fatal("ConnGone never ran")
+	}
+}
+
+// A request sent on a connection that a newer one replaced can never be
+// answered: the handler hears that connection go too, and the newer
+// connection has another id.
+func TestFilesHandlerHearsASupersededConnectionGo(t *testing.T) {
+	files := newFakeFiles()
+	tg, reg := startGatewayFiles(t, files)
+	workerID := ids.New(ids.Worker)
+	first := dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	old := sendFiles(t, reg, workerID)
+	dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	// Reading lets the gateway's close handshake with the old connection end.
+	first.expectClose()
+	select {
+	case got := <-files.gone:
+		if got != old {
+			t.Fatalf("ConnGone(%d), want the superseded %d", got, old)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("ConnGone never ran for the superseded connection")
+	}
+	if fresh := sendFiles(t, reg, workerID); fresh == old {
+		t.Fatalf("the newer connection has the old id %d", old)
 	}
 }

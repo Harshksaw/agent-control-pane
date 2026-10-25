@@ -387,8 +387,10 @@ paths:
         The control plane relays the answer and never stores or logs it.
         Folders come first, then files, by name; at most 2,000 entries
         (truncated). Inside a git repository, entries carry git badges and
-        the listing names the branch. The answer comes within 10 seconds or
-        is 504. Never cached (Cache-Control: no-store).
+        the listing names the branch. The worker gives up after 8 seconds
+        (502 worker_error, for example a read stuck on a hung network file
+        system); no complete answer within 10 seconds is 504. Never cached
+        (Cache-Control: no-store).
       parameters:
         - name: id
           in: path
@@ -802,7 +804,7 @@ components:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     FilesWorkerError:
-      description: The worker could not answer, or its answer was malformed or too large (code worker_error)
+      description: The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, or was too large (more than 4 MiB of listing or 512 KiB of file) (code worker_error)
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

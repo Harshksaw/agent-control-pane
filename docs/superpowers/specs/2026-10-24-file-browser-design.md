@@ -328,7 +328,7 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
 | 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
-| 502 | `worker_error` | A malformed or oversized answer (more than 1 MiB of listing or 512 KiB of file, the wrong kind of part, a checksum mismatch), or the worker's `CODE_FAILED` |
+| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a part whose index is not the next, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s deadline included |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
 OpenAPI and `@ro/api-client` are regenerated (`task generate`).

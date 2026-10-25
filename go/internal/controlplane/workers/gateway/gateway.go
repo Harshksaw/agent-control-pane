@@ -113,10 +113,12 @@ type ExecutionHandler interface {
 // connection negotiated file_browser. Called from the connection's read loop;
 // it must not block.
 type FilesHandler interface {
-	FromWorker(ctx context.Context, workerID string, reply *workerv1.FilesReply)
-	// WorkerGone runs once when the worker's connection ends, as
-	// SessionHandler.WorkerGone does.
-	WorkerGone(ctx context.Context, workerID string)
+	// FromWorker takes a reply that arrived on connection conn.
+	FromWorker(ctx context.Context, conn ConnID, workerID string, reply *workerv1.FilesReply)
+	// ConnGone runs once when a connection that negotiated file_browser
+	// ends, whether or not a newer connection replaced it: a request sent
+	// on it can no longer be answered.
+	ConnGone(ctx context.Context, conn ConnID)
 }
 
 // Handler accepts worker connections.
@@ -379,19 +381,19 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	stopWriter()
 	<-writerDone
 	unregister(func() {
-		if h.sessions == nil && h.files == nil {
+		if h.sessions == nil {
 			return
 		}
 		// Like closeSession, this must run even during shutdown.
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if h.sessions != nil {
-			h.sessions.WorkerGone(goneCtx, workerID)
-		}
-		if h.files != nil {
-			h.files.WorkerGone(goneCtx, workerID)
-		}
+		h.sessions.WorkerGone(goneCtx, workerID)
 	})
+	if h.files != nil && out.files {
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		h.files.ConnGone(goneCtx, out.id)
+		cancel()
+	}
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
@@ -473,7 +475,7 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				log.Debug("ignoring a file browser reply on a connection without the feature")
 				continue
 			}
-			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, workerID, b.FilesReply) }) {
+			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

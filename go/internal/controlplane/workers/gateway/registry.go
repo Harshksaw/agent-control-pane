@@ -4,6 +4,7 @@ import (
 	"errors"
 	"hash/fnv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -28,6 +29,12 @@ var ErrAnotherInstance = errors.New("another instance of this worker is connecte
 // without managed_runs. It was not queued.
 var ErrFeatureNotNegotiated = errors.New("the worker's connection did not negotiate the feature this message needs")
 
+// ConnID names one worker connection. IDs are never reused within a
+// process, so a reply can be matched to the connection its request went on.
+type ConnID uint64
+
+var lastConnID atomic.Uint64
+
 // outboundCapacity is how many frames may wait for a connection's writer.
 const outboundCapacity = 256
 
@@ -36,6 +43,7 @@ const outboundCapacity = 256
 // It also stands for the connection's generation in the Registry: only the
 // worker's current Outbound may route session messages or receive sends.
 type Outbound struct {
+	id      ConnID
 	ch      chan *workerv1.ControlPlaneMessage
 	retired chan struct{} // closed when a newer connection replaces this one
 
@@ -53,8 +61,11 @@ type Outbound struct {
 }
 
 func newOutbound(n int) *Outbound {
-	return &Outbound{ch: make(chan *workerv1.ControlPlaneMessage, n), retired: make(chan struct{}), revoked: make(chan struct{})}
+	return &Outbound{id: ConnID(lastConnID.Add(1)), ch: make(chan *workerv1.ControlPlaneMessage, n), retired: make(chan struct{}), revoked: make(chan struct{})}
 }
+
+// ID names the connection behind o.
+func (o *Outbound) ID() ConnID { return o.id }
 
 // Retired is closed when a newer connection from the same worker replaces
 // this one. The gateway then closes this connection.
@@ -244,29 +255,35 @@ func (r *Registry) Disconnect(workerID string) {
 // connection that negotiated managed_runs, so a worker without the feature,
 // such as an older ro-worker, is never sent a run: ErrFeatureNotNegotiated.
 func (r *Registry) Send(workerID string, msg *workerv1.ControlPlaneMessage) error {
+	_, err := r.SendConn(workerID, msg)
+	return err
+}
+
+// SendConn is Send, and also names the connection msg was queued on.
+func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) (ConnID, error) {
 	r.mu.Lock()
 	o, ok := r.conns[workerID]
 	r.mu.Unlock()
 	if !ok {
-		return ErrWorkerOffline
+		return 0, ErrWorkerOffline
 	}
 	if !o.managedRuns && workerws.IsExecutionMessage(msg) {
-		return ErrFeatureNotNegotiated
+		return 0, ErrFeatureNotNegotiated
 	}
 	switch msg.GetBody().(type) {
 	case *workerv1.ControlPlaneMessage_SessionStart, *workerv1.ControlPlaneMessage_SessionEnd:
 		if !o.parallel {
-			return ErrFeatureNotNegotiated
+			return 0, ErrFeatureNotNegotiated
 		}
 	case *workerv1.ControlPlaneMessage_FilesRequest:
 		if !o.files {
-			return ErrFeatureNotNegotiated
+			return 0, ErrFeatureNotNegotiated
 		}
 	}
 	if !o.enqueue(msg) {
-		return ErrQueueFull
+		return 0, ErrQueueFull
 	}
-	return nil
+	return o.id, nil
 }
 
 // Terminals reports whether the worker is connected and negotiated parallel

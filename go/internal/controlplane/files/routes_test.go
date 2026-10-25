@@ -64,7 +64,7 @@ func contentPath(p string, sensitive bool) string {
 
 func TestListingJSON(t *testing.T) {
 	w := serve(t, owner, listPath(""), func(svc *files.Service, req *workerv1.FilesRequest) {
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
 			Path: "/home/ro-agent", Root: "/home/ro-agent",
 			Entries: []*workerv1.DirectoryListing_Entry{
 				{Name: "projects", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, Size: 4096},
@@ -106,7 +106,7 @@ func TestContentJSON(t *testing.T) {
 	t.Run("text, with invalid UTF-8 replaced", func(t *testing.T) {
 		data := []byte("caf\xe9\n")
 		w := serve(t, owner, contentPath("/home/ro-agent/a.txt", false), func(svc *files.Service, req *workerv1.FilesRequest) {
-			svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+			svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
 				Path: "/home/ro-agent/a.txt", Size: 5, Data: data, Sha256: sum(data),
 			}))
 		})
@@ -123,7 +123,7 @@ func TestContentJSON(t *testing.T) {
 	})
 	t.Run("binary", func(t *testing.T) {
 		w := serve(t, owner, contentPath("/home/ro-agent/a.bin", false), func(svc *files.Service, req *workerv1.FilesRequest) {
-			svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+			svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
 				Path: "/home/ro-agent/a.bin", Size: 3, Binary: true,
 			}))
 		})
@@ -139,7 +139,7 @@ func TestContentJSON(t *testing.T) {
 		var sent bool
 		serve(t, owner, contentPath("/home/ro-agent/.env", true), func(svc *files.Service, req *workerv1.FilesRequest) {
 			sent = req.GetRead().GetAllowSensitive()
-			svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
+			svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
 		})
 		if !sent {
 			t.Fatal("allow_sensitive=1 was not passed on")
@@ -168,7 +168,7 @@ func TestGitInfoJSON(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := serve(t, owner, listPath("/home/ro-agent/web"), func(svc *files.Service, req *workerv1.FilesRequest) {
-				svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+				svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
 					Path: "/home/ro-agent/web", Root: "/home/ro-agent", Parent: "/home/ro-agent", Git: tc.git,
 				}))
 			})
@@ -191,7 +191,7 @@ func TestGitInfoJSON(t *testing.T) {
 func TestRouteErrors(t *testing.T) {
 	refuse := func(code workerv1.FilesError_Code) func(*files.Service, *workerv1.FilesRequest) {
 		return func(svc *files.Service, req *workerv1.FilesRequest) {
-			svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), code, ""))
+			svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), code, ""))
 		}
 	}
 	for _, tc := range []struct {

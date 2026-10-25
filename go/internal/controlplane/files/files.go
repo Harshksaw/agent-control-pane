@@ -2,7 +2,7 @@
 // their answers back (D-047, docs/superpowers/specs/2026-10-24-file-browser-design.md).
 //
 // It stores nothing. A call lives in memory until the worker's last part
-// arrives, its deadline passes, or the worker's connection ends. File names
+// arrives, its deadline passes, or the connection it was sent on ends. File names
 // and contents are never logged: logs carry request ids and error codes.
 package files
 
@@ -50,11 +50,13 @@ const (
 	// MaxInFlight bounds one worker's calls at once.
 	MaxInFlight = 4
 	// DefaultTimeout bounds a call, from sending it to its last part. The
-	// worker gives up on a request after the same 10 s; a reply that arrives
-	// after the call ended is dropped.
+	// worker answers CODE_FAILED "timed out" at its own 8 s deadline, so a
+	// hung read reaches the owner as 502 worker_error before this 504. A
+	// reply that arrives after the call ended is dropped.
 	DefaultTimeout = 10 * time.Second
-	// MaxListingBytes bounds the encoded parts of one listing.
-	MaxListingBytes = 1 << 20
+	// MaxListingBytes bounds one listing: the sum of its parts' proto.Size
+	// of their DirectoryListing.
+	MaxListingBytes = 4 << 20
 	// MaxPreviewBytes is the worker's preview cap. More file bytes than this
 	// is a bad reply.
 	MaxPreviewBytes = 512 << 10
@@ -66,7 +68,8 @@ const (
 // Conns reaches workers' live connections: *gateway.Registry.
 type Conns interface {
 	Files(workerID string) (connected, supported bool)
-	Send(workerID string, msg *workerv1.ControlPlaneMessage) error
+	// SendConn queues msg and names the connection it went on.
+	SendConn(workerID string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error)
 }
 
 // OwnerCheck returns an error wrapping store.ErrNotFound unless the worker
@@ -139,9 +142,10 @@ const (
 // call is one request waiting for its worker's replies.
 type call struct {
 	workerID string
+	conn     gateway.ConnID // the connection the request went on
 	kind     kind
 	parts    []*workerv1.FilesReply
-	bytes    int // encoded size of parts, for a listing; file bytes, for a read
+	bytes    int // encoded size of parts' listings, for a listing; file bytes, for a read
 	err      error
 	done     chan struct{}
 	finished bool
@@ -261,11 +265,14 @@ func (s *Service) do(ctx context.Context, accountID, workerID string, k kind, re
 	}
 	s.calls[id] = c
 	s.inFlight[workerID]++
+	req.RequestId = id
+	// Sent under the lock, so no reply is matched before the call knows the
+	// connection it went on. SendConn never blocks.
+	conn, err := s.conns.SendConn(workerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_FilesRequest{FilesRequest: req}})
+	c.conn = conn
 	s.mu.Unlock()
 	defer s.forget(id)
-
-	req.RequestId = id
-	if err := s.conns.Send(workerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_FilesRequest{FilesRequest: req}}); err != nil {
+	if err != nil {
 		switch {
 		case errors.Is(err, gateway.ErrWorkerOffline):
 			return nil, ErrWorkerOffline
@@ -295,20 +302,28 @@ func (s *Service) do(ctx context.Context, accountID, workerID string, k kind, re
 	return c.parts, nil
 }
 
-// FromWorker takes one reply. A reply for a call that is unknown, finished,
-// or another worker's is dropped.
-func (s *Service) FromWorker(_ context.Context, workerID string, reply *workerv1.FilesReply) {
+// FromWorker takes one reply that arrived on connection conn. Replies are
+// matched by connection and request id: one for a call that is unknown,
+// finished, or sent on another connection (or to another worker) is dropped
+// and leaves the call waiting.
+func (s *Service) FromWorker(_ context.Context, conn gateway.ConnID, workerID string, reply *workerv1.FilesReply) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	c, ok := s.calls[reply.GetRequestId()]
-	if !ok || c.workerID != workerID || c.finished {
+	if !ok || c.conn != conn || c.workerID != workerID || c.finished {
 		s.log.Debug("dropping a file reply for no waiting request", slog.String("request_id", reply.GetRequestId()))
 		return
 	}
-	// An error is the worker's final answer, last or not: parts before it
-	// are discarded.
+	// An error is the worker's final answer at any index, last or not:
+	// parts before it are discarded.
 	if e := reply.GetError(); e != nil {
 		s.finishLocked(c, workerError(e))
+		return
+	}
+	// Parts count from 0 with no gap, so a part lost on the way fails the
+	// call instead of shortening the answer.
+	if want := uint32(len(c.parts)); reply.GetPart() != want {
+		s.finishLocked(c, fmt.Errorf("%w: part %d where %d was next", ErrBadReply, reply.GetPart(), want))
 		return
 	}
 	switch c.kind {
@@ -317,7 +332,7 @@ func (s *Service) FromWorker(_ context.Context, workerID string, reply *workerv1
 			s.finishLocked(c, fmt.Errorf("%w: expected a listing", ErrBadReply))
 			return
 		}
-		c.bytes += proto.Size(reply)
+		c.bytes += proto.Size(reply.GetListing())
 		if c.bytes > MaxListingBytes {
 			s.finishLocked(c, fmt.Errorf("%w: the listing is larger than %d bytes", ErrBadReply, MaxListingBytes))
 			return
@@ -339,13 +354,13 @@ func (s *Service) FromWorker(_ context.Context, workerID string, reply *workerv1
 	}
 }
 
-// WorkerGone fails the worker's waiting calls: as offline when nothing had
-// arrived, as timed out when the reply stopped part-way.
-func (s *Service) WorkerGone(_ context.Context, workerID string) {
+// ConnGone fails the calls sent on a connection that ended: as offline when
+// nothing had arrived, as timed out when the reply stopped part-way.
+func (s *Service) ConnGone(_ context.Context, conn gateway.ConnID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, c := range s.calls {
-		if c.workerID != workerID || c.finished {
+		if c.conn != conn || c.finished {
 			continue
 		}
 		if len(c.parts) == 0 {

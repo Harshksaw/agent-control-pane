@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
@@ -25,6 +27,8 @@ var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
 const (
 	owner    = "acct_owner"
 	workerID = "worker_01j00000000000000000000000"
+	// testConn is the connection fakeConns sends on.
+	testConn gateway.ConnID = 7
 )
 
 // fakeConns stands in for the gateway's registry: one worker, whose sends
@@ -49,15 +53,15 @@ func (f *fakeConns) Files(id string) (bool, bool) {
 	return f.connected, f.supported
 }
 
-func (f *fakeConns) Send(_ string, msg *workerv1.ControlPlaneMessage) error {
+func (f *fakeConns) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error) {
 	f.mu.Lock()
 	err := f.sendErr
 	f.mu.Unlock()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	f.sent <- msg.GetFilesRequest()
-	return nil
+	return testConn, nil
 }
 
 func ownedBy(account string) files.OwnerCheck {
@@ -114,6 +118,28 @@ func nextRequest(t *testing.T, conns *fakeConns) *workerv1.FilesRequest {
 	}
 }
 
+// part sets a reply's index.
+func part(r *workerv1.FilesReply, n uint32) *workerv1.FilesReply {
+	r.Part = n
+	return r
+}
+
+// listingOfSize returns a one-entry listing whose proto.Size is exactly n.
+func listingOfSize(t *testing.T, n int) *workerv1.DirectoryListing {
+	t.Helper()
+	of := func(l int) *workerv1.DirectoryListing {
+		return &workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: []*workerv1.DirectoryListing_Entry{{Name: strings.Repeat("n", l)}}}
+	}
+	base := proto.Size(of(n/2)) - n/2
+	for l := n - base - 4; l <= n-base+4; l++ {
+		if l >= 0 && proto.Size(of(l)) == n {
+			return of(l)
+		}
+	}
+	t.Fatalf("no listing of exactly %d bytes", n)
+	return nil
+}
+
 func listing(id string, last bool, l *workerv1.DirectoryListing) *workerv1.FilesReply {
 	return &workerv1.FilesReply{RequestId: id, Last: last, Body: &workerv1.FilesReply_Listing{Listing: l}}
 }
@@ -164,20 +190,20 @@ func TestListJoinsTheWorkersParts(t *testing.T) {
 		t.Fatalf("request id %q, want a freq_ id", req.GetRequestId())
 	}
 	ctx := context.Background()
-	svc.FromWorker(ctx, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{
+	svc.FromWorker(ctx, testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{
 		Path: "/home/ro-agent/projects/website", Root: "/home/ro-agent", Parent: "/home/ro-agent/projects",
 		Git: &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 2, HasUpstream: true},
 		Entries: []*workerv1.DirectoryListing_Entry{
 			{Name: "src", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, Size: 4096, ChangedInside: true},
 		},
 	}))
-	svc.FromWorker(ctx, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+	svc.FromWorker(ctx, testConn, workerID, part(listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
 		Entries: []*workerv1.DirectoryListing_Entry{
 			{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 12, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
 			{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, OutsideRoot: true},
 		},
 		Truncated: true,
-	}))
+	}), 1))
 	r := waitList(t, res)
 	if r.err != nil {
 		t.Fatal(r.err)
@@ -216,12 +242,12 @@ func TestReadChecksTheContentAgainstItsChecksum(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/projects/website/README.md", false)
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), false, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), false, &workerv1.FileContent{
 			Path: "/home/ro-agent/projects/website/README.md", Size: 12, Data: data[:5],
 		}))
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, part(content(req.GetRequestId(), true, &workerv1.FileContent{
 			Data: data[5:], Sha256: sum(data),
-		}))
+		}), 1))
 		r := waitRead(t, res)
 		if r.err != nil {
 			t.Fatal(r.err)
@@ -234,7 +260,7 @@ func TestReadChecksTheContentAgainstItsChecksum(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/a.txt", false)
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
 			Path: "/home/ro-agent/a.txt", Size: 12, Data: data, Sha256: sum([]byte("something else")),
 		}))
 		if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) {
@@ -245,7 +271,7 @@ func TestReadChecksTheContentAgainstItsChecksum(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/a.bin", false)
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
 			Path: "/home/ro-agent/a.bin", Size: 3, Binary: true, Data: []byte{0, 1, 2},
 		}))
 		if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) {
@@ -256,7 +282,7 @@ func TestReadChecksTheContentAgainstItsChecksum(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/a.bin", false)
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
 			Path: "/home/ro-agent/a.bin", Size: 3, Binary: true,
 		}))
 		if r := waitRead(t, res); r.err != nil || !r.c.Binary {
@@ -290,7 +316,7 @@ func TestWorkerRefusalsBecomeErrors(t *testing.T) {
 			svc, conns := newService(t, 0)
 			res := startList(svc, "")
 			req := nextRequest(t, conns)
-			svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), code, "detail\x1b[31m with a control"))
+			svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), code, "detail\x1b[31m with a control"))
 			r := waitList(t, res)
 			if !errors.Is(r.err, want) {
 				t.Fatalf("err = %v, want %v", r.err, want)
@@ -370,7 +396,7 @@ func TestAWorkerHasAtMostFourCallsInFlight(t *testing.T) {
 		t.Fatalf("fifth call: err = %v, want ErrBusy", err)
 	}
 	for _, r := range reqs {
-		svc.FromWorker(context.Background(), workerID, listing(r.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		svc.FromWorker(context.Background(), testConn, workerID, listing(r.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
 	}
 	for _, w := range waiting {
 		if r := waitList(t, w); r.err != nil {
@@ -380,7 +406,7 @@ func TestAWorkerHasAtMostFourCallsInFlight(t *testing.T) {
 	// The finished calls no longer count.
 	res := startList(svc, "")
 	req := nextRequest(t, conns)
-	svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+	svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
 	if r := waitList(t, res); r.err != nil {
 		t.Fatalf("after the first four finished: %v", r.err)
 	}
@@ -395,7 +421,7 @@ func TestACallEndsAtItsDeadline(t *testing.T) {
 		t.Fatalf("err = %v, want ErrTimeout", r.err)
 	}
 	// A late reply finds nothing waiting, and changes nothing.
-	svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+	svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
 }
 
 func TestACallEndsWithItsContext(t *testing.T) {
@@ -418,12 +444,12 @@ func TestACallEndsWithItsContext(t *testing.T) {
 	}
 }
 
-func TestWorkerGoneFailsItsCalls(t *testing.T) {
+func TestConnGoneFailsItsCalls(t *testing.T) {
 	t.Run("before any part", func(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		nextRequest(t, conns)
-		svc.WorkerGone(context.Background(), workerID)
+		svc.ConnGone(context.Background(), testConn)
 		if r := waitList(t, res); !errors.Is(r.err, files.ErrWorkerOffline) {
 			t.Fatalf("err = %v, want ErrWorkerOffline", r.err)
 		}
@@ -432,18 +458,18 @@ func TestWorkerGoneFailsItsCalls(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
-		svc.WorkerGone(context.Background(), workerID)
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		svc.ConnGone(context.Background(), testConn)
 		if r := waitList(t, res); !errors.Is(r.err, files.ErrTimeout) {
 			t.Fatalf("err = %v, want ErrTimeout", r.err)
 		}
 	})
-	t.Run("another worker's calls are left alone", func(t *testing.T) {
+	t.Run("another connection's calls are left alone", func(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.WorkerGone(context.Background(), "worker_01j00000000000000000000009")
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		svc.ConnGone(context.Background(), testConn+1)
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
 		if r := waitList(t, res); r.err != nil {
 			t.Fatal(r.err)
 		}
@@ -454,10 +480,10 @@ func TestAReplyFromAnotherWorkerIsDropped(t *testing.T) {
 	svc, conns := newService(t, 0)
 	res := startList(svc, "")
 	req := nextRequest(t, conns)
-	svc.FromWorker(context.Background(), "worker_01j00000000000000000000009", listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+	svc.FromWorker(context.Background(), testConn, "worker_01j00000000000000000000009", listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
 		Path: "/home/intruder",
 	}))
-	svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+	svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
 	r := waitList(t, res)
 	if r.err != nil {
 		t.Fatal(r.err)
@@ -467,12 +493,93 @@ func TestAReplyFromAnotherWorkerIsDropped(t *testing.T) {
 	}
 }
 
+// Replies are matched by connection and request id: a reply on another
+// connection than the request's, such as the worker's newer one, is dropped
+// and leaves the call waiting for its own.
+func TestAReplyOnAnotherConnectionIsDropped(t *testing.T) {
+	svc, conns := newService(t, 0)
+	res := startList(svc, "")
+	req := nextRequest(t, conns)
+	svc.FromWorker(context.Background(), testConn+1, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/elsewhere"}))
+	svc.FromWorker(context.Background(), testConn+1, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
+	select {
+	case r := <-res:
+		t.Fatalf("a reply on another connection ended the call: %+v", r)
+	case <-time.After(50 * time.Millisecond):
+	}
+	svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+	if r := waitList(t, res); r.err != nil || r.l.Path != "/home/ro-agent" {
+		t.Fatalf("listing = %+v, %v; want the reply on the request's connection", r.l, r.err)
+	}
+}
+
+// Parts count from 0 with no gap and no repeat, so a part lost on the way
+// fails the call instead of shortening the answer. An error is accepted at
+// any index.
+func TestPartsMustArriveInOrder(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		parts []uint32
+	}{
+		{"a gap", []uint32{0, 2}},
+		{"a repeat", []uint32{0, 0}},
+		{"not starting at 0", []uint32{1}},
+	} {
+		t.Run("listing with "+tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startList(svc, "")
+			req := nextRequest(t, conns)
+			for i, n := range tc.parts {
+				svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), i == len(tc.parts)-1,
+					&workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: []*workerv1.DirectoryListing_Entry{{Name: fmt.Sprint(i)}}}), n))
+			}
+			if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) {
+				t.Fatalf("err = %v, want ErrBadReply", r.err)
+			}
+		})
+		t.Run("content with "+tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startRead(svc, "/home/ro-agent/a.txt", false)
+			req := nextRequest(t, conns)
+			for i, n := range tc.parts {
+				svc.FromWorker(context.Background(), testConn, workerID, part(content(req.GetRequestId(), i == len(tc.parts)-1,
+					&workerv1.FileContent{Path: "/home/ro-agent/a.txt", Data: []byte("x"), Sha256: sum([]byte("xx"))}), n))
+			}
+			if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) {
+				t.Fatalf("err = %v, want ErrBadReply", r.err)
+			}
+		})
+	}
+	t.Run("in order", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startList(svc, "")
+		req := nextRequest(t, conns)
+		for n := range uint32(3) {
+			svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), n == 2,
+				&workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: []*workerv1.DirectoryListing_Entry{{Name: fmt.Sprint(n)}}}), n))
+		}
+		if r := waitList(t, res); r.err != nil || len(r.l.Entries) != 3 {
+			t.Fatalf("listing = %+v, %v; want three entries", r.l, r.err)
+		}
+	})
+	t.Run("an error at any index", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startList(svc, "")
+		req := nextRequest(t, conns)
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		svc.FromWorker(context.Background(), testConn, workerID, part(refusal(req.GetRequestId(), workerv1.FilesError_CODE_PERMISSION_DENIED, ""), 9))
+		if r := waitList(t, res); !errors.Is(r.err, files.ErrPermissionDenied) {
+			t.Fatalf("err = %v, want ErrPermissionDenied, whatever the error's part", r.err)
+		}
+	})
+}
+
 func TestMalformedRepliesAreRefused(t *testing.T) {
 	t.Run("content for a listing", func(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{Path: "/x"}))
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{Path: "/x"}))
 		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) {
 			t.Fatalf("err = %v, want ErrBadReply", r.err)
 		}
@@ -481,7 +588,7 @@ func TestMalformedRepliesAreRefused(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{}))
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{}))
 		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) {
 			t.Fatalf("err = %v, want ErrBadReply", r.err)
 		}
@@ -490,17 +597,30 @@ func TestMalformedRepliesAreRefused(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		name := strings.Repeat("n", 200)
-		entries := make([]*workerv1.DirectoryListing_Entry, 200)
-		for i := range entries {
-			entries[i] = &workerv1.DirectoryListing_Entry{Name: name, Kind: workerv1.DirectoryListing_KIND_FILE}
+		// 4 MiB in 32 KiB parts, then one more small part.
+		chunk := listingOfSize(t, 32<<10)
+		n := uint32((4 << 20) / (32 << 10)) // the spec's 4 MiB
+		for i := range n {
+			svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), false, chunk), i))
 		}
-		// 30 parts of about 41 KiB: more than MaxListingBytes in all.
-		for i := 0; i < 30; i++ {
-			svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: entries}))
+		svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}), n))
+		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "larger than") {
+			t.Fatalf("err = %v, want ErrBadReply for the size", r.err)
 		}
-		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) {
-			t.Fatalf("err = %v, want ErrBadReply", r.err)
+	})
+	t.Run("a listing at the cap", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startList(svc, "")
+		req := nextRequest(t, conns)
+		// Exactly 4 MiB of DirectoryListing, however large the replies
+		// around them are.
+		chunk := listingOfSize(t, 32<<10)
+		n := uint32((4 << 20) / (32 << 10)) // the spec's 4 MiB
+		for i := range n {
+			svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), i == n-1, chunk), i))
+		}
+		if r := waitList(t, res); r.err != nil || len(r.l.Entries) != int(n) {
+			t.Fatalf("listing of %d entries, %v; want %d entries", len(r.l.Entries), r.err, n)
 		}
 	})
 	t.Run("a file over the cap", func(t *testing.T) {
@@ -508,10 +628,10 @@ func TestMalformedRepliesAreRefused(t *testing.T) {
 		res := startRead(svc, "/home/ro-agent/big.txt", false)
 		req := nextRequest(t, conns)
 		chunk := bytes.Repeat([]byte("a"), 48<<10)
-		for i := 0; i < 11; i++ {
-			svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), false, &workerv1.FileContent{Path: "/home/ro-agent/big.txt", Data: chunk}))
+		for i := range uint32(11) {
+			svc.FromWorker(context.Background(), testConn, workerID, part(content(req.GetRequestId(), false, &workerv1.FileContent{Path: "/home/ro-agent/big.txt", Data: chunk}), i))
 		}
-		if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) {
+		if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "bytes of file") {
 			t.Fatalf("err = %v, want ErrBadReply", r.err)
 		}
 	})
@@ -542,12 +662,12 @@ func TestPartsFollowTheSettledContract(t *testing.T) {
 		res := startRead(svc, "/home/ro-agent/a.txt", false)
 		req := nextRequest(t, conns)
 		first, last := []byte("hello "), []byte("world\n")
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), false, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), false, &workerv1.FileContent{
 			Path: "/home/ro-agent/a.txt", Size: 700 << 10, Truncated: true, Data: first, Sha256: "not the final sum",
 		}))
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+		svc.FromWorker(context.Background(), testConn, workerID, part(content(req.GetRequestId(), true, &workerv1.FileContent{
 			Path: "/elsewhere", Size: 1, Binary: false, Data: last, Sha256: sum(append(append([]byte{}, first...), last...)),
-		}))
+		}), 1))
 		r := waitRead(t, res)
 		if r.err != nil {
 			t.Fatal(r.err)
@@ -560,13 +680,13 @@ func TestPartsFollowTheSettledContract(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{
 			Path: "/home/ro-agent", Root: "/home/ro-agent", Truncated: true,
 			Git: &workerv1.GitInfo{RepoRoot: "/home/ro-agent", Branch: "main"},
 		}))
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+		svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
 			Path: "/elsewhere", Root: "/elsewhere", Git: &workerv1.GitInfo{Branch: "other"},
-		}))
+		}), 1))
 		r := waitList(t, res)
 		if r.err != nil {
 			t.Fatal(r.err)
@@ -582,8 +702,8 @@ func TestAnErrorAfterPartsEndsTheCall(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startList(svc, "")
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
-		svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_PERMISSION_DENIED, ""))
+		svc.FromWorker(context.Background(), testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_PERMISSION_DENIED, ""))
 		if r := waitList(t, res); !errors.Is(r.err, files.ErrPermissionDenied) {
 			t.Fatalf("err = %v, want ErrPermissionDenied", r.err)
 		}
@@ -592,8 +712,8 @@ func TestAnErrorAfterPartsEndsTheCall(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/a.txt", false)
 		req := nextRequest(t, conns)
-		svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), false, &workerv1.FileContent{Path: "/home/ro-agent/a.txt", Data: []byte("part")}))
-		svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
+		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), false, &workerv1.FileContent{Path: "/home/ro-agent/a.txt", Data: []byte("part")}))
+		svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
 		if r := waitRead(t, res); !errors.Is(r.err, files.ErrWorkerFailed) {
 			t.Fatalf("err = %v, want ErrWorkerFailed", r.err)
 		}
@@ -609,7 +729,7 @@ func TestAnErrorWithoutLastStillEndsTheCall(t *testing.T) {
 	req := nextRequest(t, conns)
 	reply := refusal(req.GetRequestId(), workerv1.FilesError_CODE_NOT_FOUND, "")
 	reply.Last = false
-	svc.FromWorker(context.Background(), workerID, reply)
+	svc.FromWorker(context.Background(), testConn, workerID, reply)
 	if r := waitList(t, res); !errors.Is(r.err, files.ErrPathNotFound) {
 		t.Fatalf("err = %v, want ErrPathNotFound", r.err)
 	}
@@ -625,13 +745,13 @@ func TestDetailsReachTheOwnerButNeverTheLogs(t *testing.T) {
 	res := startList(svc, "")
 	req := nextRequest(t, conns)
 	const secret = "/home/ro-agent/acme-merger-plans"
-	svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_PERMISSION_DENIED, "cannot read "+secret))
+	svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_PERMISSION_DENIED, "cannot read "+secret))
 	r := waitList(t, res)
 	if !errors.Is(r.err, files.ErrPermissionDenied) || !strings.Contains(r.err.Error(), secret) {
 		t.Fatalf("err = %v; want the worker's detail for the owner", r.err)
 	}
 	// A late reply for a finished call is logged too, by request id only.
-	svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, "late "+secret))
+	svc.FromWorker(context.Background(), testConn, workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, "late "+secret))
 	if strings.Contains(logs.String(), "acme-merger-plans") {
 		t.Fatalf("a file name reached the logs:\n%s", logs.String())
 	}

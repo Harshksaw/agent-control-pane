@@ -97,7 +97,7 @@ func TestListFilesThroughTheWorkersConnection(t *testing.T) {
 		select {
 		case msg := <-sent:
 			req := msg.GetFilesRequest()
-			e.files.FromWorker(context.Background(), id, &workerv1.FilesReply{
+			e.files.FromWorker(context.Background(), o.ID(), id, &workerv1.FilesReply{
 				RequestId: req.GetRequestId(), Last: true,
 				Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{
 					Path: "/home/ro-agent/projects", Root: "/home/ro-agent", Parent: "/home/ro-agent",
@@ -115,5 +115,44 @@ func TestListFilesThroughTheWorkersConnection(t *testing.T) {
 	if l["path"] != "/home/ro-agent/projects" || l["parent"] != "/home/ro-agent" ||
 		string(raw) != `[{"changed_inside":false,"git":null,"ignored":false,"invalid_name":false,"kind":"directory","modified_at":null,"name":"web","outside_root":false,"path":"/home/ro-agent/projects/web","sensitive":false,"size":null}]` {
 		t.Fatalf("listing = %v", l)
+	}
+}
+
+// A request is answered only on the connection it went on. The worker
+// reconnecting replaces that connection: a reply on the newer one is
+// dropped, and the old one ending answers 409 worker_offline.
+func TestAReplyOnTheWorkersNewerConnectionIsDropped(t *testing.T) {
+	e := newEnv(t, envOptions{files: true})
+	token := e.signIn(t)
+	id := e.openWorker(t, e.ownerID)
+	first, sent := gateway.NewTestFilesOutbound(8)
+	unregisterFirst := e.reg.Register(id, first)
+
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		var req *workerv1.FilesRequest
+		select {
+		case msg := <-sent:
+			req = msg.GetFilesRequest()
+		case <-time.After(5 * time.Second):
+			return
+		}
+		second, _ := gateway.NewTestFilesOutbound(8)
+		unregisterSecond := e.reg.Register(id, second)
+		defer unregisterSecond(nil)
+		e.files.FromWorker(context.Background(), second.ID(), id, &workerv1.FilesReply{
+			RequestId: req.GetRequestId(), Last: true,
+			Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{Path: "/home/ro-agent", Root: "/home/ro-agent"}},
+		})
+		// The first connection ends as the gateway ends a superseded one.
+		unregisterFirst(nil)
+		e.files.ConnGone(context.Background(), first.ID())
+	}()
+	var p map[string]any
+	code := e.get(t, token, "/api/v1/workers/"+id+"/files", &p)
+	<-ended
+	if code != http.StatusConflict || p["code"] != "worker_offline" {
+		t.Fatalf("list = %d %v, want 409 worker_offline: the reply on the newer connection must not answer", code, p)
 	}
 }
