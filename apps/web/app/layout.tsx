@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
 
+import { PRODUCT_DESCRIPTION, PRODUCT_NAME } from "@/lib/brand";
+
 import "./globals.css";
 
 export const viewport: Viewport = {
@@ -11,9 +13,9 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Remote Orchestrator",
-  description:
-    "Self-hosted control plane that runs Claude Code and Codex on your own machines and streams their live terminal to your browser.",
+  title: { default: PRODUCT_NAME, template: `%s · ${PRODUCT_NAME}` },
+  description: PRODUCT_DESCRIPTION,
+  applicationName: PRODUCT_NAME,
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {

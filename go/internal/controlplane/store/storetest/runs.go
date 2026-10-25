@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"sync"
@@ -25,6 +26,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ExecutionReportsRoundTrip":          testExecutionReports,
 	"EventsOnlyNextSeqAccepted":          testEventsContiguous,
 	"EventsGapAdvancesPastItsRange":      testEventsGap,
+	"EventsSeqsBoundedByMaxSeq":          testEventsSeqBound,
 	"EventsLostAckCompactionReplay":      testEventsLostAckCompaction,
 	"EventsIdenticalRepeatIgnored":       testEventsIdenticalRepeat,
 	"EventsDifferentRepeatIsIntegrity":   testEventsIntegrityError,
@@ -32,6 +34,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"AppendEventsRefusesNumberedEvents":  testAppendEventsRefusesSeq,
 	"ReportsRefusedFromWrongSender":      testReportFencing,
 	"RecoveryEndReportOnceFromRestarted": testRecoveryEndReport,
+	"AcceptanceRelayedByRestarted":       testAcceptanceRelayed,
 	"LateReportsAfterLost":               testLateReports,
 	"ApprovalRequestsFencedAndOnce":      testApprovalRequests,
 	"ApprovalRequestInsertedPending":     testApprovalInsertedPending,
@@ -126,7 +129,7 @@ func mustReport(t *testing.T, s store.Store, id string, rep store.Reporter, r ex
 
 func acceptAndRun(t *testing.T, s store.Store, f runFixture) {
 	t.Helper()
-	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree, Branch: branchName})
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting, WorktreePath: worktree, Branch: branchName})
 	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
 }
 
@@ -303,14 +306,14 @@ func testExecutionInsert(t *testing.T, s store.Store) {
 
 func testExecutionReports(t *testing.T, s store.Store) {
 	f := newRunFixture(t, s)
-	accepted := mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree, Branch: branchName})
+	accepted := mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting, WorktreePath: worktree, Branch: branchName})
 	if accepted.InstanceID != accepting || accepted.State != execution.StateAccepted || accepted.WorktreePath != worktree {
 		t.Fatalf("accepted = %+v", accepted)
 	}
 	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
 
 	// An illegal transition is refused and stores nothing.
-	if _, err := report(s, f.exec.ID, f.rep(accepting), execution.Accepted{}); !errors.Is(err, execution.ErrIllegalTransition) {
+	if _, err := report(s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting}); !errors.Is(err, execution.ErrIllegalTransition) {
 		t.Errorf("accept twice: err = %v, want ErrIllegalTransition", err)
 	}
 	end := execution.EndReport{
@@ -380,6 +383,40 @@ func testEventsGap(t *testing.T, s store.Store) {
 	wrong.Event.Type = events.ExecutionToolCallStarted
 	if _, err := ingest(s, f.exec.ID, f.rep(accepting), wrong); !errors.Is(err, execution.ErrInvalidSeq) {
 		t.Errorf("gap of the wrong type: err = %v", err)
+	}
+}
+
+// A gap reaching past execution.MaxSeq is refused whole, and changes
+// nothing: last_contiguous_seq + 1 never wraps, and every stored seq fits a
+// bigint and a JSON number.
+func testEventsSeqBound(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 1, 2)...)
+	for _, to := range []uint64{execution.MaxSeq + 1, math.MaxInt64, math.MaxUint64} {
+		_, err := ingest(s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, 3, "v1"), gapEvent(f.exec.ID, 4, to))
+		if !errors.Is(err, execution.ErrInvalidSeq) {
+			t.Errorf("gap to %d: err = %v, want ErrInvalidSeq", to, err)
+		}
+	}
+	if _, err := ingest(s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, execution.MaxSeq+1, "v1")); !errors.Is(err, execution.ErrInvalidSeq) {
+		t.Errorf("seq past MaxSeq: err = %v, want ErrInvalidSeq", err)
+	}
+	if e := getExec(t, s, f.exec.ID); e.LastContiguousSeq != 2 {
+		t.Fatalf("a refused batch moved last to %d", e.LastContiguousSeq)
+	}
+	wantSeqs(t, "stored", seqsOf(execEvents(t, s, f.exec.ID)), []uint64{1, 2})
+
+	// A gap up to MaxSeq itself is stored exactly; nothing can follow it.
+	res := mustIngest(t, s, f.exec.ID, f.rep(accepting), gapEvent(f.exec.ID, 3, execution.MaxSeq))
+	if res.LastContiguousSeq != execution.MaxSeq || getExec(t, s, f.exec.ID).LastContiguousSeq != execution.MaxSeq {
+		t.Fatalf("gap to MaxSeq: %+v", res)
+	}
+	if g := execEvents(t, s, f.exec.ID)[2]; g.Payload["covers_to"] != float64(execution.MaxSeq) {
+		t.Errorf("stored gap = %+v", g.Payload)
+	}
+	if _, err := ingest(s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, execution.MaxSeq+1, "v1")); !errors.Is(err, execution.ErrInvalidSeq) {
+		t.Errorf("seq after MaxSeq: err = %v, want ErrInvalidSeq", err)
 	}
 }
 
@@ -514,9 +551,11 @@ func testReportFencing(t *testing.T, s store.Store) {
 		}
 	}
 
-	_, err := report(s, f.exec.ID, other.rep(accepting), execution.Accepted{})
+	_, err := report(s, f.exec.ID, other.rep(accepting), execution.Accepted{InstanceID: accepting})
 	refused("accept from another worker", err)
-	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree})
+	_, err = report(s, f.exec.ID, f.rep(accepting), execution.Accepted{WorktreePath: worktree})
+	refused("an accept naming no accepting instance", err)
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting, WorktreePath: worktree})
 
 	_, err = report(s, f.exec.ID, other.rep(accepting), execution.Running{})
 	refused("report from another worker", err)
@@ -552,6 +591,40 @@ func testReportFencing(t *testing.T, s store.Store) {
 	if _, err := report(s, ids.New(ids.Execution), f.rep(accepting), execution.Running{}); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown execution: err = %v, want ErrNotFound", err)
 	}
+}
+
+// The accepting instance's acceptance never reached the control plane, and
+// a restarted instance answers the re-sent dispatch from its record: the
+// record's instance is the writer, and the restarted one gets only the
+// recovery end report (failure model F12).
+func testAcceptanceRelayed(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	f.session = openSession(t, s, f.worker, t0.Add(5*time.Minute))
+	got := mustReport(t, s, f.exec.ID, f.rep(restarted), execution.Accepted{InstanceID: accepting, WorktreePath: worktree})
+	if stored := getExec(t, s, f.exec.ID); !reflect.DeepEqual(got, stored) || stored.InstanceID != accepting ||
+		stored.State != execution.StateAccepted || stored.RecoveringInstanceID != "" {
+		t.Fatalf("after a relayed accept: %+v", stored)
+	}
+	refused := func(what string, err error) {
+		t.Helper()
+		if !errors.Is(err, execution.ErrReportRefused) {
+			t.Errorf("%s: err = %v, want ErrReportRefused", what, err)
+		}
+	}
+	_, err := ingest(s, f.exec.ID, f.rep(restarted), tool(f.exec.ID, 1)...)
+	refused("events from the relaying instance", err)
+	_, err = report(s, f.exec.ID, f.rep(restarted), execution.Running{})
+	refused("a state report from the relaying instance", err)
+
+	end := execution.EndReport{Outcome: execution.OutcomeFailed, StopReason: execution.StopWorkerRestarted,
+		Termination: execution.TerminationVerified}
+	mustReport(t, s, f.exec.ID, f.rep(restarted), end)
+	if stored := getExec(t, s, f.exec.ID); stored.RecoveringInstanceID != restarted || stored.InstanceID != accepting ||
+		stored.State != execution.StateEnded {
+		t.Fatalf("after the recovery end: %+v", stored)
+	}
+	_, err = report(s, f.exec.ID, f.rep(restarted), end)
+	refused("a second end from the relaying instance", err)
 }
 
 // One recovery end report from a restarted instance is accepted and recorded

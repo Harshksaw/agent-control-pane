@@ -174,6 +174,13 @@ message ExecutionAccepted {
   State state = 2;
   // Set when state is STATE_ENDED: the end report, as first sent.
   ExecutionEnded ended = 3;
+  // The worker process (its hello's instance_id) that accepted the
+  // execution, as the worker's record says. A restarted process answering
+  // a repeat dispatch names the earlier one, not itself: the control plane
+  // makes the named instance the execution's writer, and takes only a
+  // recovery end report from the sender (failure model F12). An acceptance
+  // without it is refused.
+  string instance_id = 4;
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -325,7 +332,8 @@ message LimitReached {
 // Stands for events the worker's bounded buffer dropped (failure model F9).
 // Its seq is covers_from, and it covers covers_from..covers_to inclusive.
 // The control plane keeps events it already accepted in that range and
-// advances last_contiguous_seq to covers_to.
+// advances last_contiguous_seq to covers_to. No seq, and no covers_to, may
+// exceed 2^53 - 1: the control plane refuses the batch that carries one.
 message Gap {
   uint64 covers_from = 1;
   uint64 covers_to = 2;

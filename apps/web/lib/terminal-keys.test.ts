@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { clipboardKey, opensLink, safeLink } from "./terminal-keys";
+import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "./terminal-keys";
 
 const key = (k: string, mods: Partial<KeyboardEvent> = {}) => ({
   type: "keydown",
@@ -84,5 +84,40 @@ describe("safeLink", () => {
     expect(safeLink("javascript:alert(1)")).toBeNull();
     expect(safeLink("file:///etc/passwd")).toBeNull();
     expect(safeLink("not a url")).toBeNull();
+  });
+});
+
+describe("osc52Text", () => {
+  const b64 = (text: string) => btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+
+  it("decodes the text to copy, UTF-8 included", () => {
+    expect(osc52Text(`c;${b64("hello")}`)).toBe("hello");
+    expect(osc52Text(`;${b64("naïve → ✓")}`)).toBe("naïve → ✓");
+  });
+
+  it("refuses a read, a clear and junk", () => {
+    expect(osc52Text("c;?")).toBeNull();
+    expect(osc52Text("c;")).toBeNull();
+    expect(osc52Text("c;not base64!")).toBeNull();
+    expect(osc52Text("no-separator")).toBeNull();
+  });
+
+  it("refuses a payload too large to be a copy", () => {
+    expect(osc52Text(`c;${"A".repeat(4 * 1024 * 1024 + 4)}`)).toBeNull();
+  });
+});
+
+describe("copyPreview", () => {
+  it("shows a short line whole", () => {
+    expect(copyPreview("npm test")).toBe('"npm test"');
+  });
+
+  it("reads CRLF and a final newline as a terminal writes them", () => {
+    expect(copyPreview("one\r\ntwo\r\n")).toBe('"one" (2 lines)');
+    expect(copyPreview("one\n")).toBe('"one"');
+  });
+
+  it("cuts a long first line and counts the lines", () => {
+    expect(copyPreview(`${"x".repeat(70)}\nsecond\nthird`, 10)).toBe('"xxxxxxxxxx…" (3 lines)');
   });
 });

@@ -82,7 +82,7 @@ func newLockFixture(t *testing.T, s store.Store) lockFixture {
 		if err := tx.InsertExecution(ctx, e); err != nil {
 			return err
 		}
-		for _, r := range []execution.Report{execution.Accepted{WorktreePath: "/srv/wt"}, execution.Running{}} {
+		for _, r := range []execution.Report{execution.Accepted{InstanceID: rep.InstanceID, WorktreePath: "/srv/wt"}, execution.Running{}} {
 			if _, err := tx.ReportExecution(ctx, e.ID, rep, r, lockT0); err != nil {
 				return err
 			}

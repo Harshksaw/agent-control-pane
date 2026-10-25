@@ -89,6 +89,13 @@ type Report interface{ report() }
 
 // Accepted: the worker wrote its execution record and holds the execution.
 type Accepted struct {
+	// InstanceID is the worker process that wrote the record, and so
+	// accepted the execution, as the record says. It becomes the
+	// execution's writer. It need not be the sender: a restarted process
+	// answers a re-sent dispatch from an earlier process's record, and then
+	// names that process. It is not the writer itself, so it may send only
+	// the recovery end report (failure model F12).
+	InstanceID   string
 	WorktreePath string
 	Branch       string
 }
@@ -127,7 +134,7 @@ func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (E
 		} else if e, err = e.moveTo(StateAccepted); err != nil {
 			return e, err
 		}
-		e.InstanceID, e.AcceptedAt = instanceID, &at
+		e.InstanceID, e.AcceptedAt = r.InstanceID, &at
 		e.WorktreePath, e.Branch = r.WorktreePath, r.Branch
 	case Refused:
 		switch {
@@ -166,9 +173,10 @@ func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (E
 // CheckSender decides whether the worker process instanceID of worker
 // workerID may send r about this execution. Only the worker it was
 // dispatched to may report on it. Before acceptance, any of that worker's
-// instances may accept or refuse it; afterwards only the accepting instance
-// may report, with one exception: one EndReport from a different instance
-// is accepted as the recovery end report of a restarted worker (failure
+// instances may accept or refuse it; an acceptance must name the instance
+// that accepted it (Accepted.InstanceID), which need not be the sender.
+// Afterwards only the accepting instance may report, with one exception:
+// one EndReport from a different instance is accepted as the recovery end report of a restarted worker (failure
 // model F4, F12), and recovery is true. After that, nothing more from the
 // recovering instance, or from any third instance, is accepted.
 //
@@ -184,8 +192,13 @@ func (e Execution) CheckSender(workerID, instanceID string, r Report) (recovery 
 	case instanceID == "":
 		return refuse("from no instance")
 	case e.InstanceID == "":
-		switch r.(type) {
-		case Accepted, Refused:
+		switch r := r.(type) {
+		case Accepted:
+			if r.InstanceID == "" {
+				return refuse("its acceptance names no accepting instance")
+			}
+			return false, nil
+		case Refused:
 			return false, nil
 		}
 		return refuse("not accepted yet")

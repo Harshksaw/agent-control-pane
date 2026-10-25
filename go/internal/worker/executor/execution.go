@@ -113,7 +113,7 @@ func (x *execution) reply() Reply {
 	if r.Silent {
 		return Reply{ExecutionID: x.id, Refused: "the execution ended under an earlier worker process, and its end could not be verified"}
 	}
-	return Reply{ExecutionID: x.id, State: r.State, End: r.End}
+	return Reply{ExecutionID: x.id, State: r.State, InstanceID: r.InstanceID, End: r.End}
 }
 
 // emit appends an event to the buffer, unless the end is already recorded:

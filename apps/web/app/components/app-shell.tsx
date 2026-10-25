@@ -9,10 +9,12 @@ import { Button } from "@ro/ui";
 import { api } from "@/lib/api";
 import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
+import { PRODUCT_NAME } from "@/lib/brand";
 import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
 import { SystemStatusPanel } from "../system-status";
+import { RunControlLockup } from "./run-control-icon";
 import { WorkerAvatar } from "./worker-avatar";
 
 const AddWorkerContext = createContext<() => void>(() => {});
@@ -153,14 +155,10 @@ export function AppShell({
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
               <Link
                 href="/"
+                aria-label={PRODUCT_NAME}
                 className="flex items-center gap-2 font-semibold tracking-tight text-zinc-900 hover:opacity-90 dark:text-zinc-100 transition-opacity shrink-0"
               >
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-500 text-xs font-black text-white shadow-sm shadow-blue-500/25 ring-1 ring-white/20">
-                  RO
-                </span>
-                <span className="hidden sm:inline font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-                  Remote Orchestrator
-                </span>
+                <RunControlLockup nameClassName="hidden sm:inline" />
               </Link>
 
               <span className="text-zinc-300 dark:text-zinc-700">/</span>

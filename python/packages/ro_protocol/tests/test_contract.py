@@ -106,6 +106,7 @@ def test_decodes_execution_accepted_and_refused() -> None:
     accepted = _worker("worker_message_execution_accepted_ended.binpb").execution_accepted
     assert accepted.state == execution_pb2.ExecutionAccepted.STATE_ENDED
     assert accepted.ended.outcome == execution_pb2.OUTCOME_LIMIT_REACHED
+    assert accepted.instance_id == "0a1b2c3d4e5f60718293a4b5c6d7e8f9"
     refused = _worker("worker_message_execution_refused.binpb").execution_refused
     assert refused.reason == execution_pb2.ExecutionRefused.REASON_LINGERING_UNAVAILABLE
     assert refused.detail == "isolation unavailable: enable lingering"

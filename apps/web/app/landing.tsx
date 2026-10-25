@@ -3,6 +3,10 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { PRODUCT_NAME, PRODUCT_TAGLINE } from "@/lib/brand";
+
+import { RunControlLockup } from "./components/run-control-icon";
+
 // The public landing page: what a signed-out visitor sees at "/". It is
 // deliberately honest about the split between what runs today and what the
 // product is being built toward (docs/product.md: the worker and the live
@@ -49,14 +53,14 @@ const TODAY = [
     body: "The worker connects to this control plane and keeps a session open. You open no inbound ports and expose no public SSH.",
   },
   {
-    icon: "🔒",
+    icon: "📭",
     title: "Your terminal stays yours",
-    body: "Terminal output is never stored, and input is only counted, never recorded — the same bytes in and out, nothing kept.",
+    body: "The control plane never stores terminal output, and input is only counted, never recorded. Scrollback stays in tmux on your machine.",
   },
   {
     icon: "🏠",
     title: "Yours to run",
-    body: "The control plane and its database run on your own server. Nothing sits between you and the machines you own.",
+    body: "The control plane and its database run on your own server. No third-party service sits between you and the machines you own.",
   },
 ];
 
@@ -275,14 +279,7 @@ export function Landing({
     <main className="mx-auto max-w-6xl px-4 py-8 sm:py-16">
       {/* ── Nav ─────────────────────────────────────────────── */}
       <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-        <span className="flex items-center gap-2.5 text-sm font-semibold tracking-tight">
-          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-gradient-to-br from-blue-600 via-indigo-600 to-blue-500 shadow-sm shadow-blue-500/25 ring-1 ring-white/20">
-            <span className="text-xs font-black text-white">RO</span>
-          </span>
-          <span className="font-bold tracking-tight text-zinc-900 dark:text-zinc-50">
-            Remote Orchestrator
-          </span>
-        </span>
+        <RunControlLockup className="gap-2.5 text-sm font-semibold tracking-tight" />
         <div className="flex items-center gap-2 sm:gap-3">
           <Link
             href="/install"
@@ -307,13 +304,12 @@ export function Landing({
           Self-hosted control plane for coding agents
         </p>
         <h1 className="mt-4 sm:mt-5 text-3xl font-semibold tracking-tight sm:text-5xl">
-          Run Claude Code and Codex on your own machines —{" "}
-          <span className="text-zinc-400">and watch them work.</span>
+          {PRODUCT_TAGLINE}
         </h1>
         <p className="mt-4 sm:mt-6 text-base sm:text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
-          Remote Orchestrator starts the agent on a machine you own and streams its live terminal to
-          your browser. Open a tab from anywhere, type into the same session, and close it without
-          stopping the work.
+          {PRODUCT_NAME} starts a coding agent such as Claude Code or Codex on a machine you own and
+          streams its live terminal to your browser. Open a tab from anywhere, type into the same
+          session, and close it without stopping the work.
         </p>
         <div className="mt-6 sm:mt-8 flex flex-wrap items-center gap-2.5 sm:gap-3">
           <Link
@@ -352,8 +348,8 @@ export function Landing({
         </p>
         <p className="mt-2 text-sm text-zinc-500 max-w-xl">
           Your browser talks only to this control plane. Workers dial out — you open no inbound
-          ports, expose no SSH, and the terminal stream is end-to-end between your tab and your
-          machine.
+          ports, expose no SSH, and the control plane relays the terminal stream between your tab
+          and your machine without storing it.
         </p>
         <div className="mt-6">
           <ArchDiagram />

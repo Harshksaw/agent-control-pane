@@ -124,6 +124,8 @@ func goldenExecutionAcceptedEnded() *workerv1.WorkerMessage {
 		ExecutionId: goldenExecutionID,
 		State:       executionv1.ExecutionAccepted_STATE_ENDED,
 		Ended:       goldenEnded(),
+		// A recovery end: the record names the earlier, accepting process.
+		InstanceId: "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
 	}}}
 }
 

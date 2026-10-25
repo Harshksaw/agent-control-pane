@@ -117,3 +117,21 @@ func TestReleaseRefusesAnUnknownMainDeploySetting(t *testing.T) {
 		t.Fatalf("run = %v, want the setting refused", err)
 	}
 }
+
+func TestReleaseRefusesUnusableDeployRetrySettings(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{
+		{"RO_RELEASE_DEPLOY_TRIES", "0"},
+		{"RO_RELEASE_DEPLOY_BACKOFF", "0s"},
+		{"RO_RELEASE_DEPLOY_MAX_BACKOFF", "1s"},
+	} {
+		env := config.FromMap(map[string]string{"RO_CI_TOKEN_FILE": token, kv[0]: kv[1]})
+		if err := run(context.Background(), []string{"release"}, env, io.Discard, io.Discard); err == nil {
+			t.Errorf("%s=%s: no error", kv[0], kv[1])
+		}
+	}
+}

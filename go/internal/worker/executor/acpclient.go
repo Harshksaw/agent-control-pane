@@ -204,8 +204,9 @@ type Decision struct {
 // Approver decides permission requests. ctx ends if the agent withdraws the
 // request; the answer is then cancelled.
 //
-// TODO(A7): the typed policy, routing "ask" to the control plane, and the
-// one expiry rule.
+// TODO(A7): the typed policy, decided by Classify (which resolves symlinks
+// on this host), routing "ask" to the control plane, and the one expiry
+// rule.
 type Approver interface {
 	Decide(ctx context.Context, req PermissionRequest) Decision
 }

@@ -182,7 +182,10 @@ func TestNewBootIsAVerifiedRecoveryEnd(t *testing.T) {
 	if !end.Recovery || end.StopReason != executor.StopWorkerRestarted || end.Termination != executor.TerminationVerified {
 		t.Fatalf("end = %+v", end)
 	}
-	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil || !r.End.Recovery {
+	// The reply names the instance that accepted it, not this one: the
+	// control plane makes that instance the writer, and takes only this
+	// recovery end report from this one (failure model F12).
+	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil || !r.End.Recovery || r.InstanceID != "instance-old" {
 		t.Fatalf("repeat dispatch = %+v", r)
 	}
 }

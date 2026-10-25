@@ -100,14 +100,17 @@ func newMainFixture(t *testing.T) (*mainFixture, string) {
 	g := newFakeGitHub("unused")
 	f := &mainFixture{origin: origin, g: g, calls: filepath.Join(dir, "calls")}
 	f.d = &ci.MainDeploy{
-		GitHub:  g,
-		Mirror:  ci.Mirror{Dir: filepath.Join(dir, "repo.git"), URL: origin},
-		Request: filepath.Join(dir, "deploy-request"),
-		Result:  filepath.Join(dir, "result"),
-		State:   filepath.Join(dir, "logs", "main-deploy"),
-		Wait:    5 * time.Second,
-		Poll:    5 * time.Millisecond,
-		Log:     slog.New(slog.NewTextHandler(io.Discard, nil)),
+		GitHub:     g,
+		Mirror:     ci.Mirror{Dir: filepath.Join(dir, "repo.git"), URL: origin},
+		Request:    filepath.Join(dir, "deploy-request"),
+		Result:     filepath.Join(dir, "result"),
+		State:      filepath.Join(dir, "logs", "main-deploy"),
+		Wait:       5 * time.Second,
+		Poll:       5 * time.Millisecond,
+		Tries:      3,
+		Backoff:    time.Minute,
+		MaxBackoff: 90 * time.Second,
+		Log:        slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	f.fetch(t)
 	return f, git(t, origin, "rev-parse", "HEAD")
@@ -179,7 +182,7 @@ func TestMainDeploysTheNewestHeadOnlyAndNeverAsksTwice(t *testing.T) {
 	if got := readLines(t, f.calls); len(got) != 1 || got[0] != "deploy "+second {
 		t.Errorf("root was asked %q, want one deploy of %s", got, second)
 	}
-	if b, _ := os.ReadFile(f.d.State); string(b) != second+" ok\n" {
+	if b, _ := os.ReadFile(f.d.State); string(b) != second+" ok 1 0\n" {
 		t.Errorf("state = %q", b)
 	}
 	// Deployed: not asked for again.
@@ -211,12 +214,12 @@ func TestAFailedOrSkippedHeadIsNotAskedForAgainButTheNextIs(t *testing.T) {
 }
 
 // Only an answer about this commit, written after this request, counts. No
-// answer in time is an error and records nothing, so the head is asked for
-// again.
-func TestDeployWaitsForItsOwnAnswer(t *testing.T) {
+// answer in time is asked for once more; a second time it is final.
+func TestDeployWaitsForItsOwnAnswerAndGivesUpAfterTwoSilences(t *testing.T) {
 	f, head := newMainFixture(t)
 	ctx := context.Background()
 	f.d.Wait = 300 * time.Millisecond
+	f.g.setAll(head, ci.StateSuccess)
 	// An earlier answer for the same commit, older than the request.
 	if err := os.WriteFile(f.d.Result, []byte("ok "+head+"\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -228,18 +231,77 @@ func TestDeployWaitsForItsOwnAnswer(t *testing.T) {
 	if _, err := f.d.Deploy(ctx, head); err == nil || !strings.Contains(err.Error(), "no answer") {
 		t.Fatalf("Deploy with only a stale answer = %v, want no answer", err)
 	}
-
-	// A fresh answer about another commit does not count either.
-	startFakeRoot(t, f.d.Request, f.d.Result, f.calls, func(string) string { return "ok v1.2.3" })
-	if _, err := f.d.Deploy(ctx, head); err == nil {
-		t.Fatal("Deploy answered for another ref: want no answer")
-	}
-	if _, err := os.Stat(f.d.State); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("state written without an answer: %v", err)
-	}
-	f.g.setAll(head, ci.StateSuccess)
 	if sha, ok, _ := f.d.Next(ctx); !ok || sha != head {
-		t.Errorf("Next = %q %v, want %s asked for again", sha, ok, head)
+		t.Fatalf("Next = %q %v, want %s asked for once more", sha, ok, head)
+	}
+
+	// A fresh answer about another commit does not count either: the
+	// second silence is final.
+	startFakeRoot(t, f.d.Request, f.d.Result, f.calls, func(string) string { return "ok v1.2.3" })
+	if outcome, err := f.d.Deploy(ctx, head); err != nil || outcome != ci.DeployTimeout {
+		t.Fatalf("Deploy = %q %v, want %s", outcome, err, ci.DeployTimeout)
+	}
+	if sha, ok, _ := f.d.Next(ctx); ok {
+		t.Errorf("Next = %s after two silences, want nothing", sha)
+	}
+}
+
+// "retry" (nothing changed on root) is asked for again after a doubling,
+// capped backoff, and gives up after Tries asks; a new head starts afresh.
+func TestARetryAnswerBacksOffAndIsBounded(t *testing.T) {
+	f, head := newMainFixture(t)
+	ctx := context.Background()
+	now := time.Unix(1_000_000, 0)
+	f.d.Now = func() time.Time { return now }
+	startFakeRoot(t, f.d.Request, f.d.Result, f.calls, func(ref string) string { return "retry " + ref })
+	f.g.setAll(head, ci.StateSuccess)
+
+	for i, wait := range []time.Duration{time.Minute, 90 * time.Second} {
+		if outcome, err := f.d.Deploy(ctx, head); err != nil || outcome != ci.DeployRetry {
+			t.Fatalf("ask %d: Deploy = %q %v, want retry", i+1, outcome, err)
+		}
+		now = now.Add(wait - time.Second)
+		if _, ok, _ := f.d.Next(ctx); ok {
+			t.Fatalf("ask %d: Next during the backoff: want nothing", i+1)
+		}
+		now = now.Add(time.Second)
+		if sha, ok, _ := f.d.Next(ctx); !ok || sha != head {
+			t.Fatalf("ask %d: Next after %s = %q %v, want %s again", i+1, wait, sha, ok, head)
+		}
+	}
+	if outcome, err := f.d.Deploy(ctx, head); err != nil || outcome != ci.DeployGaveUp {
+		t.Fatalf("third ask: Deploy = %q %v, want %s", outcome, err, ci.DeployGaveUp)
+	}
+	now = now.Add(time.Hour)
+	if sha, ok, _ := f.d.Next(ctx); ok {
+		t.Fatalf("Next = %s after giving up, want nothing", sha)
+	}
+	if got := len(readLines(t, f.calls)); got != 3 {
+		t.Errorf("root was asked %d times, want 3", got)
+	}
+
+	next := f.commit(t, "next")
+	f.g.setAll(next, ci.StateSuccess)
+	if outcome, err := f.d.Deploy(ctx, next); err != nil || outcome != ci.DeployRetry {
+		t.Fatalf("new head: Deploy = %q %v, want a first retry", outcome, err)
+	}
+	if b, _ := os.ReadFile(f.d.State); !strings.HasPrefix(string(b), next+" retry 1 ") {
+		t.Errorf("state = %q, want the new head's first ask", b)
+	}
+}
+
+// A state written before retries were recorded ("<sha> ok") is final.
+func TestAnOlderStateIsFinal(t *testing.T) {
+	f, head := newMainFixture(t)
+	f.g.setAll(head, ci.StateSuccess)
+	if err := os.MkdirAll(filepath.Dir(f.d.State), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.d.State, []byte(head+" ok\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if sha, ok, _ := f.d.Next(context.Background()); ok {
+		t.Errorf("Next = %s, want nothing", sha)
 	}
 }
 
@@ -262,14 +324,17 @@ func TestWatchReleasesTagsBeforeDeployingMain(t *testing.T) {
 	head := shas["v0.3.0-rc1"] // the head of main
 	dir := filepath.Dir(f.r.LogDir)
 	f.r.Main = &ci.MainDeploy{
-		GitHub:  f.g,
-		Mirror:  f.r.Mirror,
-		Request: filepath.Join(dir, "deploy-request"),
-		Result:  filepath.Join(dir, "result"),
-		State:   filepath.Join(f.r.LogDir, "main-deploy"),
-		Wait:    5 * time.Second,
-		Poll:    5 * time.Millisecond,
-		Log:     f.r.Log,
+		GitHub:     f.g,
+		Mirror:     f.r.Mirror,
+		Request:    filepath.Join(dir, "deploy-request"),
+		Result:     filepath.Join(dir, "result"),
+		State:      filepath.Join(f.r.LogDir, "main-deploy"),
+		Wait:       5 * time.Second,
+		Poll:       5 * time.Millisecond,
+		Tries:      3,
+		Backoff:    time.Minute,
+		MaxBackoff: time.Minute,
+		Log:        f.r.Log,
 	}
 	startFakeRoot(t, f.r.Main.Request, f.r.Main.Result, f.calls, func(ref string) string { return "ok " + ref })
 	f.g.setAll(shas["v0.2.0"], ci.StateSuccess)
@@ -284,7 +349,7 @@ func TestWatchReleasesTagsBeforeDeployingMain(t *testing.T) {
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		if b, _ := os.ReadFile(f.r.Main.State); string(b) == head+" ok\n" {
+		if b, _ := os.ReadFile(f.r.Main.State); string(b) == head+" ok 1 0\n" {
 			break
 		}
 		if time.Now().After(deadline) {

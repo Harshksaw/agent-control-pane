@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,6 +20,13 @@ type Tmux struct {
 	// keeps. Zero leaves tmux's default (2000). It is the only record of what
 	// the agent did while no viewer was attached (D-013).
 	HistoryLimit int
+	// ViewerFeatures makes the client declare what the viewer supports (-T).
+	// The viewer is always xterm.js, whatever TERM says. Without it tmux
+	// drops OSC 8, so a URL the agent wraps over several rows opens only its
+	// first row. The flag is per client: a developer's own tmux server and
+	// its other clients are left alone. Set it only when
+	// SupportsViewerFeatures says so; older tmux refuses the whole command.
+	ViewerFeatures bool
 }
 
 // Available reports whether tmux is installed, so the worker can fail at
@@ -54,6 +62,9 @@ func (t Tmux) base() []string {
 // a lone ";", which tmux reads as the end of the command.
 func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption) (string, []string) {
 	out := t.base()
+	if t.ViewerFeatures {
+		out = append(out, "-T", viewerFeatures)
+	}
 	if t.HistoryLimit > 0 {
 		out = append(out, "start-server", ";",
 			"set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
@@ -65,6 +76,50 @@ func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption
 	}
 	return "tmux", out
 }
+
+// viewerFeatures are the terminal features the worker's client declares.
+// clipboard lets tmux's own copies (copy mode, and load-buffer -w, which
+// Claude Code's copy uses) reach the viewer as OSC 52. It does not let a
+// program that prints OSC 52 set the viewer's clipboard: set-clipboard stays
+// at its default, external.
+const viewerFeatures = "clipboard,hyperlinks"
+
+// SupportsViewerFeatures reports whether tmux keeps OSC 8 hyperlinks, new in
+// 3.4; -T came in 3.2. Agents that detect hyperlink support turn them on
+// under tmux 3.4 by themselves. Both the tmux binary on PATH, which reads
+// -T, and a server that is already running, which may be older, must be new
+// enough. Nothing it cannot read counts as new enough.
+func (t Tmux) SupportsViewerFeatures(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, versionWait)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "tmux", "-V").Output()
+	if err != nil || !versionAtLeast(string(out), 3, 4) {
+		return false
+	}
+	args := append(t.base(), "display-message", "-p", "#{version}")
+	if out, err := exec.CommandContext(ctx, "tmux", args...).Output(); err == nil {
+		return versionAtLeast(string(out), 3, 4)
+	}
+	return true // no server yet: this binary starts it
+}
+
+// versionWait bounds the version check, which must not hold up an attach.
+const versionWait = 2 * time.Second
+
+// versionAtLeast reads a tmux version: "tmux 3.4" or "tmux next-3.6" from
+// tmux -V, or "3.4" from #{version}. One it cannot read, such as OpenBSD's
+// "tmux openbsd-7.6", counts as too old, which only leaves the features off.
+func versionAtLeast(v string, major, minor int) bool {
+	m := tmuxVersion.FindStringSubmatch(v)
+	if m == nil {
+		return false
+	}
+	gotMajor, _ := strconv.Atoi(m[1])
+	gotMinor, _ := strconv.Atoi(m[2])
+	return gotMajor > major || gotMajor == major && gotMinor >= minor
+}
+
+var tmuxVersion = regexp.MustCompile(`^(?:tmux )?(?:next-)?(\d+)\.(\d+)`)
 
 // UserOption is a tmux user option ("@name") set on a session. The worker
 // uses them to record what a session runs (D-035), since tmux outlives the

@@ -25,7 +25,9 @@ type Spec struct {
 	Path        string
 	Args        []string
 	Dir         string
-	// Env is the complete environment. Start adds the execution tag.
+	// Env is the agent's complete environment. Start adds the execution
+	// tag (and systemd-run the scope's INVOCATION_ID). What a launcher
+	// such as systemd-run needs for itself is unset before the agent runs.
 	Env    []string
 	Stderr io.Writer
 	// RuntimeMax is the backstop deadline that holds even if the worker
