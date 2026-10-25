@@ -444,6 +444,7 @@ def check_desktop(browser):
     with ctx.expect_page() as guide:
         opencode.locator("a").click()
     guide.value.wait_for_selector("#agents:has-text('restart it')")
+    assert "systemctl --user -M ro-agent@ restart ro-worker" in guide.value.inner_text("#agents")
     guide.value.close()
     assert page.is_visible("[data-testid=start-agent-dialog]"), "the dialog stays open"
     print("  ✓ OpenCode, not installed, is disabled and links to /install#agents, in a new tab")
@@ -497,7 +498,29 @@ def check_desktop(browser):
     tab(page, "website").click()
     wait_mounted(page, codex, ws_urls, since)
     assert "Codex" in page.inner_text("[data-testid=workspace-header]")
+    # A tab in the background has no terminal open here, so no fresh activity:
+    # a neutral running dot, not a stale idle or working one.
+    assert tab(page, "shop-api").locator("[data-testid=agent-tab-running]").count() == 1
     print("  ✓ Selecting a tab mounts that session's terminal; the header follows it")
+
+    # The tablist holds only tabs; arrows move between them, Enter selects.
+    roles = page.eval_on_selector_all("[data-testid=agent-tabs] > *", "els => els.map(e => e.getAttribute('role'))")
+    assert roles == ["tab", "tab"], roles
+    assert page.locator("[data-testid=agent-tabs] [data-testid=agent-menu-button]").count() == 0
+    tab(page, "website").focus()
+    page.keyboard.press("ArrowLeft")
+    assert page.evaluate("document.activeElement.dataset.tabKey") == "ro-main"
+    assert selected_key(page) == codex["tmux_name"], "arrowing does not select"
+    page.keyboard.press("ArrowLeft")
+    assert page.evaluate("document.activeElement.dataset.tabKey") == codex["tmux_name"], "it wraps"
+    page.keyboard.press("Home")
+    since = len(ws_urls)
+    page.keyboard.press("Enter")
+    wait_mounted(page, main, ws_urls, since)
+    since = len(ws_urls)
+    tab(page, "website").click()
+    wait_mounted(page, codex, ws_urls, since)
+    print("  ✓ Only tabs in the tablist; arrow keys move, Enter selects")
 
     print("  3. A typed path refused inline...")
     page.click("[data-testid=add-agent-button]")
@@ -570,6 +593,12 @@ def check_desktop(browser):
     print("  ✓ Asked first with the spec's words; the same tab now runs Claude Code, remounted")
 
     print("  5. Change folder and Restart ask first and send the right body...")
+    count = len(posts)
+    page.click("[data-testid=agent-menu-button]")
+    page.click("[data-testid=agent-menu-restart]")
+    page.wait_for_selector("text=Restart Claude Code?")
+    page.click("button:has-text('Cancel')")
+    page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
     page.click("[data-testid=agent-menu-button]")
     page.click("[data-testid=agent-menu-change-folder]")
     page.wait_for_selector("[data-testid=start-agent-dialog]")
@@ -582,13 +611,37 @@ def check_desktop(browser):
     assert f"Files in {WEBSITE}, including uncommitted changes, stay." in page.inner_text("[data-testid=confirm-agent-text]")
     page.click("button:has-text('Cancel')")
     page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
-    count = len(posts)
+    assert len(posts) == count, "cancelling sends nothing"
+
+    page.click("[data-testid=agent-menu-button]")
+    page.click("[data-testid=agent-menu-change-folder]")
+    page.click(f"[data-testid=folder-option][data-path='{BLOG}']")
+    page.click("[data-testid=start-agent-submit]")
+    page.click("[data-testid=confirm-agent-button]")
+    page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
+    assert last_post() == (
+        f"/api/v1/sessions/{switched['id']}/restart",
+        {"agent_type": "claude-code", "directory": BLOG},
+    ), last_post()
+    page.wait_for_selector("[data-testid=agent-pending]:has-text('Moving Claude Code to blog…')")
+    since = len(ws_urls)
+    moved = complete(request_by(lambda r: r["kind"] == "restart" and r["session_id"] == switched["id"])["id"])
+    page.wait_for_selector("[data-testid=agent-tab][aria-selected=true]:has-text('blog')", timeout=POLL)
+    wait_mounted(page, moved, ws_urls, since)
+    assert selected_key(page) == codex["tmux_name"], "the same tab, in another folder"
+
     page.click("[data-testid=agent-menu-button]")
     page.click("[data-testid=agent-menu-restart]")
     page.wait_for_selector("text=Restart Claude Code?")
-    page.click("button:has-text('Cancel')")
-    assert len(posts) == count, "cancelling sends nothing"
-    print("  ✓ Change folder offers the others and confirms; cancelling sends nothing")
+    assert f"Files in {BLOG}, including uncommitted changes, stay." in page.inner_text("[data-testid=confirm-agent-text]")
+    page.click("[data-testid=confirm-agent-button]")
+    page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
+    assert last_post() == (f"/api/v1/sessions/{moved['id']}/restart", {"agent_type": "claude-code"}), last_post()
+    since = len(ws_urls)
+    switched = complete(request_by(lambda r: r["kind"] == "restart" and r["session_id"] == moved["id"])["id"])
+    wait_mounted(page, switched, ws_urls, since)
+    assert switched["workspace_dir"] == BLOG
+    print("  ✓ Change folder and Restart confirm, send {agent_type, directory} and {agent_type}; cancelling sends nothing")
 
     print("  6. End one...")
     page.click("[data-testid=agent-menu-button]")
@@ -596,7 +649,7 @@ def check_desktop(browser):
     page.wait_for_selector("[data-testid=confirm-agent-dialog]")
     assert page.is_visible("text=End Claude Code?")
     assert page.inner_text("[data-testid=confirm-agent-text]") == (
-        f"Its conversation and terminal history end. Files in {WEBSITE} stay."
+        f"Its conversation and terminal history end. Files in {BLOG} stay."
     )
     page.click("[data-testid=confirm-agent-button]")
     page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
@@ -655,7 +708,9 @@ def check_desktop(browser):
     for line in (
         "Codex started in website by you",
         "Agent changed to Claude Code in website",
-        "Claude Code ended in website",
+        "Claude Code moved from website to blog",
+        "Claude Code restarted in blog",
+        "Claude Code ended in blog",
         "Codex could not start in nope",
         NOPE_DETAIL,
         "Codex ended in blog",
@@ -730,6 +785,8 @@ def check_narrow(browser):
     refused = page.locator("[data-testid=agent-tab][data-state=refused]")
     refused.wait_for()
     assert "nope" in refused.inner_text()
+    # The tablist holds only tabs: a tab's actions, Close among them, apply to the selected one.
+    refused.click()
     page.locator("[data-testid=agent-tab-close]").click()
     page.wait_for_function("document.querySelectorAll('[data-testid=agent-tab]').length === 3")
     for i in range(3):

@@ -80,8 +80,7 @@ export function refusalText(request: TerminalRequest): string {
   return REFUSAL_REASONS[request.reason] ?? "The worker refused.";
 }
 
-export const NO_ANSWER_TEXT =
-  "The machine did not answer within 30 seconds, so nothing changed. Try again.";
+export const NO_ANSWER_TEXT = "The machine did not answer within 30 seconds. Try again.";
 
 /**
  * What an error from startTerminal, restartTerminal or endTerminal means,

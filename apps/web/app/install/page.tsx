@@ -139,10 +139,30 @@ export default async function InstallPage() {
                   Claude Code, Codex or OpenCode
                 </strong>{" "}
                 — installed and <em>signed in</em> on that machine. The worker starts the agent; it
-                does not log it in for you. It looks for installed agents when it connects, so after
-                installing another, restart it with{" "}
-                <code className="font-mono text-xs">systemctl --user restart ro-worker</code>;
+                does not log it in for you. Install it as the user the worker runs as. The worker
+                looks for installed agents when it connects, so restart it after installing another;
                 running agents keep running.
+                <span className="mt-2 block space-y-1">
+                  <span className="block">
+                    Installed as your own user (Linux):{" "}
+                    <code className="font-mono text-xs [overflow-wrap:anywhere]">
+                      systemctl --user restart ro-worker
+                    </code>
+                  </span>
+                  <span className="block">
+                    Installed as root, with its own{" "}
+                    <code className="font-mono text-xs">ro-agent</code> user: install the agent
+                    after <code className="font-mono text-xs">su - ro-agent</code>, then, as root,{" "}
+                    <code className="font-mono text-xs [overflow-wrap:anywhere]">
+                      systemctl --user -M ro-agent@ restart ro-worker
+                    </code>
+                  </span>
+                  <span className="block">
+                    macOS, or Linux without systemd: stop the{" "}
+                    <code className="font-mono text-xs">ro-worker</code> process and start it again
+                    with the command the installer printed.
+                  </span>
+                </span>
               </span>
             </li>
           </ul>
