@@ -54,6 +54,18 @@ S3 is a hole in today's `ISOLATION_HOST`: the verified-stop check sees an
 empty scope. A target is easy to find (the worker's own service cgroup, a
 tmux scope).
 
+CB1, the same day, with `nobody` standing in for `ro-run` and the worker's
+group membership simulated (`setpriv --regid`):
+
+| # | Probe | Result |
+|---|---|---|
+| S5 | Line-delimited JSON-RPC through `sudo -n -u nobody -- env -i …` over pipes, 5 rounds up to 80 KB | Works; no tty despite `use_pty`; the agent sees only the allowlisted variables |
+| S6 | Worker owns a `2770` dir whose group it is **not** in | The kernel drops setgid; new files lose the group. **The worker user must be in `ro-runs`** |
+| S7 | Agent's git in a clone owned by the worker | "dubious ownership" until `safe.directory = *`; then commits, files `0660` group `ro-runs` |
+| S8 | Worker runs `git status` **inside** the clone after the agent set `core.fsmonitor` | **The agent's command ran as the worker** |
+| S9 | Worker fetches from the clone with `--upload-pack` run as the run user, after the agent planted hooks, `uploadpack.packObjectsHook`, `core.fsmonitor`, and locked its new objects `0600` | Fetch works; nothing fired; diffs computed in the worker's own repository fire nothing either |
+| S10 | Remove a run directory | The worker cannot (the agent can make its dirs `0700`); the run user can |
+
 ## 4. Options
 
 | Option | Files and sockets | Stop | Cost |
@@ -77,6 +89,9 @@ and closes the stop hole as a side effect.
   exactly as today.
 - **Run user** `ro-run`, created by the installer as root: no login shell
   password, no sudo, not in `docker`/`adm`, primary group `ro-runs`.
+- **The worker user is also in `ro-runs`** (S6), so the runs root's setgid
+  holds and the worker can read what the agent writes. The group is used
+  only under the runs root.
 - **One sudoers line**, `/etc/sudoers.d/ro-run` (0440, `visudo -c`
   checked):
 
@@ -104,7 +119,7 @@ systemd-run --user --scope … -- sudo -n -u ro-run -g ro-runs -- \
 - The recorded PID is `sudo`'s; a stop kills the whole cgroup (S2), and the
   agent cannot leave it (S4).
 - `sudo` runs from the worker with pipes, not a terminal, so `use_pty` does
-  not apply; checked in CB1.
+  not apply (S5).
 
 ### 5.3 The run's files
 
@@ -120,15 +135,28 @@ systemd-run --user --scope … -- sudo -n -u ro-run -g ro-runs -- \
   `core.sharedRepository=group`. The agent never sees the source
   repository's hooks, other branches or object store, which today's
   worktree exposes.
-- **Results back:** after the end the worker fetches the run branch into
-  the source repository (`git fetch <run>/repo ro/<id>:ro/<id>`); diffs are
-  read as today (D-024). Fetching runs `upload-pack` in the clone, which
-  ignores repository-level hook settings; CB1 checks this on the installed
-  git.
+- **The worker never runs git inside a run's clone** (S8): the clone's
+  config and attributes are the agent's, and `core.fsmonitor`, diff and
+  filter drivers or a pager there run as whoever runs git. Every read goes
+  through a fetch.
+- **Results back:** the worker fetches the run's commits into a repository
+  it controls, with the clone's side run as the run user (S9):
+
+  ```text
+  git -C <source> fetch --upload-pack="sudo -n -u ro-run -- git upload-pack" \
+    <run>/repo +refs/heads/*:refs/ro/<id>/*
+  ```
+
+  Anything the agent configured in the clone then runs only with the
+  agent's own rights. Diffs (D-024) are computed in the worker's
+  repository, never in the clone. The branch `ro/<id>` the owner sees is
+  created there from the fetched ref.
+- **Clean-up** runs as the run user (`sudo -n -u ro-run rm -rf <run>`),
+  since the agent can make its files unremovable by the worker (S10).
 - **git ownership:** the clone's top directory is owned by `ro-agent`, so
-  the agent's git sees "dubious ownership". `ro-run`'s global config gets
-  `safe.directory = *` (git 2.43 has no path-prefix form); harmless for a
-  user that only ever works in runs.
+  the agent's git sees "dubious ownership" (S7). `ro-run`'s global config
+  gets `safe.directory = *` (git 2.43 has no path-prefix form); harmless
+  for a user that only ever works in runs.
 
 ### 5.4 What it does and does not keep out
 
@@ -196,11 +224,12 @@ Owner tasks (host), with Claude Code writing the units and
 
 ## 7. Tasks
 
-- [ ] CB1 Spike on the VPS, recorded in this file: `sudo` with stdio pipes
-      (ACP round trip through `sudo -n -u ro-run`), clone + fetch back,
-      `safe.directory`, group modes under `umask 007`, OAuth refresh on a
-      copied Claude/Codex sign-in (design §8's open question), and S3/S4
-      repeated with the real executor.
+- [ ] CB1 Spike on the VPS, recorded in §3. **Done 25 Oct with `nobody`
+      (S5–S10):** pipes through `sudo`, clone, fetch back, `safe.directory`,
+      group modes, clean-up. **Left:** repeat with a real `ro-run` (needs
+      root: the owner creates the user, or CB2 does), OAuth refresh on a
+      copied Claude/Codex sign-in (design §8; needs a real sign-in), and
+      S3/S4 with the real executor (CB3's tests).
 - [ ] CB2 `scripts/install.sh` as root: create `ro-run`, `ro-runs`, the
       runs root and the sudoers line; `ro-worker setup-run-user` for later.
       Tests in `infra/deploy/tests`.

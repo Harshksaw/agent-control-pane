@@ -1177,3 +1177,10 @@ with the agent. **Not protected, and said so:** the network (and the
 agent's own provider token), world-readable files, and other runs of the
 same worker, which share `ro-run`. Interactive terminals and the Home agent
 are unchanged.
+
+**Added 25 Oct after CB1 (spec §3, S5–S10):** the worker user is a member
+of `ro-runs` (otherwise the kernel drops the runs root's setgid). The
+worker never runs git inside a run's clone: a `git status` there ran the
+agent's `core.fsmonitor` as the worker. It fetches the run's commits with
+`--upload-pack` run as `ro-run`, computes diffs in its own repository, and
+removes run directories as `ro-run`.
