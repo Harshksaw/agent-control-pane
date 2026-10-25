@@ -438,6 +438,8 @@ func TestManagerAdoptsRunningAgents(t *testing.T) {
 	// not be sent, so the slot would count towards the limit unseen (#99).
 	if bad := filepath.Join(t.TempDir(), "caf\xe9"); os.Mkdir(bad, 0o755) == nil {
 		adopt = append(adopt, pty.SessionInfo{Name: "ro-mnop", Options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: bad}})
+	} else {
+		t.Log("this file system refuses a name that is not UTF-8; that case is not covered here")
 	}
 	h := newHarness(t, 4, adopt)
 	h.connect(parallel)
@@ -526,14 +528,16 @@ func TestValidateRefusesNamesThatAreNotUTF8(t *testing.T) {
 	if err := ok.Validate(); err != nil {
 		t.Fatalf("valid config refused: %v", err)
 	}
-	bad := filepath.Join(t.TempDir(), "caf\xe9")
-	if err := os.Mkdir(bad, 0o755); err != nil {
-		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	cases := map[string]session.Config{
+		"RO_TMUX_SESSION": {Agent: "codex", TmuxSession: "ro-\xff", WorkspaceDir: ok.WorkspaceDir},
 	}
-	for name, cfg := range map[string]session.Config{
-		"RO_WORKSPACE_DIR": {Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: bad},
-		"RO_TMUX_SESSION":  {Agent: "codex", TmuxSession: "ro-\xff", WorkspaceDir: ok.WorkspaceDir},
-	} {
+	// The folder exists, so only the UTF-8 check can refuse it.
+	if bad := filepath.Join(t.TempDir(), "caf\xe9"); os.Mkdir(bad, 0o755) == nil {
+		cases["RO_WORKSPACE_DIR"] = session.Config{Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: bad}
+	} else {
+		t.Log("this file system refuses a name that is not UTF-8; RO_WORKSPACE_DIR is not covered here")
+	}
+	for name, cfg := range cases {
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s not UTF-8: Validate = %v, want an error naming it", name, err)
 		}

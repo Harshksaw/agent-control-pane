@@ -49,9 +49,7 @@ func TestDecideMain(t *testing.T) {
 		}
 	}
 	notUTF8 := filepath.Join(root, "caf\xe9")
-	if err := os.Mkdir(notUTF8, 0o755); err != nil {
-		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
-	}
+	notUTF8Err := os.Mkdir(notUTF8, 0o755)
 	cfg := slots.Slot{Agent: "claude-code", Dir: workspace}
 	choice := slots.Choice{Agent: "codex", Dir: website, SetAt: time.Now().UTC(), EnvAgent: "claude-code", EnvDir: workspace}
 
@@ -64,6 +62,7 @@ func TestDecideMain(t *testing.T) {
 		source     slots.Source
 		record     bool
 		choiceKept bool
+		notUTF8    bool
 	}{
 		{
 			name: "running session that records its agent",
@@ -88,7 +87,7 @@ func TestDecideMain(t *testing.T) {
 		{
 			name: "running session whose recorded folder is not UTF-8",
 			tmux: fakeTmux{exists: true, options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: notUTF8}},
-			cfg:  cfg, want: cfg, source: slots.FromUnrecorded,
+			cfg:  cfg, want: cfg, source: slots.FromUnrecorded, notUTF8: true,
 		},
 		{
 			name: "tmux cannot be asked",
@@ -126,6 +125,9 @@ func TestDecideMain(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			if tc.notUTF8 && notUTF8Err != nil {
+				t.Skipf("this file system refuses a name that is not UTF-8: %v", notUTF8Err)
+			}
 			state := t.TempDir()
 			if tc.choice != nil {
 				if err := slots.SaveChoice(state, *tc.choice); err != nil {
