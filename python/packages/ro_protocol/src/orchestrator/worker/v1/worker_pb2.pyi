@@ -454,13 +454,15 @@ class GitInfo(_message.Message):
     AHEAD_FIELD_NUMBER: _ClassVar[int]
     BEHIND_FIELD_NUMBER: _ClassVar[int]
     UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    HAS_UPSTREAM_FIELD_NUMBER: _ClassVar[int]
     repo_root: str
     branch: str
     head: str
     ahead: int
     behind: int
     unavailable: bool
-    def __init__(self, repo_root: _Optional[str] = ..., branch: _Optional[str] = ..., head: _Optional[str] = ..., ahead: _Optional[int] = ..., behind: _Optional[int] = ..., unavailable: _Optional[bool] = ...) -> None: ...
+    has_upstream: bool
+    def __init__(self, repo_root: _Optional[str] = ..., branch: _Optional[str] = ..., head: _Optional[str] = ..., ahead: _Optional[int] = ..., behind: _Optional[int] = ..., unavailable: _Optional[bool] = ..., has_upstream: _Optional[bool] = ...) -> None: ...
 
 class FileContent(_message.Message):
     __slots__ = ()

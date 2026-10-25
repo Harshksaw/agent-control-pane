@@ -281,7 +281,8 @@ const (
 	DirectoryListing_KIND_UNSPECIFIED DirectoryListing_Kind = 0
 	DirectoryListing_KIND_DIRECTORY   DirectoryListing_Kind = 1
 	DirectoryListing_KIND_FILE        DirectoryListing_Kind = 2
-	// A symlink whose target is missing or outside the root.
+	// A symlink whose target is missing, or outside both the projects root
+	// and the workspace.
 	DirectoryListing_KIND_SYMLINK DirectoryListing_Kind = 3
 	// A socket, device or fifo.
 	DirectoryListing_KIND_OTHER DirectoryListing_Kind = 4
@@ -405,9 +406,11 @@ const (
 	// A sensitive name without allow_sensitive.
 	FilesError_CODE_SENSITIVE FilesError_Code = 6
 	// Too many file requests in flight on this connection.
-	FilesError_CODE_BUSY   FilesError_Code = 7
+	FilesError_CODE_BUSY FilesError_Code = 7
+	// Anything else, including the worker's own 10 s deadline.
 	FilesError_CODE_FAILED FilesError_Code = 8
-	// The path resolves to a name that is not valid UTF-8.
+	// The path resolves to a name that is not valid UTF-8 or holds a
+	// control character.
 	FilesError_CODE_INVALID_NAME FilesError_Code = 9
 )
 
@@ -2374,9 +2377,13 @@ func (x *ProjectsReport) GetTruncated() bool {
 // requires them inside the projects root or the workspace.
 //
 // Every string in these messages is UTF-8, as protobuf requires, though a
-// Linux file name may be any bytes: the worker sends such a name with each
-// invalid byte replaced by U+FFFD and invalid_name set, and refuses a path
-// that resolves to one (CODE_INVALID_NAME).
+// Linux file name may be any bytes. The control plane sends only UTF-8
+// paths: it refuses any other with 422 invalid_path before sending. The
+// worker passes every reply through one sanitizer that makes each string
+// valid, sends a name that is not valid UTF-8 or holds a control character
+// with invalid sequences and control characters replaced by U+FFFD
+// (strings.ToValidUTF8) and invalid_name set, and refuses a path that
+// resolves to such a name (CODE_INVALID_NAME).
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Made by the control plane; every reply carries it.
@@ -2566,8 +2573,13 @@ func (x *ReadFile) GetAllowSensitive() bool {
 	return false
 }
 
-// Answers a FilesRequest. A listing or a file larger than one frame is split
-// into several replies with the same request_id; the last has last set.
+// Answers a FilesRequest in one or more replies with its request_id. The
+// final reply has last set, single replies and errors included. An error is
+// a single final reply: any parts before it are discarded. Parts are never
+// skipped; a part that cannot be queued ends the reply, and the control
+// plane's deadline answers for it. Each part, encoded as a whole
+// WorkerMessage, is at most workerws.MaxFilesPartBytes (48 KiB) by
+// proto.Size, so a frame never reaches workerws.MaxFrameBytes.
 type FilesReply struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
@@ -2682,20 +2694,23 @@ func (*FilesReply_Content) isFilesReply_Body() {}
 
 func (*FilesReply_Error) isFilesReply_Body() {}
 
+// One folder's entries. path, root, parent and git are set on the first
+// part, truncated on the last; entries on every part.
 type DirectoryListing struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The folder, resolved.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	// This part's entries: folders first, then files, by name.
+	// This part's entries. Across parts: folders first, then everything
+	// else, each by name compared case-insensitively.
 	Entries []*DirectoryListing_Entry `protobuf:"bytes,2,rep,name=entries,proto3" json:"entries,omitempty"`
-	// The folder had more entries than were listed. Set on the last part.
+	// The folder had more entries than were listed.
 	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	// Set on the first part when the folder is inside a git repository.
+	// The repository holding the folder, when it is inside one.
 	Git *GitInfo `protobuf:"bytes,4,opt,name=git,proto3" json:"git,omitempty"`
-	// The projects root, resolved. Set on the first part.
+	// The projects root, resolved.
 	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
 	// The folder above path while that is still inside the projects root or
-	// the workspace; empty at the top. Set on the first part.
+	// the workspace; empty at the top.
 	Parent        string `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2783,7 +2798,10 @@ type GitInfo struct {
 	Ahead  int32  `protobuf:"varint,4,opt,name=ahead,proto3" json:"ahead,omitempty"`
 	Behind int32  `protobuf:"varint,5,opt,name=behind,proto3" json:"behind,omitempty"`
 	// git failed or timed out: the listing has no badges.
-	Unavailable   bool `protobuf:"varint,6,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	Unavailable bool `protobuf:"varint,6,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
+	// HEAD's branch has an upstream; ahead and behind count against it.
+	// False: both are 0 and mean nothing.
+	HasUpstream   bool `protobuf:"varint,7,opt,name=has_upstream,json=hasUpstream,proto3" json:"has_upstream,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2860,6 +2878,16 @@ func (x *GitInfo) GetUnavailable() bool {
 	return false
 }
 
+func (x *GitInfo) GetHasUpstream() bool {
+	if x != nil {
+		return x.HasUpstream
+	}
+	return false
+}
+
+// The start of one file, up to the preview cap. path, size, binary and
+// truncated are set on the first part, sha256 on the last; data on every
+// part.
 type FileContent struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The file, resolved.
@@ -2872,7 +2900,7 @@ type FileContent struct {
 	Binary bool `protobuf:"varint,4,opt,name=binary,proto3" json:"binary,omitempty"`
 	// The file is larger than the preview cap; only the cap was sent.
 	Truncated bool `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
-	// Hex SHA-256 of all bytes sent. Set on the last part.
+	// Hex SHA-256 of all bytes sent.
 	Sha256        string `protobuf:"bytes,6,opt,name=sha256,proto3" json:"sha256,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2951,9 +2979,10 @@ func (x *FileContent) GetSha256() string {
 }
 
 type FilesError struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Code          FilesError_Code        `protobuf:"varint,1,opt,name=code,proto3,enum=orchestrator.worker.v1.FilesError_Code" json:"code,omitempty"`
-	Detail        string                 `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Code  FilesError_Code        `protobuf:"varint,1,opt,name=code,proto3,enum=orchestrator.worker.v1.FilesError_Code" json:"code,omitempty"`
+	// May name files: relayed, never logged.
+	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3068,12 +3097,14 @@ type DirectoryListing_Entry struct {
 	Ignored bool `protobuf:"varint,6,opt,name=ignored,proto3" json:"ignored,omitempty"`
 	// A name that often holds secrets; reading it needs allow_sensitive.
 	Sensitive bool `protobuf:"varint,7,opt,name=sensitive,proto3" json:"sensitive,omitempty"`
-	// A symlink whose target is outside the projects root: not followed.
+	// A symlink whose target is outside both the projects root and the
+	// workspace: not followed.
 	OutsideRoot bool `protobuf:"varint,8,opt,name=outside_root,json=outsideRoot,proto3" json:"outside_root,omitempty"`
 	// A folder holding changed paths, deletions included.
 	ChangedInside bool `protobuf:"varint,9,opt,name=changed_inside,json=changedInside,proto3" json:"changed_inside,omitempty"`
-	// The name is not valid UTF-8: name holds it with each invalid byte
-	// replaced by U+FFFD, and the entry cannot be opened.
+	// The real name is not valid UTF-8 or holds a control character: name
+	// holds it with invalid sequences and control characters replaced by
+	// U+FFFD (strings.ToValidUTF8), and the entry cannot be opened.
 	InvalidName   bool `protobuf:"varint,10,opt,name=invalid_name,json=invalidName,proto3" json:"invalid_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3403,14 +3434,15 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x0fGIT_STATE_ADDED\x10\x02\x12\x17\n" +
 	"\x13GIT_STATE_UNTRACKED\x10\x03\x12\x15\n" +
 	"\x11GIT_STATE_RENAMED\x10\x04\x12\x18\n" +
-	"\x14GIT_STATE_CONFLICTED\x10\x05\"\xa2\x01\n" +
+	"\x14GIT_STATE_CONFLICTED\x10\x05\"\xc5\x01\n" +
 	"\aGitInfo\x12\x1b\n" +
 	"\trepo_root\x18\x01 \x01(\tR\brepoRoot\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12\x12\n" +
 	"\x04head\x18\x03 \x01(\tR\x04head\x12\x14\n" +
 	"\x05ahead\x18\x04 \x01(\x05R\x05ahead\x12\x16\n" +
 	"\x06behind\x18\x05 \x01(\x05R\x06behind\x12 \n" +
-	"\vunavailable\x18\x06 \x01(\bR\vunavailable\"\x97\x01\n" +
+	"\vunavailable\x18\x06 \x01(\bR\vunavailable\x12!\n" +
+	"\fhas_upstream\x18\a \x01(\bR\vhasUpstream\"\x97\x01\n" +
 	"\vFileContent\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x12\n" +
 	"\x04size\x18\x02 \x01(\x04R\x04size\x12\x12\n" +
