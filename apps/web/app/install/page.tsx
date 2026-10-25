@@ -3,6 +3,8 @@ import { headers } from "next/headers";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { RunControlLockup } from "../components/run-control-icon";
+
 // The public install guide: how to add a machine as a worker, how to run the
 // control plane yourself, and how to use what comes out. It is copy, not
 // state: it reads nothing from the control plane, and it works signed out.
@@ -13,7 +15,8 @@ import type { ReactNode } from "react";
 // command is right behind the proxy and on a plain `next dev`.
 
 export const metadata: Metadata = {
-  title: "Install and use · Remote Orchestrator",
+  // The root layout's title template appends " · Run Control".
+  title: "Install and use",
   description:
     "Add a machine as a worker with one command, or run the control plane yourself. Requirements, the join command, and how to use the live terminal.",
 };
@@ -81,8 +84,8 @@ export default async function InstallPage() {
   return (
     <main className="mx-auto max-w-3xl px-4 py-8 sm:py-16">
       <header className="flex flex-wrap items-center justify-between gap-3 sm:gap-4">
-        <Link href="/" className="text-sm font-semibold tracking-tight">
-          Remote Orchestrator
+        <Link href="/" className="text-sm transition-opacity hover:opacity-90">
+          <RunControlLockup size={24} />
         </Link>
         <Link
           href="/"
@@ -296,9 +299,9 @@ sudo -E bash infra/deploy/install.sh update  # later: pull, rebuild, migrate, re
           <Panel>
             <h4 className="text-sm font-semibold tracking-tight">The live terminal</h4>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">
-              What you see is exactly what the agent draws: bytes travel end to end and are never
-              parsed or rewritten. Close the tab and the work continues; reopen it and you rejoin
-              the same session, scrollback intact.
+              What you see is exactly what the agent draws: the bytes pass through unchanged and are
+              never parsed or rewritten. Close the tab and the work continues; reopen it and you
+              rejoin the same session, scrollback intact.
             </p>
           </Panel>
 
