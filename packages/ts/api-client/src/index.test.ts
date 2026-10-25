@@ -289,3 +289,61 @@ describe("sign-up and connect requests (D-029)", () => {
     await expect(client.getConnectRequest("ZZZZ-ZZZZ")).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("file browser (D-047)", () => {
+  const listing = {
+    path: "/home/ro-agent/projects/web",
+    root: "/home/ro-agent",
+    parent: "/home/ro-agent/projects",
+    git: null,
+    entries: [],
+    truncated: false,
+  };
+
+  it("lists the projects root without a path, and a folder with its path encoded", async () => {
+    const { f, calls } = fakeFetch(200, listing);
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.listFiles("worker_a/b")).resolves.toEqual(listing);
+    await client.listFiles("worker_x", "~/projects/my web&co");
+    expect(calls).toEqual([
+      "/api/v1/workers/worker_a%2Fb/files",
+      "/api/v1/workers/worker_x/files?path=%7E%2Fprojects%2Fmy+web%26co",
+    ]);
+  });
+
+  it("reads a file, sending allow_sensitive=1 only when asked", async () => {
+    const file = {
+      path: "/srv/.env",
+      size: 3,
+      binary: false,
+      truncated: false,
+      sha256: "",
+      text: "A=1",
+    };
+    const { f, calls } = fakeFetch(200, file);
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.readFile("worker_x", "/srv/a b.txt")).resolves.toEqual(file);
+    await client.readFile("worker_x", "/srv/.env", { allowSensitive: true });
+    await client.readFile("worker_x", "/srv/.env", { allowSensitive: false });
+    expect(calls).toEqual([
+      "/api/v1/workers/worker_x/files/content?path=%2Fsrv%2Fa+b.txt",
+      "/api/v1/workers/worker_x/files/content?path=%2Fsrv%2F.env&allow_sensitive=1",
+      "/api/v1/workers/worker_x/files/content?path=%2Fsrv%2F.env",
+    ]);
+  });
+
+  it("exposes the problem code of a refused read", async () => {
+    const problem = {
+      type: "about:blank",
+      title: "Conflict",
+      status: 409,
+      code: "confirm_sensitive",
+    };
+    const { f } = fakeFetch(409, problem, "application/problem+json");
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .readFile("worker_x", "/srv/.env")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("confirm_sensitive");
+  });
+});

@@ -22,6 +22,12 @@ export type TerminalStart = components["schemas"]["TerminalStart"];
 export type TerminalRestart = components["schemas"]["TerminalRestart"];
 /** The folders a worker offers for new agents. */
 export type Projects = components["schemas"]["Projects"];
+/** One folder's entries on a worker, for the file browser (D-047). */
+export type DirectoryListing = components["schemas"]["DirectoryListing"];
+/** One name in a folder; path is null when the name is not valid UTF-8. */
+export type FileEntry = components["schemas"]["FileEntry"];
+/** The start of one file, as text (null when binary). */
+export type FileContent = components["schemas"]["FileContent"];
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
 /** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */
@@ -95,6 +101,26 @@ export interface ApiClient {
   ): Promise<TerminalRequest>;
   /** Ends a live agent. Its files stay. */
   endTerminal(sessionId: string, init?: RequestInit): Promise<TerminalRequest>;
+  /**
+   * One folder's entries on the worker (D-047); no path lists its projects
+   * root. Read-only, relayed, never stored. ApiError carries problem.code:
+   * not_found, worker_offline, not_supported, busy, invalid_path,
+   * outside_root, not_a_directory, invalid_name, permission_denied,
+   * worker_error, worker_timeout.
+   */
+  listFiles(workerId: string, path?: string, init?: RequestInit): Promise<DirectoryListing>;
+  /**
+   * The start of one file (at most 512 KiB) as text. A sensitive name
+   * (.env, keys) is ApiError 409 confirm_sensitive unless allowSensitive,
+   * which the owner must confirm first. Other problem codes as listFiles,
+   * with not_a_file for anything but a regular file.
+   */
+  readFile(
+    workerId: string,
+    path: string,
+    options?: { allowSensitive?: boolean },
+    init?: RequestInit,
+  ): Promise<FileContent>;
 }
 
 export function createApiClient({
@@ -207,5 +233,20 @@ export function createApiClient({
           init,
         )
       ).request,
+    listFiles: (workerId, path, init) => {
+      const query = path ? `?${new URLSearchParams({ path }).toString()}` : "";
+      return get<DirectoryListing>(
+        `/api/v1/workers/${encodeURIComponent(workerId)}/files${query}`,
+        init,
+      );
+    },
+    readFile: (workerId, path, options, init) => {
+      const params = new URLSearchParams({ path });
+      if (options?.allowSensitive) params.set("allow_sensitive", "1");
+      return get<FileContent>(
+        `/api/v1/workers/${encodeURIComponent(workerId)}/files/content?${params.toString()}`,
+        init,
+      );
+    },
   };
 }
