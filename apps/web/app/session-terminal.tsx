@@ -8,7 +8,7 @@ import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
 import { activity } from "@/lib/status";
-import { clipboardKey, opensLink, safeLink } from "@/lib/terminal-keys";
+import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
 import {
   type Notice,
   pickSession,
@@ -233,6 +233,31 @@ function helperKeyClass(key: HelperKey): string {
   return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
 }
 
+/**
+ * Puts text on the clipboard. Plain http has no clipboard API, so there it
+ * fills the copy event itself, which works only during a click or key. Focus
+ * stays put: moving it would send the agent focus-out and focus-in when it
+ * has asked for focus reports.
+ */
+async function writeClipboard(text: string): Promise<void> {
+  if (navigator.clipboard && window.isSecureContext) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const fill = (ev: ClipboardEvent) => {
+    ev.clipboardData?.setData("text/plain", text);
+    ev.preventDefault();
+    // xterm.js would fill it again from its own selection.
+    ev.stopImmediatePropagation();
+  };
+  document.addEventListener("copy", fill, { capture: true });
+  try {
+    if (!document.execCommand("copy")) throw new Error("copy refused");
+  } finally {
+    document.removeEventListener("copy", fill, { capture: true });
+  }
+}
+
 export function TerminalView({
   sessionId,
   onStatusChange,
@@ -243,6 +268,7 @@ export function TerminalView({
   const hostRef = useRef<HTMLDivElement>(null);
   const statusCallbackRef = useRef(onStatusChange);
   const sendInputRef = useRef<((key: HelperKey) => void) | null>(null);
+  const selectionRef = useRef<(() => string) | null>(null);
 
   useEffect(() => {
     statusCallbackRef.current = onStatusChange;
@@ -252,6 +278,15 @@ export function TerminalView({
   const [notice, setNotice] = useState<Notice>(null);
   const [status, setStatus] = useState<SessionStatus | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
+  // Text the agent copied that the browser would not take without a click.
+  const [agentCopy, setAgentCopy] = useState<string | null>(null);
+  const [copyNote, setCopyNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (copyNote === null) return;
+    const t = setTimeout(() => setCopyNote(null), 2500);
+    return () => clearTimeout(t);
+  }, [copyNote]);
 
   // Re-evaluate on a 1-second interval so idle appears without a new frame arriving
   const [now, setNow] = useState(() => Date.now());
@@ -340,6 +375,37 @@ export function TerminalView({
         }
         return false;
       });
+
+      // The agent's own copy (Claude Code's, tmux copy mode) arrives as
+      // OSC 52. It is written straight away only just after a key or click
+      // in this page, as when the user runs the agent's copy command. Any
+      // other OSC 52 waits on the Copy button: with set-clipboard or
+      // allow-passthrough on in a tmux.conf, or tmux before 3.3, a program
+      // that prints one gets it this far (D-043). So does a write the
+      // browser refuses. Only the latest copy counts.
+      let copySeq = 0;
+      const onClipboard = term.parser.registerOscHandler(52, (data) => {
+        const text = osc52Text(data);
+        if (text === null) return true;
+        const seq = ++copySeq;
+        if (!navigator.userActivation?.isActive) {
+          setAgentCopy(text);
+          return true;
+        }
+        writeClipboard(text).then(
+          () => {
+            if (seq !== copySeq) return;
+            setAgentCopy(null);
+            setCopyNote("Copied from the terminal");
+          },
+          () => {
+            if (seq === copySeq) setAgentCopy(text);
+          },
+        );
+        return true;
+      });
+      const onSelection = term.onSelectionChange(() => setHasSelection(term.hasSelection()));
+      selectionRef.current = () => term.getSelection();
 
       const stream = new TerminalStream();
       const encoder = new TextEncoder();
@@ -466,6 +532,9 @@ export function TerminalView({
 
       cleanup = () => {
         sendInputRef.current = null;
+        selectionRef.current = null;
+        onClipboard.dispose();
+        onSelection.dispose();
         clearTimeout(retry);
         clearTimeout(fitTimer);
         observer.disconnect();
@@ -483,6 +552,19 @@ export function TerminalView({
       cleanup();
     };
   }, [sessionId]);
+
+  // The selection if there is one, else what the agent last copied.
+  const copyFromButton = () => {
+    const text = selectionRef.current?.() || agentCopy;
+    if (!text) return;
+    writeClipboard(text).then(
+      () => {
+        if (text === agentCopy) setAgentCopy(null);
+        setCopyNote("Copied");
+      },
+      () => setCopyNote("Copy failed"),
+    );
+  };
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
@@ -585,46 +667,76 @@ export function TerminalView({
                 : ` · last output ${new Date(status.lastOutputUnixMs).toLocaleTimeString()}`}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={toggleFullscreen}
-            title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-            className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 shrink-0"
-          >
-            {isFullscreen ? (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polyline points="8 3 3 3 3 8" />
-                <line x1="3" y1="3" x2="10" y2="10" />
-                <polyline points="16 3 21 3 21 8" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <polyline points="8 21 3 21 3 16" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-                <polyline points="16 21 21 21 21 16" />
-                <line x1="21" y1="21" x2="14" y2="14" />
-              </svg>
-            ) : (
-              <svg
-                width="14"
-                height="14"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-              >
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="21" y1="3" x2="14" y2="10" />
-                <polyline points="9 21 3 21 3 15" />
-                <line x1="3" y1="21" x2="10" y2="14" />
-              </svg>
-            )}
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <span
+              role="status"
+              aria-live="polite"
+              className="font-mono text-[11px] text-emerald-400"
+            >
+              {copyNote ?? ""}
+            </span>
+            <button
+              type="button"
+              data-testid="terminal-copy-button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={copyFromButton}
+              disabled={!hasSelection && agentCopy === null}
+              title={
+                hasSelection
+                  ? "Copy the selection"
+                  : agentCopy !== null
+                    ? `Copy what the terminal sent: ${copyPreview(agentCopy)}`
+                    : "Select text to copy it"
+              }
+              className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors disabled:cursor-default disabled:text-zinc-600 ${
+                agentCopy !== null && !hasSelection
+                  ? "bg-blue-600/90 text-white hover:bg-blue-500"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {agentCopy !== null && !hasSelection ? "Copy agent's text" : "Copy"}
+            </button>
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+              className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 shrink-0"
+            >
+              {isFullscreen ? (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <polyline points="8 3 3 3 3 8" />
+                  <line x1="3" y1="3" x2="10" y2="10" />
+                  <polyline points="16 3 21 3 21 8" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <polyline points="8 21 3 21 3 16" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                  <polyline points="16 21 21 21 21 16" />
+                  <line x1="21" y1="21" x2="14" y2="14" />
+                </svg>
+              ) : (
+                <svg
+                  width="14"
+                  height="14"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                >
+                  <polyline points="15 3 21 3 21 9" />
+                  <line x1="21" y1="3" x2="14" y2="10" />
+                  <polyline points="9 21 3 21 3 15" />
+                  <line x1="3" y1="21" x2="10" y2="14" />
+                </svg>
+              )}
+            </button>
+          </div>
         </div>
       )}
     </div>
