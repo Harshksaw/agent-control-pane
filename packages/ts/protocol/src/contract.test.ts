@@ -276,6 +276,7 @@ describe("file browser contract (D-047)", () => {
     const again = toBinary(workerV1.WorkerMessageSchema, msg);
     if (msg.body.case === "filesReply" && msg.body.value.part !== 0) {
       expect(equals(workerV1.WorkerMessageSchema, fromBinary(workerV1.WorkerMessageSchema, again), msg)).toBe(true);
+      expect(again.length).toBe(bytes.length);
     } else {
       expect(again).toEqual(bytes);
     }
@@ -377,7 +378,7 @@ describe("file browser contract (D-047)", () => {
     if (lastPart.case !== "filesReply") throw new Error(`body ${lastPart.case}`);
     if (lastPart.value.body.case !== "listing") throw new Error(`reply ${lastPart.value.body.case}`);
     expect([lastPart.value.part, lastPart.value.last, lastPart.value.body.value.truncated]).toEqual([1, true, true]);
-    expect(lastPart.value.body.value.entries.map((e) => e.name)).toEqual(["README.md"]);
+    expect(lastPart.value.body.value.entries.map((e) => [e.name, e.size])).toEqual([["README.md", 12n]]);
 
     const binary = worker("worker_message_files_reply_content_binary.binpb");
     if (binary.case !== "filesReply") throw new Error(`body ${binary.case}`);
