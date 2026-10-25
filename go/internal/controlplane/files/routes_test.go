@@ -163,6 +163,8 @@ func TestRouteErrors(t *testing.T) {
 		{"another account", "acct_other", listPath(""), nil, http.StatusNotFound, "not_found"},
 		{"missing path", owner, listPath("/home/ro-agent/gone"), refuse(workerv1.FilesError_CODE_NOT_FOUND), http.StatusNotFound, "not_found"},
 		{"invalid path", owner, listPath("projects"), nil, http.StatusUnprocessableEntity, "invalid_path"},
+		{"path not UTF-8", owner, "/api/v1/workers/" + workerID + "/files?path=%2Fsrv%2F%FF", nil, http.StatusUnprocessableEntity, "invalid_path"},
+		{"file path not UTF-8", owner, "/api/v1/workers/" + workerID + "/files/content?path=%2Fsrv%2F%FF", nil, http.StatusUnprocessableEntity, "invalid_path"},
 		{"outside the root", owner, listPath("/etc"), refuse(workerv1.FilesError_CODE_OUTSIDE_ROOT), http.StatusUnprocessableEntity, "outside_root"},
 		{"not a folder", owner, listPath("/home/ro-agent/a.txt"), refuse(workerv1.FilesError_CODE_NOT_A_DIRECTORY), http.StatusUnprocessableEntity, "not_a_directory"},
 		{"not a file", owner, contentPath("/home/ro-agent", false), refuse(workerv1.FilesError_CODE_NOT_A_FILE), http.StatusUnprocessableEntity, "not_a_file"},

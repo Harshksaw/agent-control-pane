@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -389,9 +390,11 @@ func (s *Service) forget(id string) {
 }
 
 // checkPath accepts an absolute path or one starting with "~/". The worker
-// resolves it and decides whether it may be read.
+// resolves it and decides whether it may be read. A path that is not UTF-8
+// (a raw %FF in the query) is refused here: the request's protobuf string
+// could not carry it, and the failed frame would end the worker's connection.
 func checkPath(p string) error {
-	if len(p) > maxPathBytes || strings.ContainsFunc(p, unicode.IsControl) {
+	if len(p) > maxPathBytes || !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return ErrInvalidPath
 	}
 	if !strings.HasPrefix(p, "/") && !strings.HasPrefix(p, "~/") {
