@@ -407,7 +407,7 @@ const (
 	FilesError_CODE_SENSITIVE FilesError_Code = 6
 	// Too many file requests in flight on this connection.
 	FilesError_CODE_BUSY FilesError_Code = 7
-	// Anything else, including the worker's own 10 s deadline.
+	// Anything else, including the worker's own 8 s deadline.
 	FilesError_CODE_FAILED FilesError_Code = 8
 	// The path resolves to a name that is not valid UTF-8 or holds a
 	// control character.
@@ -2379,11 +2379,13 @@ func (x *ProjectsReport) GetTruncated() bool {
 // Every string in these messages is UTF-8, as protobuf requires, though a
 // Linux file name may be any bytes. The control plane sends only UTF-8
 // paths: it refuses any other with 422 invalid_path before sending. The
-// worker passes every reply through one sanitizer that makes each string
-// valid, sends a name that is not valid UTF-8 or holds a control character
-// with invalid sequences and control characters replaced by U+FFFD
-// (strings.ToValidUTF8) and invalid_name set, and refuses a path that
-// resolves to such a name (CODE_INVALID_NAME).
+// worker passes every reply's strings through one sanitizer, in two steps:
+// strings.ToValidUTF8 replaces each run of invalid bytes with one U+FFFD,
+// then each control character (C0 U+0000-U+001F, DEL U+007F, C1
+// U+0080-U+009F) becomes U+FFFD. A name changed by it has invalid_name set.
+// A path that resolves to such a name is refused (CODE_INVALID_NAME).
+// Replies are matched by connection and request_id: a reply arriving on
+// another connection than its request is dropped.
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Made by the control plane; every reply carries it.
@@ -2577,7 +2579,9 @@ func (x *ReadFile) GetAllowSensitive() bool {
 // final reply has last set, single replies and errors included. An error is
 // a single final reply: any parts before it are discarded. Parts are never
 // skipped; a part that cannot be queued ends the reply, and the control
-// plane's deadline answers for it. Each part, encoded as a whole
+// plane's deadline answers for it. The control plane checks part and
+// fails the call on a gap, so a part dropped on the way cannot pass
+// unnoticed. Each part, encoded as a whole
 // WorkerMessage, is at most workerws.MaxFilesPartBytes (48 KiB) by
 // proto.Size, so a frame never reaches workerws.MaxFrameBytes.
 type FilesReply struct {
@@ -2589,7 +2593,9 @@ type FilesReply struct {
 	//	*FilesReply_Listing
 	//	*FilesReply_Content
 	//	*FilesReply_Error
-	Body          isFilesReply_Body `protobuf_oneof:"body"`
+	Body isFilesReply_Body `protobuf_oneof:"body"`
+	// The part's index, from 0. An error reply's part is not checked.
+	Part          uint32 `protobuf:"varint,6,opt,name=part,proto3" json:"part,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2670,6 +2676,13 @@ func (x *FilesReply) GetError() *FilesError {
 		}
 	}
 	return nil
+}
+
+func (x *FilesReply) GetPart() uint32 {
+	if x != nil {
+		return x.Part
+	}
+	return 0
 }
 
 type isFilesReply_Body interface {
@@ -3103,8 +3116,8 @@ type DirectoryListing_Entry struct {
 	// A folder holding changed paths, deletions included.
 	ChangedInside bool `protobuf:"varint,9,opt,name=changed_inside,json=changedInside,proto3" json:"changed_inside,omitempty"`
 	// The real name is not valid UTF-8 or holds a control character: name
-	// holds it with invalid sequences and control characters replaced by
-	// U+FFFD (strings.ToValidUTF8), and the entry cannot be opened.
+	// holds it as the sanitizer left it (see FilesRequest), and the entry
+	// cannot be opened.
 	InvalidName   bool `protobuf:"varint,10,opt,name=invalid_name,json=invalidName,proto3" json:"invalid_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3392,7 +3405,7 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x04path\x18\x01 \x01(\tR\x04path\"G\n" +
 	"\bReadFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12'\n" +
-	"\x0fallow_sensitive\x18\x02 \x01(\bR\x0eallowSensitive\"\x8a\x02\n" +
+	"\x0fallow_sensitive\x18\x02 \x01(\bR\x0eallowSensitive\"\x9e\x02\n" +
 	"\n" +
 	"FilesReply\x12\x1d\n" +
 	"\n" +
@@ -3400,7 +3413,8 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x04last\x18\x02 \x01(\bR\x04last\x12D\n" +
 	"\alisting\x18\x03 \x01(\v2(.orchestrator.worker.v1.DirectoryListingH\x00R\alisting\x12?\n" +
 	"\acontent\x18\x04 \x01(\v2#.orchestrator.worker.v1.FileContentH\x00R\acontent\x12:\n" +
-	"\x05error\x18\x05 \x01(\v2\".orchestrator.worker.v1.FilesErrorH\x00R\x05errorB\x06\n" +
+	"\x05error\x18\x05 \x01(\v2\".orchestrator.worker.v1.FilesErrorH\x00R\x05error\x12\x12\n" +
+	"\x04part\x18\x06 \x01(\rR\x04partB\x06\n" +
 	"\x04body\"\xf8\x06\n" +
 	"\x10DirectoryListing\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12H\n" +

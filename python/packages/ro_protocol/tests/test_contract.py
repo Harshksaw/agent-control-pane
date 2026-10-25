@@ -64,7 +64,14 @@ EXECUTION_ID = "exec_01j00000000000000000000000"
 def _worker(name: str) -> worker_pb2.WorkerMessage:
     data = _read(name)
     msg = worker_pb2.WorkerMessage.FromString(data)
-    assert msg.SerializeToString(deterministic=True) == data
+    again = msg.SerializeToString(deterministic=True)
+    if msg.WhichOneof("body") == "files_reply" and msg.files_reply.part:
+        # Go writes a message's plain fields before its oneof, so
+        # FilesReply.part (6) comes before listing (3); Python writes them in
+        # number order. Both are valid encodings: compare the messages.
+        assert worker_pb2.WorkerMessage.FromString(again) == msg
+    else:
+        assert again == data
     return msg
 
 
@@ -205,7 +212,7 @@ def test_decodes_file_browser_messages() -> None:
     reply = _worker("worker_message_files_reply_listing.binpb").files_reply
     assert reply.last
     listing = reply.listing
-    assert (listing.git.branch, listing.git.ahead) == ("main", 1)
+    assert (listing.git.branch, listing.git.ahead, listing.git.has_upstream) == ("main", 1, True)
     assert (listing.root, listing.parent) == ("/home/ro-agent", "/home/ro-agent/projects")
     assert [e.name for e in listing.entries] == [
         "node_modules",
@@ -248,6 +255,9 @@ def test_decodes_every_remaining_file_browser_field() -> None:
     ]
     truncated = _worker("worker_message_files_reply_listing_truncated.binpb").files_reply
     assert truncated.last and truncated.listing.truncated and truncated.listing.git.unavailable
+    last_part = _worker("worker_message_files_reply_listing_last_part.binpb").files_reply
+    assert (last_part.part, last_part.last, last_part.listing.truncated) == (1, True, True)
+    assert [e.name for e in last_part.listing.entries] == ["README.md"]
     binary = _worker("worker_message_files_reply_content_binary.binpb").files_reply.content
     assert (binary.binary, binary.truncated, binary.size, binary.data) == (True, True, 3000000, b"")
     error = _worker("worker_message_files_reply_error_invalid_name.binpb").files_reply.error

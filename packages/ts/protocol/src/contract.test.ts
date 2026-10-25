@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { fromBinary, toBinary } from "@bufbuild/protobuf";
+import { equals, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
 import { executionV1, workerV1 } from "./index";
@@ -266,10 +266,19 @@ describe("parallel terminals contract (D-035)", () => {
 });
 
 describe("file browser contract (D-047)", () => {
+  // Go writes a message's plain fields before its oneof, so FilesReply.part
+  // (6) comes before listing (3); this library writes them in number order.
+  // Both are valid encodings: for a fixture with part set, the decoded
+  // messages are compared instead of the bytes.
   function worker(name: string) {
     const bytes = fixture(name);
     const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
-    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    const again = toBinary(workerV1.WorkerMessageSchema, msg);
+    if (msg.body.case === "filesReply" && msg.body.value.part !== 0) {
+      expect(equals(workerV1.WorkerMessageSchema, fromBinary(workerV1.WorkerMessageSchema, again), msg)).toBe(true);
+    } else {
+      expect(again).toEqual(bytes);
+    }
     return msg.body;
   }
 
@@ -307,7 +316,7 @@ describe("file browser contract (D-047)", () => {
     if (listing.value.body.case !== "listing") throw new Error(`reply ${listing.value.body.case}`);
     const l = listing.value.body.value;
     expect(l.git?.branch).toBe("main");
-    expect(l.git?.ahead).toBe(1);
+    expect([l.git?.ahead, l.git?.hasUpstream]).toEqual([1, true]);
     expect([l.root, l.parent]).toEqual(["/home/ro-agent", "/home/ro-agent/projects"]);
     expect(
       l.entries.map((e) => [e.name, e.kind, e.git, e.ignored, e.sensitive, e.outsideRoot, e.changedInside]),
@@ -363,6 +372,12 @@ describe("file browser contract (D-047)", () => {
     expect(listing.value.last).toBe(true);
     expect(listing.value.body.value.truncated).toBe(true);
     expect(listing.value.body.value.git?.unavailable).toBe(true);
+
+    const lastPart = worker("worker_message_files_reply_listing_last_part.binpb");
+    if (lastPart.case !== "filesReply") throw new Error(`body ${lastPart.case}`);
+    if (lastPart.value.body.case !== "listing") throw new Error(`reply ${lastPart.value.body.case}`);
+    expect([lastPart.value.part, lastPart.value.last, lastPart.value.body.value.truncated]).toEqual([1, true, true]);
+    expect(lastPart.value.body.value.entries.map((e) => e.name)).toEqual(["README.md"]);
 
     const binary = worker("worker_message_files_reply_content_binary.binpb");
     if (binary.case !== "filesReply") throw new Error(`body ${binary.case}`);
