@@ -46,17 +46,29 @@ interface AgentTabStripProps {
   panelId: string;
   onSelect: (key: string) => void;
   onAdd: () => void;
-  /** Closes a tab with no agent running: an exited extra tab, or one that did not start. */
+  /** Closes the selected tab when no agent runs in it: an exited extra tab, or one that did not start. */
   onClose: (tab: AgentTab) => void;
-  /** The selected tab's menu button, if it has a menu. */
+  /** The selected tab's menu button, if it has a menu; shown at the strip's end. */
   menu: ReactNode;
+}
+
+/** A live agent whose activity this page does not see: its terminal is not open here. */
+function RunningDot() {
+  return (
+    <span className="inline-flex shrink-0 items-center" data-testid="agent-tab-running">
+      <span aria-hidden="true" className="h-2 w-2 rounded-full bg-emerald-500/70" />
+      <span className="sr-only">running</span>
+    </span>
+  );
 }
 
 /**
  * One tab per agent, over the terminal (spec §4.9): the agent and the
  * folder's last segment (the full path in the tooltip) and the agent's
- * activity. The main tab comes first. Below `sm` a tab shows only the
- * folder; the header names the selected tab's agent.
+ * activity. The main tab comes first, and "+ Agent" follows the last.
+ * Below `sm` a tab shows only the folder; the header names the selected
+ * tab's agent. The tablist holds only the tabs: the selected tab's actions
+ * sit at the strip's end, as in an editor's tab bar.
  */
 export function AgentTabStrip({
   worker,
@@ -100,6 +112,14 @@ export function AgentTabStrip({
     all[(to + all.length) % all.length]?.focus();
   };
 
+  const selectedTab = tabs.find((t) => t.key === selectedKey) ?? null;
+  const closable =
+    selectedTab !== null &&
+    selectedTab.slot === "extra" &&
+    (selectedTab.state === "exited" ||
+      selectedTab.state === "refused" ||
+      selectedTab.state === "lost");
+
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex min-w-0 items-center gap-1.5">
@@ -114,95 +134,75 @@ export function AgentTabStrip({
         >
           {tabs.map((tab) => {
             const selected = tab.key === selectedKey;
-            const frame = tab.session ? frames[tab.session.id] : undefined;
+            // Only the selected tab's terminal is open, so only its status
+            // frames are current; another's last frame would be stale.
+            const frame = selected && tab.session ? frames[tab.session.id] : undefined;
             const agent = formatAgentLabel(tab.agentType);
             const folder = folderName(tab.directory);
-            const closable =
-              tab.slot === "extra" &&
-              (tab.state === "exited" || tab.state === "refused" || tab.state === "lost");
+            const exited = tab.state === "exited" || frame?.state === "STATE_EXITED";
             return (
-              <div
+              <button
                 key={tab.key}
-                role="presentation"
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                aria-controls={panelId}
+                tabIndex={selected ? 0 : -1}
+                data-testid="agent-tab"
+                data-tab-key={tab.key}
+                data-state={tab.state}
+                title={tabTitle(tab)}
+                onClick={() => onSelect(tab.key)}
                 className={cn(
-                  "flex min-w-[4.5rem] max-w-[16rem] shrink items-center rounded-lg border text-xs transition-colors",
+                  "flex h-8 min-w-[4.5rem] max-w-[16rem] shrink items-center gap-1.5 rounded-lg border pl-2.5 pr-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/60",
                   selected
                     ? "border-zinc-300 bg-white text-zinc-950 shadow-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
                     : "border-transparent bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
                 )}
               >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={panelId}
-                  tabIndex={selected ? 0 : -1}
-                  data-testid="agent-tab"
-                  data-tab-key={tab.key}
-                  data-state={tab.state}
-                  title={tabTitle(tab)}
-                  onClick={() => onSelect(tab.key)}
-                  className="flex h-8 min-w-0 flex-1 items-center gap-1.5 rounded-lg pl-2.5 pr-2 font-medium outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60"
-                >
-                  {tab.pending ? (
-                    <LoaderCircle
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500"
-                    />
-                  ) : tab.failed ? (
-                    <TriangleAlert
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 text-amber-500"
-                    />
-                  ) : (
-                    <SquareTerminal
-                      aria-hidden="true"
-                      className={cn(
-                        "hidden h-3.5 w-3.5 shrink-0 sm:block",
-                        selected ? "text-blue-600 dark:text-blue-400" : "text-zinc-400",
-                      )}
-                    />
-                  )}
-                  <span className="min-w-0 truncate">
-                    {folder ? (
-                      <>
-                        {/* Read out at every width; shown from sm. */}
-                        <span className="sr-only sm:not-sr-only">{agent} · </span>
-                        {folder}
-                      </>
-                    ) : (
-                      agent
+                {tab.pending ? (
+                  <LoaderCircle
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500"
+                  />
+                ) : tab.failed ? (
+                  <TriangleAlert
+                    aria-hidden="true"
+                    className="h-3.5 w-3.5 shrink-0 text-amber-500"
+                  />
+                ) : (
+                  <SquareTerminal
+                    aria-hidden="true"
+                    className={cn(
+                      "hidden h-3.5 w-3.5 shrink-0 sm:block",
+                      selected ? "text-blue-600 dark:text-blue-400" : "text-zinc-400",
                     )}
-                  </span>
-                  {(tab.state === "live" || tab.state === "exited") && (
-                    <ActivityDot
-                      workerStatus={worker.status}
-                      sessionStatus={
-                        tab.state === "exited" || frame?.state === "STATE_EXITED"
-                          ? "exited"
-                          : "running"
-                      }
-                      lastOutputUnixMs={frame?.lastOutputUnixMs}
-                      endedAt={tab.session?.ended_at}
-                      showLabel={false}
-                      className="shrink-0"
-                    />
-                  )}
-                </button>
-                {selected && menu}
-                {closable && (
-                  <button
-                    type="button"
-                    data-testid="agent-tab-close"
-                    aria-label={`Close ${tabLabel(tab)}`}
-                    title="Close this tab"
-                    onClick={() => onClose(tab)}
-                    className="mr-1 shrink-0 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
+                  />
                 )}
-              </div>
+                <span className="min-w-0 truncate">
+                  {folder ? (
+                    <>
+                      {/* Read out at every width; shown from sm. */}
+                      <span className="sr-only sm:not-sr-only">{agent} · </span>
+                      {folder}
+                    </>
+                  ) : (
+                    agent
+                  )}
+                </span>
+                {tab.state === "live" && !exited && !frame ? (
+                  <RunningDot />
+                ) : tab.state === "live" || tab.state === "exited" ? (
+                  <ActivityDot
+                    workerStatus={worker.status}
+                    sessionStatus={exited ? "exited" : "running"}
+                    lastOutputUnixMs={frame?.lastOutputUnixMs}
+                    endedAt={tab.session?.ended_at}
+                    showLabel={false}
+                    className="shrink-0"
+                  />
+                ) : null}
+              </button>
             );
           })}
         </div>
@@ -220,6 +220,28 @@ export function AgentTabStrip({
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Agent</span>
         </button>
+        {selectedTab && (menu || closable) && (
+          <div
+            role="group"
+            aria-label={`${tabLabel(selectedTab)}: actions`}
+            data-testid="agent-tab-actions"
+            className="ml-auto flex shrink-0 items-center gap-0.5"
+          >
+            {menu}
+            {closable && (
+              <button
+                type="button"
+                data-testid="agent-tab-close"
+                aria-label={`Close ${tabLabel(selectedTab)}`}
+                title="Close this tab"
+                onClick={() => onClose(selectedTab)}
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              >
+                <X aria-hidden="true" className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        )}
       </div>
       {/* The reason is on screen, not only in a tooltip a phone cannot show.
           A start in progress already shows on its own tab. */}

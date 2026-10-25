@@ -59,7 +59,7 @@ export function AgentTabMenu({
   return (
     <Menu
       label={`${tabLabel(tab)} actions`}
-      align="start"
+      align="end"
       data-testid="agent-menu"
       trigger={(props) => (
         <button
@@ -68,9 +68,9 @@ export function AgentTabMenu({
           data-testid="agent-menu-button"
           aria-label={`Actions for ${tabLabel(tab)}`}
           title={blocked ?? "Change agent or folder, restart or end"}
-          className="mr-1 shrink-0 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:cursor-not-allowed disabled:opacity-40 aria-expanded:bg-zinc-100 aria-expanded:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 dark:aria-expanded:bg-zinc-800"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:cursor-not-allowed disabled:opacity-40 aria-expanded:bg-zinc-100 aria-expanded:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 dark:aria-expanded:bg-zinc-800"
         >
-          <Ellipsis className="h-3.5 w-3.5" />
+          <Ellipsis aria-hidden="true" className="h-4 w-4" />
         </button>
       )}
     >
