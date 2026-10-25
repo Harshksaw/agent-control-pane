@@ -133,7 +133,9 @@ Agreed with the owner on 23 Oct (Claude Code's and Codex's lists merged).
 (`docs/superpowers/specs/2026-10-24-file-browser-design.md`), then the
 **Home agent v1** (D-046: a Home tab running the owner's agent in the
 projects root, with `ro-worker mcp` tools to list projects and agents, open
-an agent and end one; spec to write). Then steps 5–8 below as before; the
+an agent and end one; spec
+`docs/superpowers/specs/2026-10-24-home-agent-design.md`, tasks H0–H7; H0
+is a spike that spends model quota and needs the owner's go-ahead). Then steps 5–8 below as before; the
 Home agent's delegation tools wait for them. The owner's worker runs as
 `ro-agent`, so its projects must sit under `/home/ro-agent` or in
 `RO_PROJECTS_DIR` readable by that user.

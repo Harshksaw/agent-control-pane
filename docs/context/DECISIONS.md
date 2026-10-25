@@ -1040,7 +1040,8 @@ A denylist removes that without breaking builds, tests or provider sign-in. An a
 Asked for by the owner on 24 Oct: Run Control as "the main brain that can
 navigate for the user rather than just a remote control". Two options were
 put to them (this one, or an agent loop inside Run Control); they chose this
-one. A spec follows when it is next (after the file browser, D-047).
+one. Spec `docs/superpowers/specs/2026-10-24-home-agent-design.md`; it is
+built after the file browser (D-047).
 
 - **A Home tab per worker** runs the owner's agent (Claude Code or Codex) in
   the projects root (`RO_PROJECTS_DIR`), so it can read, search and explain
