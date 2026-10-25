@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatAgentLabel } from "./agents";
+import { agentChoices, formatAgentLabel } from "./agents";
 
 describe("formatAgentLabel", () => {
   it("formats claude-code", () => {
@@ -26,5 +26,24 @@ describe("formatAgentLabel", () => {
   it("handles empty or null agent_type", () => {
     expect(formatAgentLabel(null)).toBe("Unknown");
     expect(formatAgentLabel("")).toBe("Unknown");
+  });
+});
+
+describe("agentChoices", () => {
+  it("offers the known agents in order, marking the ones the worker has", () => {
+    expect(agentChoices(["codex"])).toEqual([
+      { type: "claude-code", label: "Claude Code", installed: false },
+      { type: "codex", label: "Codex", installed: true },
+      { type: "opencode", label: "OpenCode", installed: false },
+    ]);
+  });
+
+  it("adds any other agent the worker reports", () => {
+    expect(agentChoices(["claude-code", "aider"]).map((a) => a.type)).toEqual([
+      "claude-code",
+      "codex",
+      "opencode",
+      "aider",
+    ]);
   });
 });
