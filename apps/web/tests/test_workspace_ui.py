@@ -377,8 +377,12 @@ def main():
             # Keys typed into the terminal belong to the agent.
             # xterm consumes most Ctrl keys itself; Meta (⌘) ones reach the page.
             page.click(".xterm")
+            # One key at a time: a pair of rail toggles would cancel out.
             for combo in ("Control+.", "Control+K", "Meta+.", "Meta+K"):
                 page.keyboard.press(combo)
+                page.wait_for_timeout(100)
+                assert not page.is_visible("[data-testid=workspace-rail]"), combo
+                assert not page.is_visible("input[placeholder='Search machines…']"), combo
             assert not page.is_visible("[data-testid=workspace-rail]")
             assert not page.is_visible("input[placeholder='Search machines…']")
             print("  ✓ Shortcuts do nothing while the terminal has focus")
