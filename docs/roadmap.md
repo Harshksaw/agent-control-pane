@@ -28,7 +28,7 @@ flowchart LR
         au["Accounts, join codes, worker secrets<br/>(D-009, PR #21–#38)"]
         dep["Hosted at cockpit.harshsaw.ca<br/>(D-014, D-019), open sign-up,<br/>browser connect (D-029)"]
         ag["Codex + OpenCode agents,<br/>installer menus, releases v0.1–v0.3"]
-        fl["Fleet dashboard, workspace,<br/>rename + icons, tags + notes API,<br/>mobile layout, terminal copy + links,<br/>Run Control brand (D-044)"]
+        fl["Fleet dashboard, workspace,<br/>rename + icons, tags + notes API,<br/>mobile layout, terminal copy + links,<br/>Run Control brand (D-044),<br/>workspace space (U14)"]
         par["Parallel agents backend<br/>(D-035, PR #75–#81)"]
         sr["Supervised-run backend A2–A6:<br/>runs tables, ACP executor, cgroups,<br/>stop + recovery, approvals (D-021–D-028)"]
         f1 --> p1 --> au --> dep --> ag --> fl
@@ -46,11 +46,11 @@ flowchart LR
     subgraph NEXT["Next"]
         direction TB
         rel["Auto-deploy + first release<br/>since v0.3.0 (D-040, D-041)"]
-        env["Agent environment, then<br/>credential boundary (A5-4, #41-2)"]
+        env["Credential boundary<br/>(#41-2, F-01; agent env #96 done)"]
         a4["Reconnect + backoff (A4)"]
         a8["Run service + routes (A7/A8)"]
         rui["Run UI: approvals, diff,<br/>budget, five-second review"]
-        ui["Parallel-agent UI, tags + notes UI,<br/>dashboard 1.5"]
+        ui["Parallel-agent UI, tags + notes UI,<br/>rest of dashboard 1.5 (U14 done)"]
         em["Email verification,<br/>password reset"]
         rel --> env --> a4 --> a8 --> rui
     end
@@ -290,12 +290,12 @@ Next, in order (agreed 23 Oct; details in `docs/context/STATUS.md`):
 |---|---|---|
 | 1 | ✅ Merge #94, #91, #93, #95, #96, #97 (24 Oct) | Owner |
 | 2–4 | Install VPS CI, adopt its signing key, branch protection on `ro-ci`, automatic deploys, first release since v0.3.0 | Owner, then Claude Code |
-| 5 | Agent environment (A5-4), then the credential boundary (#41-2, F-01) before real-agent runs | Claude Code |
+| 5 | ✅ Agent environment (A5-4, #96); then the credential boundary (#41-2, F-01) before real-agent runs | Claude Code |
 | 6 | Reconnect and backoff (A4, F-22) | Claude Code |
 | 7 | Supervised-run service and routes (A7/A8) | Claude Code |
 | 8 | Run UI: start, approvals, diff, budget, five-second completion review | Claude Code (D-037) |
-| 9 | Alongside 5–7: parallel-agent UI (P8), tags and notes UI (N3), dashboard Phase 1.5 (U11–U18) | Claude Code (D-037) |
-| 10 | Alongside 5–7: Run Control brand (D-044) | Claude Code (D-037) |
+| 9 | Alongside 5–7: parallel-agent UI (P8), tags and notes UI (N3), dashboard Phase 1.5 (U14 ✅ #97; the rest) | Claude Code (D-037) |
+| 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
 | 11 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
 Against the four fears in `docs/product.md`:
