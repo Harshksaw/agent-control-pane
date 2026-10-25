@@ -215,7 +215,7 @@ ro-release (every 30 s)
   1. a tag ready?  → ro-release-build → request "vX.Y.Z"   (§2.2, unchanged)
   2. otherwise: main's head (ro-release's mirror)
        not asked for before, all five statuses success?
-       → request "<40-hex commit>" → wait for "ok|failed|skipped <commit>"
+       → request "<40-hex commit>" → wait for "ok|failed|skipped|retry <commit>"
 root: ro-deploy-request.path → ro-deploy-request → ro-deploy <ref>
 ```
 
@@ -229,26 +229,34 @@ has one writer. `ro-ci` stays out: it runs pull requests' code inside its
 own cgroup. A separate 5-minute timer would be a second writer racing
 `ro-release` and slower than the poll that already exists.
 
-`ro-release` keeps the last head it asked for, and the answer, in
-`/var/lib/ro-release/logs/main-deploy` (`<sha> ok|failed|skipped`), and does
-not ask for that head again. A red or pending head is not recorded and is
-looked at again on the next pass, so `ro-ci run <sha>` that turns a flaky
-check green deploys it. No answer within 30 minutes records nothing; the
-head is asked for again.
+`ro-release` keeps the last head it asked for, the answer, how many times
+it asked and when it may ask again, in `/var/lib/ro-release/logs/main-deploy`
+(`<sha> <outcome> <asks> <not-before>`). A red or pending head is not
+recorded and is looked at again on the next pass, so `ro-ci run <sha>` that
+turns a flaky check green deploys it. After an answer (added 22 Oct, D-041):
+
+- `ok`, `failed`, `skipped`: final for that head; the next commit is asked for.
+- `retry` (root changed nothing): asked for again after 1 min, doubling up
+  to 15 min; after 6 asks in all, `gave-up`, final.
+- no answer within 150 minutes (longer than the service may run, stop
+  included): asked for once more; a second silence is `timeout`, final.
 
 ### 6.2 What root checks (`ro-deploy <commit>`)
 
 Before anything else: exactly one argument, `^[0-9a-f]{40}$`; `deploy.env`
 readable with `RO_HOST`; `RO_DEPLOY_MAIN` `on` (the default) or `off` (exit
-75, nothing done). Then, under `/run/ro-deploy.lock`, after `git fetch`:
+75, `skipped`, nothing done); the time limits whole seconds. Then, under
+`/run/ro-deploy.lock` (10 minutes to get it, else `retry`), after fetching
+only `main` and, for a release, that tag (both forced, so a tag moved
+upstream cannot fail the fetch; a fetch failure is `retry`):
 
 | Case | Result |
 |---|---|
 | The deployed ref (in `DEPLOYED`) names this commit | `ok`, nothing done |
-| Not the head of `origin/main` | `skipped` (75): the newer head comes next |
+| Not the head of `origin/main` | `retry` (76): main moved on, or this fetch is behind |
 | `DEPLOYED` names something that cannot be found | refused |
 | The deployed commit is not part of this one | refused: it would go back or sideways |
-| Otherwise | backup, that commit's `install.sh update`, record; on failure the previous ref again |
+| Otherwise | backup (a failure is `retry`), that commit's `install.sh update`, record; on failure the previous ref again |
 
 Root trusts `ro-release` that the checks passed, as it does for a release
 (where `LATEST` is `ro-release`'s). What root fetches itself bounds that
@@ -287,7 +295,9 @@ Release tarballs (`scripts/release/build.sh`) stamp their own version.
 - `/opt/remote-orchestrator/DEPLOYED_INFO`: `ref=`, `commit=`, `version=`,
   `worker_release=`, `deployed_at=`. Written by `install.sh`; `ro-deploy`
   writes it when an older ref's `install.sh` did not.
-- `/var/lib/ro-deploy/result`: root's last answer, `ok|failed|skipped <ref>`.
+- `/var/lib/ro-deploy/result`: root's last answer, `ok|failed|skipped|retry
+  <ref>`, written beside and renamed in. The folder must be root's own
+  (`ro-deploy-request` refuses otherwise); the CI installer makes it afresh.
 
 ### 6.6 Switching it off
 
@@ -299,20 +309,59 @@ with `sudo ro-deploy <sha>`. To stop `ro-release` asking at all:
 `RO_RELEASE_DEPLOY_MAIN=off` in its unit (`systemctl edit ro-release`).
 Releases deploy either way.
 
-### 6.7 Known limits
+### 6.7 Time limits and interruptions (D-041)
 
-- A rollback to a ref from before D-040 installs that ref's `ro-deploy`,
-  which refuses commits: main deploys then fail until the next release
-  deploys or `infra/ci/install.sh` runs again.
+`ro-deploy` bounds each step itself: the lock 10 minutes, the fetch 5, the
+backup 20, each `install.sh update` 25 (`RO_DEPLOY_*_TIMEOUT` in
+`deploy.env`; refused unless a step is at most 1620 s and lock + fetch +
+backup + 2 × (step + 60) at most 5700 s, inside the service's limits). An
+update that runs over is ended and the previous ref
+deployed again, so a hang ends in a rollback. `ro-deploy-request.service`
+allows 100 minutes to start and 30 to stop, more than those steps
+together; if its limit is ever reached, systemd's TERM ends the running
+`install.sh`, and `ro-deploy` (and `ro-deploy-request`, which waits for it
+and still writes the answer) puts the previous ref back first. Its
+journal pipeline (tee, systemd-cat) ignores TERM, INT and HUP, so that
+output cannot kill it with SIGPIPE, and a broken pipe is handled, not
+fatal. A TERM, INT or HUP before the update (lock, fetch, backup) ends in
+`retry`: nothing changed, even when the signal also killed a git command
+whose answer would have meant a refusal. By hand, Ctrl-C does not reach
+an `install.sh` running under `timeout` (its own process group): the step
+finishes or times out first, then the rollback if it failed. A dropped SSH
+session (HUP) is handled the same way: the update finishes, or is put back. `ro-release`
+waits 150 minutes, longer than the service may run, so it never writes a
+request while one runs (a path trigger then would be dropped).
+`ro-release-build` answers `retry` for a tag the same way: asked again after
+1, 2, 4 minutes, then the release is marked failed.
+
+`install.sh app` and `update` take the same lock, so a deploy by hand and
+an automatic one never overlap. Every `ro-deploy` (D-033's and D-040's
+too) holds it on fd 9 and runs `install.sh` with that fd open;
+`install.sh` goes on when its fd 9 is the lock file and `flock -n 9`
+succeeds (the same open file), and otherwise waits, so an unrelated holder
+always blocks it.
+
+A rollback to a ref from before D-040 installs that ref's `ro-deploy`,
+which refuses commits. `ro-deploy` keeps a copy of itself and puts it back
+when the installed one has a lower `RO_DEPLOY_API` (no such line, as in
+D-033's and D-040's, counts as lower; a test keeps the line in the
+shipped file). When the release path
+rebuilds the deployed commit and that fails, there is no other build to go
+back to: it builds that commit once more as it ran before.
+
+### 6.8 Known limits
+
 - A failed main deploy is not retried for that commit; the next commit
   on `main` is, or `sudo ro-deploy <sha>` by hand.
-- A deploy by hand that holds the lock for more than 10 minutes makes a
-  requested deploy fail rather than wait.
+- A tag deploy whose rebuild of the deployed commit fails twice leaves the
+  site needing attention, as any double failure does.
 
-Tests: `go/internal/ci/deploy_test.go` (gate, coalescing, answers, tags
-before main), `infra/deploy/tests/test_ro_deploy.py` (commit input,
-ordering, the switch, release over main, rollback),
+Tests: `go/internal/ci/deploy_test.go` (gate, coalescing, answers,
+retry backoff and bounds, silences, tags before main),
+`infra/deploy/tests/test_ro_deploy.py` (commit input, ordering, the switch,
+release over main, rollback, moved tags, retry cases, step timeout, TERM,
+keeping itself),
 `infra/deploy/tests/test_install.py` (`offered_release`, records),
 `infra/ci/tests/test_ro_release_build.py` (`ro-deploy-request` for
-commits), gateway and daemon tests, and the e2e self-update test against a
+commits, symlinks, folder owner, TERM; tag retries), gateway and daemon tests, and the e2e self-update test against a
 dev control plane that offers a release.

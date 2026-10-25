@@ -29,7 +29,11 @@
 //	RO_RELEASE_DEPLOY_REQUEST  the request file root's ro-deploy-request.path watches
 //	                     default /var/lib/ro-release/deploy-request
 //	RO_DEPLOY_RESULT     root's answer to it                default /var/lib/ro-deploy/result
-//	RO_RELEASE_DEPLOY_WAIT  how long to wait for that answer   default 30m
+//	RO_RELEASE_DEPLOY_WAIT  how long to wait for that answer   default 150m
+//	                     (longer than ro-deploy-request.service may run, stop included)
+//	RO_RELEASE_DEPLOY_TRIES  asks for one head of main at most  default 6
+//	RO_RELEASE_DEPLOY_BACKOFF  the wait after a "retry" answer, doubled each time,
+//	                     at most RO_RELEASE_DEPLOY_MAX_BACKOFF  default 1m, 15m
 //
 // ro-release's unit sets RO_CI_LOG_DIR and RO_CI_MIRROR to its own
 // directories.
@@ -132,17 +136,23 @@ func run(ctx context.Context, args []string, env *config.Env, out, errOut io.Wri
 		switch on := env.String("RO_RELEASE_DEPLOY_MAIN", "on"); on {
 		case "on":
 			releaser.Main = &ci.MainDeploy{
-				GitHub:  s.GitHub,
-				Mirror:  mirror,
-				Request: env.String("RO_RELEASE_DEPLOY_REQUEST", "/var/lib/ro-release/deploy-request"),
-				Result:  env.String("RO_DEPLOY_RESULT", "/var/lib/ro-deploy/result"),
-				State:   filepath.Join(logDir, "main-deploy"),
-				Wait:    env.Duration("RO_RELEASE_DEPLOY_WAIT", 30*time.Minute),
-				Poll:    time.Second,
-				Log:     log,
+				GitHub:     s.GitHub,
+				Mirror:     mirror,
+				Request:    env.String("RO_RELEASE_DEPLOY_REQUEST", "/var/lib/ro-release/deploy-request"),
+				Result:     env.String("RO_DEPLOY_RESULT", "/var/lib/ro-deploy/result"),
+				State:      filepath.Join(logDir, "main-deploy"),
+				Wait:       env.Duration("RO_RELEASE_DEPLOY_WAIT", 150*time.Minute),
+				Poll:       time.Second,
+				Tries:      env.Int("RO_RELEASE_DEPLOY_TRIES", 6),
+				Backoff:    env.Duration("RO_RELEASE_DEPLOY_BACKOFF", time.Minute),
+				MaxBackoff: env.Duration("RO_RELEASE_DEPLOY_MAX_BACKOFF", 15*time.Minute),
+				Log:        log,
 			}
 			if err := env.Err(); err != nil {
 				return err
+			}
+			if m := releaser.Main; m.Tries < 1 || m.Backoff <= 0 || m.MaxBackoff < m.Backoff || m.Wait <= 0 {
+				return errors.New("RO_RELEASE_DEPLOY_TRIES must be at least 1, and the deploy waits positive with MAX_BACKOFF >= BACKOFF")
 			}
 		case "off":
 		default:
