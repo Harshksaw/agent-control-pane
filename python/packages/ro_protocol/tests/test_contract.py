@@ -206,6 +206,7 @@ def test_decodes_file_browser_messages() -> None:
     assert reply.last
     listing = reply.listing
     assert (listing.git.branch, listing.git.ahead) == ("main", 1)
+    assert (listing.root, listing.parent) == ("/home/ro-agent", "/home/ro-agent/projects")
     assert [e.name for e in listing.entries] == [
         "node_modules",
         "src",

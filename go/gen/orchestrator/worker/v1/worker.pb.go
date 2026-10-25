@@ -2682,7 +2682,12 @@ type DirectoryListing struct {
 	// The folder had more entries than were listed. Set on the last part.
 	Truncated bool `protobuf:"varint,3,opt,name=truncated,proto3" json:"truncated,omitempty"`
 	// Set on the first part when the folder is inside a git repository.
-	Git           *GitInfo `protobuf:"bytes,4,opt,name=git,proto3" json:"git,omitempty"`
+	Git *GitInfo `protobuf:"bytes,4,opt,name=git,proto3" json:"git,omitempty"`
+	// The projects root, resolved. Set on the first part.
+	Root string `protobuf:"bytes,5,opt,name=root,proto3" json:"root,omitempty"`
+	// The folder above path while that is still inside the projects root or
+	// the workspace; empty at the top. Set on the first part.
+	Parent        string `protobuf:"bytes,6,opt,name=parent,proto3" json:"parent,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2743,6 +2748,20 @@ func (x *DirectoryListing) GetGit() *GitInfo {
 		return x.Git
 	}
 	return nil
+}
+
+func (x *DirectoryListing) GetRoot() string {
+	if x != nil {
+		return x.Root
+	}
+	return ""
+}
+
+func (x *DirectoryListing) GetParent() string {
+	if x != nil {
+		return x.Parent
+	}
+	return ""
 }
 
 type GitInfo struct {
@@ -3332,12 +3351,14 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\alisting\x18\x03 \x01(\v2(.orchestrator.worker.v1.DirectoryListingH\x00R\alisting\x12?\n" +
 	"\acontent\x18\x04 \x01(\v2#.orchestrator.worker.v1.FileContentH\x00R\acontent\x12:\n" +
 	"\x05error\x18\x05 \x01(\v2\".orchestrator.worker.v1.FilesErrorH\x00R\x05errorB\x06\n" +
-	"\x04body\"\xa9\x06\n" +
+	"\x04body\"\xd5\x06\n" +
 	"\x10DirectoryListing\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12H\n" +
 	"\aentries\x18\x02 \x03(\v2..orchestrator.worker.v1.DirectoryListing.EntryR\aentries\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x121\n" +
-	"\x03git\x18\x04 \x01(\v2\x1f.orchestrator.worker.v1.GitInfoR\x03git\x1a\xe3\x02\n" +
+	"\x03git\x18\x04 \x01(\v2\x1f.orchestrator.worker.v1.GitInfoR\x03git\x12\x12\n" +
+	"\x04root\x18\x05 \x01(\tR\x04root\x12\x16\n" +
+	"\x06parent\x18\x06 \x01(\tR\x06parent\x1a\xe3\x02\n" +
 	"\x05Entry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12A\n" +
 	"\x04kind\x18\x02 \x01(\x0e2-.orchestrator.worker.v1.DirectoryListing.KindR\x04kind\x12\x12\n" +

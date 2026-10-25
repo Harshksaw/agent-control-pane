@@ -96,6 +96,8 @@ message DirectoryListing {
   repeated Entry entries = 2;  // this part's entries, in order
   bool truncated = 3;          // more than MaxEntries; set on the last part
   GitInfo git = 4;             // set on the first part when inside a repository
+  string root = 5;             // the projects root, resolved; on the first part
+  string parent = 6;           // the folder above, inside the root or workspace; empty at the top
 
   message Entry {
     string name = 1;

@@ -434,11 +434,15 @@ class DirectoryListing(_message.Message):
     ENTRIES_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
     GIT_FIELD_NUMBER: _ClassVar[int]
+    ROOT_FIELD_NUMBER: _ClassVar[int]
+    PARENT_FIELD_NUMBER: _ClassVar[int]
     path: str
     entries: _containers.RepeatedCompositeFieldContainer[DirectoryListing.Entry]
     truncated: bool
     git: GitInfo
-    def __init__(self, path: _Optional[str] = ..., entries: _Optional[_Iterable[_Union[DirectoryListing.Entry, _Mapping]]] = ..., truncated: _Optional[bool] = ..., git: _Optional[_Union[GitInfo, _Mapping]] = ...) -> None: ...
+    root: str
+    parent: str
+    def __init__(self, path: _Optional[str] = ..., entries: _Optional[_Iterable[_Union[DirectoryListing.Entry, _Mapping]]] = ..., truncated: _Optional[bool] = ..., git: _Optional[_Union[GitInfo, _Mapping]] = ..., root: _Optional[str] = ..., parent: _Optional[str] = ...) -> None: ...
 
 class GitInfo(_message.Message):
     __slots__ = ()

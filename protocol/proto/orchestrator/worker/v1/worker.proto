@@ -384,6 +384,11 @@ message DirectoryListing {
   bool truncated = 3;
   // Set on the first part when the folder is inside a git repository.
   GitInfo git = 4;
+  // The projects root, resolved. Set on the first part.
+  string root = 5;
+  // The folder above path while that is still inside the projects root or
+  // the workspace; empty at the top. Set on the first part.
+  string parent = 6;
 
   message Entry {
     string name = 1;

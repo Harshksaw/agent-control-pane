@@ -308,6 +308,7 @@ describe("file browser contract (D-047)", () => {
     const l = listing.value.body.value;
     expect(l.git?.branch).toBe("main");
     expect(l.git?.ahead).toBe(1);
+    expect([l.root, l.parent]).toEqual(["/home/ro-agent", "/home/ro-agent/projects"]);
     expect(
       l.entries.map((e) => [e.name, e.kind, e.git, e.ignored, e.sensitive, e.outsideRoot, e.changedInside]),
     ).toEqual([
