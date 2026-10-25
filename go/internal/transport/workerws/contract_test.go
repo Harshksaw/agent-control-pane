@@ -315,7 +315,7 @@ func goldenFilesReplyListing() *workerv1.WorkerMessage {
 				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 12, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
 				{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, ModifiedUnixMs: 1761350400000, OutsideRoot: true},
 			},
-			Git:    &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 1},
+			Git:    &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 1, HasUpstream: true},
 			Root:   "/home/ro-agent",
 			Parent: "/home/ro-agent/projects",
 		}},
@@ -368,6 +368,22 @@ func goldenFilesReplyListingFirstPart() *workerv1.WorkerMessage {
 				{Name: "moved.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 30, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_RENAMED},
 				{Name: "new.txt", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 40, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_UNTRACKED},
 			},
+		}},
+	}}}
+}
+
+// The second and last part of the split listing above: its index, entries,
+// and truncated.
+func goldenFilesReplyListingLastPart() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000004",
+		Last:      true,
+		Part:      1,
+		Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{
+			Entries: []*workerv1.DirectoryListing_Entry{
+				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 12, ModifiedUnixMs: 1761350400000},
+			},
+			Truncated: true,
 		}},
 	}}}
 }
@@ -523,6 +539,7 @@ func TestGoldenFileBrowserMessages(t *testing.T) {
 		"worker_message_files_reply_error.binpb":              goldenFilesReplyError,
 		"worker_message_files_reply_listing_first_part.binpb": goldenFilesReplyListingFirstPart,
 		"worker_message_files_reply_listing_truncated.binpb":  goldenFilesReplyListingTruncated,
+		"worker_message_files_reply_listing_last_part.binpb":  goldenFilesReplyListingLastPart,
 		"worker_message_files_reply_content_binary.binpb":     goldenFilesReplyContentBinary,
 		"worker_message_files_reply_error_invalid_name.binpb": goldenFilesReplyErrorInvalidName,
 	} {
@@ -536,7 +553,7 @@ func TestGoldenFileBrowserMessages(t *testing.T) {
 func TestGoldenFileBrowserRepliesKeepTheContract(t *testing.T) {
 	for _, golden := range []func() *workerv1.WorkerMessage{
 		goldenFilesReplyListing, goldenFilesReplyContent, goldenFilesReplyError,
-		goldenFilesReplyListingFirstPart, goldenFilesReplyListingTruncated,
+		goldenFilesReplyListingFirstPart, goldenFilesReplyListingTruncated, goldenFilesReplyListingLastPart,
 		goldenFilesReplyContentBinary, goldenFilesReplyErrorInvalidName,
 	} {
 		m := golden()
