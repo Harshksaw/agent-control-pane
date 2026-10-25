@@ -109,6 +109,7 @@ message DirectoryListing {
     bool sensitive = 7;        // §4.4
     bool outside_root = 8;     // a symlink whose target is outside the root
     bool changed_inside = 9;   // a folder holding changed paths
+    bool invalid_name = 10;    // the name is not UTF-8: shown with U+FFFD, not openable
   }
   enum Kind {
     KIND_UNSPECIFIED = 0;
@@ -158,12 +159,21 @@ message FilesError {
     CODE_SENSITIVE = 6;          // a sensitive name without allow_sensitive
     CODE_BUSY = 7;               // too many requests in flight
     CODE_FAILED = 8;
+    CODE_INVALID_NAME = 9;       // the path resolves to a name that is not UTF-8
   }
 }
 ```
 
 Parts are sized to stay under 48 KiB of payload each, so a frame never
 reaches `MaxFrameBytes`.
+
+**Every string is UTF-8**, as protobuf requires; Go's `proto.Marshal` fails
+on one that is not, which would fail the whole frame and end the
+connection. A Linux file name may be any bytes, so the worker sends such a
+name with each invalid byte replaced by U+FFFD and `invalid_name` set, and
+refuses a path that resolves to one with `CODE_INVALID_NAME`. Branch names
+and error details are made valid the same way. (The same flaw in
+`ProjectsReport` is fixed by #99.)
 
 ### 4.2 The worker
 
@@ -196,6 +206,11 @@ workspace. A missing path is `CODE_NOT_FOUND`.
     sent without badges and `git.unavailable` is set.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
+
+**Names that are not UTF-8** get U+FFFD for each invalid byte and
+`invalid_name`; they keep their kind, size and git badge, and cannot be
+opened. `ResolvePath` refuses a resolved path that is not valid UTF-8
+(`CODE_INVALID_NAME`), and every error detail is made valid UTF-8.
 
 **Reading** (`ReadFile`):
 
@@ -248,7 +263,8 @@ so.
 Each entry in JSON: `name`, `path` (absolute, for the next request), `kind`
 (`directory` / `file` / `symlink` / `other`), `size`, `modified_at`, `git`
 (`modified` / `added` / `untracked` / `renamed` / `conflicted` / null),
-`ignored`, `sensitive`, `outside_root`, `changed_inside`.
+`ignored`, `sensitive`, `outside_root`, `changed_inside`, `invalid_name`.
+`path` is null for an entry with `invalid_name`.
 
 Errors are problem details with a `code` member, as in D-035 §4.8:
 
@@ -262,6 +278,7 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 422 | `invalid_path` | Neither absolute nor `~/` |
 | 422 | `outside_root` | Outside the projects root and the workspace |
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
+| 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 |
 | 403 | `permission_denied` | The worker's user cannot read it |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
@@ -286,6 +303,8 @@ when offline) so the UI knows before asking.
 - **Badges:** M (modified), A (added), U (untracked), R (renamed), ! (conflicted).
   Folders holding changes get a dot. Ignored entries are dimmed. A
   symlink outside the root is shown with a link icon and cannot be opened.
+  A name that is not UTF-8 is shown as sent (with �), dimmed, with the
+  tooltip "This name is not valid UTF-8 and cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
 - **Refresh:** a button; when the window regains focus; and when the active
   tab's agent goes from working to idle (its activity status), which is when
@@ -316,6 +335,7 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed |
+| A name that is not UTF-8 (`caf\xe9`) | Listed as `caf�` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
 | Worker on v0.3.0 | 409 `not_supported`; the panel says to update |
 
 ## 5. Out of scope for v1

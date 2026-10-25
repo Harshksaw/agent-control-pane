@@ -407,6 +407,8 @@ const (
 	// Too many file requests in flight on this connection.
 	FilesError_CODE_BUSY   FilesError_Code = 7
 	FilesError_CODE_FAILED FilesError_Code = 8
+	// The path resolves to a name that is not valid UTF-8.
+	FilesError_CODE_INVALID_NAME FilesError_Code = 9
 )
 
 // Enum value maps for FilesError_Code.
@@ -421,6 +423,7 @@ var (
 		6: "CODE_SENSITIVE",
 		7: "CODE_BUSY",
 		8: "CODE_FAILED",
+		9: "CODE_INVALID_NAME",
 	}
 	FilesError_Code_value = map[string]int32{
 		"CODE_UNSPECIFIED":       0,
@@ -432,6 +435,7 @@ var (
 		"CODE_SENSITIVE":         6,
 		"CODE_BUSY":              7,
 		"CODE_FAILED":            8,
+		"CODE_INVALID_NAME":      9,
 	}
 )
 
@@ -2368,6 +2372,11 @@ func (x *ProjectsReport) GetTruncated() bool {
 // file browser (D-047). Read-only: nothing is written, renamed or deleted.
 // Paths are absolute or start with "~/"; the worker resolves them and
 // requires them inside the projects root or the workspace.
+//
+// Every string in these messages is UTF-8, as protobuf requires, though a
+// Linux file name may be any bytes: the worker sends such a name with each
+// invalid byte replaced by U+FFFD and invalid_name set, and refuses a path
+// that resolves to one (CODE_INVALID_NAME).
 type FilesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Made by the control plane; every reply carries it.
@@ -3063,6 +3072,9 @@ type DirectoryListing_Entry struct {
 	OutsideRoot bool `protobuf:"varint,8,opt,name=outside_root,json=outsideRoot,proto3" json:"outside_root,omitempty"`
 	// A folder holding changed paths, deletions included.
 	ChangedInside bool `protobuf:"varint,9,opt,name=changed_inside,json=changedInside,proto3" json:"changed_inside,omitempty"`
+	// The name is not valid UTF-8: name holds it with each invalid byte
+	// replaced by U+FFFD, and the entry cannot be opened.
+	InvalidName   bool `protobuf:"varint,10,opt,name=invalid_name,json=invalidName,proto3" json:"invalid_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3156,6 +3168,13 @@ func (x *DirectoryListing_Entry) GetOutsideRoot() bool {
 func (x *DirectoryListing_Entry) GetChangedInside() bool {
 	if x != nil {
 		return x.ChangedInside
+	}
+	return false
+}
+
+func (x *DirectoryListing_Entry) GetInvalidName() bool {
+	if x != nil {
+		return x.InvalidName
 	}
 	return false
 }
@@ -3351,14 +3370,14 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\alisting\x18\x03 \x01(\v2(.orchestrator.worker.v1.DirectoryListingH\x00R\alisting\x12?\n" +
 	"\acontent\x18\x04 \x01(\v2#.orchestrator.worker.v1.FileContentH\x00R\acontent\x12:\n" +
 	"\x05error\x18\x05 \x01(\v2\".orchestrator.worker.v1.FilesErrorH\x00R\x05errorB\x06\n" +
-	"\x04body\"\xd5\x06\n" +
+	"\x04body\"\xf8\x06\n" +
 	"\x10DirectoryListing\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12H\n" +
 	"\aentries\x18\x02 \x03(\v2..orchestrator.worker.v1.DirectoryListing.EntryR\aentries\x12\x1c\n" +
 	"\ttruncated\x18\x03 \x01(\bR\ttruncated\x121\n" +
 	"\x03git\x18\x04 \x01(\v2\x1f.orchestrator.worker.v1.GitInfoR\x03git\x12\x12\n" +
 	"\x04root\x18\x05 \x01(\tR\x04root\x12\x16\n" +
-	"\x06parent\x18\x06 \x01(\tR\x06parent\x1a\xe3\x02\n" +
+	"\x06parent\x18\x06 \x01(\tR\x06parent\x1a\x86\x03\n" +
 	"\x05Entry\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12A\n" +
 	"\x04kind\x18\x02 \x01(\x0e2-.orchestrator.worker.v1.DirectoryListing.KindR\x04kind\x12\x12\n" +
@@ -3368,7 +3387,9 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\aignored\x18\x06 \x01(\bR\aignored\x12\x1c\n" +
 	"\tsensitive\x18\a \x01(\bR\tsensitive\x12!\n" +
 	"\foutside_root\x18\b \x01(\bR\voutsideRoot\x12%\n" +
-	"\x0echanged_inside\x18\t \x01(\bR\rchangedInside\"a\n" +
+	"\x0echanged_inside\x18\t \x01(\bR\rchangedInside\x12!\n" +
+	"\finvalid_name\x18\n" +
+	" \x01(\bR\vinvalidName\"a\n" +
 	"\x04Kind\x12\x14\n" +
 	"\x10KIND_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eKIND_DIRECTORY\x10\x01\x12\r\n" +
@@ -3396,11 +3417,11 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x16\n" +
 	"\x06binary\x18\x04 \x01(\bR\x06binary\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x16\n" +
-	"\x06sha256\x18\x06 \x01(\tR\x06sha256\"\xaa\x02\n" +
+	"\x06sha256\x18\x06 \x01(\tR\x06sha256\"\xc1\x02\n" +
 	"\n" +
 	"FilesError\x12;\n" +
 	"\x04code\x18\x01 \x01(\x0e2'.orchestrator.worker.v1.FilesError.CodeR\x04code\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xc6\x01\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xdd\x01\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eCODE_NOT_FOUND\x10\x01\x12\x15\n" +
@@ -3410,7 +3431,8 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x16CODE_PERMISSION_DENIED\x10\x05\x12\x12\n" +
 	"\x0eCODE_SENSITIVE\x10\x06\x12\r\n" +
 	"\tCODE_BUSY\x10\a\x12\x0f\n" +
-	"\vCODE_FAILED\x10\bB\xf3\x01\n" +
+	"\vCODE_FAILED\x10\b\x12\x15\n" +
+	"\x11CODE_INVALID_NAME\x10\tB\xf3\x01\n" +
 	"\x1acom.orchestrator.worker.v1B\vWorkerProtoP\x01ZNgithub.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1;workerv1\xa2\x02\x03OWX\xaa\x02\x16Orchestrator.Worker.V1\xca\x02\x16Orchestrator\\Worker\\V1\xe2\x02\"Orchestrator\\Worker\\V1\\GPBMetadata\xea\x02\x18Orchestrator::Worker::V1b\x06proto3"
 
 var (

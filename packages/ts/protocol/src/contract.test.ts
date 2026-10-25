@@ -317,7 +317,9 @@ describe("file browser contract (D-047)", () => {
       [".env", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, true, false, false],
       ["README.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.MODIFIED, false, false, false, false],
       ["shared", workerV1.DirectoryListing_Kind.SYMLINK, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, true, false],
+      ["caf\uFFFD.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, false],
     ]);
+    expect(l.entries.map((e) => e.invalidName)).toEqual([false, false, false, false, false, true]);
     expect(l.entries[3]?.size).toBe(2048n);
 
     const content = worker("worker_message_files_reply_content.binpb");

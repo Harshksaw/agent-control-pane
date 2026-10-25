@@ -213,7 +213,9 @@ def test_decodes_file_browser_messages() -> None:
         ".env",
         "README.md",
         "shared",
+        "caf\ufffd.txt",
     ]
+    assert [e.invalid_name for e in listing.entries] == [False] * 5 + [True]
     assert listing.entries[1].changed_inside
     assert listing.entries[2].sensitive
     assert listing.entries[3].git == worker_pb2.DirectoryListing.GIT_STATE_MODIFIED

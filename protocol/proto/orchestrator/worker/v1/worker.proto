@@ -343,6 +343,11 @@ message ProjectsReport {
 // file browser (D-047). Read-only: nothing is written, renamed or deleted.
 // Paths are absolute or start with "~/"; the worker resolves them and
 // requires them inside the projects root or the workspace.
+//
+// Every string in these messages is UTF-8, as protobuf requires, though a
+// Linux file name may be any bytes: the worker sends such a name with each
+// invalid byte replaced by U+FFFD and invalid_name set, and refuses a path
+// that resolves to one (CODE_INVALID_NAME).
 message FilesRequest {
   // Made by the control plane; every reply carries it.
   string request_id = 1;
@@ -405,6 +410,9 @@ message DirectoryListing {
     bool outside_root = 8;
     // A folder holding changed paths, deletions included.
     bool changed_inside = 9;
+    // The name is not valid UTF-8: name holds it with each invalid byte
+    // replaced by U+FFFD, and the entry cannot be opened.
+    bool invalid_name = 10;
   }
 
   enum Kind {
@@ -473,5 +481,7 @@ message FilesError {
     // Too many file requests in flight on this connection.
     CODE_BUSY = 7;
     CODE_FAILED = 8;
+    // The path resolves to a name that is not valid UTF-8.
+    CODE_INVALID_NAME = 9;
   }
 }
