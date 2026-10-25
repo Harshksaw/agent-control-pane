@@ -38,7 +38,7 @@ flowchart LR
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["Rebase + merge #97 · workspace UI (U14)<br/>(#91, #93–#96 merged 24 Oct)"]
+        prs["#91, #93–#97 merged 24 Oct<br/>(nothing open)"]
         ci["Install VPS CI + signing key<br/>(D-036, C5)"]
         prs --> ci
     end
@@ -288,7 +288,7 @@ Next, in order (agreed 23 Oct; details in `docs/context/STATUS.md`):
 
 | # | Step | Who |
 |---|---|---|
-| 1 | ✅ Merge #94, #91, #93, #95, #96 (24 Oct) | Owner |
+| 1 | ✅ Merge #94, #91, #93, #95, #96, #97 (24 Oct) | Owner |
 | 2–4 | Install VPS CI, adopt its signing key, branch protection on `ro-ci`, automatic deploys, first release since v0.3.0 | Owner, then Claude Code |
 | 5 | Agent environment (A5-4), then the credential boundary (#41-2, F-01) before real-agent runs | Claude Code |
 | 6 | Reconnect and backoff (A4, F-22) | Claude Code |

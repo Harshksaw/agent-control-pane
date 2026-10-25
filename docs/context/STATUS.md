@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-24, night (**#94, #91, #93, #95 and #96 merged** by the owner, 04:31 UTC 25 Oct; `main` at `e10376d`. **Open: #97, workspace UI (U14)**, ready after two challenges, but it now needs a rebase on #95, which also edits `app-shell.tsx`. Next for the owner: the VPS CI install (C5), now unblocked by #91. Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
+Last updated: 2026-10-24, night (**#94, #91, #93, #95 and #96 merged** by the owner, 04:31 UTC 25 Oct; `main` at `ffd4708`. **#97 (workspace UI, U14) merged too** after `main` was merged into it (`ffd4708`). No PRs open. Next for the owner: the VPS CI install (C5), now unblocked by #91. Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
 
 ## Where we are
 
@@ -105,8 +105,7 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 #92).
 
 **Branches (23 Oct):** 47 merged local branches deleted with `git branch -d`.
-- Open PRs: `ui/u14-workspace-space` (#97). #91, #93, #94, #95 and #96
-  merged 24 Oct (night).
+- Open PRs: none. #91, #93, #94, #95, #96 and #97 merged 24 Oct (night).
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Superseded, waiting for the owner to force-delete (`git branch -D`; the
   permission check refuses it): `ui/mobile-responsive` (in `main`; local
