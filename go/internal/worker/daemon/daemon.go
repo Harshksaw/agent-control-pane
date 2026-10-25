@@ -30,6 +30,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
@@ -207,6 +208,12 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		}
 	}
 	slotsRunner := session.NewManager(mcfg, log)
+	// The file browser (D-047) needs the folders it may show.
+	var fileBrowser *files.Service
+	if mcfg.Roots != nil {
+		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots}, log)
+		defer func() { _ = fileBrowser.Close() }()
+	}
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this worker has not joined an account (no %s in %s); run: ro-worker join --server https://<your domain> (and approve it in the browser), or use the code from Add worker with --code XXXX-XXXX",
@@ -248,7 +255,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
-			Features: helloFeatures(cfg.Executions != nil),
+			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
 			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
@@ -271,11 +278,15 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	defer restart(nil)
 	onWelcome := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
 
-	err = connection.Run(ctx, connection.Config{
+	connCfg := connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
 		Session: slotsRunner, Executions: cfg.Executions, OnWelcome: onWelcome,
-	})
+	}
+	if fileBrowser != nil {
+		connCfg.Files = fileBrowser // never a nil *files.Service in the interface
+	}
+	err = connection.Run(ctx, connCfg)
 	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
 		return ErrRestartForUpdate
 	}
@@ -340,11 +351,14 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them.
-func helloFeatures(managedRuns bool) []string {
+// cannot run them, and file_browser only with the folders it may show.
+func helloFeatures(managedRuns, fileBrowser bool) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
+	}
+	if fileBrowser {
+		features = append(features, workerws.FeatureFileBrowser)
 	}
 	return features
 }

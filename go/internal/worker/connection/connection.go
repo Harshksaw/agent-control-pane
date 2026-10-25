@@ -70,6 +70,11 @@ type Config struct {
 	// never handed a send function, so it cannot send one. The hello should
 	// list managed_runs exactly when this is set.
 	Executions Hooks
+	// Files, if set, answers the file browser's requests (D-047). Like
+	// Executions, it follows only the connections whose welcome lists
+	// file_browser, and receives FilesRequest frames on them. The hello
+	// should list file_browser exactly when this is set.
+	Files Hooks
 }
 
 // Hooks lets a long-lived session runtime follow each connection. All
@@ -211,8 +216,7 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	// terminal output that means stalling the agent itself.
 	send := func(msg *workerv1.WorkerMessage) bool {
 		q := out
-		switch msg.GetBody().(type) {
-		case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce:
+		if controlFrame(msg) {
 			q = control
 		}
 		select {
@@ -273,6 +277,15 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		executions.Connected(welcome.GetFeatures(), send)
 		defer executions.Disconnected()
 	}
+	// File requests flow only when the control plane listed file_browser.
+	files := cfg.Files
+	if files != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureFileBrowser) {
+		files = nil
+	}
+	if files != nil {
+		files.Connected(welcome.GetFeatures(), send)
+		defer files.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -307,6 +320,12 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				if cfg.Session != nil {
 					cfg.Session.Handle(&msg)
 				}
+			case *workerv1.ControlPlaneMessage_FilesRequest:
+				// Not an ack either. Unanswered without the feature, as a
+				// body this worker did not negotiate.
+				if files != nil {
+					files.Handle(&msg)
+				}
 			default:
 				// A body this worker does not know: a newer control plane, or a
 				// nil body from an unknown oneof field. Never a reason to drop
@@ -322,6 +341,18 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		return true, nil
 	}
 	return true, err
+}
+
+// controlFrame reports whether msg goes on the control queue, which the
+// writer drains first: heartbeats and session announces only. Everything
+// else waits on the data queue, terminal output and file browser replies
+// included, so a 512 KiB preview cannot delay a heartbeat (D-047).
+func controlFrame(msg *workerv1.WorkerMessage) bool {
+	switch msg.GetBody().(type) {
+	case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce:
+		return true
+	}
+	return false
 }
 
 func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.WorkerHello) (*workerv1.WorkerWelcome, error) {
