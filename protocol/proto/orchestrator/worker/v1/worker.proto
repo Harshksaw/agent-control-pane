@@ -347,11 +347,13 @@ message ProjectsReport {
 // Every string in these messages is UTF-8, as protobuf requires, though a
 // Linux file name may be any bytes. The control plane sends only UTF-8
 // paths: it refuses any other with 422 invalid_path before sending. The
-// worker passes every reply through one sanitizer that makes each string
-// valid, sends a name that is not valid UTF-8 or holds a control character
-// with invalid sequences and control characters replaced by U+FFFD
-// (strings.ToValidUTF8) and invalid_name set, and refuses a path that
-// resolves to such a name (CODE_INVALID_NAME).
+// worker passes every reply's strings through one sanitizer, in two steps:
+// strings.ToValidUTF8 replaces each run of invalid bytes with one U+FFFD,
+// then each control character (C0 U+0000-U+001F, DEL U+007F, C1
+// U+0080-U+009F) becomes U+FFFD. A name changed by it has invalid_name set.
+// A path that resolves to such a name is refused (CODE_INVALID_NAME).
+// Replies are matched by connection and request_id: a reply arriving on
+// another connection than its request is dropped.
 message FilesRequest {
   // Made by the control plane; every reply carries it.
   string request_id = 1;
@@ -376,7 +378,9 @@ message ReadFile {
 // final reply has last set, single replies and errors included. An error is
 // a single final reply: any parts before it are discarded. Parts are never
 // skipped; a part that cannot be queued ends the reply, and the control
-// plane's deadline answers for it. Each part, encoded as a whole
+// plane's deadline answers for it. The control plane checks part and
+// fails the call on a gap, so a part dropped on the way cannot pass
+// unnoticed. Each part, encoded as a whole
 // WorkerMessage, is at most workerws.MaxFilesPartBytes (48 KiB) by
 // proto.Size, so a frame never reaches workerws.MaxFrameBytes.
 message FilesReply {
@@ -387,6 +391,8 @@ message FilesReply {
     FileContent content = 4;
     FilesError error = 5;
   }
+  // The part's index, from 0. An error reply's part is not checked.
+  uint32 part = 6;
 }
 
 // One folder's entries. path, root, parent and git are set on the first
@@ -424,8 +430,8 @@ message DirectoryListing {
     // A folder holding changed paths, deletions included.
     bool changed_inside = 9;
     // The real name is not valid UTF-8 or holds a control character: name
-    // holds it with invalid sequences and control characters replaced by
-    // U+FFFD (strings.ToValidUTF8), and the entry cannot be opened.
+    // holds it as the sanitizer left it (see FilesRequest), and the entry
+    // cannot be opened.
     bool invalid_name = 10;
   }
 
@@ -502,7 +508,7 @@ message FilesError {
     CODE_SENSITIVE = 6;
     // Too many file requests in flight on this connection.
     CODE_BUSY = 7;
-    // Anything else, including the worker's own 10 s deadline.
+    // Anything else, including the worker's own 8 s deadline.
     CODE_FAILED = 8;
     // The path resolves to a name that is not valid UTF-8 or holds a
     // control character.

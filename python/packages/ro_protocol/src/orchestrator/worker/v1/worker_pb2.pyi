@@ -374,12 +374,14 @@ class FilesReply(_message.Message):
     LISTING_FIELD_NUMBER: _ClassVar[int]
     CONTENT_FIELD_NUMBER: _ClassVar[int]
     ERROR_FIELD_NUMBER: _ClassVar[int]
+    PART_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     last: bool
     listing: DirectoryListing
     content: FileContent
     error: FilesError
-    def __init__(self, request_id: _Optional[str] = ..., last: _Optional[bool] = ..., listing: _Optional[_Union[DirectoryListing, _Mapping]] = ..., content: _Optional[_Union[FileContent, _Mapping]] = ..., error: _Optional[_Union[FilesError, _Mapping]] = ...) -> None: ...
+    part: int
+    def __init__(self, request_id: _Optional[str] = ..., last: _Optional[bool] = ..., listing: _Optional[_Union[DirectoryListing, _Mapping]] = ..., content: _Optional[_Union[FileContent, _Mapping]] = ..., error: _Optional[_Union[FilesError, _Mapping]] = ..., part: _Optional[int] = ...) -> None: ...
 
 class DirectoryListing(_message.Message):
     __slots__ = ()

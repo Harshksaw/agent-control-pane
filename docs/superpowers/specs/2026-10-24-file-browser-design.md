@@ -92,6 +92,7 @@ message FilesReply {
     FileContent content = 4;
     FilesError error = 5;
   }
+  uint32 part = 6;             // from 0; a gap fails the call; not checked on an error
 }
 
 // path, root, parent and git on the first part; truncated on the last;
@@ -166,7 +167,7 @@ message FilesError {
     CODE_PERMISSION_DENIED = 5;  // the worker's user cannot read it
     CODE_SENSITIVE = 6;          // a sensitive name without allow_sensitive
     CODE_BUSY = 7;               // too many requests in flight
-    CODE_FAILED = 8;             // anything else, the worker's 10 s deadline included
+    CODE_FAILED = 8;             // anything else, the worker's 8 s deadline included
     CODE_INVALID_NAME = 9;       // resolves to a name not UTF-8 or with a control character
   }
 }
@@ -186,9 +187,8 @@ connection. Both directions keep to it:
 - **The worker** passes every outgoing `FilesReply` through one sanitizer
   that makes every string field valid (§4.2). A Linux file name may be any
   bytes: a name that is not valid UTF-8, or holds a control character, is
-  sent with invalid sequences and control characters replaced by U+FFFD
-  (`strings.ToValidUTF8`) and `invalid_name` set. A path that resolves to
-  such a name is refused with `CODE_INVALID_NAME`.
+  sent as the sanitizer leaves it, with `invalid_name` set. A path that
+  resolves to such a name is refused with `CODE_INVALID_NAME`.
 
 (The same flaw in `ProjectsReport` is fixed by #99.)
 
@@ -226,18 +226,21 @@ workspace. A missing path is `CODE_NOT_FOUND`.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
 
-**Names that are not UTF-8, or hold a control character**, are sent with
-invalid sequences and control characters replaced by U+FFFD
-(`strings.ToValidUTF8`) and `invalid_name` set; they keep their kind, size
-and git badge, and cannot be opened. Git paths are matched as bytes before
+**Names that are not UTF-8, or hold a control character**, are sent as the
+sanitizer below leaves them, with `invalid_name` set; they keep their kind,
+size and git badge, and cannot be opened. Git paths are matched as bytes before
 any conversion. `ResolvePath` refuses a resolved path that is not valid
 UTF-8 or holds a control character (`CODE_INVALID_NAME`).
 
 **One sanitizer.** Every outgoing `FilesReply` passes through one function
-that makes every string field valid UTF-8 (`path`, `root`, `parent`,
-`repo_root`, `branch`, names and `detail`), so no field is missed. F2 tests
-it by walking every string field with protoreflect. Paths in details are
-quoted with `%q`.
+that cleans every string field (`path`, `root`, `parent`, `repo_root`,
+`branch`, names and `detail`), so no field is missed. It works in two
+steps: `strings.ToValidUTF8(s, "\uFFFD")` replaces each *run* of invalid
+bytes with one U+FFFD, then each control character (C0 U+0000–U+001F, DEL
+U+007F, C1 U+0080–U+009F) is replaced by U+FFFD; `ToValidUTF8` alone leaves
+control characters in place. F2 tests it by walking every string field with
+protoreflect. Paths in details are quoted with `%q`. Each part carries its
+index in `part`, from 0.
 
 **Reading** (`ReadFile`):
 
@@ -249,10 +252,13 @@ quoted with `%q`.
   is larger; `sha256` covers the bytes sent.
 
 **Limits and queues.** At most 4 file requests run at a time per
-connection; more are refused with `CODE_BUSY`. Each request has a 10 s
-deadline on the worker: at the deadline its slot is freed and it is answered
-`CODE_FAILED` "timed out". A read still blocked (a hung network file system)
-finishes on its own, and its late reply is dropped. Replies go on the data
+connection; more are refused with `CODE_BUSY`. Each request has an 8 s
+deadline on the worker, shorter than the control plane's 10 s so that its
+answer arrives first: at the deadline it is answered `CODE_FAILED` "timed
+out". Its slot stays taken until the operation really returns, so a read
+blocked on a hung network file system keeps counting: at most 4 such reads
+are ever stuck, and later requests get `CODE_BUSY` instead of piling up
+blocked threads. The late result is dropped. Replies go on the data
 queue, so heartbeats and announces keep their priority; a maximum-size
 preview is about eleven frames. Each part is built to stay within
 `MaxFilesPartBytes`. Requests are dropped when the connection closes.
@@ -261,9 +267,14 @@ preview is about eleven frames. Each part is built to stay within
 
 - **Relay.** A `files` service keeps calls in memory: a request id, a channel
   for the replies, and a 10 s deadline. The gateway routes `files_reply`
-  frames to it by request id. It joins the parts until `last`, refusing more
-  than 1 MiB for a listing or 512 KiB of file bytes, and
-  answers the HTTP request. A reply for an unknown or finished call is
+  frames to it by connection and request id: a reply from another
+  connection than the one the call was sent on is dropped. It joins the
+  parts until `last`, refusing more than 4 MiB for a listing (the sum of the
+  parts' `proto.Size` of their `DirectoryListing`; 2,000 names of 255 bytes,
+  each byte turned into a 3-byte U+FFFD, stay well inside it) or 512 KiB of
+  file bytes, and answers the HTTP request. A reply whose `part` is not the
+  next index fails the call with 502 `worker_error` (an error reply is
+  accepted at any index). A reply for an unknown or finished call is
   dropped.
 - **Paths.** A requested path must be absolute or start with `~/`, hold no
   control character, and be valid UTF-8; anything else is 422
@@ -374,9 +385,10 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed |
-| A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab | Listed as `caf�` (one U+FFFD per invalid sequence) with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
+| A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
 | `?path=` with bytes that are not UTF-8 (`%FF`) | 422 `invalid_path`; nothing reaches the worker |
-| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 10 s deadline and frees the slot; the late reply is dropped |
+| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, so at most 4 hang and later requests get 409 `busy`; the late result is dropped |
+| A part lost on the way (a frame dropped as unencodable) | The next part's index shows the gap: 502 `worker_error`, never a listing with entries missing |
 | Worker on v0.3.0 | 409 `not_supported`; the panel says to update |
 
 ## 5. Out of scope for v1
