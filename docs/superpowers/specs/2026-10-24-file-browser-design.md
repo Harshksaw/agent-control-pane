@@ -332,7 +332,7 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 
 One PR each, in this order:
 
-- [ ] F1 Protocol: the messages and fields in §4.1, the `file_browser`
+- [x] F1 Protocol: the messages and fields in §4.1, the `file_browser`
       feature; `task generate`; `buf breaking` clean.
 - [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the

@@ -24,6 +24,7 @@ class WorkerMessage(_message.Message):
     HELD_EXECUTIONS_FIELD_NUMBER: _ClassVar[int]
     SESSION_COMMAND_REFUSED_FIELD_NUMBER: _ClassVar[int]
     PROJECTS_REPORT_FIELD_NUMBER: _ClassVar[int]
+    FILES_REPLY_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -38,7 +39,8 @@ class WorkerMessage(_message.Message):
     held_executions: _execution_pb2.HeldExecutions
     session_command_refused: SessionCommandRefused
     projects_report: ProjectsReport
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ...) -> None: ...
+    files_reply: FilesReply
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -56,6 +58,7 @@ class ControlPlaneMessage(_message.Message):
     HELD_EXECUTIONS_REPLY_FIELD_NUMBER: _ClassVar[int]
     SESSION_START_FIELD_NUMBER: _ClassVar[int]
     SESSION_END_FIELD_NUMBER: _ClassVar[int]
+    FILES_REQUEST_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -70,7 +73,8 @@ class ControlPlaneMessage(_message.Message):
     held_executions_reply: _execution_pb2.HeldExecutionsReply
     session_start: SessionStart
     session_end: SessionEnd
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ...) -> None: ...
+    files_request: FilesRequest
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -338,3 +342,160 @@ class ProjectsReport(_message.Message):
     projects: _containers.RepeatedCompositeFieldContainer[ProjectsReport.Project]
     truncated: bool
     def __init__(self, root: _Optional[str] = ..., projects: _Optional[_Iterable[_Union[ProjectsReport.Project, _Mapping]]] = ..., truncated: _Optional[bool] = ...) -> None: ...
+
+class FilesRequest(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    LIST_FIELD_NUMBER: _ClassVar[int]
+    READ_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    list: ListDirectory
+    read: ReadFile
+    def __init__(self, request_id: _Optional[str] = ..., list: _Optional[_Union[ListDirectory, _Mapping]] = ..., read: _Optional[_Union[ReadFile, _Mapping]] = ...) -> None: ...
+
+class ListDirectory(_message.Message):
+    __slots__ = ()
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    def __init__(self, path: _Optional[str] = ...) -> None: ...
+
+class ReadFile(_message.Message):
+    __slots__ = ()
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    ALLOW_SENSITIVE_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    allow_sensitive: bool
+    def __init__(self, path: _Optional[str] = ..., allow_sensitive: _Optional[bool] = ...) -> None: ...
+
+class FilesReply(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    LAST_FIELD_NUMBER: _ClassVar[int]
+    LISTING_FIELD_NUMBER: _ClassVar[int]
+    CONTENT_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    last: bool
+    listing: DirectoryListing
+    content: FileContent
+    error: FilesError
+    def __init__(self, request_id: _Optional[str] = ..., last: _Optional[bool] = ..., listing: _Optional[_Union[DirectoryListing, _Mapping]] = ..., content: _Optional[_Union[FileContent, _Mapping]] = ..., error: _Optional[_Union[FilesError, _Mapping]] = ...) -> None: ...
+
+class DirectoryListing(_message.Message):
+    __slots__ = ()
+    class Kind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        KIND_UNSPECIFIED: _ClassVar[DirectoryListing.Kind]
+        KIND_DIRECTORY: _ClassVar[DirectoryListing.Kind]
+        KIND_FILE: _ClassVar[DirectoryListing.Kind]
+        KIND_SYMLINK: _ClassVar[DirectoryListing.Kind]
+        KIND_OTHER: _ClassVar[DirectoryListing.Kind]
+    KIND_UNSPECIFIED: DirectoryListing.Kind
+    KIND_DIRECTORY: DirectoryListing.Kind
+    KIND_FILE: DirectoryListing.Kind
+    KIND_SYMLINK: DirectoryListing.Kind
+    KIND_OTHER: DirectoryListing.Kind
+    class GitState(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        GIT_STATE_UNSPECIFIED: _ClassVar[DirectoryListing.GitState]
+        GIT_STATE_MODIFIED: _ClassVar[DirectoryListing.GitState]
+        GIT_STATE_ADDED: _ClassVar[DirectoryListing.GitState]
+        GIT_STATE_UNTRACKED: _ClassVar[DirectoryListing.GitState]
+        GIT_STATE_RENAMED: _ClassVar[DirectoryListing.GitState]
+        GIT_STATE_CONFLICTED: _ClassVar[DirectoryListing.GitState]
+    GIT_STATE_UNSPECIFIED: DirectoryListing.GitState
+    GIT_STATE_MODIFIED: DirectoryListing.GitState
+    GIT_STATE_ADDED: DirectoryListing.GitState
+    GIT_STATE_UNTRACKED: DirectoryListing.GitState
+    GIT_STATE_RENAMED: DirectoryListing.GitState
+    GIT_STATE_CONFLICTED: DirectoryListing.GitState
+    class Entry(_message.Message):
+        __slots__ = ()
+        NAME_FIELD_NUMBER: _ClassVar[int]
+        KIND_FIELD_NUMBER: _ClassVar[int]
+        SIZE_FIELD_NUMBER: _ClassVar[int]
+        MODIFIED_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+        GIT_FIELD_NUMBER: _ClassVar[int]
+        IGNORED_FIELD_NUMBER: _ClassVar[int]
+        SENSITIVE_FIELD_NUMBER: _ClassVar[int]
+        OUTSIDE_ROOT_FIELD_NUMBER: _ClassVar[int]
+        CHANGED_INSIDE_FIELD_NUMBER: _ClassVar[int]
+        name: str
+        kind: DirectoryListing.Kind
+        size: int
+        modified_unix_ms: int
+        git: DirectoryListing.GitState
+        ignored: bool
+        sensitive: bool
+        outside_root: bool
+        changed_inside: bool
+        def __init__(self, name: _Optional[str] = ..., kind: _Optional[_Union[DirectoryListing.Kind, str]] = ..., size: _Optional[int] = ..., modified_unix_ms: _Optional[int] = ..., git: _Optional[_Union[DirectoryListing.GitState, str]] = ..., ignored: _Optional[bool] = ..., sensitive: _Optional[bool] = ..., outside_root: _Optional[bool] = ..., changed_inside: _Optional[bool] = ...) -> None: ...
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    ENTRIES_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    GIT_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    entries: _containers.RepeatedCompositeFieldContainer[DirectoryListing.Entry]
+    truncated: bool
+    git: GitInfo
+    def __init__(self, path: _Optional[str] = ..., entries: _Optional[_Iterable[_Union[DirectoryListing.Entry, _Mapping]]] = ..., truncated: _Optional[bool] = ..., git: _Optional[_Union[GitInfo, _Mapping]] = ...) -> None: ...
+
+class GitInfo(_message.Message):
+    __slots__ = ()
+    REPO_ROOT_FIELD_NUMBER: _ClassVar[int]
+    BRANCH_FIELD_NUMBER: _ClassVar[int]
+    HEAD_FIELD_NUMBER: _ClassVar[int]
+    AHEAD_FIELD_NUMBER: _ClassVar[int]
+    BEHIND_FIELD_NUMBER: _ClassVar[int]
+    UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    repo_root: str
+    branch: str
+    head: str
+    ahead: int
+    behind: int
+    unavailable: bool
+    def __init__(self, repo_root: _Optional[str] = ..., branch: _Optional[str] = ..., head: _Optional[str] = ..., ahead: _Optional[int] = ..., behind: _Optional[int] = ..., unavailable: _Optional[bool] = ...) -> None: ...
+
+class FileContent(_message.Message):
+    __slots__ = ()
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    BINARY_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    size: int
+    data: bytes
+    binary: bool
+    truncated: bool
+    sha256: str
+    def __init__(self, path: _Optional[str] = ..., size: _Optional[int] = ..., data: _Optional[bytes] = ..., binary: _Optional[bool] = ..., truncated: _Optional[bool] = ..., sha256: _Optional[str] = ...) -> None: ...
+
+class FilesError(_message.Message):
+    __slots__ = ()
+    class Code(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        CODE_UNSPECIFIED: _ClassVar[FilesError.Code]
+        CODE_NOT_FOUND: _ClassVar[FilesError.Code]
+        CODE_OUTSIDE_ROOT: _ClassVar[FilesError.Code]
+        CODE_NOT_A_DIRECTORY: _ClassVar[FilesError.Code]
+        CODE_NOT_A_FILE: _ClassVar[FilesError.Code]
+        CODE_PERMISSION_DENIED: _ClassVar[FilesError.Code]
+        CODE_SENSITIVE: _ClassVar[FilesError.Code]
+        CODE_BUSY: _ClassVar[FilesError.Code]
+        CODE_FAILED: _ClassVar[FilesError.Code]
+    CODE_UNSPECIFIED: FilesError.Code
+    CODE_NOT_FOUND: FilesError.Code
+    CODE_OUTSIDE_ROOT: FilesError.Code
+    CODE_NOT_A_DIRECTORY: FilesError.Code
+    CODE_NOT_A_FILE: FilesError.Code
+    CODE_PERMISSION_DENIED: FilesError.Code
+    CODE_SENSITIVE: FilesError.Code
+    CODE_BUSY: FilesError.Code
+    CODE_FAILED: FilesError.Code
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    code: FilesError.Code
+    detail: str
+    def __init__(self, code: _Optional[_Union[FilesError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...

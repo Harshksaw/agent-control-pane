@@ -272,6 +272,76 @@ func goldenProjectsReport() *workerv1.WorkerMessage {
 	}}}
 }
 
+// The file browser messages (D-047).
+
+const goldenFilesRequestID = "freq_01j00000000000000000000000"
+
+func goldenHelloFileBrowser() *workerv1.WorkerMessage {
+	m := goldenHelloParallel()
+	c := m.GetHello().Capabilities
+	c.Features = append(c.Features, workerws.FeatureFileBrowser)
+	return m
+}
+
+func goldenFilesRequestList() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_FilesRequest{FilesRequest: &workerv1.FilesRequest{
+		RequestId: goldenFilesRequestID,
+		Kind:      &workerv1.FilesRequest_List{List: &workerv1.ListDirectory{Path: "~/projects/website"}},
+	}}}
+}
+
+func goldenFilesRequestRead() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_FilesRequest{FilesRequest: &workerv1.FilesRequest{
+		RequestId: "freq_01j00000000000000000000001",
+		Kind: &workerv1.FilesRequest_Read{Read: &workerv1.ReadFile{
+			Path:           "/home/ro-agent/projects/website/.env",
+			AllowSensitive: true,
+		}},
+	}}}
+}
+
+func goldenFilesReplyListing() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: goldenFilesRequestID,
+		Last:      true,
+		Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{
+			Path: "/home/ro-agent/projects/website",
+			Entries: []*workerv1.DirectoryListing_Entry{
+				{Name: "node_modules", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000, Ignored: true},
+				{Name: "src", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000, ChangedInside: true},
+				{Name: ".env", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 120, ModifiedUnixMs: 1761350400000, Sensitive: true, Ignored: true},
+				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 2048, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
+				{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, ModifiedUnixMs: 1761350400000, OutsideRoot: true},
+			},
+			Git: &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 1},
+		}},
+	}}}
+}
+
+func goldenFilesReplyContent() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000001",
+		Last:      true,
+		Body: &workerv1.FilesReply_Content{Content: &workerv1.FileContent{
+			Path:   "/home/ro-agent/projects/website/README.md",
+			Size:   12,
+			Data:   []byte("hello world\n"),
+			Sha256: "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+		}},
+	}}}
+}
+
+func goldenFilesReplyError() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000002",
+		Last:      true,
+		Body: &workerv1.FilesReply_Error{Error: &workerv1.FilesError{
+			Code:   workerv1.FilesError_CODE_SENSITIVE,
+			Detail: ".env may hold secrets; it is shown only when the owner confirms",
+		}},
+	}}}
+}
+
 func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
@@ -360,6 +430,23 @@ func TestGoldenParallelTerminalsMessages(t *testing.T) {
 		"worker_message_session_announce_replaces.binpb": goldenSessionAnnounceReplaces,
 		"worker_message_session_command_refused.binpb":   goldenSessionCommandRefused,
 		"worker_message_projects_report.binpb":           goldenProjectsReport,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+func TestGoldenFileBrowserMessages(t *testing.T) {
+	for name, golden := range map[string]func() *workerv1.ControlPlaneMessage{
+		"control_plane_message_files_request_list.binpb": goldenFilesRequestList,
+		"control_plane_message_files_request_read.binpb": goldenFilesRequestRead,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+	for name, golden := range map[string]func() *workerv1.WorkerMessage{
+		"worker_message_hello_file_browser.binpb":  goldenHelloFileBrowser,
+		"worker_message_files_reply_listing.binpb": goldenFilesReplyListing,
+		"worker_message_files_reply_content.binpb": goldenFilesReplyContent,
+		"worker_message_files_reply_error.binpb":   goldenFilesReplyError,
 	} {
 		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
 	}

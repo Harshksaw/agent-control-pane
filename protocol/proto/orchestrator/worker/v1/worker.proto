@@ -35,6 +35,9 @@ message WorkerMessage {
     // welcome both listed "parallel_terminals".
     SessionCommandRefused session_command_refused = 13;
     ProjectsReport projects_report = 14;
+    // File browser (D-047). Sent only on a connection where the hello and
+    // the welcome both listed "file_browser".
+    FilesReply files_reply = 15;
   }
 }
 
@@ -59,6 +62,9 @@ message ControlPlaneMessage {
     // welcome both listed "parallel_terminals".
     SessionStart session_start = 13;
     SessionEnd session_end = 14;
+    // File browser (D-047). Sent only on a connection where the hello and
+    // the welcome both listed "file_browser".
+    FilesRequest files_request = 15;
   }
 }
 
@@ -330,5 +336,137 @@ message ProjectsReport {
     string path = 1;
     // The folder is a git repository.
     bool git = 2;
+  }
+}
+
+// Asks the worker for one folder's entries or one file's text, for the
+// file browser (D-047). Read-only: nothing is written, renamed or deleted.
+// Paths are absolute or start with "~/"; the worker resolves them and
+// requires them inside the projects root or the workspace.
+message FilesRequest {
+  // Made by the control plane; every reply carries it.
+  string request_id = 1;
+  oneof kind {
+    ListDirectory list = 2;
+    ReadFile read = 3;
+  }
+}
+
+message ListDirectory {
+  // Empty: the projects root.
+  string path = 1;
+}
+
+message ReadFile {
+  string path = 1;
+  // The owner confirmed showing a file with a sensitive name.
+  bool allow_sensitive = 2;
+}
+
+// Answers a FilesRequest. A listing or a file larger than one frame is split
+// into several replies with the same request_id; the last has last set.
+message FilesReply {
+  string request_id = 1;
+  bool last = 2;
+  oneof body {
+    DirectoryListing listing = 3;
+    FileContent content = 4;
+    FilesError error = 5;
+  }
+}
+
+message DirectoryListing {
+  // The folder, resolved.
+  string path = 1;
+  // This part's entries: folders first, then files, by name.
+  repeated Entry entries = 2;
+  // The folder had more entries than were listed. Set on the last part.
+  bool truncated = 3;
+  // Set on the first part when the folder is inside a git repository.
+  GitInfo git = 4;
+
+  message Entry {
+    string name = 1;
+    Kind kind = 2;
+    // Files only.
+    uint64 size = 3;
+    int64 modified_unix_ms = 4;
+    GitState git = 5;
+    // Matched by the repository's ignore rules.
+    bool ignored = 6;
+    // A name that often holds secrets; reading it needs allow_sensitive.
+    bool sensitive = 7;
+    // A symlink whose target is outside the projects root: not followed.
+    bool outside_root = 8;
+    // A folder holding changed paths, deletions included.
+    bool changed_inside = 9;
+  }
+
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_DIRECTORY = 1;
+    KIND_FILE = 2;
+    // A symlink whose target is missing or outside the root.
+    KIND_SYMLINK = 3;
+    // A socket, device or fifo.
+    KIND_OTHER = 4;
+  }
+
+  enum GitState {
+    // Clean, or not in a repository.
+    GIT_STATE_UNSPECIFIED = 0;
+    GIT_STATE_MODIFIED = 1;
+    // A staged new file.
+    GIT_STATE_ADDED = 2;
+    GIT_STATE_UNTRACKED = 3;
+    GIT_STATE_RENAMED = 4;
+    GIT_STATE_CONFLICTED = 5;
+  }
+}
+
+message GitInfo {
+  string repo_root = 1;
+  // Empty when HEAD is detached.
+  string branch = 2;
+  // The short commit hash of HEAD.
+  string head = 3;
+  int32 ahead = 4;
+  int32 behind = 5;
+  // git failed or timed out: the listing has no badges.
+  bool unavailable = 6;
+}
+
+message FileContent {
+  // The file, resolved.
+  string path = 1;
+  // The file's size on disk.
+  uint64 size = 2;
+  // This part's bytes.
+  bytes data = 3;
+  // A NUL byte in the first 8 KiB: no data is sent.
+  bool binary = 4;
+  // The file is larger than the preview cap; only the cap was sent.
+  bool truncated = 5;
+  // Hex SHA-256 of all bytes sent. Set on the last part.
+  string sha256 = 6;
+}
+
+message FilesError {
+  Code code = 1;
+  string detail = 2;
+
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    CODE_NOT_FOUND = 1;
+    CODE_OUTSIDE_ROOT = 2;
+    CODE_NOT_A_DIRECTORY = 3;
+    CODE_NOT_A_FILE = 4;
+    // The worker's user cannot read it.
+    CODE_PERMISSION_DENIED = 5;
+    // A sensitive name without allow_sensitive.
+    CODE_SENSITIVE = 6;
+    // Too many file requests in flight on this connection.
+    CODE_BUSY = 7;
+    CODE_FAILED = 8;
   }
 }

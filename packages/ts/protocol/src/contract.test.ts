@@ -264,3 +264,72 @@ describe("parallel terminals contract (D-035)", () => {
     expect(report.value.truncated).toBe(true);
   });
 });
+
+describe("file browser contract (D-047)", () => {
+  function worker(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  function controlPlane(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  it("decodes a hello with file_browser", () => {
+    const body = worker("worker_message_hello_file_browser.binpb");
+    if (body.case !== "hello") throw new Error(`body ${body.case}`);
+    expect(body.value.capabilities?.features).toContain("file_browser");
+  });
+
+  it("decodes both kinds of FilesRequest", () => {
+    const list = controlPlane("control_plane_message_files_request_list.binpb");
+    if (list.case !== "filesRequest") throw new Error(`body ${list.case}`);
+    expect(list.value.requestId).toBe("freq_01j00000000000000000000000");
+    if (list.value.kind.case !== "list") throw new Error(`kind ${list.value.kind.case}`);
+    expect(list.value.kind.value.path).toBe("~/projects/website");
+
+    const read = controlPlane("control_plane_message_files_request_read.binpb");
+    if (read.case !== "filesRequest") throw new Error(`body ${read.case}`);
+    if (read.value.kind.case !== "read") throw new Error(`kind ${read.value.kind.case}`);
+    expect(read.value.kind.value.path).toBe("/home/ro-agent/projects/website/.env");
+    expect(read.value.kind.value.allowSensitive).toBe(true);
+  });
+
+  it("decodes a listing, a file's content and an error", () => {
+    const listing = worker("worker_message_files_reply_listing.binpb");
+    if (listing.case !== "filesReply") throw new Error(`body ${listing.case}`);
+    expect(listing.value.last).toBe(true);
+    if (listing.value.body.case !== "listing") throw new Error(`reply ${listing.value.body.case}`);
+    const l = listing.value.body.value;
+    expect(l.git?.branch).toBe("main");
+    expect(l.git?.ahead).toBe(1);
+    expect(
+      l.entries.map((e) => [e.name, e.kind, e.git, e.ignored, e.sensitive, e.outsideRoot, e.changedInside]),
+    ).toEqual([
+      ["node_modules", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, false, false, false],
+      ["src", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, true],
+      [".env", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, true, false, false],
+      ["README.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.MODIFIED, false, false, false, false],
+      ["shared", workerV1.DirectoryListing_Kind.SYMLINK, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, true, false],
+    ]);
+    expect(l.entries[3]?.size).toBe(2048n);
+
+    const content = worker("worker_message_files_reply_content.binpb");
+    if (content.case !== "filesReply") throw new Error(`body ${content.case}`);
+    if (content.value.body.case !== "content") throw new Error(`reply ${content.value.body.case}`);
+    expect(new TextDecoder().decode(content.value.body.value.data)).toBe("hello world\n");
+    expect(content.value.body.value.sha256).toBe(
+      "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+    );
+
+    const error = worker("worker_message_files_reply_error.binpb");
+    if (error.case !== "filesReply") throw new Error(`body ${error.case}`);
+    if (error.value.body.case !== "error") throw new Error(`reply ${error.value.body.case}`);
+    expect(error.value.body.value.code).toBe(workerV1.FilesError_Code.SENSITIVE);
+  });
+});

@@ -189,3 +189,37 @@ def test_decodes_parallel_terminals_messages() -> None:
         ("/home/ro-agent/notes", False),
     ]
     assert report.truncated
+
+
+def test_decodes_file_browser_messages() -> None:
+    hello = _worker("worker_message_hello_file_browser.binpb").hello
+    assert "file_browser" in hello.capabilities.features
+    listed = _control_plane("control_plane_message_files_request_list.binpb").files_request
+    assert listed.WhichOneof("kind") == "list"
+    assert listed.list.path == "~/projects/website"
+    read = _control_plane("control_plane_message_files_request_read.binpb").files_request
+    assert (read.read.path, read.read.allow_sensitive) == (
+        "/home/ro-agent/projects/website/.env",
+        True,
+    )
+    reply = _worker("worker_message_files_reply_listing.binpb").files_reply
+    assert reply.last
+    listing = reply.listing
+    assert (listing.git.branch, listing.git.ahead) == ("main", 1)
+    assert [e.name for e in listing.entries] == [
+        "node_modules",
+        "src",
+        ".env",
+        "README.md",
+        "shared",
+    ]
+    assert listing.entries[1].changed_inside
+    assert listing.entries[2].sensitive
+    assert listing.entries[3].git == worker_pb2.DirectoryListing.GIT_STATE_MODIFIED
+    assert listing.entries[4].kind == worker_pb2.DirectoryListing.KIND_SYMLINK
+    assert listing.entries[4].outside_root
+    content = _worker("worker_message_files_reply_content.binpb").files_reply.content
+    assert content.data == b"hello world\n"
+    assert content.sha256 == "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+    error = _worker("worker_message_files_reply_error.binpb").files_reply.error
+    assert error.code == worker_pb2.FilesError.CODE_SENSITIVE

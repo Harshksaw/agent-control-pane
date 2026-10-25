@@ -45,6 +45,12 @@ const FeatureManagedRuns = "managed_runs"
 // both did.
 const FeatureParallelTerminals = "parallel_terminals"
 
+// FeatureFileBrowser names the read-only file browser (D-047). A worker lists
+// it in WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. FilesRequest and FilesReply flow only on a
+// connection where both did.
+const FeatureFileBrowser = "file_browser"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.
