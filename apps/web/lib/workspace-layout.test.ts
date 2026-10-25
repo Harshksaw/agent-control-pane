@@ -69,9 +69,10 @@ describe("stored toggles", () => {
 
   it("survives storage that throws or is missing", () => {
     expect(readStoredToggle(throwing, "k")).toBeNull();
-    expect(() => writeStoredToggle(throwing, "k", true)).not.toThrow();
+    expect(writeStoredToggle(throwing, "k", true)).toBe(false);
     expect(readStoredToggle(null, "k")).toBeNull();
-    expect(() => writeStoredToggle(null, "k", true)).not.toThrow();
+    expect(writeStoredToggle(null, "k", true)).toBe(false);
+    expect(writeStoredToggle(memoryStorage(), "k", true)).toBe(true);
   });
 });
 

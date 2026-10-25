@@ -79,8 +79,9 @@ export function AppShell({
   // Keyboard shortcut: ⌘K or Ctrl-K opens the worker switcher
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Keys typed into the terminal belong to the agent.
-      if (isTerminalTarget(e.target)) return;
+      // Keys typed into the terminal belong to the agent; focus mode has
+      // no top bar to open the switcher in.
+      if (isTerminalTarget(e.target) || layout === "focus") return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherOpen((prev) => {
@@ -97,7 +98,7 @@ export function AppShell({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+  }, [layout]);
 
   // Close menus on click outside
   useEffect(() => {

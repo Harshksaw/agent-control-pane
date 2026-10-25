@@ -4,7 +4,7 @@ import { useCallback, useSyncExternalStore } from "react";
 
 import { readStoredToggle, writeStoredToggle } from "../workspace-layout";
 
-// Choices made while storage is unavailable still hold for this page.
+// Choices storage refused still hold for this page, ahead of what it has.
 const memory = new Map<string, boolean>();
 // The storage event fires only in other tabs; these hear this tab's writes.
 const listeners = new Set<() => void>();
@@ -37,13 +37,13 @@ export function usePersistedToggle(
 ): [boolean | null, (next: boolean) => void] {
   const value = useSyncExternalStore(
     subscribe,
-    () => readStoredToggle(localStore(), key) ?? memory.get(key) ?? fallback(),
+    () => memory.get(key) ?? readStoredToggle(localStore(), key) ?? fallback(),
     () => null,
   );
   const set = useCallback(
     (next: boolean) => {
-      memory.set(key, next);
-      writeStoredToggle(localStore(), key, next);
+      if (writeStoredToggle(localStore(), key, next)) memory.delete(key);
+      else memory.set(key, next);
       listeners.forEach((l) => l());
     },
     [key],

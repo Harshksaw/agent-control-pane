@@ -183,6 +183,8 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   // Focus mode needs a live terminal on screen; it ends when that goes.
   const liveSession = sessions.find((s) => s.status === "running") ?? null;
   const canFocus = activeTab === "terminal" && worker?.status === "online" && liveSession !== null;
+  // Ended for good, not paused: a reconnect must not bring it back unasked.
+  if (focusMode && !canFocus) setFocusMode(false);
   const inFocus = focusMode && canFocus;
 
   const toggleFocus = useCallback(() => {

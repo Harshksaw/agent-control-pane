@@ -519,8 +519,11 @@ Rules:
 - [x] U14 Workspace space (§11.2): one-row header, full-height terminal,
       collapsible rail and sections, focus mode. The focus button sits in
       the header beside the rail toggle, not in the terminal's footer: the
-      footer appears only once a status frame arrives. Also the workspace
-      parts of U18 (full width, rail `clamp(280px, 24vw, 420px)`).
+      footer appears only once a status frame arrives. `⌘⇧F` toggles focus
+      mode only from outside the terminal (the shortcut rule above wins), so
+      in practice the exit is the bar's button. Focus mode ends, rather than
+      pauses, when the live terminal goes. Also the workspace parts of U18
+      (full width, rail `clamp(280px, 24vw, 420px)`).
 - [ ] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
       activity rule for summary and card, `lib/time.ts`.
 - [ ] U16 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,

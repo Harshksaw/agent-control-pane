@@ -375,9 +375,10 @@ def main():
             print("  ✓ Ctrl-. closes the rail, and that persists too")
 
             # Keys typed into the terminal belong to the agent.
+            # xterm consumes most Ctrl keys itself; Meta (⌘) ones reach the page.
             page.click(".xterm")
-            page.keyboard.press("Control+.")
-            page.keyboard.press("Control+K")
+            for combo in ("Control+.", "Control+K", "Meta+.", "Meta+K"):
+                page.keyboard.press(combo)
             assert not page.is_visible("[data-testid=workspace-rail]")
             assert not page.is_visible("input[placeholder='Search machines…']")
             print("  ✓ Shortcuts do nothing while the terminal has focus")
@@ -406,6 +407,19 @@ def main():
             page.wait_for_selector("[data-testid=workspace-header]")
             assert page.evaluate("document.querySelector('.xterm').dataset.mark") == "kept"
             print("  ✓ Focus mode enters and exits by button and shortcut without a remount")
+
+            # Focus mode ends with the terminal; a reconnect does not bring it back.
+            page.click("[data-testid=focus-mode-button]")
+            page.wait_for_selector("[data-testid=focus-bar]")
+            workers_db[0]["status"] = "offline"
+            page.wait_for_selector("[data-testid=offline-panel]", timeout=15000)
+            assert not page.is_visible("[data-testid=focus-bar]")
+            workers_db[0]["status"] = "online"
+            page.wait_for_selector(".xterm", timeout=15000)
+            page.wait_for_timeout(500)
+            assert not page.is_visible("[data-testid=focus-bar]")
+            assert page.is_visible("[data-testid=workspace-header]")
+            print("  ✓ Focus mode ends when the worker goes offline and stays off")
 
             # 6. Sessions tab
             print("  6. Checking Sessions tab...")

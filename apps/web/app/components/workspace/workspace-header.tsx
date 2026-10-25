@@ -126,8 +126,7 @@ export function WorkspaceHeader({
       </div>
 
       <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end">
-        <div
-          role="tablist"
+        <nav
           aria-label="Workspace"
           className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-zinc-100 p-0.5 text-xs font-medium scrollbar-none sm:text-sm dark:bg-zinc-900"
         >
@@ -135,8 +134,7 @@ export function WorkspaceHeader({
             <button
               key={tab.id}
               type="button"
-              role="tab"
-              aria-selected={activeTab === tab.id}
+              aria-current={activeTab === tab.id ? "page" : undefined}
               data-testid={`tab-${tab.id}`}
               onClick={() => onTabChange(tab.id)}
               className={cn(
@@ -149,7 +147,7 @@ export function WorkspaceHeader({
               {tab.label}
             </button>
           ))}
-        </div>
+        </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
           {onEnterFocus && (

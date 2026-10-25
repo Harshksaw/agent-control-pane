@@ -17,7 +17,8 @@ interface FocusBarProps {
 
 /**
  * The slim bar that is all focus mode keeps above the terminal (§11.2).
- * `Esc` belongs to the terminal, so the exit is this button or `⌘⇧F`.
+ * Every key typed into the terminal belongs to the agent, `Esc` and `⌘⇧F`
+ * included, so this button is the exit; `⌘⇧F` works only from outside it.
  */
 export function FocusBar({ worker, agentLabel, activity, onExit }: FocusBarProps) {
   return (
@@ -46,9 +47,6 @@ export function FocusBar({ worker, agentLabel, activity, onExit }: FocusBarProps
       >
         <Minimize2 className="h-3.5 w-3.5" />
         <span>Exit focus</span>
-        <kbd className="hidden rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 sm:inline-block">
-          ⌘⇧F
-        </kbd>
       </button>
     </div>
   );

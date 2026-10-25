@@ -30,11 +30,19 @@ export function readStoredToggle(storage: ReadableStorage | null, key: string): 
   return null;
 }
 
-export function writeStoredToggle(storage: WritableStorage | null, key: string, value: boolean) {
+/** Whether the choice was stored; false when storage is missing or throws. */
+export function writeStoredToggle(
+  storage: WritableStorage | null,
+  key: string,
+  value: boolean,
+): boolean {
+  if (!storage) return false;
   try {
-    storage?.setItem(key, value ? "1" : "0");
+    storage.setItem(key, value ? "1" : "0");
+    return true;
   } catch {
     // Same as above: the choice then lasts only for this page.
+    return false;
   }
 }
 
