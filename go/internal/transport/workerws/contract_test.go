@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"google.golang.org/protobuf/proto"
@@ -310,9 +311,9 @@ func goldenFilesReplyListing() *workerv1.WorkerMessage {
 				{Name: "node_modules", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000, Ignored: true},
 				{Name: "src", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000, ChangedInside: true},
 				{Name: ".env", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 120, ModifiedUnixMs: 1761350400000, Sensitive: true, Ignored: true},
-				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 2048, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
-				{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, ModifiedUnixMs: 1761350400000, OutsideRoot: true},
 				{Name: "caf\uFFFD.txt", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 3, ModifiedUnixMs: 1761350400000, InvalidName: true},
+				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 12, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
+				{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, ModifiedUnixMs: 1761350400000, OutsideRoot: true},
 			},
 			Git:    &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 1},
 			Root:   "/home/ro-agent",
@@ -323,7 +324,7 @@ func goldenFilesReplyListing() *workerv1.WorkerMessage {
 
 func goldenFilesReplyContent() *workerv1.WorkerMessage {
 	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
-		RequestId: "freq_01j00000000000000000000001",
+		RequestId: "freq_01j00000000000000000000003",
 		Last:      true,
 		Body: &workerv1.FilesReply_Content{Content: &workerv1.FileContent{
 			Path:   "/home/ro-agent/projects/website/README.md",
@@ -341,6 +342,76 @@ func goldenFilesReplyError() *workerv1.WorkerMessage {
 		Body: &workerv1.FilesReply_Error{Error: &workerv1.FilesError{
 			Code:   workerv1.FilesError_CODE_SENSITIVE,
 			Detail: ".env may hold secrets; it is shown only when the owner confirms",
+		}},
+	}}}
+}
+
+// The first part of a split listing: everything the first part carries, an
+// entry in every git state, and a socket.
+func goldenFilesReplyListingFirstPart() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000004",
+		Last:      false,
+		Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{
+			Path:   "/home/ro-agent/projects/shop-api",
+			Root:   "/home/ro-agent",
+			Parent: "/home/ro-agent/projects",
+			Git: &workerv1.GitInfo{
+				RepoRoot: "/home/ro-agent/projects/shop-api", Branch: "feature/checkout", Head: "4e6e404",
+				Ahead: 1, Behind: 3, HasUpstream: true,
+			},
+			Entries: []*workerv1.DirectoryListing_Entry{
+				{Name: "assets", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000, ChangedInside: true},
+				{Name: "added.go", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 10, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_ADDED},
+				{Name: "conflict.txt", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 20, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_CONFLICTED},
+				{Name: "events.sock", Kind: workerv1.DirectoryListing_KIND_OTHER, ModifiedUnixMs: 1761350400000},
+				{Name: "moved.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 30, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_RENAMED},
+				{Name: "new.txt", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 40, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_UNTRACKED},
+			},
+		}},
+	}}}
+}
+
+// A listing in one part, both first and last: cut at the cap, in a
+// repository whose git status failed.
+func goldenFilesReplyListingTruncated() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000005",
+		Last:      true,
+		Body: &workerv1.FilesReply_Listing{Listing: &workerv1.DirectoryListing{
+			Path:   "/home/ro-agent/projects/shop-api/node_modules",
+			Root:   "/home/ro-agent",
+			Parent: "/home/ro-agent/projects/shop-api",
+			Git:    &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/shop-api", Unavailable: true},
+			Entries: []*workerv1.DirectoryListing_Entry{
+				{Name: "zod", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, ModifiedUnixMs: 1761350400000},
+			},
+			Truncated: true,
+		}},
+	}}}
+}
+
+func goldenFilesReplyContentBinary() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000006",
+		Last:      true,
+		Body: &workerv1.FilesReply_Content{Content: &workerv1.FileContent{
+			Path:      "/home/ro-agent/projects/shop-api/dist/app.wasm",
+			Size:      3_000_000,
+			Binary:    true,
+			Truncated: true,
+			Sha256:    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		}},
+	}}}
+}
+
+func goldenFilesReplyErrorInvalidName() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: &workerv1.FilesReply{
+		RequestId: "freq_01j00000000000000000000007",
+		Last:      true,
+		Body: &workerv1.FilesReply_Error{Error: &workerv1.FilesError{
+			Code:   workerv1.FilesError_CODE_INVALID_NAME,
+			Detail: `"/home/ro-agent/projects/link" resolves to a name that cannot be shown`,
 		}},
 	}}}
 }
@@ -446,12 +517,45 @@ func TestGoldenFileBrowserMessages(t *testing.T) {
 		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
 	}
 	for name, golden := range map[string]func() *workerv1.WorkerMessage{
-		"worker_message_hello_file_browser.binpb":  goldenHelloFileBrowser,
-		"worker_message_files_reply_listing.binpb": goldenFilesReplyListing,
-		"worker_message_files_reply_content.binpb": goldenFilesReplyContent,
-		"worker_message_files_reply_error.binpb":   goldenFilesReplyError,
+		"worker_message_hello_file_browser.binpb":             goldenHelloFileBrowser,
+		"worker_message_files_reply_listing.binpb":            goldenFilesReplyListing,
+		"worker_message_files_reply_content.binpb":            goldenFilesReplyContent,
+		"worker_message_files_reply_error.binpb":              goldenFilesReplyError,
+		"worker_message_files_reply_listing_first_part.binpb": goldenFilesReplyListingFirstPart,
+		"worker_message_files_reply_listing_truncated.binpb":  goldenFilesReplyListingTruncated,
+		"worker_message_files_reply_content_binary.binpb":     goldenFilesReplyContentBinary,
+		"worker_message_files_reply_error_invalid_name.binpb": goldenFilesReplyErrorInvalidName,
 	} {
 		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+// The golden listings follow the documented order (folders first, then
+// everything else, each by name compared case-insensitively), and every
+// golden reply part fits MaxFilesPartBytes.
+func TestGoldenFileBrowserRepliesKeepTheContract(t *testing.T) {
+	for _, golden := range []func() *workerv1.WorkerMessage{
+		goldenFilesReplyListing, goldenFilesReplyContent, goldenFilesReplyError,
+		goldenFilesReplyListingFirstPart, goldenFilesReplyListingTruncated,
+		goldenFilesReplyContentBinary, goldenFilesReplyErrorInvalidName,
+	} {
+		m := golden()
+		if n := proto.Size(m); n > workerws.MaxFilesPartBytes {
+			t.Errorf("%s: %d bytes, more than MaxFilesPartBytes", m.GetFilesReply().GetRequestId(), n)
+		}
+		entries := m.GetFilesReply().GetListing().GetEntries()
+		less := func(a, b *workerv1.DirectoryListing_Entry) bool {
+			ad, bd := a.GetKind() == workerv1.DirectoryListing_KIND_DIRECTORY, b.GetKind() == workerv1.DirectoryListing_KIND_DIRECTORY
+			if ad != bd {
+				return ad
+			}
+			return strings.ToLower(a.GetName()) < strings.ToLower(b.GetName())
+		}
+		for i := 1; i < len(entries); i++ {
+			if less(entries[i], entries[i-1]) {
+				t.Errorf("%s: %q sorts before %q", m.GetFilesReply().GetRequestId(), entries[i].GetName(), entries[i-1].GetName())
+			}
+		}
 	}
 }
 
