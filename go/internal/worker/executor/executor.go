@@ -606,26 +606,6 @@ func (e *Executor) closeAll() error {
 // workspaceDir is where an execution's worktree and agent config live.
 func (e *Executor) workspaceDir(id string) string { return filepath.Join(e.cfg.WorkspaceRoot, id) }
 
-// agentEnv builds the agent's environment: the worker's own, without any
-// RO_ variable (the worker's configuration, and anything secret in it) or
-// inherited agent config pointer, plus the spec's additions and the
-// execution's own config directory.
-func agentEnv(base []string, spec AgentSpec, configDir string) []string {
-	out := make([]string, 0, len(base)+len(spec.Env)+1)
-	for _, kv := range base {
-		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "RO_") || (spec.ConfigDirEnv != "" && k == spec.ConfigDirEnv) {
-			continue
-		}
-		out = append(out, kv)
-	}
-	out = append(out, spec.Env...)
-	if spec.ConfigDirEnv != "" {
-		out = append(out, spec.ConfigDirEnv+"="+configDir)
-	}
-	return out
-}
-
 type discard struct{}
 
 func (discard) SendEvent(string, Event)     {}

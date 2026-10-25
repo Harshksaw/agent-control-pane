@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -201,6 +202,48 @@ func TestMissingScopeOnTheSameBootIsSilent(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if _, ends := h.sender.snapshot(); len(ends) != 0 {
 		t.Fatalf("reported %+v", ends)
+	}
+}
+
+// In a real scope the agent starts without the owner's session bus or
+// ambient credentials, while systemd-run, which needs the bus to create the
+// scope, still reached the user manager (D-045). The agent keeps
+// systemd-run's PID, so the recorded PID's environment is the agent's own.
+func TestAgentInItsScopeHasNoSessionBus(t *testing.T) {
+	scope := supervisortest.Scopes(t, 2*time.Second, scopeTimings())
+	for _, k := range []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"} {
+		if os.Getenv(k) == "" {
+			t.Skipf("skipping: the worker's environment has no %s to withhold", k)
+		}
+	}
+	t.Setenv("SSH_AUTH_SOCK", "/should/not/leak")
+	t.Setenv("GH_TOKEN", "/should/not/leak")
+	h := newHarness(t, withContainment(scope))
+	release := filepath.Join(t.TempDir(), "release")
+	d := h.dispatch("scenario:wait file=" + release)
+	supervisortest.KillTagged(t, d.ExecutionID)
+	if r := h.ex.Dispatch(d); r.State != executor.StateAccepted {
+		t.Fatal(r)
+	}
+	var rec executor.Record
+	waitFor(t, func() bool {
+		rec, _ = h.ex.Record(d.ExecutionID)
+		return rec.State == executor.StateRunning && rec.Process != nil
+	})
+	if rec.Process.Kind != supervisor.KindSystemdScope {
+		t.Fatalf("process = %+v", rec.Process)
+	}
+	env := readEnviron(t, rec.Process.PID)
+	assertWithheld(t, env)
+	if !slices.Contains(env, "RO_EXECUTION_ID="+d.ExecutionID) || !slices.Contains(env, acptest.AgentEnv+"=1") {
+		t.Fatalf("env lacks the execution tag or the agent's own settings: %v", env)
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = h.wait(d.ExecutionID)
+	if rec.End.Outcome != executor.OutcomeSucceeded || rec.End.Termination != executor.TerminationVerified {
+		t.Fatalf("end = %+v", rec.End)
 	}
 }
 

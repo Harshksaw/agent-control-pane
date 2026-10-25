@@ -85,16 +85,22 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 		return nil, nothingStarted(errors.New("a scope needs a runtime limit"))
 	}
 	unit := s.Unit(spec.ExecutionID)
-	args := []string{
-		"--user", "--scope", "--quiet",
-		"--unit=" + unit,
-		"--description=supervised execution " + spec.ExecutionID,
-		"-p", "RuntimeMaxSec=" + seconds(spec.RuntimeMax),
-		"-p", "TimeoutStopSec=" + seconds(s.TimeoutStop),
-		"--", spec.Path,
+	runEnv, unset := scopeEnv(spec.Env, os.Environ())
+	var envProg string
+	if len(unset) > 0 {
+		var err error
+		if envProg, err = findEnv(); err != nil {
+			return nil, nothingStarted(fmt.Errorf("find env(1) to start the agent without the user bus: %w", err))
+		}
 	}
-	cmd := exec.Command("systemd-run", append(args, spec.Args...)...)
-	p, err := startPiped(cmd, spec)
+	args, err := scopeArgs(unit, spec, s.TimeoutStop, envProg, unset)
+	if err != nil {
+		return nil, nothingStarted(err)
+	}
+	cmd := exec.Command("systemd-run", args...)
+	runSpec := spec
+	runSpec.Env = runEnv
+	p, err := startPiped(cmd, runSpec)
 	if err != nil {
 		return nil, nothingStarted(err)
 	}
@@ -113,6 +119,90 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	return p, nil
 }
 
+// scopeArgs returns systemd-run's arguments for one execution.
+//
+// systemd-run execs the command with its own environment, so the variables
+// lent to it (unset, see scopeEnv) are unset again by env(1) at envProg,
+// which execs the agent in turn: the agent keeps systemd-run's PID and
+// starts with spec.Env (and systemd's INVOCATION_ID). env takes an operand
+// with '=' as a variable, even after "--", so such a path is refused when
+// env is used; with nothing to unset, env is not used.
+func scopeArgs(unit string, spec Spec, timeoutStop time.Duration, envProg string, unset []string) ([]string, error) {
+	args := []string{
+		"--user", "--scope", "--quiet",
+		"--unit=" + unit,
+		"--description=supervised execution " + spec.ExecutionID,
+		"-p", "RuntimeMaxSec=" + seconds(spec.RuntimeMax),
+		"-p", "TimeoutStopSec=" + seconds(timeoutStop),
+		"--",
+	}
+	if len(unset) > 0 {
+		if envProg == "" {
+			return nil, errors.New("no env(1) to unset the user bus with")
+		}
+		if strings.Contains(spec.Path, "=") {
+			return nil, fmt.Errorf("agent path %q contains '='", spec.Path)
+		}
+		args = append(args, envProg)
+		for _, k := range unset {
+			args = append(args, "-u", k)
+		}
+		args = append(args, "--")
+	}
+	args = append(args, spec.Path)
+	return append(args, spec.Args...), nil
+}
+
+// envPath is where env(1) is looked for first. The worker's PATH is only
+// the fallback: it may start with a directory the agent can write to
+// (~/.local/bin), and env runs holding the lent user bus.
+var envPath = "/usr/bin/env"
+
+// findEnv returns env(1)'s path: envPath if it is an executable file, else
+// the first env on the worker's PATH.
+func findEnv() (string, error) {
+	if fi, err := os.Stat(envPath); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+		return envPath, nil
+	}
+	return exec.LookPath("env")
+}
+
+// userBusEnv names the variables systemd-run needs to reach the user
+// manager. sd-bus reads DBUS_SESSION_BUS_ADDRESS, or else
+// $XDG_RUNTIME_DIR/bus, and gives up if neither is set.
+var userBusEnv = []string{"DBUS_SESSION_BUS_ADDRESS", "XDG_RUNTIME_DIR"}
+
+// scopeEnv returns the environment systemd-run starts with, and the
+// variables to unset again before the agent runs. The agent's environment
+// (agent) may lack the user bus on purpose (D-045), while systemd-run cannot
+// create the scope without it. Each user-bus variable the agent lacks and
+// the worker (worker) has is lent to systemd-run and listed in unset; one the
+// agent's environment already has is left as it is.
+func scopeEnv(agent, worker []string) (env, unset []string) {
+	env = agent
+	for _, k := range userBusEnv {
+		if lookupEnv(agent, k) {
+			continue
+		}
+		for _, kv := range worker {
+			if strings.HasPrefix(kv, k+"=") {
+				if len(unset) == 0 {
+					env = slices.Clone(agent)
+				}
+				env = append(env, kv)
+				unset = append(unset, k)
+				break
+			}
+		}
+	}
+	return env, unset
+}
+
+// lookupEnv reports whether env sets k.
+func lookupEnv(env []string, k string) bool {
+	return slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, k+"=") })
+}
+
 func seconds(d time.Duration) string {
 	return strconv.FormatFloat(d.Seconds(), 'f', 3, 64) + "s"
 }
@@ -127,7 +217,7 @@ func waitForCgroup(pid int, unit string, exited <-chan struct{}) (string, error)
 		}
 		select {
 		case <-exited:
-			return "", errors.New("systemd-run exited before the scope started (its error is in the agent's stderr)")
+			return "", errors.New("the agent exited before it was seen in its scope (the error of systemd-run, env(1) or the agent is in the agent's stderr)")
 		case <-time.After(5 * time.Millisecond):
 		}
 		if time.Now().After(deadline) {

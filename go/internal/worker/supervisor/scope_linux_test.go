@@ -317,6 +317,68 @@ func TestScopeFailedStartIsVerifiedOnlyWhenNothingIsLeft(t *testing.T) {
 	}
 }
 
+// An agent environment without the user bus still gets a scope: the bus is
+// lent to systemd-run and unset before the agent runs, which keeps
+// systemd-run's PID and starts with exactly its spec's environment (D-045).
+func TestScopeAgentStartsWithoutTheUserBus(t *testing.T) {
+	s := supervisortest.Scopes(t, time.Second, supervisor.StopTimings{TermGrace: 500 * time.Millisecond, KillWait: 2 * time.Second})
+	id := ids.New(ids.Execution)
+	supervisortest.KillTagged(t, id)
+	env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, "DBUS_SESSION_BUS_ADDRESS=") || strings.HasPrefix(kv, "XDG_RUNTIME_DIR=")
+	})
+	env = append(env, "AGENT_ONLY=1")
+	p, err := s.Start(supervisor.Spec{ExecutionID: id, Path: "/bin/sh", Args: []string{"-c", "sleep 300"}, Env: env, RuntimeMax: time.Minute})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = p.Stdin.Close(); _ = p.Stdout.Close() })
+	if !strings.HasSuffix(p.Handle.CGroup, "/"+s.Unit(id)) {
+		t.Fatalf("handle = %+v", p.Handle)
+	}
+	// env(1) execs the shell in place; wait until it has.
+	var got []string
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		exe, _ := os.Readlink("/proc/" + strconv.Itoa(p.Handle.PID) + "/exe")
+		b, err := os.ReadFile("/proc/" + strconv.Itoa(p.Handle.PID) + "/environ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = strings.Split(strings.TrimRight(string(b), "\x00"), "\x00")
+		if filepath.Base(exe) != "env" && filepath.Base(exe) != "systemd-run" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the agent did not start: exe %s", exe)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// systemd-run names the scope's invocation; that is all it adds.
+	got = slices.DeleteFunc(got, func(kv string) bool { return strings.HasPrefix(kv, "INVOCATION_ID=") })
+	want := supervisor.TagEnv(env, id)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("agent environment =\n  %q\nwant\n  %q", got, want)
+	}
+	if term := s.Stop(context.Background(), id, p.Handle); !term.Verified {
+		t.Fatalf("termination = %+v", term)
+	}
+}
+
+// env(1) takes an operand with '=' as a variable, so a path with one is
+// refused before anything runs rather than run as something else.
+func TestScopeRefusesAnAgentPathWithEquals(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "/run/user/0")
+	s := supervisor.NewSystemdScope("acptest-unused-", time.Second, supervisor.StopTimings{})
+	_, err := s.Start(supervisor.Spec{ExecutionID: ids.New(ids.Execution), Path: "/opt/a=b/agent", RuntimeMax: time.Minute})
+	var se *supervisor.StartError
+	if !errors.As(err, &se) || !se.Termination.Verified || !strings.Contains(err.Error(), "'='") {
+		t.Fatalf("start error = %T %v", err, err)
+	}
+}
+
 // A start that never ran anything is verified as such.
 func TestScopeStartWithoutALimitStartsNothing(t *testing.T) {
 	s := supervisor.NewSystemdScope("acptest-unused-", time.Second, supervisor.StopTimings{})
