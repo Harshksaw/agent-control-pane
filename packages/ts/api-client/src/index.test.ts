@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ApiError, createApiClient } from "./index";
+import { ApiError, createApiClient, type GitInfo } from "./index";
 
 function fakeFetch(status: number, body: unknown, contentType = "application/json") {
   const calls: string[] = [];
@@ -309,6 +309,25 @@ describe("file browser (D-047)", () => {
       "/api/v1/workers/worker_a%2Fb/files",
       "/api/v1/workers/worker_x/files?path=%7E%2Fprojects%2Fmy+web%26co",
     ]);
+  });
+
+  it("returns a folder's git info, with has_upstream", async () => {
+    const git: GitInfo = {
+      repo_root: "/home/ro-agent/projects/web",
+      branch: "wip",
+      head: "abc1234",
+      ahead: 0,
+      behind: 0,
+      has_upstream: false,
+      unavailable: false,
+    };
+    const { f } = fakeFetch(200, { ...listing, git });
+    const got = await createApiClient({ baseUrl: "", fetch: f }).listFiles(
+      "worker_x",
+      "/home/ro-agent/projects/web",
+    );
+    expect(got.git).toEqual(git);
+    expect(got.git?.has_upstream).toBe(false);
   });
 
   it("reads a file, sending allow_sensitive=1 only when asked", async () => {

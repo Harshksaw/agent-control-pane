@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -144,6 +145,47 @@ func TestContentJSON(t *testing.T) {
 			t.Fatal("allow_sensitive=1 was not passed on")
 		}
 	})
+}
+
+// has_upstream tells "in sync" from "no upstream": ahead and behind are 0 in
+// both, and only an upstream gives them meaning.
+func TestGitInfoJSON(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		git  *workerv1.GitInfo
+		want map[string]any
+	}{
+		{
+			name: "tracking an upstream",
+			git:  &workerv1.GitInfo{RepoRoot: "/home/ro-agent/web", Branch: "main", Head: "9bbc7d8", Ahead: 2, Behind: 1, HasUpstream: true},
+			want: map[string]any{"repo_root": "/home/ro-agent/web", "branch": "main", "head": "9bbc7d8", "ahead": float64(2), "behind": float64(1), "has_upstream": true, "unavailable": false},
+		},
+		{
+			name: "no upstream",
+			git:  &workerv1.GitInfo{RepoRoot: "/home/ro-agent/web", Branch: "wip", Head: "abc1234"},
+			want: map[string]any{"repo_root": "/home/ro-agent/web", "branch": "wip", "head": "abc1234", "ahead": float64(0), "behind": float64(0), "has_upstream": false, "unavailable": false},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serve(t, owner, listPath("/home/ro-agent/web"), func(svc *files.Service, req *workerv1.FilesRequest) {
+				svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+					Path: "/home/ro-agent/web", Root: "/home/ro-agent", Parent: "/home/ro-agent", Git: tc.git,
+				}))
+			})
+			if w.Code != http.StatusOK {
+				t.Fatalf("status %d: %s", w.Code, w.Body)
+			}
+			var got struct {
+				Git map[string]any `json:"git"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(got.Git, tc.want) {
+				t.Fatalf("git = %v, want %v", got.Git, tc.want)
+			}
+		})
+	}
 }
 
 func TestRouteErrors(t *testing.T) {

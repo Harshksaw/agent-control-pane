@@ -818,8 +818,12 @@ export interface components {
             branch: string;
             /** @description HEAD's short commit hash. */
             head: string;
+            /** @description Commits on the branch but not its upstream; 0 without one. */
             ahead: number;
+            /** @description Commits on the upstream but not the branch; 0 without one. */
             behind: number;
+            /** @description The branch tracks an upstream; without one, ahead and behind are 0 and mean nothing. */
+            has_upstream: boolean;
             /** @description git failed or timed out: the entries have no git badges. */
             unavailable: boolean;
         };
@@ -845,11 +849,11 @@ export interface components {
             ignored: boolean;
             /** @description A name that often holds secrets: readFile needs allow_sensitive=1. */
             sensitive: boolean;
-            /** @description A symlink whose target is outside the projects root. */
+            /** @description A symlink whose target is outside both the projects root and the workspace: not followed. */
             outside_root: boolean;
             /** @description A folder holding changed paths, deletions included. */
             changed_inside: boolean;
-            /** @description The real name is not valid UTF-8: name shows it with U+FFFD for each invalid byte, and it cannot be opened. */
+            /** @description The real name is not valid UTF-8 or holds a control character: name shows it with invalid sequences and control characters replaced by U+FFFD, and it cannot be opened. */
             invalid_name: boolean;
         };
         FileContent: {
@@ -963,7 +967,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description code is one of: invalid_path (not absolute and not starting with ~/, or a control character), outside_root (outside the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8). */
+        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character, or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
         FilesUnprocessable: {
             headers: {
                 [name: string]: unknown;

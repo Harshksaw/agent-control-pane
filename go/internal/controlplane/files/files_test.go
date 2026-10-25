@@ -166,7 +166,7 @@ func TestListJoinsTheWorkersParts(t *testing.T) {
 	ctx := context.Background()
 	svc.FromWorker(ctx, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{
 		Path: "/home/ro-agent/projects/website", Root: "/home/ro-agent", Parent: "/home/ro-agent/projects",
-		Git: &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 2},
+		Git: &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 2, HasUpstream: true},
 		Entries: []*workerv1.DirectoryListing_Entry{
 			{Name: "src", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, Size: 4096, ChangedInside: true},
 		},
@@ -186,7 +186,7 @@ func TestListJoinsTheWorkersParts(t *testing.T) {
 	if l.Path != "/home/ro-agent/projects/website" || l.Root != "/home/ro-agent" || l.Parent != "/home/ro-agent/projects" {
 		t.Fatalf("path, root, parent = %q, %q, %q", l.Path, l.Root, l.Parent)
 	}
-	if l.Git == nil || l.Git.Branch != "main" || l.Git.Ahead != 2 {
+	if l.Git == nil || l.Git.Branch != "main" || l.Git.Ahead != 2 || !l.Git.HasUpstream {
 		t.Fatalf("git = %+v", l.Git)
 	}
 	if !l.Truncated {
@@ -598,6 +598,21 @@ func TestAnErrorAfterPartsEndsTheCall(t *testing.T) {
 			t.Fatalf("err = %v, want ErrWorkerFailed", r.err)
 		}
 	})
+}
+
+// The contract sets last on an error, but an error without it still ends the
+// call: the worker has given up, and waiting for the deadline would only hide
+// its answer behind worker_timeout.
+func TestAnErrorWithoutLastStillEndsTheCall(t *testing.T) {
+	svc, conns := newService(t, 0)
+	res := startList(svc, "")
+	req := nextRequest(t, conns)
+	reply := refusal(req.GetRequestId(), workerv1.FilesError_CODE_NOT_FOUND, "")
+	reply.Last = false
+	svc.FromWorker(context.Background(), workerID, reply)
+	if r := waitList(t, res); !errors.Is(r.err, files.ErrPathNotFound) {
+		t.Fatalf("err = %v, want ErrPathNotFound", r.err)
+	}
 }
 
 // A worker's detail may name files: the owner gets it in the API's answer,

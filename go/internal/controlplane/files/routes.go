@@ -52,6 +52,7 @@ type gitJSON struct {
 	Head        string `json:"head"`
 	Ahead       int32  `json:"ahead"`
 	Behind      int32  `json:"behind"`
+	HasUpstream bool   `json:"has_upstream"`
 	Unavailable bool   `json:"unavailable"`
 }
 
@@ -92,7 +93,8 @@ func (e *Endpoints) ListDirectory(w http.ResponseWriter, r *http.Request) {
 		out.Parent = &l.Parent
 	}
 	if g := l.Git; g != nil {
-		out.Git = &gitJSON{RepoRoot: g.RepoRoot, Branch: g.Branch, Head: g.Head, Ahead: g.Ahead, Behind: g.Behind, Unavailable: g.Unavailable}
+		out.Git = &gitJSON{RepoRoot: g.RepoRoot, Branch: g.Branch, Head: g.Head, Ahead: g.Ahead, Behind: g.Behind,
+			HasUpstream: g.HasUpstream, Unavailable: g.Unavailable}
 	}
 	for _, en := range l.Entries {
 		j := entryJSON{

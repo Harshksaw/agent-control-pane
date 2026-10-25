@@ -24,7 +24,15 @@ export type TerminalRestart = components["schemas"]["TerminalRestart"];
 export type Projects = components["schemas"]["Projects"];
 /** One folder's entries on a worker, for the file browser (D-047). */
 export type DirectoryListing = components["schemas"]["DirectoryListing"];
-/** One name in a folder; path is null when the name is not valid UTF-8. */
+/**
+ * The repository holding a listed folder. Without has_upstream, ahead and
+ * behind are 0 and mean nothing: it is not "in sync".
+ */
+export type GitInfo = components["schemas"]["GitInfo"];
+/**
+ * One name in a folder; path is null when invalid_name (the real name is not
+ * valid UTF-8 or holds a control character).
+ */
 export type FileEntry = components["schemas"]["FileEntry"];
 /** The start of one file, as text (null when binary). */
 export type FileContent = components["schemas"]["FileContent"];

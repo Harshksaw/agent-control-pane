@@ -33,12 +33,12 @@ var (
 	ErrWorkerOffline    = errors.New("the worker is not connected")
 	ErrNotSupported     = errors.New("the worker does not support the file browser; update it")
 	ErrBusy             = errors.New("too many file requests to this worker at once; try again")
-	ErrInvalidPath      = errors.New("the path must be absolute or start with ~/")
+	ErrInvalidPath      = errors.New("the path must be absolute or start with ~/, and be UTF-8 without control characters")
 	ErrPathNotFound     = errors.New("no such file or folder")
-	ErrOutsideRoot      = errors.New("the path is outside the projects folder")
+	ErrOutsideRoot      = errors.New("the path is outside both the projects folder and the workspace")
 	ErrNotADirectory    = errors.New("that is not a folder")
 	ErrNotAFile         = errors.New("that is not a file")
-	ErrInvalidName      = errors.New("the path leads to a name that is not valid UTF-8, which cannot be shown")
+	ErrInvalidName      = errors.New("the path leads to a name that is not valid UTF-8 or holds a control character, which cannot be shown")
 	ErrPermissionDenied = errors.New("the worker's user cannot read that")
 	ErrConfirmSensitive = errors.New("this file may hold passwords or keys; confirm to show it")
 	ErrTimeout          = errors.New("the worker did not answer in time")
@@ -49,7 +49,9 @@ var (
 const (
 	// MaxInFlight bounds one worker's calls at once.
 	MaxInFlight = 4
-	// DefaultTimeout bounds a call, from sending it to its last part.
+	// DefaultTimeout bounds a call, from sending it to its last part. The
+	// worker gives up on a request after the same 10 s; a reply that arrives
+	// after the call ended is dropped.
 	DefaultTimeout = 10 * time.Second
 	// MaxListingBytes bounds the encoded parts of one listing.
 	MaxListingBytes = 1 << 20
@@ -84,11 +86,14 @@ type Listing struct {
 
 // GitInfo is the repository holding a listed folder.
 type GitInfo struct {
-	RepoRoot    string
-	Branch      string
-	Head        string
-	Ahead       int32
-	Behind      int32
+	RepoRoot string
+	Branch   string
+	Head     string
+	Ahead    int32
+	Behind   int32
+	// HasUpstream says the branch tracks an upstream; without one, Ahead and
+	// Behind are 0 and mean nothing.
+	HasUpstream bool
 	Unavailable bool
 }
 
@@ -107,8 +112,9 @@ type Entry struct {
 	Sensitive     bool
 	OutsideRoot   bool
 	ChangedInside bool
-	// InvalidName says Name is not the real name, which is not valid UTF-8:
-	// each invalid byte became U+FFFD. Such an entry cannot be opened.
+	// InvalidName says Name is not the real name, which is not valid UTF-8 or
+	// holds a control character: invalid sequences and control characters
+	// became U+FFFD. Such an entry cannot be opened.
 	InvalidName bool
 }
 
@@ -182,7 +188,7 @@ func (s *Service) List(ctx context.Context, accountID, workerID, path string) (L
 			out.Path, out.Root, out.Parent = l.GetPath(), l.GetRoot(), l.GetParent()
 			if g := l.GetGit(); g != nil {
 				out.Git = &GitInfo{RepoRoot: g.GetRepoRoot(), Branch: g.GetBranch(), Head: g.GetHead(),
-					Ahead: g.GetAhead(), Behind: g.GetBehind(), Unavailable: g.GetUnavailable()}
+					Ahead: g.GetAhead(), Behind: g.GetBehind(), HasUpstream: g.GetHasUpstream(), Unavailable: g.GetUnavailable()}
 			}
 		}
 		for _, e := range l.GetEntries() {
@@ -299,6 +305,8 @@ func (s *Service) FromWorker(_ context.Context, workerID string, reply *workerv1
 		s.log.Debug("dropping a file reply for no waiting request", slog.String("request_id", reply.GetRequestId()))
 		return
 	}
+	// An error is the worker's final answer, last or not: parts before it
+	// are discarded.
 	if e := reply.GetError(); e != nil {
 		s.finishLocked(c, workerError(e))
 		return
