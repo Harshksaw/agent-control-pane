@@ -123,6 +123,18 @@ describe("folderChoices", () => {
     ]);
   });
 
+  it("lists the folders that can be chosen before the taken ones, in each group", () => {
+    const paths = folderChoices(projects, [session({})], []).map((c) => c.path);
+    expect(paths).toEqual([
+      "/home/me/projects/website",
+      "/srv/elsewhere",
+      "/home/me/projects/shop-api",
+      "/home/me/ro-workspace",
+      "/home/me/notes",
+      "/home/me/projects",
+    ]);
+  });
+
   it("shows paths under the root relative to it", () => {
     const shown = Object.fromEntries(folderChoices(projects, [], []).map((c) => [c.path, c.shown]));
     expect(shown["/home/me/projects/website"]).toBe("projects/website");

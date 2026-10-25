@@ -448,9 +448,10 @@ def check_desktop(browser):
     assert page.is_visible("[data-testid=start-agent-dialog]"), "the dialog stays open"
     print("  ✓ OpenCode, not installed, is disabled and links to /install#agents, in a new tab")
 
-    # Git repositories first; a folder in use, or around one, is disabled and names the agent.
+    # Git repositories first, the free ones before the taken; a folder in use,
+    # or around one, is disabled and names the agent.
     paths = page.eval_on_selector_all("[data-testid=folder-option]", "els => els.map(e => e.dataset.path)")
-    assert paths[:3] == [BLOG, SHOP, WEBSITE], paths
+    assert paths == [BLOG, WEBSITE, SHOP, f"{HOME}/ro-workspace", f"{HOME}/notes", f"{HOME}/projects"], paths
     shop = page.locator(f"[data-testid=folder-option][data-path='{SHOP}']")
     assert shop.locator("input").is_disabled()
     assert "Claude Code is running here" in shop.inner_text()
@@ -461,7 +462,7 @@ def check_desktop(browser):
     assert page.is_disabled("[data-testid=start-agent-submit]"), "a busy folder cannot be chosen"
     page.fill("[data-testid=folder-search]", "web")
     assert page.eval_on_selector_all("[data-testid=folder-option]", "els => els.map(e => e.dataset.path)") == [WEBSITE]
-    print("  ✓ Git repositories first; the busy folder and the one around it are disabled and named")
+    print("  ✓ Git repositories first, free before taken; the busy folder and the one around it are disabled and named")
 
     print("  2. Start Codex in website, then switch tabs...")
     page.click("[data-testid=agent-option-codex]")

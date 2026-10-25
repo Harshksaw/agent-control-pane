@@ -75,8 +75,8 @@ export interface FolderChoice {
 }
 
 /**
- * The folders to offer: git repositories first, otherwise in the worker's
- * order. A folder where an agent runs, starts, or that holds or sits inside
+ * The folders to offer: git repositories first, and in each group the
+ * free ones before the taken ones, otherwise in the worker's order. A folder where an agent runs, starts, or that holds or sits inside
  * one, is offered but disabled and says who (§4.9). `exceptSessionId` is the
  * tab being changed: its agent does not count, and if it is running, its
  * folder is marked current.
@@ -114,8 +114,16 @@ export function folderChoices(
           (startingHere ? `${formatAgentLabel(startingHere.agent_type)} is starting here` : null)),
     };
   });
+  // Git repositories first; within each, the folders that can be chosen
+  // before those that cannot, so a free one is in view without scrolling.
   // Stable: the worker's order holds within each group.
-  return [...choices.filter((c) => c.git), ...choices.filter((c) => !c.git)];
+  const open = (c: FolderChoice) => c.busy === null && !c.current;
+  return [
+    ...choices.filter((c) => c.git && open(c)),
+    ...choices.filter((c) => c.git && !open(c)),
+    ...choices.filter((c) => !c.git && open(c)),
+    ...choices.filter((c) => !c.git && !open(c)),
+  ];
 }
 
 /** The choices whose name or path contains the query, ignoring case. */
