@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, midday (**restarted:** last night's agents died unreported; their work was saved as WIP and pushed. Running again: #98's second challenge, #99's challenge, builders finishing F3 (#100), F2 (`worker/file-browser`) and P8 (`ui/parallel-agent-tabs`). Next for the owner: merge what passes, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, afternoon (**open:** #99 UTF-8 flapping fix, passed, follow-up `20aad3a` in delta challenge; #98 file-browser protocol, second challenge FAIL fixed at `6ae8861`, third challenge running; #100 F3 updating to `6ae8861`; F2 builder running; **#101** P8 agent tabs, challenge running. Next for the owner: merge what passes, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
