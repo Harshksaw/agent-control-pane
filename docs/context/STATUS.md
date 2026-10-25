@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, early morning (**open:** **#98** file-browser protocol, fixed after a FAIL challenge, second challenge running; **#99** keeps the worker online when a folder name is not UTF-8 (a real flapping bug on `main`), challenge running; **#100** file-browser control plane and API (F3), finishing `has_upstream`. P8 (tabs and project picker) and F2 (worker file browser) builders running. Next for the owner: merge what passes, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, midday (**restarted:** last night's agents died unreported; their work was saved as WIP and pushed. Running again: #98's second challenge, #99's challenge, builders finishing F3 (#100), F2 (`worker/file-browser`) and P8 (`ui/parallel-agent-tabs`). Next for the owner: merge what passes, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
