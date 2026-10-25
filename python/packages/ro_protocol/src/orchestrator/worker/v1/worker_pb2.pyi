@@ -420,6 +420,7 @@ class DirectoryListing(_message.Message):
         SENSITIVE_FIELD_NUMBER: _ClassVar[int]
         OUTSIDE_ROOT_FIELD_NUMBER: _ClassVar[int]
         CHANGED_INSIDE_FIELD_NUMBER: _ClassVar[int]
+        INVALID_NAME_FIELD_NUMBER: _ClassVar[int]
         name: str
         kind: DirectoryListing.Kind
         size: int
@@ -429,7 +430,8 @@ class DirectoryListing(_message.Message):
         sensitive: bool
         outside_root: bool
         changed_inside: bool
-        def __init__(self, name: _Optional[str] = ..., kind: _Optional[_Union[DirectoryListing.Kind, str]] = ..., size: _Optional[int] = ..., modified_unix_ms: _Optional[int] = ..., git: _Optional[_Union[DirectoryListing.GitState, str]] = ..., ignored: _Optional[bool] = ..., sensitive: _Optional[bool] = ..., outside_root: _Optional[bool] = ..., changed_inside: _Optional[bool] = ...) -> None: ...
+        invalid_name: bool
+        def __init__(self, name: _Optional[str] = ..., kind: _Optional[_Union[DirectoryListing.Kind, str]] = ..., size: _Optional[int] = ..., modified_unix_ms: _Optional[int] = ..., git: _Optional[_Union[DirectoryListing.GitState, str]] = ..., ignored: _Optional[bool] = ..., sensitive: _Optional[bool] = ..., outside_root: _Optional[bool] = ..., changed_inside: _Optional[bool] = ..., invalid_name: _Optional[bool] = ...) -> None: ...
     PATH_FIELD_NUMBER: _ClassVar[int]
     ENTRIES_FIELD_NUMBER: _ClassVar[int]
     TRUNCATED_FIELD_NUMBER: _ClassVar[int]
@@ -489,6 +491,7 @@ class FilesError(_message.Message):
         CODE_SENSITIVE: _ClassVar[FilesError.Code]
         CODE_BUSY: _ClassVar[FilesError.Code]
         CODE_FAILED: _ClassVar[FilesError.Code]
+        CODE_INVALID_NAME: _ClassVar[FilesError.Code]
     CODE_UNSPECIFIED: FilesError.Code
     CODE_NOT_FOUND: FilesError.Code
     CODE_OUTSIDE_ROOT: FilesError.Code
@@ -498,6 +501,7 @@ class FilesError(_message.Message):
     CODE_SENSITIVE: FilesError.Code
     CODE_BUSY: FilesError.Code
     CODE_FAILED: FilesError.Code
+    CODE_INVALID_NAME: FilesError.Code
     CODE_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     code: FilesError.Code

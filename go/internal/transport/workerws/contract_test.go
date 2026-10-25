@@ -312,6 +312,7 @@ func goldenFilesReplyListing() *workerv1.WorkerMessage {
 				{Name: ".env", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 120, ModifiedUnixMs: 1761350400000, Sensitive: true, Ignored: true},
 				{Name: "README.md", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 2048, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_MODIFIED},
 				{Name: "shared", Kind: workerv1.DirectoryListing_KIND_SYMLINK, ModifiedUnixMs: 1761350400000, OutsideRoot: true},
+				{Name: "caf\uFFFD.txt", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 3, ModifiedUnixMs: 1761350400000, InvalidName: true},
 			},
 			Git:    &workerv1.GitInfo{RepoRoot: "/home/ro-agent/projects/website", Branch: "main", Head: "9bbc7d8", Ahead: 1},
 			Root:   "/home/ro-agent",
