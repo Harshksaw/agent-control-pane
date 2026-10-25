@@ -209,7 +209,7 @@ func TestFilesHandlerHearsASupersededConnectionGo(t *testing.T) {
 	old := sendFiles(t, reg, workerID)
 	dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
 	// Reading lets the gateway's close handshake with the old connection end.
-	first.expectClose()
+	_ = first.expectClose()
 	select {
 	case got := <-files.gone:
 		if got != old {
