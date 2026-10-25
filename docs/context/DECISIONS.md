@@ -1116,3 +1116,24 @@ happened" for terminal sessions.
 **Rules out (v1):** writing files from the browser (edit, create, rename,
 delete, upload), downloads, search across files, a file watcher, image
 previews.
+
+## D-048 · 2026-10-25 · Production is watched by Uptime Kuma and Netdata, reachable only through SSH
+
+Asked for by the owner: a free tool to see whether the service and its
+jobs are healthy. Setup in `infra/monitoring/README.md`.
+
+- **Uptime Kuma** (one container, pinned `2.5.7`, `127.0.0.1:3001`) checks
+  the public site and certificate, the control plane's `/ready`, and the
+  dashboard every minute, and takes a push from each successful nightly
+  backup (later, each deploy). Alert channels are the owner's to add.
+- **Netdata**, already on the host, stays the metrics view.
+- **Both are reached through an SSH tunnel;** neither gets a public port or
+  an nginx route for now.
+- Monitoring runs outside the product: nothing in Run Control depends on
+  it, and the control plane stays the only thing that talks to Postgres.
+
+**Why:** auto-deploy is not installed yet and nothing told anyone when the
+site, the database or the backup failed. Kuma is light, free, and has push
+monitors for jobs; Netdata was already there.
+**Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
+VPS); a hosted monitoring service; a public status page.
