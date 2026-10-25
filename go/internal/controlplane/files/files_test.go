@@ -282,6 +282,7 @@ func TestWorkerRefusalsBecomeErrors(t *testing.T) {
 		workerv1.FilesError_CODE_PERMISSION_DENIED: files.ErrPermissionDenied,
 		workerv1.FilesError_CODE_SENSITIVE:         files.ErrConfirmSensitive,
 		workerv1.FilesError_CODE_BUSY:              files.ErrBusy,
+		workerv1.FilesError_CODE_INVALID_NAME:      files.ErrInvalidName,
 		workerv1.FilesError_CODE_FAILED:            files.ErrWorkerFailed,
 		workerv1.FilesError_Code(99):               files.ErrWorkerFailed,
 	} {

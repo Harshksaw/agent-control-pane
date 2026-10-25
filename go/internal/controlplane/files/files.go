@@ -37,6 +37,7 @@ var (
 	ErrOutsideRoot      = errors.New("the path is outside the projects folder")
 	ErrNotADirectory    = errors.New("that is not a folder")
 	ErrNotAFile         = errors.New("that is not a file")
+	ErrInvalidName      = errors.New("the path leads to a name that is not valid UTF-8, which cannot be shown")
 	ErrPermissionDenied = errors.New("the worker's user cannot read that")
 	ErrConfirmSensitive = errors.New("this file may hold passwords or keys; confirm to show it")
 	ErrTimeout          = errors.New("the worker did not answer in time")
@@ -105,6 +106,9 @@ type Entry struct {
 	Sensitive     bool
 	OutsideRoot   bool
 	ChangedInside bool
+	// InvalidName says Name is not the real name, which is not valid UTF-8:
+	// each invalid byte became U+FFFD. Such an entry cannot be opened.
+	InvalidName bool
 }
 
 // Content is the start of one file, up to the preview cap.
@@ -415,6 +419,8 @@ func workerError(e *workerv1.FilesError) error {
 		base = ErrConfirmSensitive
 	case workerv1.FilesError_CODE_BUSY:
 		base = ErrBusy
+	case workerv1.FilesError_CODE_INVALID_NAME:
+		base = ErrInvalidName
 	default:
 		base = ErrWorkerFailed
 	}
@@ -437,7 +443,7 @@ func workerError(e *workerv1.FilesError) error {
 func errorCode(err error) string {
 	for _, known := range []error{
 		ErrWorkerOffline, ErrNotSupported, ErrBusy, ErrPathNotFound, ErrOutsideRoot, ErrNotADirectory,
-		ErrNotAFile, ErrPermissionDenied, ErrConfirmSensitive, ErrTimeout, ErrBadReply, ErrWorkerFailed,
+		ErrNotAFile, ErrInvalidName, ErrPermissionDenied, ErrConfirmSensitive, ErrTimeout, ErrBadReply, ErrWorkerFailed,
 		context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, known) {
@@ -450,7 +456,7 @@ func errorCode(err error) string {
 func toEntry(e *workerv1.DirectoryListing_Entry) Entry {
 	out := Entry{
 		Name: e.GetName(), Size: e.GetSize(), Ignored: e.GetIgnored(), Sensitive: e.GetSensitive(),
-		OutsideRoot: e.GetOutsideRoot(), ChangedInside: e.GetChangedInside(),
+		OutsideRoot: e.GetOutsideRoot(), ChangedInside: e.GetChangedInside(), InvalidName: e.GetInvalidName(),
 	}
 	switch e.GetKind() {
 	case workerv1.DirectoryListing_KIND_DIRECTORY:

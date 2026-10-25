@@ -68,6 +68,7 @@ func TestListingJSON(t *testing.T) {
 			Entries: []*workerv1.DirectoryListing_Entry{
 				{Name: "projects", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, Size: 4096},
 				{Name: ".env", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 120, Sensitive: true, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_UNTRACKED},
+				{Name: "caf\uFFFD", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 3, InvalidName: true},
 			},
 		}))
 	})
@@ -91,6 +92,12 @@ func TestListingJSON(t *testing.T) {
 	}
 	if env["size"] != float64(120) || env["git"] != "untracked" || env["sensitive"] != true || env["modified_at"] != "2025-10-25T00:00:00Z" {
 		t.Fatalf("file entry = %v", env)
+	}
+	if env["path"] != "/home/ro-agent/.env" || env["invalid_name"] != false {
+		t.Fatalf("file entry = %v", env)
+	}
+	if bad := entries[2].(map[string]any); bad["path"] != nil || bad["invalid_name"] != true || bad["name"] != "caf\uFFFD" {
+		t.Fatalf("entry with a name that is not UTF-8 = %v; want a null path", bad)
 	}
 }
 
@@ -159,6 +166,7 @@ func TestRouteErrors(t *testing.T) {
 		{"outside the root", owner, listPath("/etc"), refuse(workerv1.FilesError_CODE_OUTSIDE_ROOT), http.StatusUnprocessableEntity, "outside_root"},
 		{"not a folder", owner, listPath("/home/ro-agent/a.txt"), refuse(workerv1.FilesError_CODE_NOT_A_DIRECTORY), http.StatusUnprocessableEntity, "not_a_directory"},
 		{"not a file", owner, contentPath("/home/ro-agent", false), refuse(workerv1.FilesError_CODE_NOT_A_FILE), http.StatusUnprocessableEntity, "not_a_file"},
+		{"name not UTF-8", owner, contentPath("/home/ro-agent/link", false), refuse(workerv1.FilesError_CODE_INVALID_NAME), http.StatusUnprocessableEntity, "invalid_name"},
 		{"unreadable", owner, contentPath("/home/ro-agent/secret", false), refuse(workerv1.FilesError_CODE_PERMISSION_DENIED), http.StatusForbidden, "permission_denied"},
 		{"sensitive", owner, contentPath("/home/ro-agent/.env", false), refuse(workerv1.FilesError_CODE_SENSITIVE), http.StatusConflict, "confirm_sensitive"},
 		{"worker busy", owner, listPath(""), refuse(workerv1.FilesError_CODE_BUSY), http.StatusConflict, "busy"},

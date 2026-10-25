@@ -56,8 +56,9 @@ type gitJSON struct {
 }
 
 type entryJSON struct {
-	Name          string     `json:"name"`
-	Path          string     `json:"path"`
+	Name string `json:"name"`
+	// Path is null for an entry with invalid_name: no path reaches it.
+	Path          *string    `json:"path"`
 	Kind          string     `json:"kind"`
 	Size          *uint64    `json:"size"`
 	ModifiedAt    *time.Time `json:"modified_at"`
@@ -66,6 +67,7 @@ type entryJSON struct {
 	Sensitive     bool       `json:"sensitive"`
 	OutsideRoot   bool       `json:"outside_root"`
 	ChangedInside bool       `json:"changed_inside"`
+	InvalidName   bool       `json:"invalid_name"`
 }
 
 // contentJSON is FileContent in the OpenAPI document.
@@ -94,8 +96,12 @@ func (e *Endpoints) ListDirectory(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, en := range l.Entries {
 		j := entryJSON{
-			Name: en.Name, Path: path.Join(l.Path, en.Name), Kind: en.Kind, Ignored: en.Ignored,
-			Sensitive: en.Sensitive, OutsideRoot: en.OutsideRoot, ChangedInside: en.ChangedInside,
+			Name: en.Name, Kind: en.Kind, Ignored: en.Ignored, Sensitive: en.Sensitive,
+			OutsideRoot: en.OutsideRoot, ChangedInside: en.ChangedInside, InvalidName: en.InvalidName,
+		}
+		if !en.InvalidName {
+			p := path.Join(l.Path, en.Name)
+			j.Path = &p
 		}
 		if en.Kind == "file" {
 			j.Size = &en.Size
@@ -145,6 +151,7 @@ func (e *Endpoints) fail(w http.ResponseWriter, err error) {
 		{ErrOutsideRoot, http.StatusUnprocessableEntity, "outside_root"},
 		{ErrNotADirectory, http.StatusUnprocessableEntity, "not_a_directory"},
 		{ErrNotAFile, http.StatusUnprocessableEntity, "not_a_file"},
+		{ErrInvalidName, http.StatusUnprocessableEntity, "invalid_name"},
 		{ErrPermissionDenied, http.StatusForbidden, "permission_denied"},
 		{ErrTimeout, http.StatusGatewayTimeout, "worker_timeout"},
 		{ErrBadReply, http.StatusBadGateway, "worker_error"},
