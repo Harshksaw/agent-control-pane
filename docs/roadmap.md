@@ -46,13 +46,16 @@ flowchart LR
     subgraph NEXT["Next"]
         direction TB
         rel["Auto-deploy + first release<br/>since v0.3.0 (D-040, D-041)"]
+        p8["P8 · agent tabs +<br/>project picker (D-035)"]
+        fb["File browser, read-only<br/>(D-047)"]
+        home["Home agent v1: your agent +<br/>Run Control tools (D-046)"]
         env["Credential boundary<br/>(#41-2, F-01; agent env #96 done)"]
         a4["Reconnect + backoff (A4)"]
         a8["Run service + routes (A7/A8)"]
         rui["Run UI: approvals, diff,<br/>budget, five-second review"]
         ui["Parallel-agent UI, tags + notes UI,<br/>rest of dashboard 1.5 (U14 done)"]
         em["Email verification,<br/>password reset"]
-        rel --> env --> a4 --> a8 --> rui
+        rel --> p8 --> fb --> home --> env --> a4 --> a8 --> rui
     end
 
     DONE --> NOW --> NEXT
@@ -63,8 +66,9 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class f1,p1,au,dep,ag,fl,par,sr done
     class prs,ci pr
-    class rel,env,ui next
-    class a4,a8,rui,em later
+    class rel,p8,fb,ui next
+    class home later
+    class env,a4,a8,rui,em later
 ```
 
 Why this order: the protocol had to be right before anything could stand on
@@ -284,12 +288,15 @@ Done, in the order D-014 set (12 Oct):
 4. 🟨 **The product** (`docs/product.md`): the supervised-run backend
    (A2–A6) is on `main`; the service, routes and the review surface are not.
 
-Next, in order (agreed 23 Oct; details in `docs/context/STATUS.md`):
+Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/context/STATUS.md`):
 
 | # | Step | Who |
 |---|---|---|
 | 1 | ✅ Merge #94, #91, #93, #95, #96, #97 (24 Oct) | Owner |
 | 2–4 | Install VPS CI, adopt its signing key, branch protection on `ro-ci`, automatic deploys, first release since v0.3.0 | Owner, then Claude Code |
+| 4a | P8: agent tabs and the project picker (reordered 24 Oct, D-047) | Claude Code (D-037) |
+| 4b | File browser, read-only (D-047, spec `2026-10-24-file-browser-design.md`) | Claude Code |
+| 4c | Home agent v1: the owner's agent in the projects root with Run Control tools (D-046) | Claude Code |
 | 5 | ✅ Agent environment (A5-4, #96); then the credential boundary (#41-2, F-01) before real-agent runs | Claude Code |
 | 6 | Reconnect and backoff (A4, F-22) | Claude Code |
 | 7 | Supervised-run service and routes (A7/A8) | Claude Code |

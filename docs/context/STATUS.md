@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-24, night (**#94, #91, #93, #95 and #96 merged** by the owner, 04:31 UTC 25 Oct; `main` at `ffd4708`. **#97 (workspace UI, U14) merged too** after `main` was merged into it (`ffd4708`). No PRs open. Next for the owner: the VPS CI install (C5), now unblocked by #91. Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
+Last updated: 2026-10-24, late night (**new order, D-046/D-047:** P8 (tabs and project picker) is being built, then the read-only file browser (spec `2026-10-24-file-browser-design.md`), then the Home agent v1, the owner's own agent with Run Control's tools, before the supervised-run work. Six PRs merged earlier tonight; `main` has no open PRs. Next for the owner: the VPS CI install (C5), then the first release since v0.3.0, which every worker needs for any of this. Earlier: see the log)
 
 ## Where we are
 
@@ -126,6 +126,17 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 ## Next steps, in order
 
 Agreed with the owner on 23 Oct (Claude Code's and Codex's lists merged).
+
+**Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
+**P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on
+`ui/parallel-agent-tabs`), then the **file browser** F1–F6
+(`docs/superpowers/specs/2026-10-24-file-browser-design.md`), then the
+**Home agent v1** (D-046: a Home tab running the owner's agent in the
+projects root, with `ro-worker mcp` tools to list projects and agents, open
+an agent and end one; spec to write). Then steps 5–8 below as before; the
+Home agent's delegation tools wait for them. The owner's worker runs as
+`ro-agent`, so its projects must sit under `/home/ro-agent` or in
+`RO_PROJECTS_DIR` readable by that user.
 Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 
 0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
@@ -159,7 +170,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    Open work for what changes after D-038), then A7/A8.
 8. **Run UI:** start a run, approvals, diff review, budget, and the
    five-second completion review (`docs/product.md`).
-9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9),
+9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, spec §4.9; **in progress 24 Oct**, see the reorder above),
    tags and notes (N3), dashboard Phase 1.5 (U11–U18). **U14 (workspace
    space) in #97** `ui/u14-workspace-space`, by Claude Code (D-037), owner's
    request 24 Oct: one-row header, full-height terminal, collapsible rail,

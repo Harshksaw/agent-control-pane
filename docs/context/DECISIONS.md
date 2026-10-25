@@ -1034,3 +1034,84 @@ A denylist removes that without breaking builds, tests or provider sign-in. An a
   - A verified stop covers only the scope.
 
   That is #41-2, open, with F-01. `PR_SET_DUMPABLE` on the worker is a listed follow-up, not part of this decision.
+
+## D-046 · 2026-10-24 · The "main brain" is the owner's own agent in a Home tab, given Run Control's controls as tools
+
+Asked for by the owner on 24 Oct: Run Control as "the main brain that can
+navigate for the user rather than just a remote control". Two options were
+put to them (this one, or an agent loop inside Run Control); they chose this
+one. A spec follows when it is next (after the file browser, D-047).
+
+- **A Home tab per worker** runs the owner's agent (Claude Code or Codex) in
+  the projects root (`RO_PROJECTS_DIR`), so it can read, search and explain
+  every project there with its own tools.
+- **`ro-worker mcp`**, a stdio MCP server the Home agent loads, adds what it
+  cannot do by itself:
+  - v1: list the projects (with git state); list running agents; open an
+    agent in a project (a new tab appears for the owner, with no prompt
+    typed); end an agent (the owner confirms in the browser).
+  - Later, after supervised runs (A7–A10), the credential boundary (#41-2)
+    and A0: start a supervised run with a task and limits in a project,
+    follow it, read its outcome and diff summary, and cancel it.
+- **Every tool call goes through the control plane** over the worker's
+  connection. It is checked like the owner's own requests (ownership,
+  limits, one agent per folder), recorded in the ledger as made by the Home
+  agent, and shown in the dashboard. The Home agent works within the owner's
+  limits and cannot raise them.
+- **The Home slot is exempt from one agent per folder** (D-035): it runs in
+  the projects root, which contains every project. Nothing stops it editing
+  files on the host; its instructions tell it to hand work out instead, and
+  the docs say so.
+- **It does not type into other agents' terminals** (D-035's rule stays) and
+  **does not read their output** (the parsing rule stays). It sees run
+  events, git state and files.
+- **Name:** "Home" in the UI, never "brain" (D-044 rules out brain marks,
+  and the copy must not overclaim).
+
+**Why:** `docs/product.md` places Run Control as the deployment and
+supervision plane for harness-only agents. The owner's own agent costs us no
+model tokens, needs no API key held by us, uses the subscription the owner
+already has, and is better at code than a loop we would write. Giving it
+Run Control's controls as tools makes Run Control's checks and records apply
+to what it does.
+
+**Rules out:**
+
+- an agent loop (model calls) inside the control plane, for now;
+- the Home agent typing prompts into terminal tabs: tasks with prompts go
+  through supervised runs only;
+- tools that reach account settings, join codes, revocation or other
+  accounts;
+- a Home agent that sees every machine of the account, until it works on
+  one;
+- storing goals and their pieces (Objective, WorkUnit) before
+  `state-model.md` approves them.
+
+## D-047 · 2026-10-24 · A read-only file browser in the workspace; next: P8, the file browser, the Home agent
+
+Asked for by the owner on 24 Oct: a tree on the side showing all files and
+folders. They chose read-only for v1 and this order. Spec
+`docs/superpowers/specs/2026-10-24-file-browser-design.md`.
+
+- **The workspace gets an Explorer panel** on the left: the active tab's
+  folder, up to the projects root; folders load as they open; git badges;
+  read-only previews of text files (512 KiB cap); "Start agent here" and
+  "Copy path".
+- **Listings and contents are relayed** by the control plane, never stored
+  or logged. Paths are checked on the worker against the projects root
+  after resolving symlinks. Sensitive names (`.env`, keys) ask before
+  showing, against accidents only.
+- **Order:** P8 (tabs and the project picker, started 24 Oct), then the file
+  browser, then the Home agent v1 (D-046). Supervised runs follow, and the
+  Home agent's delegation waits for them. The owner's VPS CI install and the
+  first release since v0.3.0 stay first: without a release, no worker gets
+  P8's backend or the file browser.
+
+**Why:** the owner has several projects on a VPS and wants an agent in each,
+with the files beside the terminal. Seeing what changed in each project
+without asking the agent kills "I will come back and not know what
+happened" for terminal sessions.
+
+**Rules out (v1):** writing files from the browser (edit, create, rename,
+delete, upload), downloads, search across files, a file watcher, image
+previews.
