@@ -1,0 +1,62 @@
+// Layout rules for the worker workspace (spec §11.2): when the right rail
+// starts open, how its state is stored, and which keys toggle it and focus
+// mode. Pure functions, so they are tested without a browser.
+
+/** Below this width the rail is absent (§5.3). */
+export const RAIL_MIN_WIDTH_PX = 1024;
+/** From this width the rail starts open; between the two it starts closed. */
+export const RAIL_OPEN_WIDTH_PX = 1440;
+
+export const RAIL_KEY = "ro.workspace.rail";
+export const RAIL_MACHINE_KEY = "ro.workspace.rail.machine";
+export const RAIL_ACTIVITY_KEY = "ro.workspace.rail.activity";
+
+export function railOpenByDefault(viewportWidthPx: number): boolean {
+  return viewportWidthPx >= RAIL_OPEN_WIDTH_PX;
+}
+
+type ReadableStorage = Pick<Storage, "getItem">;
+type WritableStorage = Pick<Storage, "setItem">;
+
+/** The stored choice, or null when there is none or storage is unavailable. */
+export function readStoredToggle(storage: ReadableStorage | null, key: string): boolean | null {
+  try {
+    const v = storage?.getItem(key);
+    if (v === "1") return true;
+    if (v === "0") return false;
+  } catch {
+    // Private windows and blocked site data throw; fall back to the default.
+  }
+  return null;
+}
+
+export function writeStoredToggle(storage: WritableStorage | null, key: string, value: boolean) {
+  try {
+    storage?.setItem(key, value ? "1" : "0");
+  } catch {
+    // Same as above: the choice then lasts only for this page.
+  }
+}
+
+/**
+ * Whether a key event started inside a terminal. Every key typed there
+ * belongs to the agent (`Ctrl-B` is the tmux prefix), so page shortcuts
+ * never act on it. xterm takes keys through a textarea inside `.xterm`.
+ */
+export function isTerminalTarget(target: EventTarget | null): boolean {
+  const el = target as { closest?: (selector: string) => unknown } | null;
+  return typeof el?.closest === "function" && el.closest(".xterm") !== null;
+}
+
+export type WorkspaceShortcut = "rail" | "focus";
+
+/** `⌘.` / `Ctrl-.` toggles the rail; `⌘⇧F` / `Ctrl-Shift-F` toggles focus mode. */
+export function workspaceShortcut(
+  e: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey" | "target">,
+): WorkspaceShortcut | null {
+  if (isTerminalTarget(e.target)) return null;
+  if (!(e.metaKey || e.ctrlKey) || e.altKey) return null;
+  if (e.key === "." && !e.shiftKey) return "rail";
+  if (e.key.toLowerCase() === "f" && e.shiftKey) return "focus";
+  return null;
+}
