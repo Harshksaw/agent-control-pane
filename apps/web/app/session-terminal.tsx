@@ -261,9 +261,12 @@ async function writeClipboard(text: string): Promise<void> {
 export function TerminalView({
   sessionId,
   onStatusChange,
+  className = "",
 }: {
   sessionId: string;
   onStatusChange?: (status: SessionStatus) => void;
+  /** Sizes the frame; the terminal fills whatever height it is given. */
+  className?: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const statusCallbackRef = useRef(onStatusChange);
@@ -582,8 +585,8 @@ export function TerminalView({
 
   return (
     <div
-      className={`mt-2 sm:mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-950 dark:border-zinc-800 ${
-        isFullscreen ? "flex h-screen flex-col" : ""
+      className={`flex min-w-0 flex-col overflow-hidden bg-zinc-950 ${
+        isFullscreen ? "h-screen" : className
       }`}
     >
       {/* aria-live region: always in the DOM, so assistive tech hears updates */}
@@ -627,14 +630,7 @@ export function TerminalView({
           );
         })()}
 
-      <div
-        ref={hostRef}
-        className={`${
-          isFullscreen
-            ? "min-h-0 flex-1"
-            : "h-[50vh] xs:h-[58vh] sm:h-[70vh] min-h-[260px] sm:min-h-80"
-        } w-full p-1.5 sm:p-2`}
-      />
+      <div ref={hostRef} className="min-h-0 w-full flex-1 p-1.5 sm:p-2" />
 
       {/* Keys a phone keyboard lacks (below sm). A tap keeps focus in the terminal. */}
       <div className="flex sm:hidden items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 px-2 py-1 font-mono text-[11px] text-zinc-300">

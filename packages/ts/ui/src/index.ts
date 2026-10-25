@@ -1,5 +1,6 @@
 export { Badge, type BadgeProps } from "./badge";
 export { Button, type ButtonProps } from "./button";
+export { CollapsibleSection, type CollapsibleSectionProps } from "./collapsible";
 export {
   Dialog,
   DialogClose,
@@ -21,6 +22,7 @@ export {
   Bot,
   Cat,
   Check,
+  ChevronDown,
   Cloud,
   Coffee,
   Compass,
@@ -30,13 +32,17 @@ export {
   Dog,
   Fish,
   Flame,
+  Focus,
   Gem,
   HardDrive,
   Laptop,
   Leaf,
   Monitor,
+  Minimize2,
   Moon,
   Mountain,
+  PanelRightClose,
+  PanelRightOpen,
   Pencil,
   Rocket,
   Server,

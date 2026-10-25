@@ -333,11 +333,97 @@ def main():
             page.wait_for_selector("[data-testid=tab-details]")
             print("  ✓ Navigated to /workers/wrk_online01 workspace with tabs")
 
-            # 5. Right rail at >=1024px
-            print("  5. Checking right rail on wide viewport...")
-            assert page.is_visible("text=Machine")
-            assert page.is_visible("text=Recent Activity")
-            print("  ✓ Right rail visible at 1280px viewport")
+            # 5. Workspace space (§11.2, U14)
+            print("  5. Checking the one-row header, terminal height, rail and focus mode...")
+            header = page.locator("[data-testid=workspace-header]").bounding_box()
+            name = page.locator("[data-testid=workspace-worker-name]").bounding_box()
+            tabs = page.locator("[data-testid=tab-terminal]").bounding_box()
+            assert abs((name["y"] + name["height"] / 2) - (tabs["y"] + tabs["height"] / 2)) < 12, "tabs share the name's row"
+            assert tabs["y"] + tabs["height"] <= header["y"] + header["height"]
+            page.wait_for_selector(".xterm")
+            frame = page.locator(".xterm").locator("xpath=../..").bounding_box()
+            assert frame["height"] >= 360, frame
+            bottom = frame["y"] + frame["height"]
+            assert 800 - 40 <= bottom <= 800, f"terminal fills the height: {frame}"
+            assert page.evaluate("document.documentElement.scrollHeight") <= 800, "no page scroll"
+            print("  ✓ Tabs on the header row; the terminal fills the height")
+
+            # From 1024 to 1439 px the rail starts closed; the choice persists.
+            assert page.is_visible("[data-testid=rail-toggle]")
+            assert not page.is_visible("[data-testid=workspace-rail]")
+            page.click("[data-testid=rail-toggle]")
+            page.wait_for_selector("[data-testid=workspace-rail]")
+            assert page.is_visible("[data-testid=workspace-rail] >> text=Machine")
+            assert page.is_visible("[data-testid=workspace-rail] >> text=Recent Activity")
+            page.reload()
+            page.wait_for_selector("[data-testid=workspace-rail]")
+            print("  ✓ Rail opens from the header and stays open after a reload")
+
+            page.click("[data-testid=rail-machine-toggle]")
+            assert page.get_attribute("[data-testid=rail-machine-toggle]", "aria-expanded") == "false"
+            assert not page.is_visible("[data-testid=workspace-rail] >> text=Platform")
+            page.click("[data-testid=rail-machine-toggle]")
+            assert page.is_visible("[data-testid=workspace-rail] >> text=Platform")
+            print("  ✓ Rail sections collapse and expand")
+
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("Control+.")
+            page.wait_for_selector("[data-testid=workspace-rail]", state="hidden")
+            page.reload()
+            page.wait_for_selector(".xterm")
+            assert not page.is_visible("[data-testid=workspace-rail]")
+            print("  ✓ Ctrl-. closes the rail, and that persists too")
+
+            # Keys typed into the terminal belong to the agent.
+            # xterm consumes most Ctrl keys itself; Meta (⌘) ones reach the page.
+            page.click(".xterm")
+            # One key at a time: a pair of rail toggles would cancel out.
+            for combo in ("Control+.", "Control+K", "Meta+.", "Meta+K"):
+                page.keyboard.press(combo)
+                page.wait_for_timeout(100)
+                assert not page.is_visible("[data-testid=workspace-rail]"), combo
+                assert not page.is_visible("input[placeholder='Search machines…']"), combo
+            assert not page.is_visible("[data-testid=workspace-rail]")
+            assert not page.is_visible("input[placeholder='Search machines…']")
+            print("  ✓ Shortcuts do nothing while the terminal has focus")
+
+            # Focus mode: only the terminal and a slim exit bar, same terminal.
+            page.evaluate("document.querySelector('.xterm').dataset.mark = 'kept'")
+            page.click("[data-testid=focus-mode-button]")
+            page.wait_for_selector("[data-testid=focus-bar]")
+            assert not page.is_visible("[data-testid=workspace-header]")
+            assert not page.is_visible("[data-testid=header-add-worker-button]")
+            frame = page.locator(".xterm").locator("xpath=../..").bounding_box()
+            assert frame["y"] < 60 and 800 - 4 <= frame["y"] + frame["height"] <= 800, frame
+            # Esc belongs to the terminal; the shortcut is ignored there too.
+            page.click(".xterm")
+            page.keyboard.press("Escape")
+            page.keyboard.press("Control+Shift+F")
+            assert page.is_visible("[data-testid=focus-bar]")
+            page.click("[data-testid=focus-exit-button]")
+            page.wait_for_selector("[data-testid=workspace-header]")
+            assert page.is_visible("[data-testid=header-add-worker-button]")
+            assert page.evaluate("document.querySelector('.xterm').dataset.mark") == "kept"
+            page.evaluate("document.activeElement && document.activeElement.blur()")
+            page.keyboard.press("Control+Shift+F")
+            page.wait_for_selector("[data-testid=focus-bar]")
+            page.click("[data-testid=focus-exit-button]")
+            page.wait_for_selector("[data-testid=workspace-header]")
+            assert page.evaluate("document.querySelector('.xterm').dataset.mark") == "kept"
+            print("  ✓ Focus mode enters and exits by button and shortcut without a remount")
+
+            # Focus mode ends with the terminal; a reconnect does not bring it back.
+            page.click("[data-testid=focus-mode-button]")
+            page.wait_for_selector("[data-testid=focus-bar]")
+            workers_db[0]["status"] = "offline"
+            page.wait_for_selector("[data-testid=offline-panel]", timeout=15000)
+            assert not page.is_visible("[data-testid=focus-bar]")
+            workers_db[0]["status"] = "online"
+            page.wait_for_selector(".xterm", timeout=15000)
+            page.wait_for_timeout(500)
+            assert not page.is_visible("[data-testid=focus-bar]")
+            assert page.is_visible("[data-testid=workspace-header]")
+            print("  ✓ Focus mode ends when the worker goes offline and stays off")
 
             # 6. Sessions tab
             print("  6. Checking Sessions tab...")
@@ -354,6 +440,9 @@ def main():
             page.wait_for_selector("[data-testid=details-tab-content]")
             assert page.is_visible("text=Machine Facts")
             assert page.is_visible("text=arm64")
+            # The danger zone starts closed (§11.2).
+            assert not page.is_visible("[data-testid=revoke-worker-button]")
+            page.click("[data-testid=details-danger-toggle]")
             assert page.is_visible("[data-testid=revoke-worker-button]")
 
             # Revoke asks first (§5.2, U7)
@@ -436,6 +525,7 @@ def main():
             # 9. Perform Revoke on offline worker
             print("  9. Performing revoke on offline worker...")
             page.click("[data-testid=tab-details]")
+            page.click("[data-testid=details-danger-toggle]")
             page.wait_for_selector("[data-testid=revoke-worker-button]")
             page.click("[data-testid=revoke-worker-button]")
             page.wait_for_selector("[data-testid=confirm-revoke-button]")
@@ -454,6 +544,28 @@ def main():
             page.wait_for_selector("text=This worker does not exist or is not yours.")
             assert page.is_visible("text=Return to fleet dashboard")
             print("  ✓ 404 message correctly shown for missing worker")
+
+            # 11. Rail default at 1440 px, and no sideways scroll at 390 px (§11.2, §11.4)
+            print("  11. Checking the rail default at 1440px and no horizontal scroll at 390px...")
+            for width, height in ((1440, 900), (390, 844)):
+                ctx = browser.new_context(
+                    viewport={"width": width, "height": height},
+                    extra_http_headers={"Cookie": "ro_session=valid_session"},
+                )
+                pg = ctx.new_page()
+                pg.goto(f"http://127.0.0.1:{WEB_PORT}/workers/wrk_online01")
+                pg.wait_for_selector(".xterm")
+                if width >= 1440:
+                    pg.wait_for_selector("[data-testid=workspace-rail]")
+                else:
+                    assert not pg.is_visible("[data-testid=workspace-rail]")
+                    assert not pg.is_visible("[data-testid=rail-toggle]")
+                for tab in ("terminal", "sessions", "details"):
+                    pg.click(f"[data-testid=tab-{tab}]")
+                    overflow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    assert overflow <= 0, f"{width}px {tab}: {overflow}px of horizontal scroll"
+                ctx.close()
+            print("  ✓ Rail open by default at 1440px; no horizontal scroll at 390px")
 
             browser.close()
 

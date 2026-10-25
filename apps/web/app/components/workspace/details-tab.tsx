@@ -1,0 +1,217 @@
+"use client";
+
+import { useState } from "react";
+import type { Worker } from "@ro/api-client";
+import { Badge, Button, CollapsibleSection } from "@ro/ui";
+
+import { formatAgentLabel } from "@/lib/agents";
+import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
+import { iconOf } from "@/lib/worker-appearance";
+import { WorkerAvatar } from "../worker-avatar";
+
+const panel =
+  "rounded-xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900";
+const panelTitle = "text-sm font-semibold text-zinc-900 dark:text-zinc-100";
+
+interface DetailsTabProps {
+  worker: Worker;
+  onRename: () => void;
+  onRevoke: () => void;
+}
+
+/**
+ * Machine facts, the connection, and revoking (§5.2). Machine facts and the
+ * connection start open; the danger zone starts closed (§11.2).
+ */
+export function DetailsTab({ worker, onRename, onRevoke }: DetailsTabProps) {
+  const [copiedId, setCopiedId] = useState(false);
+
+  const copyWorkerId = async () => {
+    try {
+      await navigator.clipboard.writeText(worker.id);
+      setCopiedId(true);
+      setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // Fallback
+    }
+  };
+
+  return (
+    <div data-testid="details-tab-content" className="space-y-4 sm:space-y-6">
+      <CollapsibleSection
+        data-testid="details-machine"
+        title={<span className={panelTitle}>Machine Facts</span>}
+        className={panel}
+        bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
+      >
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2 sm:gap-y-4">
+          <div>
+            <dt className="font-mono text-zinc-400">Worker ID</dt>
+            <dd className="mt-1 flex items-center gap-2 font-mono text-zinc-900 dark:text-zinc-100">
+              <span className="truncate">{worker.id}</span>
+              <button
+                type="button"
+                onClick={copyWorkerId}
+                className="shrink-0 text-zinc-400 transition-colors hover:text-zinc-600 dark:hover:text-zinc-200"
+                title="Copy ID"
+              >
+                {copiedId ? "✓" : "Copy"}
+              </button>
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">Name</dt>
+            <dd className="mt-1 flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
+              <WorkerAvatar icon={iconOf(worker)} size="sm" />
+              <span className="truncate" data-testid="details-worker-name">
+                {worker.display_name}
+              </span>
+              <button
+                type="button"
+                data-testid="details-rename-button"
+                onClick={onRename}
+                className="shrink-0 text-xs font-normal text-zinc-400 underline hover:text-zinc-700 dark:hover:text-zinc-200"
+              >
+                Rename
+              </button>
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">Host Name</dt>
+            <dd
+              data-testid="details-host-name"
+              className="mt-1 font-mono text-zinc-900 dark:text-zinc-100"
+            >
+              {worker.host_name}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">Operating System / Arch</dt>
+            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+              {worker.os} / {worker.architecture}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">Worker Version</dt>
+            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+              {worker.worker_version}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">CPUs</dt>
+            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+              {worker.capabilities.cpu_count} cores
+            </dd>
+          </div>
+
+          {worker.capabilities.memory_bytes > 0 && (
+            <div>
+              <dt className="font-mono text-zinc-400">Memory</dt>
+              <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+                {formatMemoryBytes(worker.capabilities.memory_bytes)}
+              </dd>
+            </div>
+          )}
+
+          <div>
+            <dt className="font-mono text-zinc-400">Supported Agents</dt>
+            <dd className="mt-1 flex flex-wrap gap-1.5">
+              {worker.capabilities.agents.map((ag) => (
+                <Badge key={ag} variant="secondary" className="px-2 py-0 text-[10px]">
+                  {formatAgentLabel(ag)}
+                </Badge>
+              ))}
+            </dd>
+          </div>
+
+          <div>
+            <dt className="font-mono text-zinc-400">First Seen</dt>
+            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+              {new Date(worker.first_seen_at).toLocaleString()}
+            </dd>
+          </div>
+        </dl>
+      </CollapsibleSection>
+
+      {/* Connection History (§5.2 Phase 1) */}
+      <CollapsibleSection
+        data-testid="details-connection"
+        title={<span className={panelTitle}>Current Connection Session</span>}
+        className={panel}
+        bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
+      >
+        {worker.session ? (
+          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 font-mono text-xs sm:grid-cols-2 sm:gap-y-4">
+            <div>
+              <dt className="text-zinc-400">Session ID</dt>
+              <dd className="mt-1 truncate text-zinc-900 dark:text-zinc-100">
+                {worker.session.id}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-zinc-400">Protocol Version</dt>
+              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
+                {worker.session.protocol_version}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-zinc-400">Started</dt>
+              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
+                {new Date(worker.session.started_at).toLocaleString()}
+              </dd>
+            </div>
+            <div>
+              <dt className="text-zinc-400">Last Heartbeat</dt>
+              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
+                {formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}
+              </dd>
+            </div>
+            {worker.session.end_reason && (
+              <div>
+                <dt className="text-zinc-400">End Reason</dt>
+                <dd className="mt-1 font-sans text-rose-500">
+                  {formatEndReason(worker.session.end_reason)}
+                </dd>
+              </div>
+            )}
+          </dl>
+        ) : (
+          <p className="text-xs text-zinc-400">No active connection session recorded.</p>
+        )}
+      </CollapsibleSection>
+
+      {/* Danger Zone (§5.2 Revoke) */}
+      <CollapsibleSection
+        data-testid="details-danger"
+        defaultOpen={false}
+        title={
+          <span className="text-sm font-semibold text-rose-900 dark:text-rose-200">
+            Danger Zone
+          </span>
+        }
+        className="rounded-xl border border-rose-200 bg-rose-50/50 p-4 shadow-sm sm:p-6 dark:border-rose-950 dark:bg-rose-950/20"
+        bodyClassName="mt-2"
+      >
+        <p className="text-xs text-rose-700/80 dark:text-rose-400">
+          Revoking this machine will invalidate its credential and terminate active streams.
+        </p>
+        <div className="mt-4">
+          <Button
+            type="button"
+            variant="destructive"
+            size="sm"
+            data-testid="revoke-worker-button"
+            onClick={onRevoke}
+          >
+            Revoke this worker
+          </Button>
+        </div>
+      </CollapsibleSection>
+    </div>
+  );
+}
