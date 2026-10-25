@@ -6,6 +6,7 @@ import {
   folderChoices,
   folderInUse,
   folderName,
+  sameFolder,
   foldersOverlap,
   typedPathProblem,
 } from "./agent-folders";
@@ -89,6 +90,21 @@ describe("foldersOverlap", () => {
 
   it("cannot compare a path relative to an unknown home", () => {
     expect(foldersOverlap("~/a", "/home/me/a")).toBe(false);
+  });
+});
+
+describe("sameFolder", () => {
+  it("compares an absolute folder after cleaning it", () => {
+    expect(sameFolder("/home/me/a/", "/home/me/a")).toBe(true);
+    expect(sameFolder("/home/me/./a", "/home/me/a")).toBe(true);
+    expect(sameFolder("/home/me/a", "/home/me/a/b")).toBe(false);
+  });
+
+  it("compares a folder in the home directory by its part after ~", () => {
+    expect(sameFolder("~/projects/a", "/home/me/projects/a")).toBe(true);
+    expect(sameFolder("~/projects/a", "/home/me/projects/ab")).toBe(false);
+    expect(sameFolder("~/", "/home/me")).toBe(false);
+    expect(sameFolder("projects/a", "/home/me/projects/a")).toBe(false);
   });
 });
 

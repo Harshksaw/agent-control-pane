@@ -267,11 +267,19 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   };
 
   // The selected agent tab, and its terminal if one runs.
-  const requests = requestsInView(tabsState, worker?.terminal_requests ?? []);
+  const requests = requestsInView(tabsState, worker?.terminal_requests ?? [], sessions);
   const view = buildAgentTabs(tabsState, sessions, worker?.terminal_requests ?? []);
   const selected = view.selected;
   const selectedSession = selected?.session ?? null;
   const liveSession = selected?.state === "live" ? selectedSession : null;
+
+  // Only the selected tab's terminal is open. Frames from an earlier visit
+  // to another tab are stale; its terminal sends a fresh one when it opens.
+  const selectTab = (key: string) => {
+    if (key === selected?.key) return;
+    setFrames({});
+    dispatch({ type: "select", key });
+  };
 
   // Focus mode needs a live terminal on screen; it ends when that goes.
   const canFocus = activeTab === "terminal" && worker?.status === "online" && liveSession !== null;
@@ -422,7 +430,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
 
   // Shows a session's tab, from the Sessions tab.
   const openSession = (s: TerminalSession) => {
-    dispatch({ type: "select", key: s.tmux_name });
+    selectTab(s.tmux_name);
     setTab("terminal");
   };
 
@@ -480,7 +488,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 />
               )
             }
-            onSelect={(key) => dispatch({ type: "select", key })}
+            onSelect={selectTab}
             onStart={startAgent}
             onRestart={restartAgent}
             onEnd={endAgent}

@@ -8,7 +8,7 @@
 import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 
 import { formatAgentLabel } from "./agents";
-import { folderInUse } from "./agent-folders";
+import { folderInUse, sameFolder } from "./agent-folders";
 
 /** The feature both sides list when a worker can run agents in parallel. */
 export const PARALLEL_FEATURE = "parallel_terminals";
@@ -62,6 +62,8 @@ export interface AgentTabsState {
   endedByMe: string[];
   /** Refusals the user dismissed. */
   dismissed: string[];
+  /** The page's own requests seen done while the control plane still lists them. */
+  completed: string[];
   /** Slots with a live agent at the last poll; null before the first. */
   liveSlots: string[] | null;
 }
@@ -103,6 +105,7 @@ export const initialAgentTabs: AgentTabsState = {
   kept: [],
   endedByMe: [],
   dismissed: [],
+  completed: [],
   liveSlots: null,
 };
 
@@ -167,12 +170,20 @@ function completion(
   const fresh = sessions.filter((s) => !t.knownSessions.includes(s.id));
   switch (r.kind) {
     case "start": {
-      // A new slot: a session the page had not seen, in a slot that had no
-      // live agent, running the agent asked for.
+      // A new extra slot: a session the page had not seen, in a slot that
+      // had no live agent, running the agent asked for. Another browser may
+      // start the same agent at the same time, so the one in the folder
+      // asked for wins; the oldest otherwise, as a symlink can make the
+      // folder the worker resolved look different.
       const started = fresh
-        .filter((s) => !t.liveSlots.includes(s.tmux_name) && s.agent_type === r.agent_type)
-        .sort((a, b) => time(a.started_at) - time(b.started_at))[0];
-      return started ?? null;
+        .filter(
+          (s) =>
+            s.slot === "extra" &&
+            !t.liveSlots.includes(s.tmux_name) &&
+            s.agent_type === r.agent_type,
+        )
+        .sort((a, b) => time(a.started_at) - time(b.started_at));
+      return started.find((s) => sameFolder(r.directory, s.workspace_dir)) ?? started[0] ?? null;
     }
     case "restart": {
       const next = fresh.find((s) => s.tmux_name === r.tmux_name);
@@ -237,30 +248,34 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
       const kept = new Set(state.kept);
       let selected = state.selected;
 
+      const completed = new Set(state.completed);
+      // An End refused (stale, say) did not end the agent: if it exits by
+      // itself later, its tab stays like any other's.
+      const notEnded = new Set<string>();
+
       const tracked: TrackedRequest[] = [];
       for (const t of state.tracked) {
         const listed = server.get(t.request.id);
-        if (listed) {
-          tracked.push({ ...t, request: listed, lost: false });
-          continue;
-        }
+        if (listed?.state === "refused" && listed.kind === "end") notEnded.add(listed.session_id);
         // The control plane forgets a refusal after 5 minutes; it stays
         // here until dismissed.
-        if (t.request.state === "refused") {
-          tracked.push(t);
-          continue;
-        }
-        const done = completion(t, sessions);
+        const refused = (listed ?? t.request).state === "refused";
+        // Done, perhaps a poll before the control plane stops listing it.
+        const done = refused ? null : completion({ ...t, request: listed ?? t.request }, sessions);
         if (done === null) {
-          tracked.push(nowMs - t.sentAtMs > NO_ANSWER_MS ? { ...t, lost: true } : t);
+          if (listed) tracked.push({ ...t, request: listed, lost: false });
+          else if (refused) tracked.push(t);
+          else tracked.push(nowMs - t.sentAtMs > NO_ANSWER_MS ? { ...t, lost: true } : t);
           continue;
         }
+        if (listed) completed.add(listed.id);
         if (done !== "done" && t.request.kind === "start") {
           if (selected === tabKeyOf(t.request)) selected = done.tmux_name;
           // It exited at once (not signed in, say): its tab offers Start again.
           if (done.status === "exited") kept.add(done.tmux_name);
         }
       }
+      const endedByMe = state.endedByMe.filter((id) => !notEnded.has(id));
 
       // An extra slot whose agent exited by itself stays as a tab, so its
       // exit is seen; one this page ended, or one being switched, does not.
@@ -274,7 +289,7 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
           if (live.includes(slot) || busy.has(slot)) continue;
           const latest = latestInSlot(sessions, slot);
           if (latest?.slot !== "extra" || latest.status !== "exited") continue;
-          if (state.endedByMe.includes(latest.id)) continue;
+          if (endedByMe.includes(latest.id)) continue;
           kept.add(slot);
         }
       }
@@ -285,8 +300,9 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
         selected,
         tracked,
         kept: [...kept],
-        endedByMe: state.endedByMe,
+        endedByMe,
         dismissed: state.dismissed.filter((id) => known.has(id)),
+        completed: [...completed].filter((id) => server.has(id)),
         liveSlots: live,
       };
     }
@@ -298,14 +314,41 @@ interface ShownRequest {
   lost: boolean;
 }
 
-/** The page's own requests, as last seen, and every other one the control plane lists. */
-function shownRequests(state: AgentTabsState, requests: TerminalRequest[]): ShownRequest[] {
+/**
+ * A start from another browser whose agent already runs: the control plane
+ * stops listing it once the worker announces the session, which a poll can
+ * see before the session list does, or after. Matched on the folder, as
+ * nothing else ties them together.
+ */
+function startedAlready(r: TerminalRequest, sessions: TerminalSession[]): boolean {
+  return (
+    r.kind === "start" &&
+    r.state === "pending" &&
+    sessions.some(
+      (s) =>
+        s.slot === "extra" &&
+        s.agent_type === r.agent_type &&
+        time(s.started_at) >= time(r.at) &&
+        sameFolder(r.directory, s.workspace_dir),
+    )
+  );
+}
+
+/**
+ * The page's own requests, as last seen, and every other one the control
+ * plane lists, less those whose result the sessions already show.
+ */
+function shownRequests(
+  state: AgentTabsState,
+  requests: TerminalRequest[],
+  sessions: TerminalSession[],
+): ShownRequest[] {
   const tracked = new Set(state.tracked.map((t) => t.request.id));
-  const dismissed = new Set(state.dismissed);
+  const hidden = new Set([...state.dismissed, ...state.completed]);
   return [
     ...state.tracked.map((t) => ({ request: t.request, lost: t.lost })),
     ...requests
-      .filter((r) => !tracked.has(r.id) && !dismissed.has(r.id))
+      .filter((r) => !tracked.has(r.id) && !hidden.has(r.id) && !startedAlready(r, sessions))
       .map((r) => ({ request: r, lost: false })),
   ];
 }
@@ -318,8 +361,9 @@ function shownRequests(state: AgentTabsState, requests: TerminalRequest[]): Show
 export function requestsInView(
   state: AgentTabsState,
   requests: TerminalRequest[],
+  sessions: TerminalSession[],
 ): TerminalRequest[] {
-  return shownRequests(state, requests)
+  return shownRequests(state, requests, sessions)
     .filter((s) => !s.lost)
     .map((s) => s.request);
 }
@@ -350,7 +394,7 @@ export function buildAgentTabs(
   sessions: TerminalSession[],
   requests: TerminalRequest[],
 ): { tabs: AgentTab[]; selected: AgentTab | null } {
-  const shown = shownRequests(state, requests);
+  const shown = shownRequests(state, requests, sessions);
   const slots = new Map<string, TerminalSession[]>();
   for (const s of sessions) slots.set(s.tmux_name, [...(slots.get(s.tmux_name) ?? []), s]);
 

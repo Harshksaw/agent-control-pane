@@ -44,6 +44,20 @@ export function foldersOverlap(a: string, b: string): boolean {
   return within(x, y) || within(y, x);
 }
 
+/**
+ * Whether the folder a request asked for is the one a session runs in. The
+ * worker records the resolved path: an absolute request is compared after
+ * cleaning, and one starting with ~/ by its part after the home directory,
+ * which this page does not know. A symlink can still make them differ.
+ */
+export function sameFolder(asked: string, dir: string): boolean {
+  if (!dir.startsWith("/")) return false;
+  if (asked.startsWith("/")) return cleanAbsolute(asked) === cleanAbsolute(dir);
+  if (!asked.startsWith("~/")) return false;
+  const rest = cleanAbsolute(asked.slice(1));
+  return rest !== "/" && cleanAbsolute(dir).endsWith(rest);
+}
+
 /** Who runs in a folder, or around or inside it, if anyone: "Claude Code is running here". */
 export function folderInUse(
   path: string,

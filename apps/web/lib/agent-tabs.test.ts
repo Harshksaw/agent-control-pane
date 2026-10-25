@@ -215,7 +215,7 @@ describe("a new agent from this page", () => {
     const quiet = run([sent, polled(sessions, [], T0 + 100_000 + NO_ANSWER_MS + 1)]);
     expect(keys(quiet, sessions)).toEqual(["ro-main:live", "new:treq_1:lost"]);
     // A lost request no longer counts as pending for "+ Agent".
-    expect(requestsInView(quiet, [])).toEqual([]);
+    expect(requestsInView(quiet, [], sessions)).toEqual([]);
     const late = [main(), extra({ started_at: iso(150) })];
     const done = agentTabsReducer(quiet, polled(late, [], T0 + 160_000));
     expect(keys(done, late)).toEqual(["ro-main:live", "ro-k3f9:live"]);
@@ -230,6 +230,140 @@ describe("a new agent from this page", () => {
     const { selected } = buildAgentTabs(state, exitedAtOnce, []);
     expect(selected?.key).toBe("ro-k3f9");
     expect(selected?.state).toBe("exited");
+  });
+});
+
+describe("which session a request became", () => {
+  const sent = (request: TerminalRequest, sessions: TerminalSession[], nowMs = T0 + 100_000) =>
+    ({ type: "sent", request, sessions, nowMs, select: true }) as AgentTabsAction;
+  const selectedAfter = (actions: AgentTabsAction[], sessions: TerminalSession[]) =>
+    buildAgentTabs(run(actions), sessions, []).selected?.key;
+
+  it("takes the session in the folder asked for when two browsers start the same agent", () => {
+    const theirs = extra({
+      id: "tsess_b",
+      tmux_name: "ro-bbbb",
+      workspace_dir: "/home/me/blog",
+      started_at: iso(101),
+    });
+    const mine = extra({ started_at: iso(102) });
+    const both = [main(), theirs, mine];
+    expect(selectedAfter([sent(req(), [main()]), polled(both)], both)).toBe("ro-k3f9");
+  });
+
+  it("matches a folder asked for with ~/", () => {
+    const theirs = extra({
+      id: "tsess_b",
+      tmux_name: "ro-bbbb",
+      workspace_dir: "/home/me/blog",
+      started_at: iso(101),
+    });
+    const both = [main(), theirs, extra({ started_at: iso(102) })];
+    const home = req({ directory: "~/projects/website" });
+    expect(selectedAfter([sent(home, [main()]), polled(both)], both)).toBe("ro-k3f9");
+  });
+
+  it("takes the oldest new session when none is in the folder asked for", () => {
+    const later = extra({ id: "tsess_b", tmux_name: "ro-bbbb", started_at: iso(105) });
+    const sessions = [main(), later, extra({ started_at: iso(102) })];
+    const elsewhere = req({ directory: "/home/me/linked" });
+    expect(selectedAfter([sent(elsewhere, [main()]), polled(sessions)], sessions)).toBe("ro-k3f9");
+  });
+
+  it("is not the main tab started again, another agent, or a tab that was running", () => {
+    const endedMain = main({ status: "exited", ended_at: iso(50) });
+    const running = extra({
+      id: "tsess_run",
+      tmux_name: "ro-runn",
+      workspace_dir: "/home/me/x",
+      started_at: iso(10),
+    });
+    const before = [endedMain, running];
+    const notMine = [
+      endedMain,
+      main({ id: "tsess_main2", agent_type: "codex", started_at: iso(101) }),
+      { ...running, status: "exited" as const, ended_at: iso(101) },
+      extra({
+        id: "tsess_run2",
+        tmux_name: "ro-runn",
+        workspace_dir: "/home/me/x",
+        started_at: iso(101),
+      }),
+      extra({
+        id: "tsess_cc",
+        tmux_name: "ro-cccc",
+        agent_type: "claude-code",
+        started_at: iso(101),
+      }),
+    ];
+    const state = run([sent(req(), before), polled(notMine)]);
+    expect(state.tracked.map((t) => t.request.id)).toEqual(["treq_1"]);
+    expect(buildAgentTabs(state, notMine, []).selected?.key).toBe("new:treq_1");
+    const mine = [...notMine, extra({ started_at: iso(102) })];
+    expect(buildAgentTabs(agentTabsReducer(state, polled(mine)), mine, []).selected?.key).toBe(
+      "ro-k3f9",
+    );
+  });
+
+  it("completes a restart only with a new session in its own tab", () => {
+    const both = [main(), extra()];
+    const restart = req({
+      id: "treq_r",
+      kind: "restart",
+      agent_type: "codex",
+      directory: "",
+      session_id: "tsess_k3f9",
+      tmux_name: "ro-k3f9",
+    });
+    const elsewhere = [
+      ...both,
+      extra({ id: "tsess_z", tmux_name: "ro-zzzz", started_at: iso(101) }),
+    ];
+    const waiting = run([polled(both), sent(restart, both), polled(elsewhere)]);
+    expect(waiting.tracked.map((t) => t.request.id)).toEqual(["treq_r"]);
+    const replaced = [
+      main(),
+      extra({ status: "exited", ended_at: iso(102) }),
+      extra({ id: "tsess_new", started_at: iso(102) }),
+    ];
+    expect(agentTabsReducer(waiting, polled(replaced)).tracked).toEqual([]);
+  });
+
+  it("is lost only after NO_ANSWER_MS, and found again when the control plane lists it", () => {
+    const at = T0 + 100_000;
+    const edge = run([sent(req(), [main()], at), polled([main()], [], at + NO_ANSWER_MS)]);
+    expect(edge.tracked[0]?.lost).toBe(false);
+    const lost = agentTabsReducer(edge, polled([main()], [], at + NO_ANSWER_MS + 1));
+    expect(lost.tracked[0]?.lost).toBe(true);
+    const listed = agentTabsReducer(lost, polled([main()], [req()], at + NO_ANSWER_MS + 2));
+    expect(listed.tracked[0]?.lost).toBe(false);
+    expect(keys(listed, [main()], [req()])).toEqual(["ro-main:live", "new:treq_1:pending"]);
+  });
+
+  it("shows no Starting tab beside the agent's own once it runs, though still listed", () => {
+    const started = [main(), extra({ started_at: iso(101) })];
+    const state = run([sent(req(), [main()]), polled(started, [req()])]);
+    expect(keys(state, started, [req()])).toEqual(["ro-main:live", "ro-k3f9:live"]);
+    expect(state.completed).toEqual(["treq_1"]);
+    expect(requestsInView(state, [req()], started)).toEqual([]);
+    expect(agentTabsReducer(state, polled(started)).completed).toEqual([]);
+  });
+
+  it("shows no Starting tab for another browser's start once its agent runs", () => {
+    const theirs = req({ id: "treq_theirs" });
+    expect(keys(initialAgentTabs, [main()], [theirs])).toEqual([
+      "ro-main:live",
+      "new:treq_theirs:pending",
+    ]);
+    const started = [main(), extra({ started_at: iso(101) })];
+    expect(keys(initialAgentTabs, started, [theirs])).toEqual(["ro-main:live", "ro-k3f9:live"]);
+    // An older session in that folder is not the one it started.
+    const older = [main(), extra({ started_at: iso(50) })];
+    expect(keys(initialAgentTabs, older, [theirs])).toEqual([
+      "ro-main:live",
+      "ro-k3f9:live",
+      "new:treq_theirs:pending",
+    ]);
   });
 });
 
@@ -261,6 +395,26 @@ describe("tabs whose agent ends", () => {
     const after = agentTabsReducer(state, polled(ended));
     expect(keys(after, ended)).toEqual(["ro-main:live"]);
     expect(after.tracked).toEqual([]);
+  });
+
+  it("keeps the tab of an agent that exits by itself after its End was refused", () => {
+    const end = req({
+      id: "treq_end",
+      kind: "end",
+      agent_type: "",
+      directory: "",
+      session_id: "tsess_k3f9",
+      tmux_name: "ro-k3f9",
+    });
+    const refused = { ...end, state: "refused" as const, reason: "stale" };
+    const state = run([
+      polled(both),
+      { type: "sent", request: end, sessions: both, nowMs: T0 + 140_000, select: false },
+      polled(both, [refused]),
+    ]);
+    expect(state.endedByMe).toEqual([]);
+    const after = agentTabsReducer(state, polled(ended, [refused]));
+    expect(keys(after, ended, [refused])).toEqual(["ro-main:live", "ro-k3f9:exited"]);
   });
 
   it("does not keep a tab that was ended before the page opened", () => {
@@ -341,7 +495,7 @@ describe("requestsForActivity", () => {
       { type: "sent", request: mine, sessions: [], nowMs: T0, select: false },
       { type: "dismiss", requestId: refused.id },
     ]);
-    expect(requestsInView(state, [refused]).map((r) => r.id)).toEqual(["treq_mine"]);
+    expect(requestsInView(state, [refused], []).map((r) => r.id)).toEqual(["treq_mine"]);
     expect(requestsForActivity(state, [refused]).map((r) => r.id)).toEqual(["treq_1", "treq_mine"]);
   });
 });
