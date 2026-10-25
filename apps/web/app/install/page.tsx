@@ -131,14 +131,18 @@ export default async function InstallPage() {
                 agent runs in a tmux session, so it survives a closed browser tab.
               </span>
             </li>
-            <li className="flex gap-3">
+            {/* The dashboard's "Not installed on this machine" links here. */}
+            <li id="agents" className="flex scroll-mt-8 gap-3">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
               <span>
                 <strong className="font-medium text-zinc-900 dark:text-zinc-100">
                   Claude Code, Codex or OpenCode
                 </strong>{" "}
                 — installed and <em>signed in</em> on that machine. The worker starts the agent; it
-                does not log it in for you.
+                does not log it in for you. It looks for installed agents when it connects, so after
+                installing another, restart it with{" "}
+                <code className="font-mono text-xs">systemctl --user restart ro-worker</code>;
+                running agents keep running.
               </span>
             </li>
           </ul>

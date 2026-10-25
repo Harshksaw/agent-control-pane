@@ -10,6 +10,7 @@ import type { HeaderActivity } from "./workspace-header";
 
 interface FocusBarProps {
   worker: Worker;
+  /** The selected tab: "Codex · website". */
   agentLabel: string;
   activity: HeaderActivity;
   onExit: () => void;
@@ -30,7 +31,7 @@ export function FocusBar({ worker, agentLabel, activity, onExit }: FocusBarProps
         <WorkerAvatar icon={iconOf(worker)} size="sm" />
         <span className="truncate font-semibold text-zinc-100">{worker.display_name}</span>
         <span className="text-zinc-600">·</span>
-        <span className="shrink-0">{agentLabel}</span>
+        <span className="min-w-0 truncate">{agentLabel}</span>
         <ActivityDot
           workerStatus={worker.status}
           sessionStatus={activity.sessionStatus}

@@ -57,11 +57,13 @@ export function agentActivity(
       const replaced =
         prev?.ended_at != null && Math.abs(startMs - ms(prev.ended_at)) <= REPLACED_WITHIN_MS;
       let text: string;
+      // With several tabs, each line names the folder, so it says which tab.
       if (prev && replaced) {
         if (prev.agent_type !== s.agent_type) {
-          text = `Agent changed to ${agent}${prev.workspace_dir !== s.workspace_dir ? where(s.workspace_dir) : ""}`;
+          text = `Agent changed to ${agent}${where(s.workspace_dir)}`;
         } else if (prev.workspace_dir !== s.workspace_dir) {
-          text = `Folder changed to ${folderName(s.workspace_dir) || s.workspace_dir}`;
+          const from = folderName(prev.workspace_dir);
+          text = `${agent} moved${from ? ` from ${from}` : ""} to ${folderName(s.workspace_dir) || s.workspace_dir}`;
         } else {
           text = `${agent} restarted${where(s.workspace_dir)}`;
         }

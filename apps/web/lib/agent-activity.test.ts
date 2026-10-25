@@ -42,10 +42,10 @@ describe("agentActivity", () => {
     const first = s({ status: "exited", ended_at: iso(100) });
     expect(
       texts([first, s({ id: "tsess_2", agent_type: "opencode", started_at: iso(100) })]),
-    ).toEqual(["Agent changed to OpenCode", "Codex started in website by you"]);
+    ).toEqual(["Agent changed to OpenCode in website", "Codex started in website by you"]);
     expect(
       texts([first, s({ id: "tsess_2", workspace_dir: "/home/me/blog", started_at: iso(101) })])[0],
-    ).toBe("Folder changed to blog");
+    ).toBe("Codex moved from website to blog");
     expect(texts([first, s({ id: "tsess_2", started_at: iso(102) })])[0]).toBe(
       "Codex restarted in website",
     );

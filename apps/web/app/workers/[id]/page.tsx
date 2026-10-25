@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { use, useCallback, useEffect, useMemo, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import {
   Button,
@@ -15,10 +15,21 @@ import {
 } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { agentActivity } from "@/lib/agent-activity";
+import {
+  type AgentTab,
+  agentTabsReducer,
+  buildAgentTabs,
+  dismissedKey,
+  initialAgentTabs,
+  readDismissed,
+  requestsForActivity,
+  requestsInView,
+  writeDismissed,
+} from "@/lib/agent-tabs";
 import { formatAgentLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
-import { formatDuration, formatEndReason, formatTimeAgo } from "@/lib/status";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import {
   RAIL_KEY,
@@ -28,17 +39,32 @@ import {
 } from "@/lib/workspace-layout";
 import { AppShell } from "../../components/app-shell";
 import { RenameWorkerDialog } from "../../components/rename-worker-dialog";
+import { ActivityTab } from "../../components/workspace/activity-tab";
+import { tabLabel } from "../../components/workspace/agent-tab-strip";
 import { DetailsTab } from "../../components/workspace/details-tab";
 import { FocusBar } from "../../components/workspace/focus-bar";
+import { SessionsTab } from "../../components/workspace/sessions-tab";
+import { TerminalTab } from "../../components/workspace/terminal-tab";
 import {
   type HeaderActivity,
   WorkspaceHeader,
   type WorkspaceTab,
 } from "../../components/workspace/workspace-header";
 import { WorkspaceRail } from "../../components/workspace/workspace-rail";
-import { TerminalView } from "../../session-terminal";
 
 const railDefault = () => railOpenByDefault(window.innerWidth);
+
+/** localStorage, or null on the server and where the browser blocks it. */
+function localStore(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/** After a command, look again sooner than the 5 s poll: a start takes about a second. */
+const FOLLOW_UP_MS = [800, 2500];
 
 // The page has one terminal; give it the keyboard after the layout changes.
 function focusTerminal() {
@@ -59,12 +85,18 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
-  // The last status frame, with the session it came from, so a frame from an
-  // ended session never describes the next one.
-  const [statusFrame, setStatusFrame] = useState<{
-    sessionId: string;
-    status: SessionStatus;
-  } | null>(null);
+  // The agent tabs (D-035): which is selected and what each waits for. A
+  // refusal dismissed here stays dismissed in this browser after a reload.
+  const [tabsState, dispatch] = useReducer(agentTabsReducer, workerId, (id) => ({
+    ...initialAgentTabs,
+    dismissed: readDismissed(localStore(), dismissedKey(id)),
+  }));
+  useEffect(() => {
+    writeDismissed(localStore(), dismissedKey(workerId), tabsState.dismissed);
+  }, [workerId, tabsState.dismissed]);
+  // The last status frame of each session the terminal has shown, by id, so
+  // a frame from an ended session never describes the next one.
+  const [frames, setFrames] = useState<Record<string, SessionStatus>>({});
 
   // Revoke dialog state
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
@@ -115,9 +147,15 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     };
   }, [router, workerId]);
 
+  // Polls can overlap (the interval, a follow-up after a command); only the
+  // newest answer counts, so an older one never undoes a newer one.
+  const pollSeq = useRef(0);
+  const appliedSeq = useRef(0);
+
   // Load worker & sessions
   const loadWorkerData = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
+    const seq = ++pollSeq.current;
     try {
       // A failed sessions poll keeps the previous list: dropping it would
       // unmount the live terminal and lose its scrollback.
@@ -125,11 +163,22 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
         api.getWorker(workerId),
         api.listWorkerSessions(workerId).catch(() => null),
       ]);
+      if (seq < appliedSeq.current) return;
+      appliedSeq.current = seq;
       setWorker(w);
-      if (s !== null) setSessions(s);
+      if (s !== null) {
+        setSessions(s);
+        dispatch({
+          type: "polled",
+          sessions: s,
+          requests: w.terminal_requests ?? [],
+          nowMs: Date.now(),
+        });
+      }
       setNotFound(false);
       setLoadFailed(false);
     } catch (err: unknown) {
+      if (seq < appliedSeq.current) return;
       if (
         err &&
         typeof err === "object" &&
@@ -160,6 +209,43 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     };
   }, [loadWorkerData]);
 
+  const followUps = useRef<ReturnType<typeof setTimeout>[]>([]);
+  useEffect(() => {
+    const timers = followUps.current;
+    return () => timers.forEach(clearTimeout);
+  }, []);
+  const refreshSoon = () => {
+    followUps.current.push(...FOLLOW_UP_MS.map((ms) => setTimeout(loadWorkerData, ms)));
+  };
+
+  // Commands (D-035). Each answers 202, sent but not done; the polls show
+  // the result. Errors reach the dialog or button that sent them.
+  const startAgent = async (agentType: string, directory: string) => {
+    const request = await api.startTerminal(workerId, { agent_type: agentType, directory });
+    dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: true });
+    refreshSoon();
+  };
+  const restartAgent = async (session: TerminalSession, agentType: string, directory?: string) => {
+    const request = await api.restartTerminal(
+      session.id,
+      directory ? { agent_type: agentType, directory } : { agent_type: agentType },
+    );
+    dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: true });
+    refreshSoon();
+  };
+  const endAgent = async (session: TerminalSession) => {
+    const request = await api.endTerminal(session.id);
+    dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: false });
+    refreshSoon();
+  };
+  const closeTab = (tab: AgentTab) => {
+    if (tab.failed) dispatch({ type: "dismiss", requestId: tab.failed.request.id });
+    dispatch({ type: "close", key: tab.key });
+  };
+  const onStatus = useCallback((sessionId: string, status: SessionStatus) => {
+    setFrames((prev) => ({ ...prev, [sessionId]: status }));
+  }, []);
+
   const handleRevoke = async () => {
     if (!worker) return;
     setRevoking(true);
@@ -180,8 +266,14 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     setShowRenameDialog(false);
   };
 
+  // The selected agent tab, and its terminal if one runs.
+  const requests = requestsInView(tabsState, worker?.terminal_requests ?? []);
+  const view = buildAgentTabs(tabsState, sessions, worker?.terminal_requests ?? []);
+  const selected = view.selected;
+  const selectedSession = selected?.session ?? null;
+  const liveSession = selected?.state === "live" ? selectedSession : null;
+
   // Focus mode needs a live terminal on screen; it ends when that goes.
-  const liveSession = sessions.find((s) => s.status === "running") ?? null;
   const canFocus = activeTab === "terminal" && worker?.status === "online" && liveSession !== null;
   // Ended for good, not paused: a reconnect must not bring it back unasked.
   if (focusMode && !canFocus) setFocusMode(false);
@@ -287,37 +379,52 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     );
   }
 
-  const isOnline = worker.status === "online";
-  const lastEndedSession = sessions.find((s) => s.status === "exited") ?? null;
-  const liveStatus =
-    statusFrame && liveSession && statusFrame.sessionId === liveSession.id
-      ? statusFrame.status
-      : null;
+  const liveFrame = liveSession ? frames[liveSession.id] : undefined;
 
-  // The header's session: the live one, or else the last one that ended.
+  // The header's session: the selected tab's, live or last ended.
   // A STATE_EXITED frame wins over a poll that has not caught up yet.
-  const headerSessionStatus =
-    liveStatus?.state === "STATE_EXITED"
-      ? "exited"
-      : liveSession
-        ? "running"
-        : lastEndedSession
-          ? "exited"
-          : null;
   const headerActivity: HeaderActivity = {
-    sessionStatus: headerSessionStatus,
-    lastOutputUnixMs: liveStatus?.lastOutputUnixMs,
-    endedAt: liveSession?.ended_at ?? lastEndedSession?.ended_at,
+    sessionStatus:
+      liveFrame?.state === "STATE_EXITED"
+        ? "exited"
+        : liveSession
+          ? "running"
+          : selectedSession
+            ? "exited"
+            : null,
+    lastOutputUnixMs: liveFrame?.lastOutputUnixMs,
+    endedAt: selectedSession?.ended_at,
+    // An agent not running yet is neither idle nor exited.
+    note:
+      worker.status !== "online" || !selected || liveSession
+        ? undefined
+        : selected.pending
+          ? "starting…"
+          : selected.state === "refused"
+            ? "not started"
+            : selected.state === "lost"
+              ? "no answer"
+              : undefined,
   };
 
-  const agentLabel = liveSession
-    ? formatAgentLabel(liveSession.agent_type)
+  const agentLabel = selected
+    ? formatAgentLabel(selected.agentType)
     : worker.capabilities.agents.length > 0
       ? formatAgentLabel(worker.capabilities.agents[0])
       : "No agent";
 
-  const showLiveTerminal = isOnline && liveSession !== null;
+  const activity = agentActivity(
+    sessions,
+    requestsForActivity(tabsState, worker.terminal_requests ?? []),
+    worker,
+  );
   const showRail = activeTab === "terminal" && !inFocus && railOpen === true;
+
+  // Shows a session's tab, from the Sessions tab.
+  const openSession = (s: TerminalSession) => {
+    dispatch({ type: "select", key: s.tmux_name });
+    setTab("terminal");
+  };
 
   // The tree keeps its shape in and out of focus mode, so the terminal is
   // never remounted and keeps its connection and scrollback.
@@ -332,7 +439,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
         {inFocus ? (
           <FocusBar
             worker={worker}
-            agentLabel={agentLabel}
+            agentLabel={selected ? tabLabel(selected) : agentLabel}
             activity={headerActivity}
             onExit={toggleFocus}
           />
@@ -354,240 +461,50 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
           />
         )}
 
-        {/* 1. Terminal Tab: the terminal fills the height (§11.2) */}
+        {/* 1. Terminal tab: a tab per agent over the terminal (§4.9, §11.2) */}
         {activeTab === "terminal" && (
-          <div
-            className={`flex gap-4 ${
-              showLiveTerminal
-                ? inFocus
-                  ? "min-h-0 flex-1"
-                  : "min-h-[360px] flex-1"
-                : "items-start"
-            }`}
-          >
-            {!isOnline ? (
-              /* Offline Panel (§5.2) */
-              <div
-                data-testid="offline-panel"
-                className="min-w-0 flex-1 rounded-xl border border-zinc-200 bg-white p-8 text-center dark:border-zinc-800 dark:bg-zinc-900 shadow-sm"
-              >
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                  <span className="h-3 w-3 rounded-full bg-zinc-400" />
-                </div>
-                <h3 className="mt-4 text-base font-semibold text-zinc-900 dark:text-zinc-100">
-                  Worker is Offline
-                </h3>
-                <p className="mt-1 text-xs text-zinc-400 font-mono">
-                  {worker.session?.last_heartbeat_at
-                    ? `Last seen ${formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}`
-                    : "Never connected"}
-                  {worker.session?.end_reason && ` · ${formatEndReason(worker.session.end_reason)}`}
-                </p>
-                <p className="mt-4 text-sm text-zinc-600 dark:text-zinc-300 max-w-md mx-auto">
-                  The agent keeps running in tmux on the machine; this reconnects by itself when the
-                  worker comes back online.
-                </p>
-              </div>
-            ) : liveSession ? (
-              /* Live Terminal View */
-              <TerminalView
-                key={liveSession.id}
-                sessionId={liveSession.id}
-                onStatusChange={(status: SessionStatus) =>
-                  setStatusFrame({ sessionId: liveSession.id, status })
-                }
-                className={
-                  inFocus
-                    ? "flex-1"
-                    : "flex-1 rounded-xl border border-zinc-200 dark:border-zinc-800"
-                }
-              />
-            ) : (
-              /* No Live Session Panel */
-              <div className="min-w-0 flex-1 rounded-xl border border-dashed border-zinc-300 bg-white p-10 text-center dark:border-zinc-800 dark:bg-zinc-900">
-                <p className="text-sm font-medium text-zinc-800 dark:text-zinc-200">
-                  No agent session is running on this machine.
-                </p>
-                {lastEndedSession && (
-                  <p className="mt-1 text-xs text-zinc-400 font-mono">
-                    Last session ({formatAgentLabel(lastEndedSession.agent_type)}) exited{" "}
-                    {lastEndedSession.ended_at
-                      ? formatTimeAgo(new Date(lastEndedSession.ended_at).getTime())
-                      : "recently"}
-                    .
-                  </p>
-                )}
-              </div>
-            )}
-
-            {showRail && (
-              <WorkspaceRail
-                worker={worker}
-                sessions={sessions}
-                onShowActivity={() => setTab("activity")}
-              />
-            )}
-          </div>
+          <TerminalTab
+            worker={worker}
+            sessions={sessions}
+            tabs={view.tabs}
+            selected={selected}
+            requests={requests}
+            frames={frames}
+            inFocus={inFocus}
+            rail={
+              showRail && (
+                <WorkspaceRail
+                  worker={worker}
+                  activity={activity}
+                  onShowActivity={() => setTab("activity")}
+                />
+              )
+            }
+            onSelect={(key) => dispatch({ type: "select", key })}
+            onStart={startAgent}
+            onRestart={restartAgent}
+            onEnd={endAgent}
+            onDismiss={(requestId) => dispatch({ type: "dismiss", requestId })}
+            onClose={closeTab}
+            onStatus={onStatus}
+          />
         )}
 
-        {/* 2. Activity Tab (§5.2) */}
-        {activeTab === "activity" && (
-          <div
-            data-testid="activity-tab-content"
-            className="rounded-xl border border-zinc-200 bg-white p-8 dark:border-zinc-800 dark:bg-zinc-900 shadow-sm"
-          >
-            <h3 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-              Activity History
-            </h3>
-            <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400 font-mono">
-              Activity history arrives with B4.
-            </p>
-            <p className="mt-4 text-xs text-zinc-400">
-              Timeline of connects, disconnects with reasons, agent lifecycle, and byte counts will
-              populate here once backend Phase 2 lands.
-            </p>
-          </div>
-        )}
+        {/* 2. Activity tab (§4.9, §5.2) */}
+        {activeTab === "activity" && <ActivityTab lines={activity} />}
 
-        {/* 3. Sessions Tab (§5.2, U5) */}
+        {/* 3. Sessions tab (§5.2, U5) */}
         {activeTab === "sessions" && (
-          <div
-            data-testid="sessions-tab-content"
-            className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 shadow-sm"
-          >
-            <div className="p-3.5 sm:p-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
-              <h3 className="font-semibold text-sm text-zinc-900 dark:text-zinc-100">
-                Terminal Sessions
-              </h3>
-              <span className="text-xs text-zinc-400 font-mono">{sessions.length} total</span>
-            </div>
-            {sessions.length === 0 ? (
-              <div className="p-8 text-center text-sm text-zinc-400">
-                No terminal sessions recorded yet.
-              </div>
-            ) : (
-              <>
-                {/* Mobile Card List for < sm */}
-                <div className="sm:hidden divide-y divide-zinc-100 dark:divide-zinc-800 font-mono">
-                  {sessions.map((s) => {
-                    const isLive = s.status === "running";
-                    const startMs = new Date(s.started_at).getTime();
-                    const endMs = s.ended_at ? new Date(s.ended_at).getTime() : undefined;
-                    return (
-                      <div key={s.id} className="p-3.5 space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-sans font-semibold text-zinc-900 dark:text-zinc-100">
-                            {formatAgentLabel(s.agent_type)}
-                          </span>
-                          {isLive ? (
-                            <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                              running
-                            </span>
-                          ) : (
-                            <span className="text-zinc-400 text-[11px]">
-                              exited{" "}
-                              {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex items-center justify-between text-[11px] text-zinc-500 dark:text-zinc-400">
-                          <span className="text-zinc-700 dark:text-zinc-300 font-medium">
-                            {s.tmux_name}
-                          </span>
-                          <span>{formatDuration(startMs, endMs)}</span>
-                        </div>
-                        <div className="flex items-center justify-between text-[11px] text-zinc-400 pt-0.5">
-                          <span>
-                            Started{" "}
-                            {new Date(s.started_at).toLocaleTimeString([], {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </span>
-                          {isLive && (
-                            <button
-                              type="button"
-                              onClick={() => setTab("terminal")}
-                              className="font-sans font-semibold text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                            >
-                              Open →
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Desktop Table for >= sm */}
-                <div className="hidden sm:block overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-zinc-100 bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-800/50 text-zinc-500 uppercase tracking-wider font-mono text-[10px]">
-                      <tr>
-                        <th className="px-4 py-3">Agent</th>
-                        <th className="px-4 py-3">Tmux Name</th>
-                        <th className="px-4 py-3">Started</th>
-                        <th className="px-4 py-3">Status / Ended</th>
-                        <th className="px-4 py-3">Duration</th>
-                        <th className="px-4 py-3 text-right">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800 font-mono">
-                      {sessions.map((s) => {
-                        const isLive = s.status === "running";
-                        const startMs = new Date(s.started_at).getTime();
-                        const endMs = s.ended_at ? new Date(s.ended_at).getTime() : undefined;
-                        return (
-                          <tr key={s.id} className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30">
-                            <td className="px-4 py-3 font-sans font-medium text-zinc-900 dark:text-zinc-100">
-                              {formatAgentLabel(s.agent_type)}
-                            </td>
-                            <td className="px-4 py-3 text-zinc-500">{s.tmux_name}</td>
-                            <td className="px-4 py-3 text-zinc-500">
-                              {new Date(s.started_at).toLocaleTimeString([], {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              })}
-                            </td>
-                            <td className="px-4 py-3">
-                              {isLive ? (
-                                <span className="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-                                  running
-                                </span>
-                              ) : (
-                                <span className="text-zinc-400">
-                                  exited{" "}
-                                  {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
-                                </span>
-                              )}
-                            </td>
-                            <td className="px-4 py-3 text-zinc-500">
-                              {formatDuration(startMs, endMs)}
-                            </td>
-                            <td className="px-4 py-3 text-right font-sans">
-                              {isLive ? (
-                                <button
-                                  type="button"
-                                  onClick={() => setTab("terminal")}
-                                  className="font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
-                                >
-                                  Open →
-                                </button>
-                              ) : (
-                                <span className="text-zinc-300 dark:text-zinc-700">—</span>
-                              )}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </>
-            )}
-          </div>
+          <SessionsTab
+            worker={worker}
+            sessions={sessions}
+            requests={requests}
+            onOpen={openSession}
+            onStartAgain={async (s) => {
+              await restartAgent(s, s.agent_type);
+              setTab("terminal");
+            }}
+          />
         )}
 
         {/* 4. Details Tab (§5.2, U5) */}
