@@ -1,7 +1,7 @@
 # Credential boundary for supervised runs (#41-2, F-01)
 
-Status: **proposal, waiting on the owner.** Nothing here is built. Decisions
-to record if approved are in §9.
+Status: **approved 25 Oct (D-049),** with question 1 answered "run user
+only". Nothing here is built yet; next is CB1.
 
 ## 1. Goal
 
