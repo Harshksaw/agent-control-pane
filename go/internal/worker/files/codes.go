@@ -3,7 +3,6 @@ package files
 import (
 	"errors"
 	"io/fs"
-	"os"
 	"syscall"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -27,7 +26,7 @@ func codeFor(err error) (workerv1.FilesError_Code, string) {
 	case errors.Is(err, projects.ErrOutsideRoot):
 		return workerv1.FilesError_CODE_OUTSIDE_ROOT, "the path is outside the projects root and the workspace"
 	case errors.Is(err, projects.ErrInvalidName):
-		return workerv1.FilesError_CODE_INVALID_NAME, "the path resolves to a name that is not valid UTF-8"
+		return workerv1.FilesError_CODE_INVALID_NAME, "the path resolves to a name that is not valid UTF-8 or holds a control character"
 	case errors.Is(err, projects.ErrNotFound), errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		return workerv1.FilesError_CODE_NOT_FOUND, "no such file or folder"
 	case errors.Is(err, fs.ErrPermission):
@@ -38,10 +37,4 @@ func codeFor(err error) (workerv1.FilesError_Code, string) {
 		return workerv1.FilesError_CODE_NOT_A_FILE, "not a regular file"
 	}
 	return workerv1.FilesError_CODE_FAILED, "the worker could not read it"
-}
-
-// openNoBlock opens path for reading without waiting: a fifo swapped in
-// after the type was checked must not hang the request.
-func openNoBlock(path string) (*os.File, error) {
-	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 }

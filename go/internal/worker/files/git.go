@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -43,8 +44,18 @@ type gitResult struct {
 // gitFor runs git for a listing of dir whose entries are names. Any git
 // failure or timeout gives a listing without badges and git.unavailable.
 func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, names []string) gitResult {
-	if !mayBeInRepo(dir) {
+	near, ok := nearestRepo(dir)
+	if !ok {
 		return gitResult{}
+	}
+	// git reads a repository's own config, and some of it names programs to
+	// run (a filter, a pager, an fsmonitor). In a repository another user
+	// owns, such as a supervised run's clone (D-049), they would run as the
+	// worker; git's safe.directory check refuses that too, and this does not
+	// depend on git's version.
+	if !s.owned(near) || !s.owned(filepath.Join(near, ".git")) {
+		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", "repository owned by another user"))
+		return gitResult{info: &workerv1.GitInfo{Unavailable: true}}
 	}
 	top, err := s.repoRoot(ctx, dir)
 	if err != nil {
@@ -52,6 +63,10 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 		return gitResult{info: &workerv1.GitInfo{Unavailable: true}}
 	}
 	unavailable := gitResult{info: &workerv1.GitInfo{RepoRoot: top, Unavailable: true}}
+	if top != near && (!s.owned(top) || !s.owned(filepath.Join(top, ".git"))) {
+		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", "repository owned by another user"))
+		return unavailable
+	}
 	rel, err := filepath.Rel(top, dir)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, "../") {
 		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", "outside its repository"))
@@ -65,10 +80,10 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 	// The two commands are independent; together they take as long as the
 	// slower one, which keeps a listing well inside the control plane's 10 s.
 	var (
-		st             status
-		ignored        map[string]bool
-		stErr, ignErr  error
-		wg             sync.WaitGroup
+		st            status
+		ignored       map[string]bool
+		stErr, ignErr error
+		wg            sync.WaitGroup
 	)
 	wg.Add(2)
 	go func() {
@@ -88,7 +103,7 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 	return gitResult{
 		info: &workerv1.GitInfo{
 			RepoRoot: top, Branch: st.branch, Head: st.head,
-			Ahead: st.ahead, Behind: st.behind,
+			Ahead: st.ahead, Behind: st.behind, HasUpstream: st.upstream,
 		},
 		states: states, inside: inside, ignored: ignored,
 	}
@@ -105,23 +120,24 @@ func reason(err error) string {
 	return "git failed"
 }
 
-// mayBeInRepo reports whether dir or a folder above it holds a .git entry,
-// and dir is not inside a .git folder itself. git decides the rest; this
-// spares a git process for the many folders in no repository, and tells
-// "no repository" (no badges, no git info) from "git failed" (unavailable).
-func mayBeInRepo(dir string) bool {
+// nearestRepo returns the nearest folder at or above dir that holds a .git
+// entry, unless dir is inside a .git folder itself. git decides the rest;
+// this spares a git process for the many folders in no repository, and
+// tells "no repository" (no badges, no git info) from "git failed"
+// (unavailable).
+func nearestRepo(dir string) (string, bool) {
 	for _, el := range strings.Split(dir, string(filepath.Separator)) {
 		if el == ".git" {
-			return false
+			return "", false
 		}
 	}
 	for d := dir; ; {
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			return true
+			return d, true
 		}
 		up := filepath.Dir(d)
 		if up == d {
-			return false
+			return "", false
 		}
 		d = up
 	}
@@ -150,7 +166,9 @@ func (s *Service) repoRoot(ctx context.Context, dir string) (string, error) {
 
 // status runs git status on the folder rel of the repository at top.
 func (s *Service) status(ctx context.Context, top, rel string) (status, error) {
-	args := []string{"status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"}
+	// --literal-pathspecs keeps a folder named ":x" or "*" from being read
+	// as pathspec magic.
+	args := []string{"--literal-pathspecs", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all"}
 	if rel != "" {
 		args = append(args, "--", rel)
 	}
@@ -168,9 +186,12 @@ func (s *Service) checkIgnore(ctx context.Context, top, rel string, names []stri
 	if len(names) == 0 {
 		return nil, nil
 	}
-	prefix := ""
+	// "./" keeps a name such as ":x" or ":!x" from being read as pathspec
+	// magic, which check-ignore refuses to take literally
+	// (--literal-pathspecs is an error here). git prints each path as given.
+	prefix := "./"
 	if rel != "" {
-		prefix = rel + "/"
+		prefix += rel + "/"
 	}
 	var in bytes.Buffer
 	for _, n := range names {
@@ -198,17 +219,16 @@ func (s *Service) checkIgnore(ctx context.Context, top, rel string, names []stri
 //
 // Read-only: --no-optional-locks keeps git status from refreshing the
 // index, and core.fsmonitor is off, so no monitor daemon starts and no hook
-// runs. --literal-pathspecs keeps a file name such as ":x" or "*" from being
-// read as pathspec magic.
+// runs.
 func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int, args ...string) ([]byte, error) {
 	cmdCtx, cancel := context.WithTimeout(ctx, s.cfg.GitTimeout)
 	defer cancel()
 	full := append([]string{
-		"--no-optional-locks", "--literal-pathspecs", "-C", dir,
+		"--no-optional-locks", "-C", dir,
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
 	}, args...)
 	cmd := exec.CommandContext(cmdCtx, s.cfg.Git, full...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
+	cmd.Env = append(gitEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}
@@ -235,6 +255,13 @@ func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int,
 	return out.Bytes(), nil
 }
 
+// gitEnv is env without git's own variables: a GIT_DIR, GIT_WORK_TREE or
+// GIT_INDEX_FILE inherited by the worker would point every command at
+// another repository.
+func gitEnv(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
+}
+
 // capped keeps the first max bytes written to it and discards the rest,
 // so a huge output neither grows without bound nor blocks git on a full
 // pipe.
@@ -257,6 +284,7 @@ type status struct {
 	branch        string // empty when HEAD is detached
 	head          string // short hash; empty before the first commit
 	ahead, behind int32
+	upstream      bool // the branch has an upstream: ahead and behind mean something
 	changes       []change
 }
 
@@ -275,7 +303,9 @@ var errMalformed = errors.New("malformed git status output")
 // NUL-terminated; a rename's record is followed by its old path.
 func parseStatus(out []byte) (status, error) {
 	var st status
-	recs := strings.Split(string(out), "\x00")
+	// Every record ends with a NUL; without the last one, a rename cut
+	// short has no old path to find.
+	recs := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
 	for i := 0; i < len(recs); i++ {
 		r := recs[i]
 		switch {
@@ -308,9 +338,8 @@ func parseStatus(out []byte) (status, error) {
 		case strings.HasPrefix(r, "? "):
 			st.changes = append(st.changes, change{r[2:], workerv1.DirectoryListing_GIT_STATE_UNTRACKED})
 		}
-		// "! " (ignored) comes only with --ignored, and the empty string
-		// after the last NUL ends the output; a record from a newer git
-		// carries nothing this needs.
+		// "! " (ignored) comes only with --ignored, and a record from a
+		// newer git carries nothing this needs.
 	}
 	return st, nil
 }
@@ -331,7 +360,7 @@ func (st *status) header(h string) {
 		ahead, aErr := strconv.ParseInt(strings.TrimPrefix(a, "+"), 10, 32)
 		behind, bErr := strconv.ParseInt(strings.TrimPrefix(b, "-"), 10, 32)
 		if aErr == nil && bErr == nil {
-			st.ahead, st.behind = int32(ahead), int32(behind)
+			st.ahead, st.behind, st.upstream = int32(ahead), int32(behind), true
 		}
 	}
 }

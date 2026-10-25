@@ -62,8 +62,11 @@ func (s *Service) list(ctx context.Context, log *slog.Logger, path string) resul
 		Git:       g.info,
 	}
 	for _, e := range entries {
-		// git's maps are keyed by the name's bytes, as git prints paths.
-		name, invalid := cleanName(e.name)
+		// git's maps are keyed by the name's bytes, as git prints paths. A
+		// name clean changes is flagged invalid_name: it cannot be opened,
+		// since the browser does not hold its real bytes, and ResolvePath
+		// refuses such a name anyway.
+		name, invalid := clean(e.name)
 		pe := &workerv1.DirectoryListing_Entry{
 			Name:          name,
 			Kind:          e.kind,

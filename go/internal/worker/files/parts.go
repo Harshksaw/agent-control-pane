@@ -5,10 +5,11 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
 // maxPartBytes caps proto.Size of the whole WorkerMessage for each part.
-const maxPartBytes = 48 << 10
+const maxPartBytes = workerws.MaxFilesPartBytes
 
 // partSlack covers the length prefixes that grow as a part fills (the
 // FilesReply's body and the WorkerMessage's files_reply), a few bytes each.
@@ -20,26 +21,41 @@ const partSlack = 16
 const minContentRoom = 1 << 10
 
 // frames turns a result into the frames that answer request id, in order,
-// each at most maxPartBytes as an encoded WorkerMessage. The last has last
-// set; an error is a single final reply. Every reply is sanitized.
+// each at most maxPartBytes as an encoded WorkerMessage. Each carries its
+// index in part, from 0; the last has last set; an error is a single final
+// reply. Every reply the worker sends is
+// built here and passes through sanitize.
 func frames(id string, res result) []*workerv1.WorkerMessage {
+	return framesWithin(id, res, maxPartBytes)
+}
+
+func framesWithin(id string, res result, maxPart int) []*workerv1.WorkerMessage {
 	var replies []*workerv1.FilesReply
 	switch {
 	case res.listing != nil:
 		// Sanitized before splitting, so parts are measured as they are sent.
 		sanitize(res.listing.ProtoReflect())
-		replies = listingParts(id, res.listing, maxPartBytes)
+		replies = listingParts(id, res.listing, maxPart)
 	case res.content != nil:
 		sanitize(res.content.ProtoReflect())
-		replies = contentParts(id, res.content, maxPartBytes)
+		replies = contentParts(id, res.content, maxPart)
 	default:
 		replies = []*workerv1.FilesReply{errorReply(id, res.err)}
 	}
 	out := make([]*workerv1.WorkerMessage, len(replies))
 	for i, r := range replies {
-		r.Last = i == len(replies)-1
+		r.Last, r.Part = i == len(replies)-1, uint32(i)
 		sanitize(r.ProtoReflect())
 		out[i] = wrap(r)
+		// The splitting above keeps to the cap; this holds it whatever a
+		// part carries, such as a path or branch far longer than usual.
+		if proto.Size(out[i]) > maxPart {
+			e := failure(workerv1.FilesError_CODE_FAILED, "the reply does not fit the protocol's frames").err
+			r := errorReply(id, e)
+			r.Last = true
+			sanitize(r.ProtoReflect())
+			return []*workerv1.WorkerMessage{wrap(r)}
+		}
 	}
 	return out
 }

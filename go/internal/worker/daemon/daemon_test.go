@@ -150,7 +150,9 @@ type fakeControlPlane struct {
 // toWorker queues msg on the latest connection.
 func (cp *fakeControlPlane) toWorker(msg *workerv1.ControlPlaneMessage) { *cp.current.Load() <- msg }
 
-func newFakeControlPlane(t *testing.T) *fakeControlPlane {
+// newFakeControlPlane welcomes with terminal_sessions and the extra
+// features.
+func newFakeControlPlane(t *testing.T, extra ...string) *fakeControlPlane {
 	t.Helper()
 	cp := &fakeControlPlane{
 		hellos: make(chan *workerv1.WorkerHello, 8), got: make(chan *workerv1.WorkerMessage, 1024),
@@ -176,7 +178,7 @@ func newFakeControlPlane(t *testing.T) *fakeControlPlane {
 		if err := workerws.Write(ctx, conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Welcome{
 			Welcome: &workerv1.WorkerWelcome{
 				WorkerSessionId: ids.New(ids.WorkerSession), SelectedProtocolVersion: "v1",
-				HeartbeatIntervalSeconds: 1, Features: []string{workerws.FeatureTerminalSessions},
+				HeartbeatIntervalSeconds: 1, Features: append([]string{workerws.FeatureTerminalSessions}, extra...),
 			}}}); err != nil {
 			return
 		}
@@ -279,6 +281,9 @@ func TestWorkerStreamsAndSurvivesAReconnect(t *testing.T) {
 	}
 	if got := hello.GetCapabilities().GetFeatures(); slices.Contains(got, workerws.FeatureManagedRuns) {
 		t.Fatalf("capabilities.features = %v: managed_runs without an executor", got)
+	}
+	if got := hello.GetCapabilities().GetFeatures(); slices.Contains(got, workerws.FeatureFileBrowser) {
+		t.Fatalf("capabilities.features = %v: file_browser without a usable workspace", got)
 	}
 	instanceID := hello.GetInstanceId()
 	if len(instanceID) != 32 {

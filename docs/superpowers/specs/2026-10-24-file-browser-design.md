@@ -408,7 +408,7 @@ One PR each, in this order:
 
 - [x] F1 Protocol: the messages and fields in §4.1, the `file_browser`
       feature; `task generate`; `buf breaking` clean.
-- [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
+- [x] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the
       connection; four in flight; the hello lists the feature. Tests on temp
       trees with symlinks (inside, outside, loop), a temp git repository with

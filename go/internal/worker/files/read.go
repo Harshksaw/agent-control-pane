@@ -33,6 +33,9 @@ func (s *Service) read(path string, allowSensitive bool) result {
 	if !allowSensitive && (Sensitive(filepath.Base(path)) || Sensitive(filepath.Base(resolved))) {
 		return failure(workerv1.FilesError_CODE_SENSITIVE, "this file may hold passwords or keys; showing it needs the owner's confirmation")
 	}
+	if s.readHook != nil {
+		s.readHook()
+	}
 	f, err := openNoBlock(resolved)
 	if err != nil {
 		return failure(codeFor(err))

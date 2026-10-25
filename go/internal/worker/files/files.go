@@ -35,16 +35,19 @@ const (
 	MaxPreviewBytes = 512 << 10
 	// BinaryCheckBytes is how much of a file is searched for a NUL byte.
 	BinaryCheckBytes = 8 << 10
-	// MaxInFlight is how many file requests may run at once per connection;
-	// more are refused with CODE_BUSY.
+	// MaxInFlight is how many file requests may run at once; more are
+	// refused with CODE_BUSY. A request past its deadline keeps its slot
+	// until its read really returns, so at most this many can ever be stuck
+	// on a hung file system.
 	MaxInFlight = 4
 	// GitTimeout bounds each git command.
 	GitTimeout = 3 * time.Second
 	// RepoCacheFor is how long a folder's repository root is remembered.
 	RepoCacheFor = 60 * time.Second
-	// RequestTimeout bounds one request, its sending included. The control
-	// plane gives up on a call after 10 s too.
-	RequestTimeout = 10 * time.Second
+	// RequestTimeout bounds one request, its sending included. It is shorter
+	// than the control plane's 10 s, so the worker's "timed out" arrives
+	// first.
+	RequestTimeout = 8 * time.Second
 )
 
 // maxRequestID bounds the request ids answered. The control plane's are a
@@ -74,8 +77,8 @@ type Config struct {
 
 // Service answers file requests. It implements connection.Hooks, following
 // one connection at a time. Each request runs on its own goroutine, at most
-// MaxInFlight per connection, and ends with its connection or at its
-// deadline, whichever comes first.
+// MaxInFlight at once, and is answered by its deadline unless its
+// connection ends first.
 type Service struct {
 	cfg   Config
 	log   *slog.Logger
@@ -83,6 +86,9 @@ type Service struct {
 	// readHook, if set, runs before a file is opened. For tests that need a
 	// read to block.
 	readHook func()
+	// owned reports whether a path belongs to the worker's user; a test
+	// replaces it, since it cannot give a folder away.
+	owned func(path string) bool
 
 	// ctx ends with Close; each connection's context derives from it.
 	ctx    context.Context
@@ -92,6 +98,10 @@ type Service struct {
 	mu     sync.Mutex
 	conn   *conn // the current connection; nil while offline
 	closed bool
+	// inFlight counts the requests holding a slot, from this connection or
+	// an earlier one: a read stuck on a hung file system holds its slot
+	// across a reconnect.
+	inFlight int
 }
 
 // conn is one connection's share of the service.
@@ -99,9 +109,6 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	send   func(*workerv1.WorkerMessage) bool
-	// inFlight counts this connection's requests holding a slot. Guarded by
-	// Service.mu.
-	inFlight int
 }
 
 // New returns a service, not yet following any connection.
@@ -128,7 +135,7 @@ func New(cfg Config, log *slog.Logger) *Service {
 		cfg.Now = time.Now
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, log: log, ctx: ctx, cancel: cancel}
+	return &Service{cfg: cfg, log: log, owned: ownedByMe, ctx: ctx, cancel: cancel}
 }
 
 // Connected implements connection.Hooks. The service serves a connection
@@ -178,12 +185,12 @@ func (s *Service) Handle(msg *workerv1.ControlPlaneMessage) {
 		s.mu.Unlock()
 		s.log.Warn("file request without a usable request id dropped", slog.Int("request_id_bytes", len(id)))
 		return
-	case c.inFlight >= s.cfg.MaxInFlight:
+	case s.inFlight >= s.cfg.MaxInFlight:
 		s.mu.Unlock()
 		s.refuseBusy(c, id)
 		return
 	}
-	c.inFlight++
+	s.inFlight++
 	s.work.Add(1)
 	s.mu.Unlock()
 	go s.serve(c, req)
@@ -202,10 +209,10 @@ func (s *Service) Close() error {
 	return nil
 }
 
-func (s *Service) release(c *conn) {
+func (s *Service) release() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c.inFlight--
+	s.inFlight--
 }
 
 // refuseBusy answers a request over the limit. Handle must not block, so a
@@ -218,50 +225,84 @@ func (s *Service) refuseBusy(c *conn, id string) {
 	}
 }
 
-// serve answers one request and sends its parts in order. It holds one of
-// the connection's slots until the reply is queued or the request ends.
+// serve answers one request and sends its parts in order. It holds a slot
+// until its final part is about to be queued, or, if the request ends
+// first, until the work on it really returns.
 func (s *Service) serve(c *conn, req *workerv1.FilesRequest) {
 	defer s.work.Done()
 	ctx, cancel := context.WithTimeout(c.ctx, s.cfg.RequestTimeout)
 	defer cancel()
-	free := sync.OnceFunc(func() { s.release(c) })
-	defer free()
+	free := sync.OnceFunc(s.release)
+	// handedOff is set when the slot's release is left to the goroutine
+	// still working on the answer.
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			free()
+		}
+	}()
 	id := req.GetRequestId()
 	log := s.log.With(slog.String("request_id", id))
 
 	// The answer is worked out on its own goroutine: a read blocked in the
-	// file system cannot be interrupted. At the deadline the request frees
-	// its slot and says so; the late answer is dropped.
+	// file system cannot be interrupted. At the deadline the request says
+	// so, and its late answer is dropped; the slot stays taken until that
+	// answer comes, so stuck reads cannot pile up beyond MaxInFlight.
 	answered := make(chan result, 1)
 	go func() { answered <- s.answer(ctx, log, req) }()
 	var res result
 	select {
 	case res = <-answered:
 	case <-ctx.Done():
-		free()
+		select {
+		case <-answered:
+		default:
+			handedOff = true
+			go func() { <-answered; free() }()
+		}
 		if c.ctx.Err() != nil {
 			log.Info("file request dropped: the connection ended")
 			return
 		}
-		code := workerv1.FilesError_CODE_FAILED
-		log.Info("file request timed out", slog.String("code", code.String()))
-		if !c.send(frames(id, failure(code, "timed out"))[0]) {
-			log.Warn("outbound queue full; file request time-out not sent")
-		}
+		s.timedOut(c, log, id)
 		return
 	}
 	if res.err != nil {
 		log.Info("file request refused", slog.String("code", res.err.GetCode().String()))
 	}
 	parts := frames(id, res)
-	for _, p := range parts {
+	for i, p := range parts {
+		if i == len(parts)-1 {
+			// The slot is free before the final part is queued, so the
+			// control plane, which counts the call done when that part
+			// arrives, never finds the worker still busy with it.
+			free()
+		}
 		// A part is never skipped: one that cannot be queued ends the reply.
 		if !deliver(ctx, c, p) {
-			log.Info("file request abandoned: the connection ended or the request timed out while sending")
+			if c.ctx.Err() != nil {
+				log.Info("file request dropped while sending: the connection ended")
+				return
+			}
+			// The deadline passed with the data queue still full. An error
+			// is a final reply that discards the parts already sent, so the
+			// call ends now rather than at the control plane's deadline.
+			free()
+			s.timedOut(c, log, id)
 			return
 		}
 	}
 	log.Debug("file request answered", slog.Int("parts", len(parts)))
+}
+
+// timedOut answers a request that passed its deadline. The queue is not
+// waited for: if it is full, the call ends at the control plane's deadline.
+func (s *Service) timedOut(c *conn, log *slog.Logger, id string) {
+	code := workerv1.FilesError_CODE_FAILED
+	log.Info("file request timed out", slog.String("code", code.String()))
+	if !c.send(frames(id, failure(code, "timed out"))[0]) {
+		log.Warn("outbound queue full; file request time-out not sent")
+	}
 }
 
 // answer works out a request's result.
