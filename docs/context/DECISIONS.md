@@ -1034,3 +1034,153 @@ A denylist removes that without breaking builds, tests or provider sign-in. An a
   - A verified stop covers only the scope.
 
   That is #41-2, open, with F-01. `PR_SET_DUMPABLE` on the worker is a listed follow-up, not part of this decision.
+
+## D-046 · 2026-10-24 · The "main brain" is the owner's own agent in a Home tab, given Run Control's controls as tools
+
+Asked for by the owner on 24 Oct: Run Control as "the main brain that can
+navigate for the user rather than just a remote control". Two options were
+put to them (this one, or an agent loop inside Run Control); they chose this
+one. Spec `docs/superpowers/specs/2026-10-24-home-agent-design.md`; it is
+built after the file browser (D-047).
+
+- **A Home tab per worker** runs the owner's agent (Claude Code or Codex) in
+  the projects root (`RO_PROJECTS_DIR`), so it can read, search and explain
+  every project there with its own tools.
+- **`ro-worker mcp`**, a stdio MCP server the Home agent loads, adds what it
+  cannot do by itself:
+  - v1: list the projects (with git state); list running agents; open an
+    agent in a project (a new tab appears for the owner, with no prompt
+    typed); end an agent (the owner confirms in the browser).
+  - Later, after supervised runs (A7–A10), the credential boundary (#41-2)
+    and A0: start a supervised run with a task and limits in a project,
+    follow it, read its outcome and diff summary, and cancel it.
+- **Every tool call goes through the control plane** over the worker's
+  connection. It is checked like the owner's own requests (ownership,
+  limits, one agent per folder), recorded in the ledger as made by the Home
+  agent, and shown in the dashboard. The Home agent works within the owner's
+  limits and cannot raise them.
+- **The Home slot is exempt from one agent per folder** (D-035): it runs in
+  the projects root, which contains every project. Nothing stops it editing
+  files on the host; its instructions tell it to hand work out instead, and
+  the docs say so.
+- **It does not type into other agents' terminals** (D-035's rule stays) and
+  **does not read their output** (the parsing rule stays). It sees run
+  events, git state and files.
+- **Name:** "Home" in the UI, never "brain" (D-044 rules out brain marks,
+  and the copy must not overclaim).
+
+**Why:** `docs/product.md` places Run Control as the deployment and
+supervision plane for harness-only agents. The owner's own agent costs us no
+model tokens, needs no API key held by us, uses the subscription the owner
+already has, and is better at code than a loop we would write. Giving it
+Run Control's controls as tools makes Run Control's checks and records apply
+to what it does.
+
+**Rules out:**
+
+- an agent loop (model calls) inside the control plane, for now;
+- the Home agent typing prompts into terminal tabs: tasks with prompts go
+  through supervised runs only;
+- tools that reach account settings, join codes, revocation or other
+  accounts;
+- a Home agent that sees every machine of the account, until it works on
+  one;
+- storing goals and their pieces (Objective, WorkUnit) before
+  `state-model.md` approves them.
+
+## D-047 · 2026-10-24 · A read-only file browser in the workspace; next: P8, the file browser, the Home agent
+
+Asked for by the owner on 24 Oct: a tree on the side showing all files and
+folders. They chose read-only for v1 and this order. Spec
+`docs/superpowers/specs/2026-10-24-file-browser-design.md`.
+
+- **The workspace gets an Explorer panel** on the left: the active tab's
+  folder, up to the projects root; folders load as they open; git badges;
+  read-only previews of text files (512 KiB cap); "Start agent here" and
+  "Copy path".
+- **Listings and contents are relayed** by the control plane, never stored
+  or logged. Paths are checked on the worker against the projects root
+  after resolving symlinks. Sensitive names (`.env`, keys) ask before
+  showing, against accidents only.
+- **Order:** P8 (tabs and the project picker, started 24 Oct), then the file
+  browser, then the Home agent v1 (D-046). Supervised runs follow, and the
+  Home agent's delegation waits for them. The owner's VPS CI install and the
+  first release since v0.3.0 stay first: without a release, no worker gets
+  P8's backend or the file browser.
+
+**Why:** the owner has several projects on a VPS and wants an agent in each,
+with the files beside the terminal. Seeing what changed in each project
+without asking the agent kills "I will come back and not know what
+happened" for terminal sessions.
+
+**Rules out (v1):** writing files from the browser (edit, create, rename,
+delete, upload), downloads, search across files, a file watcher, image
+previews.
+
+## D-048 · 2026-10-25 · Production is watched by Uptime Kuma and Netdata, reachable only through SSH
+
+Asked for by the owner: a free tool to see whether the service and its
+jobs are healthy. Setup in `infra/monitoring/README.md`.
+
+- **Uptime Kuma** (one container, pinned `2.5.7`, `127.0.0.1:3001`) checks
+  the public site and certificate, the control plane's `/ready`, and the
+  dashboard every minute, and takes a push from each successful nightly
+  backup (later, each deploy). Alert channels are the owner's to add.
+- **Netdata**, already on the host, stays the metrics view.
+- **Both are reached through an SSH tunnel;** neither gets a public port or
+  an nginx route for now.
+- Monitoring runs outside the product: nothing in Run Control depends on
+  it, and the control plane stays the only thing that talks to Postgres.
+
+**Why:** auto-deploy is not installed yet and nothing told anyone when the
+site, the database or the backup failed. Kuma is light, free, and has push
+monitors for jobs; Netdata was already there.
+**Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
+VPS); a hosted monitoring service; a public status page.
+
+## D-049 · 2026-10-25 · Supervised agents run as a separate run user; same-user runs are for tests only
+
+Approved by the owner on 25 Oct, with "run user only" for real agents.
+Spec `docs/superpowers/specs/2026-10-25-credential-boundary-design.md`,
+tasks CB1–CB7. Closes the design half of #41-2 and F-01.
+
+- **A run user, `ro-run`** (group `ro-runs`), created by the root
+  installer, runs every supervised agent. The worker user enters it through
+  one sudoers line that allows only `ro-run`, never root. Kernel
+  permissions then keep the agent from the worker's home, state and `rowk_`
+  secret, the owner's git/SSH/`gh` credentials, the worker's tmux server
+  and user bus, and its `/proc/<pid>/environ`.
+- **The scope stays in the worker user's manager** (D-026). Checked on the
+  VPS: a stop kills another user's processes in it (S2), and another user
+  cannot move out of it (S4).
+- **Real-agent supervised runs need `ISOLATION_RUN_USER`** (new, value 3).
+  `ISOLATION_HOST` remains for tests and the fake agent only, and no longer
+  reports a verified stop: a same-user agent can move itself into another
+  of the user's cgroups and survive the stop (S3, found 25 Oct).
+- **Each run works in a `--no-local` clone** under `RO_RUNS_DIR`
+  (default `/var/lib/remote-orchestrator/runs`, `2770`, group `ro-runs`),
+  not a worktree; the worker fetches the run branch back.
+- **The run's environment is an allowlist** (D-045's denylist stays for
+  `ISOLATION_HOST`).
+- **`ro-worker` sets `PR_SET_DUMPABLE` to 0.**
+- **Production services get their own users,** none in `sudo`, `docker`
+  or `adm`; the control plane's database role is its own (Part B).
+
+**Why:** on Ubuntu 24.04 unprivileged user namespaces are blocked by
+AppArmor (S1), so bubblewrap needs a root-installed profile anyway;
+rootful Docker would hand the worker root; Landlock leaves tmux sockets and
+the cgroup escape open. A separate user needs root once, at install, and
+closes both the credential gap and S3.
+**Rules out:** real-agent runs as the worker's user; user namespaces,
+Landlock or rootful Docker as the boundary; sharing the source repository
+with the agent. **Not protected, and said so:** the network (and the
+agent's own provider token), world-readable files, and other runs of the
+same worker, which share `ro-run`. Interactive terminals and the Home agent
+are unchanged.
+
+**Added 25 Oct after CB1 (spec §3, S5–S10):** the worker user is a member
+of `ro-runs` (otherwise the kernel drops the runs root's setgid). The
+worker never runs git inside a run's clone: a `git status` there ran the
+agent's `core.fsmonitor` as the worker. It fetches the run's commits with
+`--upload-pack` run as `ro-run`, computes diffs in its own repository, and
+removes run directories as `ro-run`.
