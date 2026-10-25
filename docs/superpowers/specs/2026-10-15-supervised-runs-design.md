@@ -311,7 +311,10 @@ Within that:
 - **Classification** uses the tool call's `kind` and paths. The permission
   round-trip works with both SDKs **(spike, mock)**. What each real
   adapter puts in those fields is **(untested, A0)**. Unknown kinds go to a
-  human.
+  human. So does a read, search or edit that names no path, and a path
+  that cannot be placed. "Inside the worktree" is judged on the host after
+  following symlinks, so a link committed in the repository cannot make an
+  outside path look inside (D-042).
 
 ## 7. Isolation (Q8) ⚠
 

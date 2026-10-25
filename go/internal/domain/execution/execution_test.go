@@ -99,7 +99,7 @@ func TestExecutionStateMatrix(t *testing.T) {
 // instance (or, before acceptance, a fresh one), in every state.
 func TestApplyFromEveryState(t *testing.T) {
 	reports := map[string]Report{
-		"accepted": Accepted{WorktreePath: "/srv/wt/exec", Branch: "ro/exec"},
+		"accepted": Accepted{InstanceID: inst1, WorktreePath: "/srv/wt/exec", Branch: "ro/exec"},
 		"refused":  Refused{},
 		"running":  Running{},
 		"stopping": Stopping{},
@@ -139,7 +139,7 @@ func TestApplyFromEveryState(t *testing.T) {
 func TestApplyRecordsWhatWasReported(t *testing.T) {
 	at := t0.Add(time.Minute)
 	e := newExec(t)
-	e, err := e.Apply(e.WorkerID, inst1, Accepted{WorktreePath: "/srv/wt", Branch: "ro/x"}, at)
+	e, err := e.Apply(e.WorkerID, inst1, Accepted{InstanceID: inst1, WorktreePath: "/srv/wt", Branch: "ro/x"}, at)
 	if err != nil || e.InstanceID != inst1 || !e.AcceptedAt.Equal(at) || e.WorktreePath != "/srv/wt" || e.Branch != "ro/x" {
 		t.Fatalf("accept: %+v, %v", e, err)
 	}
@@ -160,6 +160,53 @@ func TestApplyRecordsWhatWasReported(t *testing.T) {
 	if err != nil || refused.Outcome != OutcomeFailed || refused.StopReason != StopRefused ||
 		refused.Termination != TerminationVerified || refused.InstanceID != "" {
 		t.Fatalf("refuse: %+v, %v", refused, err)
+	}
+}
+
+// TestAcceptanceRelayedByARestartedInstance: the first instance accepted
+// the execution, and its acceptance never reached the control plane. A
+// restarted instance answers the re-sent dispatch from the record. The
+// writer is the instance the record names, and the restarted one gets only
+// the recovery end report (failure model F12, D-039).
+func TestAcceptanceRelayedByARestartedInstance(t *testing.T) {
+	at := t0.Add(time.Minute)
+	e := newExec(t)
+	got, err := e.Apply(e.WorkerID, inst2, Accepted{InstanceID: inst1, WorktreePath: "/srv/wt"}, at)
+	if err != nil || got.State != StateAccepted || got.InstanceID != inst1 || got.RecoveringInstanceID != "" {
+		t.Fatalf("relayed accept: %+v, %v", got, err)
+	}
+	if err := got.CheckEventSender(e.WorkerID, inst2); !errors.Is(err, ErrReportRefused) {
+		t.Errorf("events from the relaying instance: err = %v, want ErrReportRefused", err)
+	}
+	for _, r := range []Report{Running{}, Stopping{}} {
+		if _, err := got.Apply(e.WorkerID, inst2, r, at); !errors.Is(err, ErrReportRefused) {
+			t.Errorf("%T from the relaying instance: err = %v, want ErrReportRefused", r, err)
+		}
+	}
+	restarted := EndReport{Outcome: OutcomeFailed, StopReason: StopWorkerRestarted, Termination: TerminationVerified}
+	ended, err := got.Apply(e.WorkerID, inst2, restarted, at)
+	if err != nil || ended.State != StateEnded || ended.RecoveringInstanceID != inst2 || ended.InstanceID != inst1 {
+		t.Fatalf("end from the relaying instance is not a recovery: %+v, %v", ended, err)
+	}
+
+	// The accepting instance itself reports as before.
+	fresh := newExec(t)
+	own, err := fresh.Apply(fresh.WorkerID, inst1, Accepted{InstanceID: inst1}, at)
+	if err != nil || own.InstanceID != inst1 || own.CheckEventSender(own.WorkerID, inst1) != nil {
+		t.Fatalf("own accept: %+v, %v", own, err)
+	}
+
+	// An acceptance that does not say who accepted it is refused.
+	fresh = newExec(t)
+	if got, err := fresh.Apply(fresh.WorkerID, inst1, Accepted{WorktreePath: "/srv/wt"}, at); !errors.Is(err, ErrReportRefused) || got.InstanceID != "" {
+		t.Errorf("accept naming no instance: %+v, %v; want ErrReportRefused", got, err)
+	}
+	// Lost before the relayed acceptance arrived: the record's instance
+	// is still the writer.
+	lost := lostExec(t, false)
+	lost, err = lost.Apply(lost.WorkerID, inst2, Accepted{InstanceID: inst1}, at)
+	if err != nil || lost.InstanceID != inst1 || !lost.ReceivedLate {
+		t.Fatalf("late relayed accept: %+v, %v", lost, err)
 	}
 }
 
@@ -193,16 +240,18 @@ func TestCheckSender(t *testing.T) {
 		refused  bool
 	}{
 		{"another worker", func() Execution { return execIn(t, StateRunning) }, other, inst1, Running{}, false, true},
-		{"another worker accepting", func() Execution { return newExec(t) }, other, inst1, Accepted{}, false, true},
+		{"another worker accepting", func() Execution { return newExec(t) }, other, inst1, Accepted{InstanceID: inst1}, false, true},
 		{"no instance", func() Execution { return execIn(t, StateRunning) }, "", "", Running{}, false, true},
-		{"accept before acceptance", func() Execution { return newExec(t) }, "", inst1, Accepted{}, false, false},
+		{"accept before acceptance", func() Execution { return newExec(t) }, "", inst1, Accepted{InstanceID: inst1}, false, false},
+		{"accept for an earlier instance", func() Execution { return newExec(t) }, "", inst2, Accepted{InstanceID: inst1}, false, false},
+		{"accept naming no instance", func() Execution { return newExec(t) }, "", inst1, Accepted{}, false, true},
 		{"refuse before acceptance", func() Execution { return newExec(t) }, "", inst1, Refused{}, false, false},
 		{"state before acceptance", func() Execution { return newExec(t) }, "", inst1, Running{}, false, true},
 		{"end before acceptance", func() Execution { return newExec(t) }, "", inst1, end, false, true},
 		{"accepting instance", func() Execution { return execIn(t, StateRunning) }, "", inst1, Stopping{}, false, false},
 		{"accepting instance ends", func() Execution { return execIn(t, StateRunning) }, "", inst1, end, false, false},
 		{"other instance, state", func() Execution { return execIn(t, StateRunning) }, "", inst2, Stopping{}, false, true},
-		{"other instance, accept", func() Execution { return execIn(t, StateAccepted) }, "", inst2, Accepted{}, false, true},
+		{"other instance, accept", func() Execution { return execIn(t, StateAccepted) }, "", inst2, Accepted{InstanceID: inst2}, false, true},
 		{"other instance, end: recovery", func() Execution { return execIn(t, StateRunning) }, "", inst2, end, true, false},
 		{"recovering instance again", func() Execution {
 			e := execIn(t, StateEnded)
@@ -301,7 +350,7 @@ func TestLateReportsReplaceLost(t *testing.T) {
 
 	// Lost before the acceptance arrived: the late accept, then the end.
 	e = lostExec(t, false)
-	got, err = e.Apply(e.WorkerID, inst1, Accepted{WorktreePath: "/srv/wt"}, at)
+	got, err = e.Apply(e.WorkerID, inst1, Accepted{InstanceID: inst1, WorktreePath: "/srv/wt"}, at)
 	if err != nil || got.State != StateEnded || got.Outcome != OutcomeLost || got.InstanceID != inst1 || !got.ReceivedLate {
 		t.Fatalf("late accept: %+v, %v", got, err)
 	}
@@ -319,7 +368,7 @@ func TestLateReportsReplaceLost(t *testing.T) {
 
 	// Late state reports change nothing.
 	e = lostExec(t, true)
-	for _, r := range []Report{Running{}, Stopping{}, Accepted{}} {
+	for _, r := range []Report{Running{}, Stopping{}, Accepted{InstanceID: inst1}} {
 		if _, err := e.Apply(e.WorkerID, inst1, r, at); !errors.Is(err, ErrIllegalTransition) {
 			t.Errorf("late %T: err = %v, want ErrIllegalTransition", r, err)
 		}

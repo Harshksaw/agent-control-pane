@@ -116,6 +116,7 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
     if (body.case !== "executionAccepted") throw new Error(`body ${body.case}`);
     expect(body.value.state).toBe(executionV1.ExecutionAccepted_State.ENDED);
     expect(body.value.ended?.outcome).toBe(executionV1.Outcome.LIMIT_REACHED);
+    expect(body.value.instanceId).toBe("0a1b2c3d4e5f60718293a4b5c6d7e8f9");
   });
 
   it("decodes ExecutionRefused", () => {

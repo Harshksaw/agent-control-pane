@@ -1157,7 +1157,14 @@ type ExecutionAccepted struct {
 	ExecutionId string                  `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
 	State       ExecutionAccepted_State `protobuf:"varint,2,opt,name=state,proto3,enum=orchestrator.execution.v1.ExecutionAccepted_State" json:"state,omitempty"`
 	// Set when state is STATE_ENDED: the end report, as first sent.
-	Ended         *ExecutionEnded `protobuf:"bytes,3,opt,name=ended,proto3" json:"ended,omitempty"`
+	Ended *ExecutionEnded `protobuf:"bytes,3,opt,name=ended,proto3" json:"ended,omitempty"`
+	// The worker process (its hello's instance_id) that accepted the
+	// execution, as the worker's record says. A restarted process answering
+	// a repeat dispatch names the earlier one, not itself: the control plane
+	// makes the named instance the execution's writer, and takes only a
+	// recovery end report from the sender (failure model F12). An acceptance
+	// without it is refused.
+	InstanceId    string `protobuf:"bytes,4,opt,name=instance_id,json=instanceId,proto3" json:"instance_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1211,6 +1218,13 @@ func (x *ExecutionAccepted) GetEnded() *ExecutionEnded {
 		return x.Ended
 	}
 	return nil
+}
+
+func (x *ExecutionAccepted) GetInstanceId() string {
+	if x != nil {
+		return x.InstanceId
+	}
+	return ""
 }
 
 // The worker will not run the dispatched execution. Nothing was started.
@@ -1973,7 +1987,8 @@ func (x *LimitReached) GetReason() StopReason {
 // Stands for events the worker's bounded buffer dropped (failure model F9).
 // Its seq is covers_from, and it covers covers_from..covers_to inclusive.
 // The control plane keeps events it already accepted in that range and
-// advances last_contiguous_seq to covers_to.
+// advances last_contiguous_seq to covers_to. No seq, and no covers_to, may
+// exceed 2^53 - 1: the control plane refuses the batch that carries one.
 type Gap struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CoversFrom    uint64                 `protobuf:"varint,1,opt,name=covers_from,json=coversFrom,proto3" json:"covers_from,omitempty"`
@@ -2484,11 +2499,13 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x12ACTION_UNSPECIFIED\x10\x00\x12\x13\n" +
 	"\x0fACTION_CONTINUE\x10\x01\x12\x11\n" +
 	"\rACTION_CANCEL\x10\x02\x12\x12\n" +
-	"\x0eACTION_UNKNOWN\x10\x03\"\x99\x02\n" +
+	"\x0eACTION_UNKNOWN\x10\x03\"\xba\x02\n" +
 	"\x11ExecutionAccepted\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12H\n" +
 	"\x05state\x18\x02 \x01(\x0e22.orchestrator.execution.v1.ExecutionAccepted.StateR\x05state\x12?\n" +
-	"\x05ended\x18\x03 \x01(\v2).orchestrator.execution.v1.ExecutionEndedR\x05ended\"V\n" +
+	"\x05ended\x18\x03 \x01(\v2).orchestrator.execution.v1.ExecutionEndedR\x05ended\x12\x1f\n" +
+	"\vinstance_id\x18\x04 \x01(\tR\n" +
+	"instanceId\"V\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTATE_ACCEPTED\x10\x01\x12\x11\n" +

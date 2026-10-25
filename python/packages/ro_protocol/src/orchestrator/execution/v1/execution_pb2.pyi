@@ -213,10 +213,12 @@ class ExecutionAccepted(_message.Message):
     EXECUTION_ID_FIELD_NUMBER: _ClassVar[int]
     STATE_FIELD_NUMBER: _ClassVar[int]
     ENDED_FIELD_NUMBER: _ClassVar[int]
+    INSTANCE_ID_FIELD_NUMBER: _ClassVar[int]
     execution_id: str
     state: ExecutionAccepted.State
     ended: ExecutionEnded
-    def __init__(self, execution_id: _Optional[str] = ..., state: _Optional[_Union[ExecutionAccepted.State, str]] = ..., ended: _Optional[_Union[ExecutionEnded, _Mapping]] = ...) -> None: ...
+    instance_id: str
+    def __init__(self, execution_id: _Optional[str] = ..., state: _Optional[_Union[ExecutionAccepted.State, str]] = ..., ended: _Optional[_Union[ExecutionEnded, _Mapping]] = ..., instance_id: _Optional[str] = ...) -> None: ...
 
 class ExecutionRefused(_message.Message):
     __slots__ = ()
