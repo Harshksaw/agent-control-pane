@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -516,6 +517,9 @@ func (m *Manager) refuse(requestID string, reason workerv1.SessionCommandRefused
 }
 
 func (m *Manager) refuseLocked(requestID string, reason workerv1.SessionCommandRefused_Reason, detail string) {
+	// The detail is a protobuf string, which must be UTF-8, and errors from
+	// the file system can quote a path that is not (#99).
+	detail = strings.ToValidUTF8(detail, "\uFFFD")
 	m.log.Info("terminal command refused", slog.String("request_id", requestID),
 		slog.String("reason", reason.String()), slog.String("detail", detail))
 	if m.send == nil {

@@ -12,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
@@ -478,5 +481,34 @@ func TestManagerComparesResolvedFolders(t *testing.T) {
 		if r := h.refusal(); r.GetReason() != workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE {
 			t.Fatalf("start in %s, the main folder's target: %v, want FOLDER_IN_USE", dir, r)
 		}
+	}
+}
+
+// A folder through a symlink to a name that is not UTF-8, with a missing
+// last part: the file system's error quotes the raw path. The refusal must
+// still be sendable, or its frame fails and drops the connection (#99).
+func TestManagerRefusalDetailsAreUTF8(t *testing.T) {
+	h := newHarness(t, 4, nil)
+	target := h.dir("caf\xe9")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	if err := os.Symlink(target, h.dir("link")); err != nil {
+		t.Fatal(err)
+	}
+	h.connectMain()
+	h.start(&workerv1.SessionStart{RequestId: "treq_utf8", AgentType: "codex", Directory: h.dir("link/missing")})
+	r := h.refusal()
+	if r.GetReason() != workerv1.SessionCommandRefused_REASON_BAD_DIRECTORY {
+		t.Fatalf("refusal = %v, want BAD_DIRECTORY", r)
+	}
+	if !utf8.ValidString(r.GetDetail()) {
+		t.Fatalf("detail %q is not UTF-8", r.GetDetail())
+	}
+	if !strings.Contains(r.GetDetail(), "missing") {
+		t.Fatalf("detail %q lost the reason", r.GetDetail())
+	}
+	if _, err := proto.Marshal(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{SessionCommandRefused: r}}); err != nil {
+		t.Fatalf("the refusal cannot be sent: %v", err)
 	}
 }

@@ -309,3 +309,11 @@ func TestFirstFrameMustBeHello(t *testing.T) {
 		t.Fatalf("close = %v, want %d", err, workerws.CloseProtocolViolation)
 	}
 }
+
+func TestWriteSaysWhenAFrameCannotBeEncoded(t *testing.T) {
+	bad := &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ProjectsReport{ProjectsReport: &workerv1.ProjectsReport{Root: "/home/caf\xe9"}}}
+	// Encoding fails before the connection is touched.
+	if err := workerws.Write(context.Background(), nil, bad); !errors.Is(err, workerws.ErrUnencodable) {
+		t.Fatalf("Write = %v, want ErrUnencodable", err)
+	}
+}
