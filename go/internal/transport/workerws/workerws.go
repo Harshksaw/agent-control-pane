@@ -79,6 +79,11 @@ func IsExecutionMessage(msg proto.Message) bool {
 // MaxFrameBytes bounds a single frame.
 const MaxFrameBytes = 64 << 10
 
+// MaxFilesPartBytes bounds one file browser reply part (D-047): proto.Size of
+// the whole WorkerMessage that carries it. It leaves MaxFrameBytes room to
+// spare, so a part never fails the frame limit.
+const MaxFilesPartBytes = 48 << 10
+
 // Application close codes (RFC 6455 reserves 4000-4999 for applications).
 const (
 	// CloseProtocolViolation: bad frame, missing hello, or wrong session id.

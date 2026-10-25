@@ -345,9 +345,13 @@ message ProjectsReport {
 // requires them inside the projects root or the workspace.
 //
 // Every string in these messages is UTF-8, as protobuf requires, though a
-// Linux file name may be any bytes: the worker sends such a name with each
-// invalid byte replaced by U+FFFD and invalid_name set, and refuses a path
-// that resolves to one (CODE_INVALID_NAME).
+// Linux file name may be any bytes. The control plane sends only UTF-8
+// paths: it refuses any other with 422 invalid_path before sending. The
+// worker passes every reply through one sanitizer that makes each string
+// valid, sends a name that is not valid UTF-8 or holds a control character
+// with invalid sequences and control characters replaced by U+FFFD
+// (strings.ToValidUTF8) and invalid_name set, and refuses a path that
+// resolves to such a name (CODE_INVALID_NAME).
 message FilesRequest {
   // Made by the control plane; every reply carries it.
   string request_id = 1;
@@ -368,8 +372,13 @@ message ReadFile {
   bool allow_sensitive = 2;
 }
 
-// Answers a FilesRequest. A listing or a file larger than one frame is split
-// into several replies with the same request_id; the last has last set.
+// Answers a FilesRequest in one or more replies with its request_id. The
+// final reply has last set, single replies and errors included. An error is
+// a single final reply: any parts before it are discarded. Parts are never
+// skipped; a part that cannot be queued ends the reply, and the control
+// plane's deadline answers for it. Each part, encoded as a whole
+// WorkerMessage, is at most workerws.MaxFilesPartBytes (48 KiB) by
+// proto.Size, so a frame never reaches workerws.MaxFrameBytes.
 message FilesReply {
   string request_id = 1;
   bool last = 2;
@@ -380,19 +389,22 @@ message FilesReply {
   }
 }
 
+// One folder's entries. path, root, parent and git are set on the first
+// part, truncated on the last; entries on every part.
 message DirectoryListing {
   // The folder, resolved.
   string path = 1;
-  // This part's entries: folders first, then files, by name.
+  // This part's entries. Across parts: folders first, then everything
+  // else, each by name compared case-insensitively.
   repeated Entry entries = 2;
-  // The folder had more entries than were listed. Set on the last part.
+  // The folder had more entries than were listed.
   bool truncated = 3;
-  // Set on the first part when the folder is inside a git repository.
+  // The repository holding the folder, when it is inside one.
   GitInfo git = 4;
-  // The projects root, resolved. Set on the first part.
+  // The projects root, resolved.
   string root = 5;
   // The folder above path while that is still inside the projects root or
-  // the workspace; empty at the top. Set on the first part.
+  // the workspace; empty at the top.
   string parent = 6;
 
   message Entry {
@@ -406,12 +418,14 @@ message DirectoryListing {
     bool ignored = 6;
     // A name that often holds secrets; reading it needs allow_sensitive.
     bool sensitive = 7;
-    // A symlink whose target is outside the projects root: not followed.
+    // A symlink whose target is outside both the projects root and the
+    // workspace: not followed.
     bool outside_root = 8;
     // A folder holding changed paths, deletions included.
     bool changed_inside = 9;
-    // The name is not valid UTF-8: name holds it with each invalid byte
-    // replaced by U+FFFD, and the entry cannot be opened.
+    // The real name is not valid UTF-8 or holds a control character: name
+    // holds it with invalid sequences and control characters replaced by
+    // U+FFFD (strings.ToValidUTF8), and the entry cannot be opened.
     bool invalid_name = 10;
   }
 
@@ -419,7 +433,8 @@ message DirectoryListing {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    // A symlink whose target is missing or outside the root.
+    // A symlink whose target is missing, or outside both the projects root
+    // and the workspace.
     KIND_SYMLINK = 3;
     // A socket, device or fifo.
     KIND_OTHER = 4;
@@ -447,8 +462,14 @@ message GitInfo {
   int32 behind = 5;
   // git failed or timed out: the listing has no badges.
   bool unavailable = 6;
+  // HEAD's branch has an upstream; ahead and behind count against it.
+  // False: both are 0 and mean nothing.
+  bool has_upstream = 7;
 }
 
+// The start of one file, up to the preview cap. path, size, binary and
+// truncated are set on the first part, sha256 on the last; data on every
+// part.
 message FileContent {
   // The file, resolved.
   string path = 1;
@@ -460,12 +481,13 @@ message FileContent {
   bool binary = 4;
   // The file is larger than the preview cap; only the cap was sent.
   bool truncated = 5;
-  // Hex SHA-256 of all bytes sent. Set on the last part.
+  // Hex SHA-256 of all bytes sent.
   string sha256 = 6;
 }
 
 message FilesError {
   Code code = 1;
+  // May name files: relayed, never logged.
   string detail = 2;
 
   enum Code {
@@ -480,8 +502,10 @@ message FilesError {
     CODE_SENSITIVE = 6;
     // Too many file requests in flight on this connection.
     CODE_BUSY = 7;
+    // Anything else, including the worker's own 10 s deadline.
     CODE_FAILED = 8;
-    // The path resolves to a name that is not valid UTF-8.
+    // The path resolves to a name that is not valid UTF-8 or holds a
+    // control character.
     CODE_INVALID_NAME = 9;
   }
 }

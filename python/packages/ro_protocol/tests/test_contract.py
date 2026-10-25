@@ -211,18 +211,44 @@ def test_decodes_file_browser_messages() -> None:
         "node_modules",
         "src",
         ".env",
+        "caf\ufffd.txt",
         "README.md",
         "shared",
-        "caf\ufffd.txt",
     ]
-    assert [e.invalid_name for e in listing.entries] == [False] * 5 + [True]
+    assert [e.invalid_name for e in listing.entries] == [False, False, False, True, False, False]
     assert listing.entries[1].changed_inside
     assert listing.entries[2].sensitive
-    assert listing.entries[3].git == worker_pb2.DirectoryListing.GIT_STATE_MODIFIED
-    assert listing.entries[4].kind == worker_pb2.DirectoryListing.KIND_SYMLINK
-    assert listing.entries[4].outside_root
-    content = _worker("worker_message_files_reply_content.binpb").files_reply.content
+    assert listing.entries[4].git == worker_pb2.DirectoryListing.GIT_STATE_MODIFIED
+    assert listing.entries[4].size == 12
+    assert listing.entries[5].kind == worker_pb2.DirectoryListing.KIND_SYMLINK
+    assert listing.entries[5].outside_root
+    content_reply = _worker("worker_message_files_reply_content.binpb").files_reply
+    assert content_reply.request_id == "freq_01j00000000000000000000003"
+    content = content_reply.content
+    assert content.size == 12
     assert content.data == b"hello world\n"
     assert content.sha256 == "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
     error = _worker("worker_message_files_reply_error.binpb").files_reply.error
     assert error.code == worker_pb2.FilesError.CODE_SENSITIVE
+
+
+def test_decodes_every_remaining_file_browser_field() -> None:
+    part = _worker("worker_message_files_reply_listing_first_part.binpb").files_reply
+    assert not part.last
+    git = part.listing.git
+    assert (git.ahead, git.behind, git.has_upstream, git.unavailable) == (1, 3, True, False)
+    states = worker_pb2.DirectoryListing
+    assert [(e.name, e.kind, e.git) for e in part.listing.entries] == [
+        ("assets", states.KIND_DIRECTORY, states.GIT_STATE_UNSPECIFIED),
+        ("added.go", states.KIND_FILE, states.GIT_STATE_ADDED),
+        ("conflict.txt", states.KIND_FILE, states.GIT_STATE_CONFLICTED),
+        ("events.sock", states.KIND_OTHER, states.GIT_STATE_UNSPECIFIED),
+        ("moved.md", states.KIND_FILE, states.GIT_STATE_RENAMED),
+        ("new.txt", states.KIND_FILE, states.GIT_STATE_UNTRACKED),
+    ]
+    truncated = _worker("worker_message_files_reply_listing_truncated.binpb").files_reply
+    assert truncated.last and truncated.listing.truncated and truncated.listing.git.unavailable
+    binary = _worker("worker_message_files_reply_content_binary.binpb").files_reply.content
+    assert (binary.binary, binary.truncated, binary.size, binary.data) == (True, True, 3000000, b"")
+    error = _worker("worker_message_files_reply_error_invalid_name.binpb").files_reply.error
+    assert error.code == worker_pb2.FilesError.CODE_INVALID_NAME
