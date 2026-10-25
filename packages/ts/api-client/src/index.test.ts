@@ -351,6 +351,21 @@ describe("file browser (D-047)", () => {
     ]);
   });
 
+  it("exposes 503 files_stuck when the worker's reads are blocked", async () => {
+    const problem = {
+      type: "about:blank",
+      title: "Service Unavailable",
+      status: 503,
+      code: "files_stuck",
+    };
+    const { f } = fakeFetch(503, problem, "application/problem+json");
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .listFiles("worker_x")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect(err).toMatchObject({ status: 503, problem: { code: "files_stuck" } });
+  });
+
   it("exposes the problem code of a refused read", async () => {
     const problem = {
       type: "about:blank",

@@ -30,9 +30,13 @@ import (
 // Errors from List and Read. A store.ErrNotFound means an unknown worker, or
 // another account's.
 var (
-	ErrWorkerOffline    = errors.New("the worker is not connected")
-	ErrNotSupported     = errors.New("the worker does not support the file browser; update it")
-	ErrBusy             = errors.New("too many file requests to this worker at once; try again")
+	ErrWorkerOffline = errors.New("the worker is not connected")
+	ErrNotSupported  = errors.New("the worker does not support the file browser; update it")
+	ErrBusy          = errors.New("too many file requests to this worker at once; try again")
+	// ErrStuck: all of the worker's file slots are held by reads blocked in
+	// the file system (a hung network mount). Browsing returns when they end
+	// or the worker restarts.
+	ErrStuck            = errors.New("reading files on this worker is stuck: its reads are blocked in the file system; restart the worker if it does not recover")
 	ErrInvalidPath      = errors.New("the path must be absolute or start with ~/, and be UTF-8 without control characters")
 	ErrPathNotFound     = errors.New("no such file or folder")
 	ErrOutsideRoot      = errors.New("the path is outside both the projects folder and the workspace")
@@ -412,8 +416,10 @@ func (s *Service) forget(id string) {
 	}
 }
 
-// checkPath accepts an absolute path or one starting with "~/". The worker
-// resolves it and decides whether it may be read. A path that is not UTF-8
+// checkPath accepts an absolute path or one starting with "~/", valid UTF-8,
+// without a control character: Unicode Cc (unicode.IsControl: C0, DEL and
+// C1), the same test the worker uses. The worker resolves it and decides
+// whether it may be read. A path that is not UTF-8
 // (a raw %FF in the query) is refused here: the request's protobuf string
 // could not carry it, and the failed frame would end the worker's connection.
 func checkPath(p string) error {
@@ -447,6 +453,8 @@ func workerError(e *workerv1.FilesError) error {
 		base = ErrBusy
 	case workerv1.FilesError_CODE_INVALID_NAME:
 		base = ErrInvalidName
+	case workerv1.FilesError_CODE_STUCK:
+		base = ErrStuck
 	default:
 		base = ErrWorkerFailed
 	}
@@ -468,7 +476,7 @@ func workerError(e *workerv1.FilesError) error {
 // errorCode names err for logs, without its detail, which may hold a path.
 func errorCode(err error) string {
 	for _, known := range []error{
-		ErrWorkerOffline, ErrNotSupported, ErrBusy, ErrPathNotFound, ErrOutsideRoot, ErrNotADirectory,
+		ErrWorkerOffline, ErrNotSupported, ErrBusy, ErrStuck, ErrPathNotFound, ErrOutsideRoot, ErrNotADirectory,
 		ErrNotAFile, ErrInvalidName, ErrPermissionDenied, ErrConfirmSensitive, ErrTimeout, ErrBadReply, ErrWorkerFailed,
 		context.Canceled, context.DeadlineExceeded,
 	} {

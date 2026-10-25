@@ -114,7 +114,8 @@ export interface ApiClient {
    * root. Read-only, relayed, never stored. ApiError carries problem.code:
    * not_found, worker_offline, not_supported, busy, invalid_path,
    * outside_root, not_a_directory, invalid_name, permission_denied,
-   * worker_error, worker_timeout.
+   * worker_error, files_stuck (503: the worker's reads are blocked in its
+   * file system; it needs a restart if they do not end), worker_timeout.
    */
   listFiles(workerId: string, path?: string, init?: RequestInit): Promise<DirectoryListing>;
   /**

@@ -158,6 +158,7 @@ func (e *Endpoints) fail(w http.ResponseWriter, err error) {
 		{ErrTimeout, http.StatusGatewayTimeout, "worker_timeout"},
 		{ErrBadReply, http.StatusBadGateway, "worker_error"},
 		{ErrWorkerFailed, http.StatusBadGateway, "worker_error"},
+		{ErrStuck, http.StatusServiceUnavailable, "files_stuck"},
 	} {
 		if errors.Is(err, m.err) {
 			detail := err.Error()

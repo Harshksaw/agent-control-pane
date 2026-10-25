@@ -413,6 +413,7 @@ paths:
         "409": { $ref: "#/components/responses/FilesConflict" }
         "422": { $ref: "#/components/responses/FilesUnprocessable" }
         "502": { $ref: "#/components/responses/FilesWorkerError" }
+        "503": { $ref: "#/components/responses/FilesStuck" }
         "504": { $ref: "#/components/responses/FilesTimeout" }
   /api/v1/workers/{id}/files/content:
     get:
@@ -453,6 +454,7 @@ paths:
         "409": { $ref: "#/components/responses/FilesConflict" }
         "422": { $ref: "#/components/responses/FilesUnprocessable" }
         "502": { $ref: "#/components/responses/FilesWorkerError" }
+        "503": { $ref: "#/components/responses/FilesStuck" }
         "504": { $ref: "#/components/responses/FilesTimeout" }
   /api/v1/sessions/{id}/restart:
     post:
@@ -794,7 +796,7 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     FilesUnprocessable:
       description: |
-        code is one of: invalid_path (not absolute and not starting with ~/, a control character, or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character).
+        code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -805,6 +807,12 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     FilesWorkerError:
       description: The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, or was too large (more than 4 MiB of listing or 512 KiB of file) (code worker_error)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesStuck:
+      description: |
+        code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker.
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

@@ -214,6 +214,9 @@ func TestRouteErrors(t *testing.T) {
 		{"unreadable", owner, contentPath("/home/ro-agent/secret", false), refuse(workerv1.FilesError_CODE_PERMISSION_DENIED), http.StatusForbidden, "permission_denied"},
 		{"sensitive", owner, contentPath("/home/ro-agent/.env", false), refuse(workerv1.FilesError_CODE_SENSITIVE), http.StatusConflict, "confirm_sensitive"},
 		{"worker busy", owner, listPath(""), refuse(workerv1.FilesError_CODE_BUSY), http.StatusConflict, "busy"},
+		{"worker stuck", owner, listPath(""), refuse(workerv1.FilesError_CODE_STUCK), http.StatusServiceUnavailable, "files_stuck"},
+		{"file read stuck", owner, contentPath("/home/ro-agent/a.txt", false), refuse(workerv1.FilesError_CODE_STUCK), http.StatusServiceUnavailable, "files_stuck"},
+		{"C1 control character", owner, listPath("/srv/a\u0085b"), nil, http.StatusUnprocessableEntity, "invalid_path"},
 		{"worker failed", owner, listPath(""), refuse(workerv1.FilesError_CODE_FAILED), http.StatusBadGateway, "worker_error"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

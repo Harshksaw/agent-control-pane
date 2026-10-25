@@ -309,6 +309,7 @@ func TestWorkerRefusalsBecomeErrors(t *testing.T) {
 		workerv1.FilesError_CODE_SENSITIVE:         files.ErrConfirmSensitive,
 		workerv1.FilesError_CODE_BUSY:              files.ErrBusy,
 		workerv1.FilesError_CODE_INVALID_NAME:      files.ErrInvalidName,
+		workerv1.FilesError_CODE_STUCK:             files.ErrStuck,
 		workerv1.FilesError_CODE_FAILED:            files.ErrWorkerFailed,
 		workerv1.FilesError_Code(99):               files.ErrWorkerFailed,
 	} {
@@ -341,6 +342,8 @@ func TestRequestsAreCheckedBeforeAnythingIsSent(t *testing.T) {
 		{name: "relative path", account: owner, path: "projects/website", want: files.ErrInvalidPath},
 		{name: "tilde without slash", account: owner, path: "~root", want: files.ErrInvalidPath},
 		{name: "control character", account: owner, path: "/home/ro-agent/a\nb", want: files.ErrInvalidPath},
+		{name: "DEL", account: owner, path: "/home/ro-agent/a\x7fb", want: files.ErrInvalidPath},
+		{name: "C1 control character", account: owner, path: "/home/ro-agent/a\u0085b", want: files.ErrInvalidPath},
 		{name: "not UTF-8", account: owner, path: "/home/ro-agent/caf\xe9", want: files.ErrInvalidPath},
 		{name: "too long", account: owner, path: "/" + strings.Repeat("a", 5000), want: files.ErrInvalidPath},
 		{name: "offline", account: owner, prep: func(c *fakeConns) { c.connected = false }, want: files.ErrWorkerOffline},

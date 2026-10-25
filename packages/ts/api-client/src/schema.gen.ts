@@ -258,8 +258,10 @@ export interface paths {
          *     The control plane relays the answer and never stores or logs it.
          *     Folders come first, then files, by name; at most 2,000 entries
          *     (truncated). Inside a git repository, entries carry git badges and
-         *     the listing names the branch. The answer comes within 10 seconds or
-         *     is 504. Never cached (Cache-Control: no-store).
+         *     the listing names the branch. The worker gives up after 8 seconds
+         *     (502 worker_error, for example a read stuck on a hung network file
+         *     system); no complete answer within 10 seconds is 504. Never cached
+         *     (Cache-Control: no-store).
          */
         get: operations["listFiles"];
         put?: never;
@@ -967,7 +969,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character, or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
+        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
         FilesUnprocessable: {
             headers: {
                 [name: string]: unknown;
@@ -985,8 +987,17 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The worker could not answer, or its answer was malformed or too large (code worker_error) */
+        /** @description The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, or was too large (more than 4 MiB of listing or 512 KiB of file) (code worker_error) */
         FilesWorkerError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker. */
+        FilesStuck: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1515,6 +1526,7 @@ export interface operations {
             409: components["responses"]["FilesConflict"];
             422: components["responses"]["FilesUnprocessable"];
             502: components["responses"]["FilesWorkerError"];
+            503: components["responses"]["FilesStuck"];
             504: components["responses"]["FilesTimeout"];
         };
     };
@@ -1549,6 +1561,7 @@ export interface operations {
             409: components["responses"]["FilesConflict"];
             422: components["responses"]["FilesUnprocessable"];
             502: components["responses"]["FilesWorkerError"];
+            503: components["responses"]["FilesStuck"];
             504: components["responses"]["FilesTimeout"];
         };
     };
