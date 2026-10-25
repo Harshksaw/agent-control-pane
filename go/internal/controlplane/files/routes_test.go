@@ -1,0 +1,226 @@
+package files_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"testing"
+	"time"
+
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
+)
+
+// serve runs one request through the routes as account, while answer plays
+// the worker: it gets the request the control plane sent, and replies.
+func serve(t *testing.T, account, target string, answer func(svc *files.Service, req *workerv1.FilesRequest)) *httptest.ResponseRecorder {
+	t.Helper()
+	svc, conns := newService(t, 0)
+	e := files.NewEndpoints(svc, quiet)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/workers/{id}/files", e.ListDirectory)
+	mux.HandleFunc("GET /api/v1/workers/{id}/files/content", e.ReadFile)
+
+	r := httptest.NewRequest(http.MethodGet, target, nil)
+	r = r.WithContext(accounts.WithAccount(r.Context(), accounts.Account{ID: account}))
+	w := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		mux.ServeHTTP(w, r)
+	}()
+	if answer != nil {
+		select {
+		case req := <-conns.sent:
+			answer(svc, req)
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the route sent the worker nothing")
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the route never answered")
+	}
+	return w
+}
+
+func listPath(p string) string {
+	return "/api/v1/workers/" + workerID + "/files?path=" + url.QueryEscape(p)
+}
+
+func contentPath(p string, sensitive bool) string {
+	s := "/api/v1/workers/" + workerID + "/files/content?path=" + url.QueryEscape(p)
+	if sensitive {
+		s += "&allow_sensitive=1"
+	}
+	return s
+}
+
+func TestListingJSON(t *testing.T) {
+	w := serve(t, owner, listPath(""), func(svc *files.Service, req *workerv1.FilesRequest) {
+		svc.FromWorker(context.Background(), workerID, listing(req.GetRequestId(), true, &workerv1.DirectoryListing{
+			Path: "/home/ro-agent", Root: "/home/ro-agent",
+			Entries: []*workerv1.DirectoryListing_Entry{
+				{Name: "projects", Kind: workerv1.DirectoryListing_KIND_DIRECTORY, Size: 4096},
+				{Name: ".env", Kind: workerv1.DirectoryListing_KIND_FILE, Size: 120, Sensitive: true, ModifiedUnixMs: 1761350400000, Git: workerv1.DirectoryListing_GIT_STATE_UNTRACKED},
+			},
+		}))
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body)
+	}
+	if got := w.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q, want no-store", got)
+	}
+	var got map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got["parent"] != nil || got["git"] != nil || got["root"] != "/home/ro-agent" || got["truncated"] != false {
+		t.Fatalf("listing = %v; want a null parent at the top, null git, the root", got)
+	}
+	entries := got["entries"].([]any)
+	dir, env := entries[0].(map[string]any), entries[1].(map[string]any)
+	if dir["path"] != "/home/ro-agent/projects" || dir["kind"] != "directory" || dir["size"] != nil || dir["git"] != nil || dir["modified_at"] != nil {
+		t.Fatalf("folder entry = %v", dir)
+	}
+	if env["size"] != float64(120) || env["git"] != "untracked" || env["sensitive"] != true || env["modified_at"] != "2025-10-25T00:00:00Z" {
+		t.Fatalf("file entry = %v", env)
+	}
+}
+
+func TestContentJSON(t *testing.T) {
+	t.Run("text, with invalid UTF-8 replaced", func(t *testing.T) {
+		data := []byte("caf\xe9\n")
+		w := serve(t, owner, contentPath("/home/ro-agent/a.txt", false), func(svc *files.Service, req *workerv1.FilesRequest) {
+			svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+				Path: "/home/ro-agent/a.txt", Size: 5, Data: data, Sha256: sum(data),
+			}))
+		})
+		if w.Code != http.StatusOK {
+			t.Fatalf("status %d: %s", w.Code, w.Body)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["text"] != "caf�\n" || got["binary"] != false || got["sha256"] != sum(data) {
+			t.Fatalf("content = %v", got)
+		}
+	})
+	t.Run("binary", func(t *testing.T) {
+		w := serve(t, owner, contentPath("/home/ro-agent/a.bin", false), func(svc *files.Service, req *workerv1.FilesRequest) {
+			svc.FromWorker(context.Background(), workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+				Path: "/home/ro-agent/a.bin", Size: 3, Binary: true,
+			}))
+		})
+		var got map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || got["text"] != nil || got["binary"] != true {
+			t.Fatalf("status %d, content %v; want binary with null text", w.Code, got)
+		}
+	})
+	t.Run("allow_sensitive reaches the worker", func(t *testing.T) {
+		var sent bool
+		serve(t, owner, contentPath("/home/ro-agent/.env", true), func(svc *files.Service, req *workerv1.FilesRequest) {
+			sent = req.GetRead().GetAllowSensitive()
+			svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), workerv1.FilesError_CODE_FAILED, ""))
+		})
+		if !sent {
+			t.Fatal("allow_sensitive=1 was not passed on")
+		}
+	})
+}
+
+func TestRouteErrors(t *testing.T) {
+	refuse := func(code workerv1.FilesError_Code) func(*files.Service, *workerv1.FilesRequest) {
+		return func(svc *files.Service, req *workerv1.FilesRequest) {
+			svc.FromWorker(context.Background(), workerID, refusal(req.GetRequestId(), code, ""))
+		}
+	}
+	for _, tc := range []struct {
+		name    string
+		account string
+		target  string
+		answer  func(*files.Service, *workerv1.FilesRequest)
+		status  int
+		code    string
+	}{
+		{"another account", "acct_other", listPath(""), nil, http.StatusNotFound, "not_found"},
+		{"missing path", owner, listPath("/home/ro-agent/gone"), refuse(workerv1.FilesError_CODE_NOT_FOUND), http.StatusNotFound, "not_found"},
+		{"invalid path", owner, listPath("projects"), nil, http.StatusUnprocessableEntity, "invalid_path"},
+		{"outside the root", owner, listPath("/etc"), refuse(workerv1.FilesError_CODE_OUTSIDE_ROOT), http.StatusUnprocessableEntity, "outside_root"},
+		{"not a folder", owner, listPath("/home/ro-agent/a.txt"), refuse(workerv1.FilesError_CODE_NOT_A_DIRECTORY), http.StatusUnprocessableEntity, "not_a_directory"},
+		{"not a file", owner, contentPath("/home/ro-agent", false), refuse(workerv1.FilesError_CODE_NOT_A_FILE), http.StatusUnprocessableEntity, "not_a_file"},
+		{"unreadable", owner, contentPath("/home/ro-agent/secret", false), refuse(workerv1.FilesError_CODE_PERMISSION_DENIED), http.StatusForbidden, "permission_denied"},
+		{"sensitive", owner, contentPath("/home/ro-agent/.env", false), refuse(workerv1.FilesError_CODE_SENSITIVE), http.StatusConflict, "confirm_sensitive"},
+		{"worker busy", owner, listPath(""), refuse(workerv1.FilesError_CODE_BUSY), http.StatusConflict, "busy"},
+		{"worker failed", owner, listPath(""), refuse(workerv1.FilesError_CODE_FAILED), http.StatusBadGateway, "worker_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := serve(t, tc.account, tc.target, tc.answer)
+			if w.Code != tc.status {
+				t.Fatalf("status = %d, want %d: %s", w.Code, tc.status, w.Body)
+			}
+			var p struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.Code != tc.code {
+				t.Fatalf("problem = %s, want code %q", w.Body, tc.code)
+			}
+			if got := w.Header().Get("Content-Type"); got != "application/problem+json" {
+				t.Fatalf("Content-Type = %q", got)
+			}
+		})
+	}
+}
+
+func TestRouteErrorsForTheConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		prep   func(*fakeConns)
+		status int
+		code   string
+	}{
+		{"offline", func(c *fakeConns) { c.connected = false }, http.StatusConflict, "worker_offline"},
+		{"not supported", func(c *fakeConns) { c.supported = false }, http.StatusConflict, "not_supported"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			tc.prep(conns)
+			e := files.NewEndpoints(svc, quiet)
+			r := httptest.NewRequest(http.MethodGet, listPath(""), nil)
+			r.SetPathValue("id", workerID)
+			r = r.WithContext(accounts.WithAccount(r.Context(), accounts.Account{ID: owner}))
+			w := httptest.NewRecorder()
+			e.ListDirectory(w, r)
+			var p struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &p)
+			if w.Code != tc.status || p.Code != tc.code {
+				t.Fatalf("status %d code %q, want %d %q", w.Code, p.Code, tc.status, tc.code)
+			}
+		})
+	}
+	t.Run("timeout", func(t *testing.T) {
+		conns := newFakeConns()
+		svc := files.New(ownedBy(owner), conns, 20*time.Millisecond, quiet)
+		e := files.NewEndpoints(svc, quiet)
+		r := httptest.NewRequest(http.MethodGet, listPath(""), nil)
+		r.SetPathValue("id", workerID)
+		r = r.WithContext(accounts.WithAccount(r.Context(), accounts.Account{ID: owner}))
+		w := httptest.NewRecorder()
+		e.ListDirectory(w, r)
+		if w.Code != http.StatusGatewayTimeout {
+			t.Fatalf("status %d, want 504: %s", w.Code, w.Body)
+		}
+	})
+}

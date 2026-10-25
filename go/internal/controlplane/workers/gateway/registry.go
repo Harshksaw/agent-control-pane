@@ -49,6 +49,7 @@ type Outbound struct {
 	// worker's max_terminal_sessions.
 	parallel     bool
 	maxTerminals uint32
+	files        bool // both sides listed file_browser (D-047)
 }
 
 func newOutbound(n int) *Outbound {
@@ -257,6 +258,10 @@ func (r *Registry) Send(workerID string, msg *workerv1.ControlPlaneMessage) erro
 		if !o.parallel {
 			return ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_FilesRequest:
+		if !o.files {
+			return ErrFeatureNotNegotiated
+		}
 	}
 	if !o.enqueue(msg) {
 		return ErrQueueFull
@@ -274,6 +279,18 @@ func (r *Registry) Terminals(workerID string) (connected, parallel bool, max uin
 		return false, false, 0
 	}
 	return true, o.parallel, o.maxTerminals
+}
+
+// Files reports whether the worker is connected and negotiated the file
+// browser (D-047).
+func (r *Registry) Files(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.files
 }
 
 // InstanceConflict describes hellos from a second instance of a worker,

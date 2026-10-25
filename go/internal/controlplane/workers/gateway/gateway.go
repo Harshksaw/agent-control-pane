@@ -108,6 +108,17 @@ type ExecutionHandler interface {
 	FromWorker(ctx context.Context, from Sender, msg *workerv1.WorkerMessage)
 }
 
+// FilesHandler receives a worker's file browser replies (D-047). The gateway
+// calls it only for the worker's current connection, and only when that
+// connection negotiated file_browser. Called from the connection's read loop;
+// it must not block.
+type FilesHandler interface {
+	FromWorker(ctx context.Context, workerID string, reply *workerv1.FilesReply)
+	// WorkerGone runs once when the worker's connection ends, as
+	// SessionHandler.WorkerGone does.
+	WorkerGone(ctx context.Context, workerID string)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	// mu orders conns.Add before Drain's conns.Wait: once draining is set,
@@ -119,6 +130,7 @@ type Handler struct {
 	reg            *Registry
 	sessions       SessionHandler
 	executions     ExecutionHandler
+	files          FilesHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
@@ -129,6 +141,14 @@ type Handler struct {
 // may stay silent before it is dropped.
 func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, reg: reg, sessions: sessions, sessionTimeout: sessionTimeout, log: log}
+}
+
+// WithFiles makes h serve the file browser: its welcome lists file_browser,
+// and file replies from a worker that listed it too go to f. Call it before
+// h serves any connection.
+func (h *Handler) WithFiles(f FilesHandler) *Handler {
+	h.files = f
+	return h
 }
 
 // WithExecutions makes h handle supervised runs: its welcome lists
@@ -258,6 +278,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.managedRuns = h.executions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns)
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
+	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
 	go func() {
@@ -282,6 +303,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.executions != nil {
 		features = append(features, workerws.FeatureManagedRuns)
+	}
+	if h.files != nil {
+		features = append(features, workerws.FeatureFileBrowser)
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -355,13 +379,18 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	stopWriter()
 	<-writerDone
 	unregister(func() {
-		if h.sessions == nil {
+		if h.sessions == nil && h.files == nil {
 			return
 		}
 		// Like closeSession, this must run even during shutdown.
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		h.sessions.WorkerGone(goneCtx, workerID)
+		if h.sessions != nil {
+			h.sessions.WorkerGone(goneCtx, workerID)
+		}
+		if h.files != nil {
+			h.files.WorkerGone(goneCtx, workerID)
+		}
 	})
 	h.closeSession(log, welcome.SessionID, reason)
 }
@@ -436,6 +465,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.sessions.FromWorker(ctx, workerID, &msg) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_FilesReply:
+			wd.Kick()
+			if h.files == nil || !out.files {
+				log.Debug("ignoring a file browser reply on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, workerID, b.FilesReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

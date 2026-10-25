@@ -50,6 +50,9 @@ const (
 	// A browser's request to start or end a terminal session (D-035). Held
 	// in memory and named in ledger events; no table.
 	TerminalRequest Prefix = "treq"
+
+	// A file browser request to a worker (D-047). Held in memory only.
+	FilesRequest Prefix = "freq"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -59,7 +62,7 @@ func Known() []Prefix {
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
 		Account, LoginSession, JoinCode, WorkerCredential, ApprovalRequest,
-		TerminalRequest,
+		TerminalRequest, FilesRequest,
 	}
 }
 
