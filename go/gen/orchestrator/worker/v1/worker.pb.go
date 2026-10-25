@@ -405,28 +405,34 @@ const (
 	FilesError_CODE_PERMISSION_DENIED FilesError_Code = 5
 	// A sensitive name without allow_sensitive.
 	FilesError_CODE_SENSITIVE FilesError_Code = 6
-	// Too many file requests in flight on this connection.
+	// All 4 of the worker's file slots are taken; try again shortly. The
+	// slots belong to the worker, not to a connection.
 	FilesError_CODE_BUSY FilesError_Code = 7
 	// Anything else, including the worker's own 8 s deadline.
 	FilesError_CODE_FAILED FilesError_Code = 8
 	// The path resolves to a name that is not valid UTF-8 or holds a
 	// control character.
 	FilesError_CODE_INVALID_NAME FilesError_Code = 9
+	// All 4 slots are held by reads past their deadline, blocked in the
+	// file system (a hung network mount): nothing more is served until one
+	// returns or the worker restarts.
+	FilesError_CODE_STUCK FilesError_Code = 10
 )
 
 // Enum value maps for FilesError_Code.
 var (
 	FilesError_Code_name = map[int32]string{
-		0: "CODE_UNSPECIFIED",
-		1: "CODE_NOT_FOUND",
-		2: "CODE_OUTSIDE_ROOT",
-		3: "CODE_NOT_A_DIRECTORY",
-		4: "CODE_NOT_A_FILE",
-		5: "CODE_PERMISSION_DENIED",
-		6: "CODE_SENSITIVE",
-		7: "CODE_BUSY",
-		8: "CODE_FAILED",
-		9: "CODE_INVALID_NAME",
+		0:  "CODE_UNSPECIFIED",
+		1:  "CODE_NOT_FOUND",
+		2:  "CODE_OUTSIDE_ROOT",
+		3:  "CODE_NOT_A_DIRECTORY",
+		4:  "CODE_NOT_A_FILE",
+		5:  "CODE_PERMISSION_DENIED",
+		6:  "CODE_SENSITIVE",
+		7:  "CODE_BUSY",
+		8:  "CODE_FAILED",
+		9:  "CODE_INVALID_NAME",
+		10: "CODE_STUCK",
 	}
 	FilesError_Code_value = map[string]int32{
 		"CODE_UNSPECIFIED":       0,
@@ -439,6 +445,7 @@ var (
 		"CODE_BUSY":              7,
 		"CODE_FAILED":            8,
 		"CODE_INVALID_NAME":      9,
+		"CODE_STUCK":             10,
 	}
 )
 
@@ -2381,8 +2388,9 @@ func (x *ProjectsReport) GetTruncated() bool {
 // paths: it refuses any other with 422 invalid_path before sending. The
 // worker passes every reply's strings through one sanitizer, in two steps:
 // strings.ToValidUTF8 replaces each run of invalid bytes with one U+FFFD,
-// then each control character (C0 U+0000-U+001F, DEL U+007F, C1
-// U+0080-U+009F) becomes U+FFFD. A name changed by it has invalid_name set.
+// then each control character becomes U+FFFD. A control character is
+// Unicode Cc (C0 U+0000-U+001F, DEL U+007F, C1 U+0080-U+009F; Go's
+// unicode.IsControl), the same test everywhere paths and names are checked. A name changed by it has invalid_name set.
 // A path that resolves to such a name is refused (CODE_INVALID_NAME).
 // Replies are matched by connection and request_id: a reply arriving on
 // another connection than its request is dropped.
@@ -3463,11 +3471,11 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x04data\x18\x03 \x01(\fR\x04data\x12\x16\n" +
 	"\x06binary\x18\x04 \x01(\bR\x06binary\x12\x1c\n" +
 	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x16\n" +
-	"\x06sha256\x18\x06 \x01(\tR\x06sha256\"\xc1\x02\n" +
+	"\x06sha256\x18\x06 \x01(\tR\x06sha256\"\xd1\x02\n" +
 	"\n" +
 	"FilesError\x12;\n" +
 	"\x04code\x18\x01 \x01(\x0e2'.orchestrator.worker.v1.FilesError.CodeR\x04code\x12\x16\n" +
-	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xdd\x01\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\xed\x01\n" +
 	"\x04Code\x12\x14\n" +
 	"\x10CODE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eCODE_NOT_FOUND\x10\x01\x12\x15\n" +
@@ -3478,7 +3486,10 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x0eCODE_SENSITIVE\x10\x06\x12\r\n" +
 	"\tCODE_BUSY\x10\a\x12\x0f\n" +
 	"\vCODE_FAILED\x10\b\x12\x15\n" +
-	"\x11CODE_INVALID_NAME\x10\tB\xf3\x01\n" +
+	"\x11CODE_INVALID_NAME\x10\t\x12\x0e\n" +
+	"\n" +
+	"CODE_STUCK\x10\n" +
+	"B\xf3\x01\n" +
 	"\x1acom.orchestrator.worker.v1B\vWorkerProtoP\x01ZNgithub.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1;workerv1\xa2\x02\x03OWX\xaa\x02\x16Orchestrator.Worker.V1\xca\x02\x16Orchestrator\\Worker\\V1\xe2\x02\"Orchestrator\\Worker\\V1\\GPBMetadata\xea\x02\x18Orchestrator::Worker::V1b\x06proto3"
 
 var (

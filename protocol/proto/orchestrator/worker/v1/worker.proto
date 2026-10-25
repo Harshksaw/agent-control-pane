@@ -349,8 +349,9 @@ message ProjectsReport {
 // paths: it refuses any other with 422 invalid_path before sending. The
 // worker passes every reply's strings through one sanitizer, in two steps:
 // strings.ToValidUTF8 replaces each run of invalid bytes with one U+FFFD,
-// then each control character (C0 U+0000-U+001F, DEL U+007F, C1
-// U+0080-U+009F) becomes U+FFFD. A name changed by it has invalid_name set.
+// then each control character becomes U+FFFD. A control character is
+// Unicode Cc (C0 U+0000-U+001F, DEL U+007F, C1 U+0080-U+009F; Go's
+// unicode.IsControl), the same test everywhere paths and names are checked. A name changed by it has invalid_name set.
 // A path that resolves to such a name is refused (CODE_INVALID_NAME).
 // Replies are matched by connection and request_id: a reply arriving on
 // another connection than its request is dropped.
@@ -506,12 +507,17 @@ message FilesError {
     CODE_PERMISSION_DENIED = 5;
     // A sensitive name without allow_sensitive.
     CODE_SENSITIVE = 6;
-    // Too many file requests in flight on this connection.
+    // All 4 of the worker's file slots are taken; try again shortly. The
+    // slots belong to the worker, not to a connection.
     CODE_BUSY = 7;
     // Anything else, including the worker's own 8 s deadline.
     CODE_FAILED = 8;
     // The path resolves to a name that is not valid UTF-8 or holds a
     // control character.
     CODE_INVALID_NAME = 9;
+    // All 4 slots are held by reads past their deadline, blocked in the
+    // file system (a hung network mount): nothing more is served until one
+    // returns or the worker restarts.
+    CODE_STUCK = 10;
   }
 }
