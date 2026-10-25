@@ -420,3 +420,34 @@ func TestGitTakesNamesLiterally(t *testing.T) {
 		t.Fatalf("inside %q: git %v, inner %v", ":(top)", l.GetGit(), entryByName(l, "inner"))
 	}
 }
+
+// The git commands of one listing share one budget, a cache miss included:
+// three commands each well inside it still run out of it together.
+func TestGitSharesOneBudgetPerListing(t *testing.T) {
+	root, workspace := testTree(t)
+	repo := filepath.Join(root, "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slow := filepath.Join(filepath.Dir(root), "slow-git")
+	write(t, slow, []byte(fmt.Sprintf("#!/bin/sh\nsleep 0.4\nexec %q \"$@\"\n", real)))
+	if err := chmodX(slow); err != nil {
+		t.Fatal(err)
+	}
+	// rev-parse, then status and check-ignore side by side: about 0.8 s.
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: slow, GitTimeout: 600 * time.Millisecond})
+	start := time.Now()
+	l, _, _ := ask(t, s, p, listMsg("req_1", repo))
+	if !l.GetGit().GetUnavailable() {
+		t.Fatalf("git = %v; want unavailable once the listing's budget ran out", l.GetGit())
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("listing took %v", d)
+	}
+	s2, p2 := newService(t, Config{Roots: roots(t, root, workspace), Git: slow, GitTimeout: 3 * time.Second})
+	if l, _, _ := ask(t, s2, p2, listMsg("req_2", repo)); l.GetGit().GetUnavailable() {
+		t.Fatal("unavailable with the budget to spare")
+	}
+}

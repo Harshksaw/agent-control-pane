@@ -36,11 +36,12 @@ const (
 	// BinaryCheckBytes is how much of a file is searched for a NUL byte.
 	BinaryCheckBytes = 8 << 10
 	// MaxInFlight is how many file requests may run at once; more are
-	// refused with CODE_BUSY. A request past its deadline keeps its slot
-	// until its read really returns, so at most this many can ever be stuck
-	// on a hung file system.
+	// refused with CODE_BUSY. The slots belong to the service, not to a
+	// connection. A request past its deadline keeps its slot until its read
+	// really returns, so at most this many can ever be stuck on a hung file
+	// system; when all are, requests are refused with CODE_STUCK.
 	MaxInFlight = 4
-	// GitTimeout bounds each git command.
+	// GitTimeout is the budget for all the git commands of one listing.
 	GitTimeout = 3 * time.Second
 	// RepoCacheFor is how long a folder's repository root is remembered.
 	RepoCacheFor = 60 * time.Second
@@ -100,8 +101,8 @@ type Service struct {
 	closed bool
 	// inFlight counts the requests holding a slot, from this connection or
 	// an earlier one: a read stuck on a hung file system holds its slot
-	// across a reconnect.
-	inFlight int
+	// across a reconnect. stuck counts those of them past their deadline.
+	inFlight, stuck int
 }
 
 // conn is one connection's share of the service.
@@ -186,8 +187,9 @@ func (s *Service) Handle(msg *workerv1.ControlPlaneMessage) {
 		s.log.Warn("file request without a usable request id dropped", slog.Int("request_id_bytes", len(id)))
 		return
 	case s.inFlight >= s.cfg.MaxInFlight:
+		allStuck := s.stuck >= s.cfg.MaxInFlight
 		s.mu.Unlock()
-		s.refuseBusy(c, id)
+		s.refuseBusy(c, id, allStuck)
 		return
 	}
 	s.inFlight++
@@ -215,12 +217,39 @@ func (s *Service) release() {
 	s.inFlight--
 }
 
-// refuseBusy answers a request over the limit. Handle must not block, so a
-// full queue drops the refusal, and the call times out on the control plane.
-func (s *Service) refuseBusy(c *conn, id string) {
-	code := workerv1.FilesError_CODE_BUSY
+// holdUntilDone keeps a request's slot until its work returns, on behalf of
+// a request that ended first (its deadline, or its connection). From the
+// request's deadline on, the slot counts as stuck.
+func (s *Service) holdUntilDone(answered <-chan result, deadline time.Time, free func()) {
+	t := time.NewTimer(time.Until(deadline))
+	defer t.Stop()
+	select {
+	case <-answered:
+		free()
+		return
+	case <-t.C:
+	}
+	s.mu.Lock()
+	s.stuck++
+	s.mu.Unlock()
+	<-answered
+	s.mu.Lock()
+	s.stuck--
+	s.mu.Unlock()
+	free()
+}
+
+// refuseBusy answers a request when every slot is taken: CODE_STUCK when
+// every one is held by work past its deadline, which only its return or a
+// worker restart frees, else CODE_BUSY. Handle must not block, so a full
+// queue drops the refusal, and the call times out on the control plane.
+func (s *Service) refuseBusy(c *conn, id string, allStuck bool) {
+	code, detail := workerv1.FilesError_CODE_BUSY, "too many file requests are running on this worker"
+	if allStuck {
+		code, detail = workerv1.FilesError_CODE_STUCK, "every file request slot is held by a read blocked in the file system"
+	}
 	s.log.Info("file request refused", slog.String("request_id", id), slog.String("code", code.String()))
-	if !c.send(frames(id, failure(code, "too many file requests are running on this worker"))[0]) {
+	if !c.send(frames(id, failure(code, detail))[0]) {
 		s.log.Warn("outbound queue full; file request refusal dropped", slog.String("request_id", id))
 	}
 }
@@ -230,7 +259,8 @@ func (s *Service) refuseBusy(c *conn, id string) {
 // first, until the work on it really returns.
 func (s *Service) serve(c *conn, req *workerv1.FilesRequest) {
 	defer s.work.Done()
-	ctx, cancel := context.WithTimeout(c.ctx, s.cfg.RequestTimeout)
+	deadline := time.Now().Add(s.cfg.RequestTimeout)
+	ctx, cancel := context.WithDeadline(c.ctx, deadline)
 	defer cancel()
 	free := sync.OnceFunc(s.release)
 	// handedOff is set when the slot's release is left to the goroutine
@@ -258,7 +288,7 @@ func (s *Service) serve(c *conn, req *workerv1.FilesRequest) {
 		case <-answered:
 		default:
 			handedOff = true
-			go func() { <-answered; free() }()
+			go s.holdUntilDone(answered, deadline, free)
 		}
 		if c.ctx.Err() != nil {
 			log.Info("file request dropped: the connection ended")

@@ -85,8 +85,9 @@ func TestBusyBeyondFourInFlight(t *testing.T) {
 
 // At its deadline a request is answered CODE_FAILED "timed out", but its
 // slot stays taken until the read really returns: at most MaxInFlight reads
-// are ever stuck, across a reconnect too, and later requests are busy. The
-// late result is dropped.
+// are ever stuck, across a reconnect too. Once every slot is held so,
+// requests are refused CODE_STUCK; once one read returns, they are served.
+// The late results are dropped.
 func TestDeadlineAnswersAndKeepsTheSlot(t *testing.T) {
 	root, workspace := testTree(t)
 	f := filepath.Join(root, "f")
@@ -115,14 +116,14 @@ func TestDeadlineAnswersAndKeepsTheSlot(t *testing.T) {
 		t.Fatalf("answered after %v", d)
 	}
 	// The stuck reads still hold every slot, on this connection and the next.
-	if _, _, ferr := ask(t, s, p, readMsg("next", f, false)); ferr.GetCode() != workerv1.FilesError_CODE_BUSY {
-		t.Fatalf("with four reads stuck: %v, want CODE_BUSY", ferr)
+	if _, _, ferr := ask(t, s, p, readMsg("next", f, false)); ferr.GetCode() != workerv1.FilesError_CODE_STUCK {
+		t.Fatalf("with four reads stuck: %v, want CODE_STUCK", ferr)
 	}
 	s.Disconnected()
 	p2 := newPeer()
 	s.Connected([]string{workerws.FeatureFileBrowser}, p2.send)
-	if _, _, ferr := ask(t, s, p2, listMsg("after_reconnect", root)); ferr.GetCode() != workerv1.FilesError_CODE_BUSY {
-		t.Fatalf("after a reconnect with four reads stuck: %v, want CODE_BUSY", ferr)
+	if _, _, ferr := ask(t, s, p2, listMsg("after_reconnect", root)); ferr.GetCode() != workerv1.FilesError_CODE_STUCK {
+		t.Fatalf("after a reconnect with four reads stuck: %v, want CODE_STUCK", ferr)
 	}
 
 	// The reads return: their slots are free, and their results dropped.
@@ -347,5 +348,64 @@ func TestConcurrentRequestsAndReconnects(t *testing.T) {
 	s.Connected([]string{workerws.FeatureFileBrowser}, p.send)
 	if l, _, ferr := ask(t, s, p, listMsg("final", root)); ferr != nil || len(l.GetEntries()) != 20 {
 		t.Fatalf("after reconnects: %v, %v", l, ferr)
+	}
+}
+
+// Slots taken by work still inside its deadline are busy, not stuck, even
+// when the others are stuck; and a request whose connection ends keeps its
+// slot until its work returns.
+func TestBusyIsNotStuck(t *testing.T) {
+	root, workspace := testTree(t)
+	f := filepath.Join(root, "f")
+	write(t, f, []byte("x"))
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), RequestTimeout: 300 * time.Millisecond})
+	stuckGate, slowGate := newGate(), newGate()
+	t.Cleanup(stuckGate.release)
+	t.Cleanup(slowGate.release)
+	var n atomic.Int32
+	s.readHook = func() {
+		switch k := n.Add(1); {
+		case k <= MaxInFlight-1:
+			stuckGate.hook()
+		case k == MaxInFlight:
+			slowGate.hook()
+		}
+	}
+	for i := range MaxInFlight - 1 {
+		s.Handle(readMsg(fmt.Sprintf("stuck_%d", i), f, false))
+	}
+	stuckGate.waitEntered(t, MaxInFlight-1)
+	for i := range MaxInFlight - 1 {
+		p.wait(t, fmt.Sprintf("stuck_%d", i)) // timed out
+	}
+	// The fourth read starts now, and its connection ends at once.
+	s.Handle(readMsg("slow", f, false))
+	slowGate.waitEntered(t, 1)
+	s.Disconnected()
+	p2 := newPeer()
+	s.Connected([]string{workerws.FeatureFileBrowser}, p2.send)
+	if _, _, ferr := ask(t, s, p2, readMsg("busy", f, false)); ferr.GetCode() != workerv1.FilesError_CODE_BUSY {
+		t.Fatalf("three stuck, one inside its deadline: %v, want CODE_BUSY", ferr)
+	}
+	// Past its deadline, the fourth is stuck too, though its connection is gone.
+	time.Sleep(400 * time.Millisecond)
+	if _, _, ferr := ask(t, s, p2, readMsg("stuck", f, false)); ferr.GetCode() != workerv1.FilesError_CODE_STUCK {
+		t.Fatalf("four past their deadline: %v, want CODE_STUCK", ferr)
+	}
+	if len(p.replies("slow")) != 0 || len(p2.replies("slow")) != 0 {
+		t.Fatal("a request whose connection ended was answered")
+	}
+	slowGate.release()
+	deadline := time.After(5 * time.Second)
+	for i := 0; ; i++ {
+		_, _, ferr := ask(t, s, p2, listMsg(fmt.Sprintf("later_%d", i), root))
+		if ferr == nil {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("the returned read's slot was never freed: %v", ferr)
+		case <-time.After(10 * time.Millisecond):
+		}
 	}
 }

@@ -27,8 +27,7 @@ const maxGitOutput = 32 << 20
 const waitDelay = time.Second
 
 var (
-	errGitTimeout = errors.New("git timed out")
-	errGitFailed  = errors.New("git failed")
+	errGitFailed = errors.New("git failed")
 )
 
 // gitResult is what git says about a listed folder's entries. info is nil
@@ -57,9 +56,14 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", "repository owned by another user"))
 		return gitResult{info: &workerv1.GitInfo{Unavailable: true}}
 	}
+	// One budget for every git command of this listing, a cache miss
+	// included, so a listing stays well inside the request's deadline.
+	parent := ctx
+	ctx, cancel := context.WithTimeout(ctx, s.cfg.GitTimeout)
+	defer cancel()
 	top, err := s.repoRoot(ctx, dir)
 	if err != nil {
-		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", reason(err)))
+		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", reason(parent, err)))
 		return gitResult{info: &workerv1.GitInfo{Unavailable: true}}
 	}
 	unavailable := gitResult{info: &workerv1.GitInfo{RepoRoot: top, Unavailable: true}}
@@ -96,7 +100,7 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 	}()
 	wg.Wait()
 	if err := errors.Join(stErr, ignErr); err != nil {
-		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", reason(err)))
+		log.Info("git unavailable for a listing; sent without badges", slog.String("reason", reason(parent, err)))
 		return unavailable
 	}
 	states, inside := badges(st.changes, rel)
@@ -110,12 +114,13 @@ func (s *Service) gitFor(ctx context.Context, log *slog.Logger, dir string, name
 }
 
 // reason names a git failure for the log, which never holds git's output.
-func reason(err error) string {
+// request is the request's context, which outlives the listing's git budget.
+func reason(request context.Context, err error) string {
 	switch {
-	case errors.Is(err, errGitTimeout):
-		return "timeout"
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case request.Err() != nil:
 		return "request ended"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
 	}
 	return "git failed"
 }
@@ -221,13 +226,11 @@ func (s *Service) checkIgnore(ctx context.Context, top, rel string, names []stri
 // index, and core.fsmonitor is off, so no monitor daemon starts and no hook
 // runs.
 func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int, args ...string) ([]byte, error) {
-	cmdCtx, cancel := context.WithTimeout(ctx, s.cfg.GitTimeout)
-	defer cancel()
 	full := append([]string{
 		"--no-optional-locks", "-C", dir,
 		"-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
 	}, args...)
-	cmd := exec.CommandContext(cmdCtx, s.cfg.Git, full...)
+	cmd := exec.CommandContext(ctx, s.cfg.Git, full...)
 	cmd.Env = append(gitEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0")
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
@@ -237,11 +240,8 @@ func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int,
 	killGroup(cmd)
 	cmd.WaitDelay = waitDelay
 	err := cmd.Run()
-	if cmdCtx.Err() != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, errGitTimeout
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
 	}
 	if err != nil {
 		var exit *exec.ExitError
