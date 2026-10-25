@@ -70,6 +70,7 @@ def _worker(name: str) -> worker_pb2.WorkerMessage:
         # FilesReply.part (6) comes before listing (3); Python writes them in
         # number order. Both are valid encodings: compare the messages.
         assert worker_pb2.WorkerMessage.FromString(again) == msg
+        assert len(again) == len(data)
     else:
         assert again == data
     return msg
@@ -257,7 +258,7 @@ def test_decodes_every_remaining_file_browser_field() -> None:
     assert truncated.last and truncated.listing.truncated and truncated.listing.git.unavailable
     last_part = _worker("worker_message_files_reply_listing_last_part.binpb").files_reply
     assert (last_part.part, last_part.last, last_part.listing.truncated) == (1, True, True)
-    assert [e.name for e in last_part.listing.entries] == ["README.md"]
+    assert [(e.name, e.size) for e in last_part.listing.entries] == [("README.md", 12)]
     binary = _worker("worker_message_files_reply_content_binary.binpb").files_reply.content
     assert (binary.binary, binary.truncated, binary.size, binary.data) == (True, True, 3000000, b"")
     error = _worker("worker_message_files_reply_error_invalid_name.binpb").files_reply.error

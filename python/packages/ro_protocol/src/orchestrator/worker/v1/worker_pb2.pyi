@@ -496,6 +496,7 @@ class FilesError(_message.Message):
         CODE_BUSY: _ClassVar[FilesError.Code]
         CODE_FAILED: _ClassVar[FilesError.Code]
         CODE_INVALID_NAME: _ClassVar[FilesError.Code]
+        CODE_STUCK: _ClassVar[FilesError.Code]
     CODE_UNSPECIFIED: FilesError.Code
     CODE_NOT_FOUND: FilesError.Code
     CODE_OUTSIDE_ROOT: FilesError.Code
@@ -506,6 +507,7 @@ class FilesError(_message.Message):
     CODE_BUSY: FilesError.Code
     CODE_FAILED: FilesError.Code
     CODE_INVALID_NAME: FilesError.Code
+    CODE_STUCK: FilesError.Code
     CODE_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]
     code: FilesError.Code

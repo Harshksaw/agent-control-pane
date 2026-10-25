@@ -166,9 +166,10 @@ message FilesError {
     CODE_NOT_A_FILE = 4;
     CODE_PERMISSION_DENIED = 5;  // the worker's user cannot read it
     CODE_SENSITIVE = 6;          // a sensitive name without allow_sensitive
-    CODE_BUSY = 7;               // too many requests in flight
+    CODE_BUSY = 7;               // the worker's 4 slots are taken; try again
     CODE_FAILED = 8;             // anything else, the worker's 8 s deadline included
     CODE_INVALID_NAME = 9;       // resolves to a name not UTF-8 or with a control character
+    CODE_STUCK = 10;             // all 4 slots held by reads blocked past their deadline
   }
 }
 ```
@@ -221,8 +222,10 @@ workspace. A missing path is `CODE_NOT_FOUND`.
     path, deletions included, lies under it.
   - `git check-ignore --stdin -z`, fed only the listed names, sets
     `ignored`.
-  - Each git command has a 3 s timeout. On failure or timeout the listing is
-    sent without badges and `git.unavailable` is set.
+  - The git commands of one listing share one 3 s budget, a cache miss
+    included, so a listing stays well inside the 8 s deadline. On failure or
+    when the budget runs out the listing is sent without badges and
+    `git.unavailable` is set.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
 
@@ -238,7 +241,9 @@ that cleans every string field (`path`, `root`, `parent`, `repo_root`,
 steps: `strings.ToValidUTF8(s, "\uFFFD")` replaces each *run* of invalid
 bytes with one U+FFFD, then each control character (C0 U+0000–U+001F, DEL
 U+007F, C1 U+0080–U+009F) is replaced by U+FFFD; `ToValidUTF8` alone leaves
-control characters in place. F2 tests it by walking every string field with
+control characters in place. "Control character" means Unicode Cc
+(`unicode.IsControl`) everywhere: the control plane's `invalid_path`,
+`ResolvePath`'s `CODE_INVALID_NAME` and this sanitizer use the same test. F2 tests it by walking every string field with
 protoreflect. Paths in details are quoted with `%q`. Each part carries its
 index in `part`, from 0.
 
@@ -251,17 +256,22 @@ index in `part`, from 0.
 - At most `MaxPreviewBytes` = 512 KiB are sent, `truncated` set if the file
   is larger; `sha256` covers the bytes sent.
 
-**Limits and queues.** At most 4 file requests run at a time per
-connection; more are refused with `CODE_BUSY`. Each request has an 8 s
-deadline on the worker, shorter than the control plane's 10 s so that its
-answer arrives first: at the deadline it is answered `CODE_FAILED` "timed
-out". Its slot stays taken until the operation really returns, so a read
-blocked on a hung network file system keeps counting: at most 4 such reads
-are ever stuck, and later requests get `CODE_BUSY` instead of piling up
-blocked threads. The late result is dropped. Replies go on the data
+**Limits and queues.** The worker's files service has 4 slots, shared by
+all its connections and kept across reconnects; a request when all are
+taken is refused with `CODE_BUSY`. Each request has an 8 s deadline on the
+worker, shorter than the control plane's 10 s so that its answer arrives
+first: at the deadline it is answered `CODE_FAILED` "timed out". Its slot
+stays taken until the operation really returns, so a read blocked on a hung
+network file system keeps counting, and no reconnect frees it: at most 4
+such reads exist per worker process, never more. When all 4 slots are held
+by reads past their deadline, requests are refused with `CODE_STUCK`
+instead of `CODE_BUSY`: browsing on this worker is stopped until a read
+returns or the worker restarts, and the browser says so. The late result is
+dropped. Replies go on the data
 queue, so heartbeats and announces keep their priority; a maximum-size
 preview is about eleven frames. Each part is built to stay within
-`MaxFilesPartBytes`. Requests are dropped when the connection closes.
+`MaxFilesPartBytes`. When a connection closes, replies still queued for it
+are dropped; the operations behind them keep their slots until they return.
 
 ### 4.3 Control plane
 
@@ -321,14 +331,15 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 404 | `not_found` | Unknown or another account's worker; a missing path |
 | 409 | `worker_offline` | No live connection |
 | 409 | `not_supported` | The hello lacked `file_browser` (update the worker) |
-| 409 | `busy` | Four calls in flight for this worker |
+| 409 | `busy` | Four calls in flight for this worker, or the worker's 4 slots are taken (`CODE_BUSY`) |
 | 409 | `confirm_sensitive` | A sensitive name without `allow_sensitive=1` |
 | 422 | `invalid_path` | Neither absolute nor `~/`, a control character, or not valid UTF-8; refused before sending |
 | 422 | `outside_root` | Outside the projects root and the workspace |
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
 | 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
-| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a part whose index is not the next, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s deadline included |
+| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s "timed out" included |
+| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by reads blocked in the file system; browsing returns when they end or the worker restarts |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
 OpenAPI and `@ro/api-client` are regenerated (`task generate`).
@@ -356,6 +367,9 @@ when offline) so the UI knows before asking.
   dimmed, with the tooltip "This name has characters that cannot be shown,
   so it cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
+  Every name is shown isolated (`<bdi>`, or `unicode-bidi: isolate`), so a
+  right-to-left override in a name (`invoice\u202Etxt.exe`) cannot reorder
+  the text around it. The sanitizer keeps such characters; they are not Cc.
 - **Refresh:** a button; when the window regains focus; and when the active
   tab's agent goes from working to idle (its activity status), which is when
   files have usually just changed. No polling.
@@ -373,7 +387,9 @@ terminal stays mounted and connected), closed with Esc or its close button.
   confirmation states.
 
 **States:** "Update this worker to browse files" (`not_supported`), offline,
-busy (retry once after 1 s, then say so), timeout, permission denied.
+busy (retry once after 1 s, then say so), timeout, worker error, permission
+denied, and stuck (`files_stuck`): "Reading files on this worker is stuck,
+probably on a network folder. Restart the worker to browse again."
 
 ### 4.7 Failure cases
 
@@ -387,8 +403,8 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed |
 | A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
 | `?path=` with bytes that are not UTF-8 (`%FF`) | 422 `invalid_path`; nothing reaches the worker |
-| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, so at most 4 hang and later requests get 409 `busy`; the late result is dropped |
-| A part lost on the way (a frame dropped as unencodable) | The next part's index shows the gap: 502 `worker_error`, never a listing with entries missing |
+| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, across reconnects. Once all 4 slots are held so, requests get 503 `files_stuck` and the browser asks for a worker restart; the late result is dropped |
+| A part lost on the way (a frame dropped as unencodable) | If a later part arrives, its index shows the gap: 502 `worker_error` at once. If the lost part was the last, nothing follows: 504 `worker_timeout` at 10 s. Never a listing with entries missing |
 | Worker on v0.3.0 | 409 `not_supported`; the panel says to update |
 
 ## 5. Out of scope for v1
