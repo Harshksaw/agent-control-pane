@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -161,7 +162,7 @@ func (m *Manager) adopt(ctx context.Context) {
 			continue
 		}
 		agent, dir := in.Options[slots.OptionAgent], in.Options[slots.OptionDir]
-		if _, err := agents.Get(agent); err != nil || !isDir(dir) {
+		if _, err := agents.Get(agent); err != nil || !utf8.ValidString(dir) || !isDir(dir) {
 			m.log.Warn("not adopting a tmux session that records no usable agent and folder",
 				slog.String("tmux_session", in.Name), slog.String("agent_type", agent), slog.String("workspace_dir", dir))
 			continue

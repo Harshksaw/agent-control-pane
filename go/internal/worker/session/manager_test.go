@@ -434,6 +434,11 @@ func TestManagerAdoptsRunningAgents(t *testing.T) {
 		{Name: "work", Options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: os.TempDir()}},
 		{Name: "ro-ijkl", Options: map[string]string{slots.OptionAgent: "future-agent", slots.OptionDir: os.TempDir()}},
 	}
+	// A folder that is not UTF-8, left by an older worker: its announce could
+	// not be sent, so the slot would count towards the limit unseen (#99).
+	if bad := filepath.Join(t.TempDir(), "caf\xe9"); os.Mkdir(bad, 0o755) == nil {
+		adopt = append(adopt, pty.SessionInfo{Name: "ro-mnop", Options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: bad}})
+	}
 	h := newHarness(t, 4, adopt)
 	h.connect(parallel)
 	var names []string
@@ -510,5 +515,27 @@ func TestManagerRefusalDetailsAreUTF8(t *testing.T) {
 	}
 	if _, err := proto.Marshal(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{SessionCommandRefused: r}}); err != nil {
 		t.Fatalf("the refusal cannot be sent: %v", err)
+	}
+}
+
+// The main slot's folder and tmux name go into the announce, a protobuf
+// string: a name that is not UTF-8 must stop the worker at startup, not
+// leave it connected with no terminal (#99).
+func TestValidateRefusesNamesThatAreNotUTF8(t *testing.T) {
+	ok := session.Config{Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: t.TempDir()}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid config refused: %v", err)
+	}
+	bad := filepath.Join(t.TempDir(), "caf\xe9")
+	if err := os.Mkdir(bad, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	for name, cfg := range map[string]session.Config{
+		"RO_WORKSPACE_DIR": {Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: bad},
+		"RO_TMUX_SESSION":  {Agent: "codex", TmuxSession: "ro-\xff", WorkspaceDir: ok.WorkspaceDir},
+	} {
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s not UTF-8: Validate = %v, want an error naming it", name, err)
+		}
 	}
 }

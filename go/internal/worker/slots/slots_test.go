@@ -48,6 +48,10 @@ func TestDecideMain(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	notUTF8 := filepath.Join(root, "caf\xe9")
+	if err := os.Mkdir(notUTF8, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
 	cfg := slots.Slot{Agent: "claude-code", Dir: workspace}
 	choice := slots.Choice{Agent: "codex", Dir: website, SetAt: time.Now().UTC(), EnvAgent: "claude-code", EnvDir: workspace}
 
@@ -79,6 +83,11 @@ func TestDecideMain(t *testing.T) {
 		{
 			name: "running session whose recorded folder is gone",
 			tmux: fakeTmux{exists: true, options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: filepath.Join(root, "gone")}},
+			cfg:  cfg, want: cfg, source: slots.FromUnrecorded,
+		},
+		{
+			name: "running session whose recorded folder is not UTF-8",
+			tmux: fakeTmux{exists: true, options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: notUTF8}},
 			cfg:  cfg, want: cfg, source: slots.FromUnrecorded,
 		},
 		{
