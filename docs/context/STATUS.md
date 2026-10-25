@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-24 (**new: #97, workspace UI (U14), ready after two challenges, owner to merge** (head `57ffbdd`). Also waiting on the owner's admin merge: #94 (A2), #91 (deploy hardening), #93 (clipboard/links), #95 (Run Control, D-044) and #96 (agent environment, D-045). Then the VPS CI install (C5). Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
+Last updated: 2026-10-24, night (**#94, #91, #93, #95 and #96 merged** by the owner, 04:31 UTC 25 Oct; `main` at `e10376d`. **Open: #97, workspace UI (U14)**, ready after two challenges, but it now needs a rebase on #95, which also edits `app-shell.tsx`. Next for the owner: the VPS CI install (C5), now unblocked by #91. Next for Claude Code: the credential-boundary design (#41-2, F-01), then A4. Earlier: see the log)
 
 ## Where we are
 
@@ -105,8 +105,8 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 #92).
 
 **Branches (23 Oct):** 47 merged local branches deleted with `git branch -d`.
-- Open PRs: `deploy/auto-main-hardening` (#91),
-  `terminal/clipboard-and-hyperlinks` (#93), `fix/runs-a2-findings` (#94).
+- Open PRs: `ui/u14-workspace-space` (#97). #91, #93, #94, #95 and #96
+  merged 24 Oct (night).
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Superseded, waiting for the owner to force-delete (`git branch -D`; the
   permission check refuses it): `ui/mobile-responsive` (in `main`; local
@@ -135,19 +135,20 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    checks passed by hand on the new heads, #91 `f3b6a1b` and #94 `4028305`
    (throwaway Postgres on :5441/:5442). D-044 records Run
    Control, with Codex's spec and plan.
-1. **Owner: admin-merge #94, #91, #93, #95 and #96** (all ready, checks green) (`gh pr merge N --merge
-   --admin`; Claude Code's permission check refuses merges).
+1. **Done 24 Oct (night):** the owner admin-merged #94, #91, #93, #95 and #96
+   (`main` at `e10376d`). Each was checked by hand on its own head; the merged
+   state has not been checked as a whole, and `ro-ci` is not installed yet.
 2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
    `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
    up-to-date `main`, with the first-install checklist in
    `infra/ci/README.md`. Remove the stale D-033 `ro-deploy` user (commands
-   in #91). Install only after #91 merges.
+   in #91). #91 is merged, so this can go ahead.
 3. **C5 part 2 (Claude Code):** the VPS signing key's public half into
    `keys.go`; branch protection takes `ro-ci`'s statuses.
 4. **Automatic deploys and the first release since v0.3.0:** green `main`
    deploys (D-040/D-041); a `v*` tag cuts a release, so workers get
    parallel terminals (D-035) and self-update.
-5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` ready, owner to merge** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
+5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` merged 24 Oct** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
    `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
    executions (A5-4). Then the credential-boundary design (#41-2: files
    such as `~/.config/gh/hosts.yml`, a separate user, review F-01) before
@@ -166,7 +167,7 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
    focus mode, collapsible Details. **Ready, owner to merge** (head `57ffbdd`): first challenge FAIL (focus mode came back after a reconnect; ⌘K guard untested), fixed in `be62191`; second challenge PASS; `57ffbdd` closes its LOW (shortcut test keys one at a time). Follow-up: check on a real phone whether the soft keyboard hides the terminal's bottom rows. #95 also edits
    `app-shell.tsx`; whichever merges second needs a small rebase.
 10. **In parallel with 5–7: the Run Control rebrand** (D-044): **#95**
-    `ui/run-control-brand` **ready, owner to merge** (head `f82eda6`; `f82eda6` fixes two CodeRabbit plan-doc threads). Second
+    `ui/run-control-brand` **merged 24 Oct** (head `f82eda6`; `f82eda6` fixes two CodeRabbit plan-doc threads). Second
     challenge PASS on `70ca7d8` (the "end-to-end" stream claim, "nothing sits
     between", tests for the header label and mark, icon drift test, padlock
     emoji all fixed; mutations fail as they should); `53a5601` is a one-line

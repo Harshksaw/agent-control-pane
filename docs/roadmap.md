@@ -28,7 +28,7 @@ flowchart LR
         au["Accounts, join codes, worker secrets<br/>(D-009, PR #21–#38)"]
         dep["Hosted at cockpit.harshsaw.ca<br/>(D-014, D-019), open sign-up,<br/>browser connect (D-029)"]
         ag["Codex + OpenCode agents,<br/>installer menus, releases v0.1–v0.3"]
-        fl["Fleet dashboard, workspace,<br/>rename + icons, tags + notes API,<br/>mobile layout, terminal copy + links"]
+        fl["Fleet dashboard, workspace,<br/>rename + icons, tags + notes API,<br/>mobile layout, terminal copy + links,<br/>Run Control brand (D-044)"]
         par["Parallel agents backend<br/>(D-035, PR #75–#81)"]
         sr["Supervised-run backend A2–A6:<br/>runs tables, ACP executor, cgroups,<br/>stop + recovery, approvals (D-021–D-028)"]
         f1 --> p1 --> au --> dep --> ag --> fl
@@ -38,7 +38,7 @@ flowchart LR
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["Merge #94 · A2 fixes<br/>#91 · deploy hardening<br/>#93 · clipboard + links"]
+        prs["Rebase + merge #97 · workspace UI (U14)<br/>(#91, #93–#96 merged 24 Oct)"]
         ci["Install VPS CI + signing key<br/>(D-036, C5)"]
         prs --> ci
     end
@@ -50,7 +50,7 @@ flowchart LR
         a4["Reconnect + backoff (A4)"]
         a8["Run service + routes (A7/A8)"]
         rui["Run UI: approvals, diff,<br/>budget, five-second review"]
-        ui["Parallel-agent UI, tags + notes UI,<br/>dashboard 1.5, Run Control brand (D-044)"]
+        ui["Parallel-agent UI, tags + notes UI,<br/>dashboard 1.5"]
         em["Email verification,<br/>password reset"]
         rel --> env --> a4 --> a8 --> rui
     end
@@ -288,7 +288,7 @@ Next, in order (agreed 23 Oct; details in `docs/context/STATUS.md`):
 
 | # | Step | Who |
 |---|---|---|
-| 1 | Merge #94, #91, #93 | Owner |
+| 1 | ✅ Merge #94, #91, #93, #95, #96 (24 Oct) | Owner |
 | 2–4 | Install VPS CI, adopt its signing key, branch protection on `ro-ci`, automatic deploys, first release since v0.3.0 | Owner, then Claude Code |
 | 5 | Agent environment (A5-4), then the credential boundary (#41-2, F-01) before real-agent runs | Claude Code |
 | 6 | Reconnect and backoff (A4, F-22) | Claude Code |
