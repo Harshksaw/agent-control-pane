@@ -799,3 +799,30 @@ func TestWelcomeOffersTheStampedRelease(t *testing.T) {
 		}
 	}
 }
+
+// A frame that cannot be encoded, such as a folder that is not UTF-8, is
+// dropped; the worker's connection stays up and the next frame arrives (#99).
+func TestUnencodableFrameIsDroppedNotTheConnection(t *testing.T) {
+	tg, reg := startGateway(t, newFakeSessions(nil))
+	w := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureParallelTerminals)
+
+	bad := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: &workerv1.SessionStart{
+		RequestId: "treq_bad", AgentType: "codex", Directory: "/home/caf\xe9",
+	}}}
+	if err := reg.Send(w.id, bad); err != nil {
+		t.Fatal(err)
+	}
+	good := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionEnd{SessionEnd: &workerv1.SessionEnd{
+		RequestId: "treq_good", SessionId: testSessionID,
+	}}}
+	if err := reg.Send(w.id, good); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.read().GetSessionEnd(); got.GetRequestId() != "treq_good" {
+		t.Fatalf("worker read %v, want the frame after the unencodable one", got)
+	}
+	w.write(w.heartbeat(1))
+	if ack := w.read().GetHeartbeatAck(); ack == nil {
+		t.Fatal("no heartbeat ack: the connection did not survive")
+	}
+}

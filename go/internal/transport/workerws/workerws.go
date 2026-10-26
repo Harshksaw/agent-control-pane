@@ -125,11 +125,18 @@ func Read(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
 	return nil
 }
 
-// Write sends msg as one binary frame.
+// ErrUnencodable means a frame could not be encoded, for example because a
+// string field holds bytes that are not UTF-8. Nothing was written and the
+// connection is as it was: a writer drops the frame, not the connection,
+// which the same frame would only drop again.
+var ErrUnencodable = errors.New("the frame cannot be encoded")
+
+// Write sends msg as one binary frame. An error wrapping ErrUnencodable
+// means nothing was sent.
 func Write(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		return err
+		return errors.Join(ErrUnencodable, err)
 	}
 	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()

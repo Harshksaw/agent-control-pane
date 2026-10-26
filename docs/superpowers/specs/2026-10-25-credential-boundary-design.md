@@ -1,0 +1,267 @@
+# Credential boundary for supervised runs (#41-2, F-01)
+
+Status: **approved 25 Oct (D-049),** with question 1 answered "run user
+only". Nothing here is built yet; next is CB1.
+
+## 1. Goal
+
+A supervised run gives an agent a task and walks away (`docs/product.md`).
+Before any real-agent run (A0), the agent must not be able to use the
+owner's authority or escape its stop. Today it can do both:
+
+- **Credentials.** D-045 strips the worker's ambient variables, but the
+  agent runs as the worker's user, so the files and sockets stay in reach:
+  `~/.ssh`, `~/.config/gh/hosts.yml`, `~/.git-credentials`, the worker's
+  `rowk_` secret, the owner's tmux server (commands typed there run outside
+  the scope with the full environment), the user manager (by setting
+  `XDG_RUNTIME_DIR` itself), and the worker's `/proc/<pid>/environ`.
+- **The stop (new, §3).** A same-user agent can move itself into another
+  of the user's cgroups and survive a stop that the executor then reports
+  as verified.
+- **The host (F-01).** On the production VPS every service, and the worker
+  if it ran there, is `ubuntu`, which is in `sudo`, `docker` and `adm`.
+
+The fear this kills: **⚠ irreversible damage** (a push, a token used, the
+host owned) and **■ wedged and can't stop it**.
+
+## 2. What already exists
+
+- D-026: one systemd user scope per execution; host isolation is labelled
+  "not a sandbox".
+- D-045: the agent's environment minus a denylist; interactive terminals
+  untouched; "not a credential boundary".
+- Design §7: `ISOLATION_HOST` (worktree, shared `.git`) and
+  `ISOLATION_CONTAINER` (Milestone C, `git clone --no-local`).
+- Design §8: a per-execution agent config directory (`CLAUDE_CONFIG_DIR`,
+  `CODEX_HOME`) holding a copy of the provider sign-in; the copy is TODO
+  (A0).
+- `scripts/install.sh` run as root creates `ro-agent` (no sudo, lingering)
+  and runs the worker as that user.
+
+## 3. Facts checked on the VPS (25 Oct)
+
+Ubuntu 24.04.3, kernel 6.17 (aarch64), systemd 255, git 2.43, sudo with
+`env_reset` and `use_pty`.
+
+| # | Probe | Result |
+|---|---|---|
+| S1 | Unprivileged user namespaces | Blocked: `kernel.apparmor_restrict_unprivileged_userns=1`; `unshare --user` refused. `bwrap` absent, and no AppArmor profile allows it |
+| S2 | Stop a scope (worker user's manager) holding `sudo -u nobody sleep` | Both processes killed: systemd kills the cgroup, whatever the uid |
+| S3 | Same-user process moves itself into another leaf scope of the user | **Moved; survived the stop of its own scope** |
+| S4 | Other-user process (`nobody`) tries the same | Refused |
+
+S3 is a hole in today's `ISOLATION_HOST`: the verified-stop check sees an
+empty scope. A target is easy to find (the worker's own service cgroup, a
+tmux scope).
+
+CB1, the same day, with `nobody` standing in for `ro-run` and the worker's
+group membership simulated (`setpriv --regid`):
+
+| # | Probe | Result |
+|---|---|---|
+| S5 | Line-delimited JSON-RPC through `sudo -n -u nobody -- env -i …` over pipes, 5 rounds up to 80 KB | Works; no tty despite `use_pty`; the agent sees only the allowlisted variables |
+| S6 | Worker owns a `2770` dir whose group it is **not** in | The kernel drops setgid; new files lose the group. **The worker user must be in `ro-runs`** |
+| S7 | Agent's git in a clone owned by the worker | "dubious ownership" until `safe.directory = *`; then commits, files `0660` group `ro-runs` |
+| S8 | Worker runs `git status` **inside** the clone after the agent set `core.fsmonitor` | **The agent's command ran as the worker** |
+| S9 | Worker fetches from the clone with `--upload-pack` run as the run user, after the agent planted hooks, `uploadpack.packObjectsHook`, `core.fsmonitor`, and locked its new objects `0600` | Fetch works; nothing fired; diffs computed in the worker's own repository fire nothing either |
+| S10 | Remove a run directory | The worker cannot (the agent can make its dirs `0700`); the run user can |
+
+## 4. Options
+
+| Option | Files and sockets | Stop | Cost |
+|---|---|---|---|
+| bubblewrap / user namespaces | hidden | as today (S3 open unless PID ns + cgroup ns) | needs a root-installed AppArmor profile on Ubuntu ≥ 23.10 (S1); not on every distro |
+| Landlock (+ seccomp) | file reads limited; pathname Unix sockets (tmux) not covered on most kernels | S3 open | per-kernel ABI checks; network rules coarse |
+| Container, rootful Docker | hidden | complete | the worker needs `docker` = root (F-01 again) |
+| Container, rootless Podman | hidden | complete | Milestone C; image per agent; arm64 image work |
+| **Separate run user** | kernel permissions: other user's 0700/0750 dirs, sockets, `/proc/<pid>/environ` | **complete, and S3 closed** (S2, S4) | root once, at install; a sudoers line |
+
+**Recommended: a separate run user now** (Part A), rootless containers stay
+Milestone C. It needs no kernel features, works on every Linux with sudo,
+and closes the stop hole as a side effect.
+
+## 5. Part A: the run user
+
+### 5.1 Users and the one privilege
+
+- **Worker user** (`ro-agent` from the root installer, or whoever ran the
+  installer): runs `ro-worker`, interactive terminals and the Home agent,
+  exactly as today.
+- **Run user** `ro-run`, created by the installer as root: no login shell
+  password, no sudo, not in `docker`/`adm`, primary group `ro-runs`.
+- **The worker user is also in `ro-runs`** (S6), so the runs root's setgid
+  holds and the worker can read what the agent writes. The group is used
+  only under the runs root.
+- **One sudoers line**, `/etc/sudoers.d/ro-run` (0440, `visudo -c`
+  checked):
+
+  ```text
+  ro-agent ALL=(ro-run:ro-runs) NOPASSWD: ALL
+  ```
+
+  The worker user may run anything *as `ro-run`*, never as root. That is
+  the safe direction: `ro-run` holds less than `ro-agent`. Nothing lets
+  `ro-run` act as `ro-agent`.
+
+### 5.2 Starting the agent
+
+The scope stays in the worker user's manager (D-026); inside it:
+
+```text
+systemd-run --user --scope … -- sudo -n -u ro-run -g ro-runs -- \
+  /usr/bin/env -i <allowlist> <agent> <args>
+```
+
+- **Environment: an allowlist,** now that it sits on a real boundary
+  (D-045 left this open): `PATH`, `LANG`/`LC_*`, `TERM`, `HOME` and
+  `TMPDIR` (§5.3), the provider variables D-045 keeps, and the adapter's
+  `AgentSpec.Env`. `sudo`'s `env_reset` already clears the rest.
+- The recorded PID is `sudo`'s; a stop kills the whole cgroup (S2), and the
+  agent cannot leave it (S4).
+- `sudo` runs from the worker with pipes, not a terminal, so `use_pty` does
+  not apply (S5).
+
+### 5.3 The run's files
+
+- **Runs root** `RO_RUNS_DIR`, default `/var/lib/remote-orchestrator/runs`,
+  created by the installer: owner `ro-agent`, group `ro-runs`, mode `2770`
+  (setgid). Outside the worker's home and state directory, so the `rowk_`
+  secret is never next to a run.
+- Per execution, `<id>/`: `repo/` (the clone), `home/` (the agent's `HOME`:
+  no `.ssh`, no `gh`, no git credentials), `tmp/` (`TMPDIR`),
+  `agent-config/` (design §8's copy, files `0640`).
+- **A clone, not a worktree** (as design §7's container column):
+  `git clone --no-local --single-branch --branch <base>` by the worker,
+  `core.sharedRepository=group`. The agent never sees the source
+  repository's hooks, other branches or object store, which today's
+  worktree exposes.
+- **The worker never runs git inside a run's clone** (S8): the clone's
+  config and attributes are the agent's, and `core.fsmonitor`, diff and
+  filter drivers or a pager there run as whoever runs git. Every read goes
+  through a fetch.
+- **Results back:** the worker fetches the run's commits into a repository
+  it controls, with the clone's side run as the run user (S9):
+
+  ```text
+  git -C <source> fetch --upload-pack="sudo -n -u ro-run -- git upload-pack" \
+    <run>/repo +refs/heads/*:refs/ro/<id>/*
+  ```
+
+  Anything the agent configured in the clone then runs only with the
+  agent's own rights. Diffs (D-024) are computed in the worker's
+  repository, never in the clone. The branch `ro/<id>` the owner sees is
+  created there from the fetched ref.
+- **Clean-up** runs as the run user (`sudo -n -u ro-run rm -rf <run>`),
+  since the agent can make its files unremovable by the worker (S10).
+- **git ownership:** the clone's top directory is owned by `ro-agent`, so
+  the agent's git sees "dubious ownership" (S7). `ro-run`'s global config
+  gets `safe.directory = *` (git 2.43 has no path-prefix form); harmless
+  for a user that only ever works in runs.
+
+### 5.4 What it does and does not keep out
+
+Out of reach for the agent:
+
+- the worker user's home, state directory and `rowk_` secret;
+- the owner's and the worker's git, SSH and `gh` credentials;
+- the worker's tmux server (`/tmp/tmux-<uid>` is `0700`);
+- the worker user's manager and bus (`/run/user/<uid>` is `0700`);
+- the worker's `/proc/<pid>/environ` (another uid);
+- other cgroups: it cannot leave its scope (S4) or signal the worker.
+
+Still in reach, said plainly in "What this does not protect you from":
+
+- **the network**, and so its own provider token (design §8);
+- **world-readable files** on the host;
+- **other runs on the same worker:** they share `ro-run` and the group, so
+  one run can read another's clone and credential copy. All runs on a
+  worker belong to one account (one owner). Per-run users are later work.
+
+### 5.5 Where it is offered
+
+- **Linux with systemd and sudo, installed as root.** The worker reports a
+  new isolation, `ISOLATION_RUN_USER` (additive, field value 3), once its
+  self-check passes: `sudo -n -u ro-run true`, the runs root's owner and
+  mode, and `ro-run` not in `sudo`/`docker`/`adm`.
+- **Installed as an ordinary user, or macOS:** only `ISOLATION_HOST`.
+  `ro-worker setup-run-user` (run with sudo) adds the run user later.
+- **Owner decides (§9, open question 1):** whether `ISOLATION_HOST`
+  remains available for supervised runs at all. Recommendation: no
+  real-agent run on `ISOLATION_HOST`; it stays for tests and the fake
+  agent, labelled "same user: not a boundary, stop not guaranteed".
+- **Interactive terminals and the Home agent are unchanged:** the owner
+  works there with the worker user's environment on purpose (D-045,
+  D-046).
+
+### 5.6 Smaller fixes that go with it
+
+- `prctl(PR_SET_DUMPABLE, 0)` in `ro-worker` at start, so same-user
+  processes (interactive agents) cannot read its environment or memory
+  through `/proc` (D-045's follow-up).
+- `ISOLATION_HOST` end reports: after S3 the executor cannot claim a
+  verified stop for a same-user agent. Report "verified (scope only)", or
+  unverified, per the owner's answer to question 1.
+
+## 6. Part B: the production host (F-01)
+
+The VPS runs the hosted control plane and dashboard; a worker there is the
+owner's own.
+
+- `ro-control-plane` and `ro-web` under their own system users
+  (`ro-control-plane`, `ro-web`), not in `sudo`, `docker` or `adm`.
+- The control plane's Postgres role owns only `ro_prod`; no host login
+  uses it; the database's superuser password is not on disk for any
+  service user.
+- A worker on the VPS is installed through the root installer, so it runs
+  as `ro-agent` with `ro-run` (Part A), never as `ubuntu`.
+- `ro-backup` as its own user with read access to the database dump role
+  only.
+- `ubuntu` keeps `sudo` for the owner's administration; nothing the
+  product runs uses it.
+
+Owner tasks (host), with Claude Code writing the units and
+`infra/deploy/install.sh` changes.
+
+## 7. Tasks
+
+- [ ] CB1 Spike on the VPS, recorded in §3. **Done 25 Oct with `nobody`
+      (S5–S10):** pipes through `sudo`, clone, fetch back, `safe.directory`,
+      group modes, clean-up. **Left:** repeat with a real `ro-run` (needs
+      root: the owner creates the user, or CB2 does), OAuth refresh on a
+      copied Claude/Codex sign-in (design §8; needs a real sign-in), and
+      S3/S4 with the real executor (CB3's tests).
+- [ ] CB2 `scripts/install.sh` as root: create `ro-run`, `ro-runs`, the
+      runs root and the sudoers line; `ro-worker setup-run-user` for later.
+      Tests in `infra/deploy/tests`.
+- [ ] CB3 Executor: `RunUserContainment` (clone, homes, allowlist env,
+      `sudo` wrap, fetch back, cleanup), the self-check, hello advertises
+      `ISOLATION_RUN_USER`. Race-clean tests; Linux-only tests for S3/S4.
+- [ ] CB4 Protocol: `ISOLATION_RUN_USER = 3` (additive, `buf breaking`
+      clean); control plane accepts and prefers it; API and UI label.
+- [ ] CB5 `PR_SET_DUMPABLE` in `ro-worker`; `ISOLATION_HOST` end reports
+      per question 1.
+- [ ] CB6 Part B units and `infra/deploy/install.sh`; owner applies them.
+- [ ] CB7 Docs: "What this does not protect you from", the install page.
+
+## 8. Out of scope
+
+- Egress filtering, and keeping the provider token secret from the agent.
+- Per-run users, and isolation between runs of one worker.
+- macOS run users.
+- Containers (Milestone C stays as designed, rootless).
+- Interactive terminals and the Home agent as a boundary.
+
+## 9. Decisions to record if approved
+
+1. **Supervised real-agent runs need `ISOLATION_RUN_USER`;** `ISOLATION_HOST`
+   is for tests and the fake agent, and no longer reports a verified stop.
+   *(Owner's choice; the alternative keeps `ISOLATION_HOST` for real runs
+   with a "same user" label.)*
+2. A separate run user, entered by a sudoers line that allows only
+   `ro-run`, is the credential boundary; user namespaces, Landlock and
+   rootful Docker are ruled out for it.
+3. Runs work in a `--no-local` clone under `RO_RUNS_DIR`, and their branch
+   is fetched back; the source repository is never shared with the agent.
+4. The run's environment becomes an allowlist.
+5. Production services run under their own users, none in `sudo`,
+   `docker` or `adm` (F-01).

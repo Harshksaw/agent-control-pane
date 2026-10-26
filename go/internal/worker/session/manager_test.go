@@ -12,6 +12,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
+
+	"google.golang.org/protobuf/proto"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
@@ -431,6 +434,13 @@ func TestManagerAdoptsRunningAgents(t *testing.T) {
 		{Name: "work", Options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: os.TempDir()}},
 		{Name: "ro-ijkl", Options: map[string]string{slots.OptionAgent: "future-agent", slots.OptionDir: os.TempDir()}},
 	}
+	// A folder that is not UTF-8, left by an older worker: its announce could
+	// not be sent, so the slot would count towards the limit unseen (#99).
+	if bad := filepath.Join(t.TempDir(), "caf\xe9"); os.Mkdir(bad, 0o755) == nil {
+		adopt = append(adopt, pty.SessionInfo{Name: "ro-mnop", Options: map[string]string{slots.OptionAgent: "codex", slots.OptionDir: bad}})
+	} else {
+		t.Log("this file system refuses a name that is not UTF-8; that case is not covered here")
+	}
 	h := newHarness(t, 4, adopt)
 	h.connect(parallel)
 	var names []string
@@ -477,6 +487,59 @@ func TestManagerComparesResolvedFolders(t *testing.T) {
 		h.start(&workerv1.SessionStart{RequestId: "treq_1", AgentType: "codex", Directory: dir})
 		if r := h.refusal(); r.GetReason() != workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE {
 			t.Fatalf("start in %s, the main folder's target: %v, want FOLDER_IN_USE", dir, r)
+		}
+	}
+}
+
+// A folder through a symlink to a name that is not UTF-8, with a missing
+// last part: the file system's error quotes the raw path. The refusal must
+// still be sendable, or its frame fails and drops the connection (#99).
+func TestManagerRefusalDetailsAreUTF8(t *testing.T) {
+	h := newHarness(t, 4, nil)
+	target := h.dir("caf\xe9")
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	if err := os.Symlink(target, h.dir("link")); err != nil {
+		t.Fatal(err)
+	}
+	h.connectMain()
+	h.start(&workerv1.SessionStart{RequestId: "treq_utf8", AgentType: "codex", Directory: h.dir("link/missing")})
+	r := h.refusal()
+	if r.GetReason() != workerv1.SessionCommandRefused_REASON_BAD_DIRECTORY {
+		t.Fatalf("refusal = %v, want BAD_DIRECTORY", r)
+	}
+	if !utf8.ValidString(r.GetDetail()) {
+		t.Fatalf("detail %q is not UTF-8", r.GetDetail())
+	}
+	if !strings.Contains(r.GetDetail(), "missing") {
+		t.Fatalf("detail %q lost the reason", r.GetDetail())
+	}
+	if _, err := proto.Marshal(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionCommandRefused{SessionCommandRefused: r}}); err != nil {
+		t.Fatalf("the refusal cannot be sent: %v", err)
+	}
+}
+
+// The main slot's folder and tmux name go into the announce, a protobuf
+// string: a name that is not UTF-8 must stop the worker at startup, not
+// leave it connected with no terminal (#99).
+func TestValidateRefusesNamesThatAreNotUTF8(t *testing.T) {
+	ok := session.Config{Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: t.TempDir()}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid config refused: %v", err)
+	}
+	cases := map[string]session.Config{
+		"RO_TMUX_SESSION": {Agent: "codex", TmuxSession: "ro-\xff", WorkspaceDir: ok.WorkspaceDir},
+	}
+	// The folder exists, so only the UTF-8 check can refuse it.
+	if bad := filepath.Join(t.TempDir(), "caf\xe9"); os.Mkdir(bad, 0o755) == nil {
+		cases["RO_WORKSPACE_DIR"] = session.Config{Agent: "codex", TmuxSession: "ro-main", WorkspaceDir: bad}
+	} else {
+		t.Log("this file system refuses a name that is not UTF-8; RO_WORKSPACE_DIR is not covered here")
+	}
+	for name, cfg := range cases {
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s not UTF-8: Validate = %v, want an error naming it", name, err)
 		}
 	}
 }

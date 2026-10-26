@@ -291,6 +291,12 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 				return
 			case msg := <-out.ch:
 				if err := workerws.Write(writerCtx, conn, msg); err != nil {
+					if errors.Is(err, workerws.ErrUnencodable) {
+						// A bug upstream, never the content: say which body.
+						h.log.Error("dropped a frame that cannot be encoded", slog.String(logging.WorkerID, workerID),
+							slog.String("body", fmt.Sprintf("%T", msg.GetBody())), slog.Any("error", err))
+						continue
+					}
 					// The read loop sees the closed connection and ends.
 					_ = conn.CloseNow()
 					return
