@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix, `83ae727`. **open:** **#98** file-browser protocol, **ready to merge** at `ab1bbe2` (fourth challenge PASS, 4 LOW; the owner merges, with `--admin` since `main` has moved); #100 F3 (`42a1d52`) and #102 F2 (`f9b5ebc`) both contain `ab1bbe2` and get their own challenges once #98 merges; **#101** P8 agent tabs, challenge running; branch `spec/file-browser-tighten` (`64eea33`) holds spec/proto-comment tightening found uncommitted, a follow-up PR after #98. Next for the owner: merge #98, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 (`42a1d52`) and #102 F2 (`f9b5ebc`), challenges running; **#101** P8 agent tabs, challenge PASS with 4 LOW, builder fixing them, then a delta challenge; **#103** spec tightening found uncommitted after #98 (spec and comments only), needs a challenge. The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
