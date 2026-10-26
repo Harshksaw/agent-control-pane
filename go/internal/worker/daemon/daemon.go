@@ -59,6 +59,9 @@ type Config struct {
 	// ProjectsDir is the root the browser may choose agent folders under
 	// (RO_PROJECTS_DIR); empty means the home directory.
 	ProjectsDir string
+	// RunsDir is where supervised runs keep their clones (RO_RUNS_DIR,
+	// D-049). The file browser never runs git at or under it.
+	RunsDir string
 	// MaxTerminals is how many agents may run at once, the main one
 	// included (RO_MAX_TERMINALS, default 4).
 	MaxTerminals int
@@ -107,6 +110,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
+		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
 		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
 	}
 	c.Session = session.Config{
@@ -213,7 +217,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	// The file browser (D-047) needs the folders it may show.
 	var fileBrowser *files.Service
 	if mcfg.Roots != nil {
-		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots}, log)
+		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
 		defer func() { _ = fileBrowser.Close() }()
 	}
 	cred, err := identity.LoadCredential(cfg.StateDir)

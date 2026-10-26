@@ -6,7 +6,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -250,47 +249,20 @@ func gitLogger(t *testing.T) (git string, calls func() []string) {
 	}
 }
 
-// A repository another user owns is never given to git: its config could
-// name programs git would run as the worker (D-049).
-func TestGitNeverRunsInAnotherUsersRepository(t *testing.T) {
-	root, workspace := testTree(t)
-	repo := filepath.Join(root, "repo")
-	newRepo(t, repo, map[string]string{"a": "a\n"})
-	git, calls := gitLogger(t)
-	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
-	s.owned = func(path string) bool { return path != filepath.Join(repo, ".git") }
-	l, _, _ := ask(t, s, p, listMsg("req_1", repo))
-	if !l.GetGit().GetUnavailable() || len(calls()) != 0 {
-		t.Fatalf("git = %v, git ran %v; want unavailable and no git", l.GetGit(), calls())
-	}
-	s.owned = func(path string) bool { return path != repo }
-	l, _, _ = ask(t, s, p, listMsg("req_2", filepath.Join(repo)))
-	if !l.GetGit().GetUnavailable() || len(calls()) != 0 {
-		t.Fatalf("git = %v, git ran %v; want unavailable and no git", l.GetGit(), calls())
-	}
-	if !ownedByMe(repo) {
-		t.Fatal("ownedByMe(a folder the test made) = false")
-	}
-	if os.Getuid() != 0 && ownedByMe("/") {
-		t.Fatal("ownedByMe(/) = true")
-	}
-}
-
-// The repository root is asked once per folder per RepoCacheFor, and git
-// is never asked about a folder in no repository.
-func TestGitRepoRootIsCached(t *testing.T) {
+// rev-parse and the ownership check run on every listing, nothing is
+// cached; git is never asked about a folder in no repository; and every
+// command carries the flags, and every one after rev-parse is pinned to the
+// checked git dir and top level.
+func TestGitRunsRevParseOnEveryListingWithTheFlags(t *testing.T) {
 	root, workspace := testTree(t)
 	repo := filepath.Join(root, "repo")
 	newRepo(t, repo, map[string]string{"a": "a\n"})
 	mkdir(t, filepath.Join(root, "plain"))
 	git, calls := gitLogger(t)
-	var mu sync.Mutex
-	now := time.Unix(1_000_000, 0)
-	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git, Now: clock})
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
 	revParses := func() (n int) {
 		for _, c := range calls() {
-			if strings.Contains(c, "rev-parse") {
+			if strings.Contains(c, "_rev-parse_") {
 				n++
 			}
 		}
@@ -298,28 +270,37 @@ func TestGitRepoRootIsCached(t *testing.T) {
 	}
 	ask(t, s, p, listMsg("req_1", repo))
 	ask(t, s, p, listMsg("req_2", repo))
-	if n := revParses(); n != 1 {
-		t.Fatalf("rev-parse ran %d times for two listings, want 1", n)
-	}
-	mu.Lock()
-	now = now.Add(RepoCacheFor + time.Second)
-	mu.Unlock()
-	ask(t, s, p, listMsg("req_3", repo))
 	if n := revParses(); n != 2 {
-		t.Fatalf("rev-parse ran %d times after the cache expired, want 2", n)
+		t.Fatalf("rev-parse ran %d times for two listings, want 2", n)
 	}
 	before := len(calls())
-	if l, _, _ := ask(t, s, p, listMsg("req_4", filepath.Join(root, "plain"))); l.GetGit() != nil || len(calls()) != before {
+	if l, _, _ := ask(t, s, p, listMsg("req_3", filepath.Join(root, "plain"))); l.GetGit() != nil || len(calls()) != before {
 		t.Fatalf("a folder in no repository: git %v, git ran", l.GetGit())
 	}
+	pin := "--git-dir=" + filepath.Join(repo, ".git") + "_--work-tree=" + repo + "_"
 	for _, c := range calls() {
-		for _, flag := range []string{"--no-optional-locks", "core.fsmonitor=false"} {
+		for _, flag := range []string{"--no-optional-locks", "_core.fsmonitor=false_", "_core.hooksPath=/dev/null_", "_safe.directory=_"} {
 			if !strings.Contains(c, flag) {
 				t.Errorf("git ran without %s: %s", flag, c)
 			}
 		}
-		if strings.Contains(c, "_status_") && !strings.Contains(c, "--literal-pathspecs") {
-			t.Errorf("git status ran without --literal-pathspecs: %s", c)
+		switch {
+		case strings.Contains(c, "_rev-parse_"):
+			if strings.Contains(c, "--git-dir") || !strings.Contains(c, "--literal-pathspecs") {
+				t.Errorf("rev-parse was pinned, or ran without --literal-pathspecs: %s", c)
+			}
+		case strings.Contains(c, "_status_"):
+			for _, flag := range []string{pin, "--literal-pathspecs", "--ignore-submodules=all", "_--_."} {
+				if !strings.Contains(c, flag) {
+					t.Errorf("git status ran without %s: %s", flag, c)
+				}
+			}
+		case strings.Contains(c, "_check-ignore_"):
+			if !strings.Contains(c, pin) {
+				t.Errorf("git check-ignore was not pinned: %s", c)
+			}
+		default:
+			t.Errorf("unexpected git command: %s", c)
 		}
 	}
 }
@@ -421,7 +402,7 @@ func TestGitTakesNamesLiterally(t *testing.T) {
 	}
 }
 
-// The git commands of one listing share one budget, a cache miss included:
+// The git commands of one listing share one budget, rev-parse included:
 // three commands each well inside it still run out of it together.
 func TestGitSharesOneBudgetPerListing(t *testing.T) {
 	root, workspace := testTree(t)

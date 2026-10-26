@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 )
@@ -127,6 +128,7 @@ func TestReadRefusals(t *testing.T) {
 	write(t, outside, []byte("o"))
 	symlink(t, outside, filepath.Join(root, "out"))
 	symlink(t, filepath.Join(root, "nowhere"), filepath.Join(root, "dangling"))
+	symlink(t, filepath.Join(root, "loop"), filepath.Join(root, "loop"))
 	mkdir(t, filepath.Join(root, "dir"))
 	write(t, filepath.Join(root, "caf\xe9"), []byte("x"))
 	write(t, filepath.Join(root, "new\nline"), []byte("x"))
@@ -140,6 +142,7 @@ func TestReadRefusals(t *testing.T) {
 	}{
 		{filepath.Join(root, "missing"), workerv1.FilesError_CODE_NOT_FOUND},
 		{filepath.Join(root, "dangling"), workerv1.FilesError_CODE_NOT_FOUND},
+		{filepath.Join(root, "loop"), workerv1.FilesError_CODE_OUTSIDE_ROOT}, // a symlink loop
 		{outside, workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{filepath.Join(root, "out"), workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{filepath.Join(root, "dir", "..", "..", "outside.txt"), workerv1.FilesError_CODE_OUTSIDE_ROOT},
@@ -191,6 +194,41 @@ func TestSensitiveNames(t *testing.T) {
 	} {
 		if Sensitive(name) {
 			t.Errorf("Sensitive(%q) = true", name)
+		}
+	}
+}
+
+// A FIFO or a symlink swapped in for a file after its path was resolved is
+// refused, and never blocks: the open is O_NONBLOCK|O_NOFOLLOW, then fstat.
+func TestReadRefusesWhatIsSwappedInAfterResolving(t *testing.T) {
+	root, workspace := testTree(t)
+	outside := filepath.Join(filepath.Dir(root), "outside.txt")
+	write(t, outside, []byte("secret"))
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), RequestTimeout: 2 * time.Second})
+	for i, tc := range []struct {
+		swap func(path string) error
+		want workerv1.FilesError_Code
+	}{
+		{func(path string) error { return syscall.Mkfifo(path, 0o644) }, workerv1.FilesError_CODE_NOT_A_FILE},
+		{func(path string) error { return os.Symlink(outside, path) }, workerv1.FilesError_CODE_OUTSIDE_ROOT},
+	} {
+		f := filepath.Join(root, fmt.Sprintf("f%d", i))
+		write(t, f, []byte("x"))
+		s.openHook = func(path string) {
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+			if err := tc.swap(path); err != nil {
+				t.Error(err)
+			}
+		}
+		start := time.Now()
+		_, c, ferr := ask(t, s, p, readMsg(fmt.Sprintf("req_%d", i), f, false))
+		if ferr.GetCode() != tc.want || c != nil {
+			t.Errorf("swap %d: %v, want %v", i, ferr, tc.want)
+		}
+		if d := time.Since(start); d > time.Second {
+			t.Errorf("swap %d: answered after %v", i, d)
 		}
 	}
 }

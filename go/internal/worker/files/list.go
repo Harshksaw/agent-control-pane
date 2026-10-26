@@ -93,16 +93,20 @@ func (s *Service) list(ctx context.Context, log *slog.Logger, path string) resul
 // readDir returns dir's entries, folders first, then by name ignoring case,
 // cut to the cap; total counts every entry. .git is never listed.
 func (s *Service) readDir(dir string) (kept []entry, total int, err error) {
-	// dir is resolved, so Lstat sees what it names. Checking first keeps
-	// a fifo from being opened at all.
+	// dir is resolved, so Lstat sees what it names.
 	if fi, err := os.Lstat(dir); err != nil {
 		return nil, 0, err
 	} else if !fi.IsDir() {
 		return nil, 0, errNotDirectory
 	}
-	f, err := openNoBlock(dir)
+	// The open refuses what is no longer a folder, and a symlink swapped in
+	// since dir was resolved (ELOOP); the entries are read from its handle.
+	if s.openHook != nil {
+		s.openHook(dir)
+	}
+	f, err := openDir(dir)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, swapped(dir, err)
 	}
 	defer f.Close()
 	if fi, err := f.Stat(); err != nil {
@@ -162,6 +166,8 @@ func (s *Service) classify(dir string, d fs.DirEntry) entry {
 		link := filepath.Join(dir, e.name)
 		target, err := s.cfg.Roots.ResolvePath(link)
 		switch {
+		case errors.Is(err, projects.ErrSymlinkLoop):
+			// Not followed, and not outside either: it leads nowhere.
 		case errors.Is(err, projects.ErrOutsideRoot):
 			e.outside = true
 		case err == nil:

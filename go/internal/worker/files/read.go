@@ -36,9 +36,12 @@ func (s *Service) read(path string, allowSensitive bool) result {
 	if s.readHook != nil {
 		s.readHook()
 	}
+	if s.openHook != nil {
+		s.openHook(resolved)
+	}
 	f, err := openNoBlock(resolved)
 	if err != nil {
-		return failure(codeFor(err))
+		return failure(codeFor(swapped(resolved, err)))
 	}
 	defer f.Close()
 	// What was opened decides, in case the file was swapped since.

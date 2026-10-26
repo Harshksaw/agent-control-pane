@@ -131,6 +131,7 @@ func TestListRefusals(t *testing.T) {
 	mkdir(t, filepath.Join(root, "caf\xe9"))
 	mkdir(t, filepath.Join(root, "real"))
 	symlink(t, "/etc", filepath.Join(root, "etc"))
+	symlink(t, filepath.Join(root, "loop"), filepath.Join(root, "loop"))
 	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
 	for i, tc := range []struct {
 		path string
@@ -142,6 +143,7 @@ func TestListRefusals(t *testing.T) {
 		{"/", workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{"/etc", workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{filepath.Join(root, "etc"), workerv1.FilesError_CODE_OUTSIDE_ROOT},
+		{filepath.Join(root, "loop"), workerv1.FilesError_CODE_OUTSIDE_ROOT}, // a symlink loop
 		{filepath.Join(root, "real", "..", ".."), workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{"relative", workerv1.FilesError_CODE_OUTSIDE_ROOT},
 		{filepath.Join(root, "caf\xe9"), workerv1.FilesError_CODE_INVALID_NAME},
@@ -249,6 +251,38 @@ func TestListTimes(t *testing.T) {
 	for _, name := range []string{"f", "l"} {
 		if got := entryByName(l, name).GetModifiedUnixMs(); got != when.UnixMilli() {
 			t.Errorf("%s modified = %d, want %d", name, got, when.UnixMilli())
+		}
+	}
+}
+
+// A symlink or a file swapped in for a folder after its path was resolved
+// is refused: the open is O_DIRECTORY|O_NOFOLLOW.
+func TestListRefusesWhatIsSwappedInAfterResolving(t *testing.T) {
+	root, workspace := testTree(t)
+	elsewhere := filepath.Join(filepath.Dir(root), "elsewhere")
+	write(t, filepath.Join(elsewhere, "secret"), []byte("s"))
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	for i, tc := range []struct {
+		swap func(path string) error
+		want workerv1.FilesError_Code
+	}{
+		{func(path string) error { return os.Symlink(elsewhere, path) }, workerv1.FilesError_CODE_OUTSIDE_ROOT},
+		{func(path string) error { return os.WriteFile(path, nil, 0o644) }, workerv1.FilesError_CODE_NOT_A_DIRECTORY},
+		{func(path string) error { return syscall.Mkfifo(path, 0o644) }, workerv1.FilesError_CODE_NOT_A_DIRECTORY},
+	} {
+		d := filepath.Join(root, fmt.Sprintf("d%d", i))
+		mkdir(t, d)
+		s.openHook = func(path string) {
+			if err := os.Remove(path); err != nil {
+				t.Error(err)
+			}
+			if err := tc.swap(path); err != nil {
+				t.Error(err)
+			}
+		}
+		l, _, ferr := ask(t, s, p, listMsg(fmt.Sprintf("req_%d", i), d))
+		if ferr.GetCode() != tc.want || l != nil {
+			t.Errorf("swap %d: %v, want %v", i, ferr, tc.want)
 		}
 	}
 }

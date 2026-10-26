@@ -409,3 +409,107 @@ func TestBusyIsNotStuck(t *testing.T) {
 		}
 	}
 }
+
+// The moment the fourth "timed out" has been sent, a request is refused
+// CODE_STUCK, not CODE_BUSY: being stuck is decided at admission from each
+// slot's start time, so it never lags the time-out.
+func TestStuckNeverLagsTheTimeOut(t *testing.T) {
+	root, workspace := testTree(t)
+	f := filepath.Join(root, "f")
+	write(t, f, []byte("x"))
+	for iter := range 20 {
+		s, p := newService(t, Config{Roots: roots(t, root, workspace), RequestTimeout: 50 * time.Millisecond})
+		g := newGate()
+		s.readHook = g.hook
+		for i := range MaxInFlight {
+			s.Handle(readMsg(fmt.Sprintf("hung_%d", i), f, false))
+		}
+		g.waitEntered(t, MaxInFlight)
+		for i := range MaxInFlight {
+			p.wait(t, fmt.Sprintf("hung_%d", i))
+		}
+		_, _, ferr := ask(t, s, p, readMsg("next", f, false))
+		g.release()
+		if ferr.GetCode() != workerv1.FilesError_CODE_STUCK {
+			t.Fatalf("round %d, right after four time-outs: %v, want CODE_STUCK", iter, ferr)
+		}
+	}
+}
+
+// A listing blocked past its deadline holds its slot and counts as stuck,
+// as a read does.
+func TestStuckCountsBlockedListings(t *testing.T) {
+	root, workspace := testTree(t)
+	f := filepath.Join(root, "f")
+	write(t, f, []byte("x"))
+	repo := filepath.Join(root, "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), RequestTimeout: 200 * time.Millisecond})
+	g := newGate()
+	t.Cleanup(g.release)
+	s.readHook = g.hook
+	block := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(block) }) }
+	t.Cleanup(unblock)
+	// The listing blocks in the ownership check's stat, as on a hung mount.
+	s.meta = func(path string, follow bool) (fileMeta, error) { <-block; return statMeta(path, follow) }
+	for i := range MaxInFlight - 1 {
+		s.Handle(readMsg(fmt.Sprintf("hung_%d", i), f, false))
+	}
+	g.waitEntered(t, MaxInFlight-1)
+	s.Handle(listMsg("hung_list", repo))
+	for _, id := range []string{"hung_0", "hung_1", "hung_2", "hung_list"} {
+		p.wait(t, id)
+	}
+	if _, _, ferr := ask(t, s, p, readMsg("next", f, false)); ferr.GetCode() != workerv1.FilesError_CODE_STUCK {
+		t.Fatalf("three reads and a listing past their deadline: %v, want CODE_STUCK", ferr)
+	}
+	unblock()
+	g.release()
+	deadline := time.After(5 * time.Second)
+	for s.held() != 0 {
+		select {
+		case <-deadline:
+			t.Fatalf("%d slots still held after the operations returned", s.held())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+}
+
+// A result that finishes after its connection closed, within its deadline,
+// is dropped: never sent on the newer connection. Its slot is freed.
+func TestLateResultNeverSentOnANewConnection(t *testing.T) {
+	root, workspace := testTree(t)
+	f := filepath.Join(root, "f")
+	write(t, f, []byte("x"))
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	g := newGate()
+	t.Cleanup(g.release)
+	s.readHook = g.hook
+	s.Handle(readMsg("late", f, false))
+	s.Handle(listMsg("late_list", root))
+	g.waitEntered(t, 1)
+	s.Disconnected()
+	p2 := newPeer()
+	s.Connected([]string{workerws.FeatureFileBrowser}, p2.send)
+	g.release()
+	deadline := time.After(5 * time.Second)
+	for s.held() != 0 {
+		select {
+		case <-deadline:
+			t.Fatalf("%d slots still held", s.held())
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	s.readHook = nil
+	if _, c, ferr := ask(t, s, p2, readMsg("fresh", f, false)); ferr != nil || string(c.GetData()) != "x" {
+		t.Fatalf("on the new connection: %v, %v", c, ferr)
+	}
+	if n := len(p2.replies("late")) + len(p2.replies("late_list")); n != 0 {
+		t.Fatalf("%d replies for the old connection's requests sent on the new one", n)
+	}
+	if n := len(p.replies("late")); n != 0 {
+		t.Fatalf("the late result was sent on its closed connection")
+	}
+}

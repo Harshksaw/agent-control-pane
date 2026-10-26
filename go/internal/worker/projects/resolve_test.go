@@ -69,7 +69,8 @@ func TestResolvePath(t *testing.T) {
 		{j("a") + "\x00", projects.ErrBadPath},
 		{j("missing"), projects.ErrNotFound},
 		{j("dangling"), projects.ErrNotFound},
-		{j("loop"), projects.ErrNotFound},
+		{j("loop"), projects.ErrOutsideRoot}, // a symlink loop (spec §4.2, "Opening")
+		{j("loop") + "/x", projects.ErrOutsideRoot},
 		{j("file") + "/x", projects.ErrNotFound}, // a file is not a folder
 		{"/", projects.ErrOutsideRoot},
 		{"/etc", projects.ErrOutsideRoot},

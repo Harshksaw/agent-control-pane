@@ -3,6 +3,7 @@ package files
 import (
 	"errors"
 	"io/fs"
+	"os"
 	"syscall"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -23,7 +24,9 @@ func codeFor(err error) (workerv1.FilesError_Code, string) {
 		// The control plane checks this itself (422 invalid_path); the
 		// protocol has no code of its own for it.
 		return workerv1.FilesError_CODE_OUTSIDE_ROOT, "the path must be absolute or start with ~/"
-	case errors.Is(err, projects.ErrOutsideRoot):
+	case errors.Is(err, projects.ErrOutsideRoot), errors.Is(err, syscall.ELOOP):
+		// ELOOP: the open met a symlink where the resolved path had none,
+		// swapped in since; as with a link leading out, it is not followed.
 		return workerv1.FilesError_CODE_OUTSIDE_ROOT, "the path is outside the projects root and the workspace"
 	case errors.Is(err, projects.ErrInvalidName):
 		return workerv1.FilesError_CODE_INVALID_NAME, "the path resolves to a name that is not valid UTF-8 or holds a control character"
@@ -37,4 +40,24 @@ func codeFor(err error) (workerv1.FilesError_Code, string) {
 		return workerv1.FilesError_CODE_NOT_A_FILE, "not a regular file"
 	}
 	return workerv1.FilesError_CODE_FAILED, "the worker could not read it"
+}
+
+// swapped looks again at a resolved path whose open failed with ELOOP or
+// ENOTDIR (spec §4.2, "Opening"). A symlink there, swapped in after the
+// path was resolved, or an lstat that itself meets a loop, is refused as
+// ELOOP (CODE_OUTSIDE_ROOT): Linux answers ENOTDIR, not ELOOP, for a
+// symlink opened with O_DIRECTORY|O_NOFOLLOW. Any other ENOTDIR is "not a
+// folder". Other errors are returned as they are.
+func swapped(path string, err error) error {
+	if !errors.Is(err, syscall.ELOOP) && !errors.Is(err, syscall.ENOTDIR) {
+		return err
+	}
+	fi, lerr := os.Lstat(path)
+	if lerr == nil && fi.Mode()&fs.ModeSymlink != 0 || errors.Is(lerr, syscall.ELOOP) {
+		return syscall.ELOOP
+	}
+	if errors.Is(err, syscall.ENOTDIR) {
+		return errNotDirectory
+	}
+	return err
 }

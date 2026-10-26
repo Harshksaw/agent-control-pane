@@ -2,10 +2,12 @@ package projects
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"unicode"
 	"unicode/utf8"
 )
@@ -17,11 +19,15 @@ var (
 	// holds a NUL byte.
 	ErrBadPath = errors.New("the path must be absolute or start with ~/")
 	// ErrNotFound means nothing is at a path: it is missing, a file stands
-	// where a folder should be, or a symlink on the way is broken or loops.
+	// where a folder should be, or a symlink on the way is broken.
 	ErrNotFound = errors.New("no such file or folder")
 	// ErrOutsideRoot means a path resolves outside the projects root and the
-	// workspace.
+	// workspace, or meets a symlink loop on the way.
 	ErrOutsideRoot = errors.New("outside the projects root and the workspace")
+	// ErrSymlinkLoop means a symlink on the way loops. It is ErrOutsideRoot
+	// too (errors.Is), so it is refused the same way; a listing tells it
+	// apart only to leave outside_root unset.
+	ErrSymlinkLoop = fmt.Errorf("a symlink loops: %w", ErrOutsideRoot)
 	// ErrInvalidName means a path resolves to a name that is not valid UTF-8,
 	// which no protocol string can carry, or that holds a control character.
 	// The file browser lists such names mangled and flagged; none can be
@@ -35,10 +41,10 @@ var (
 // workspace as well as inside the root. path is absolute or starts with
 // "~/", which means the home directory of the user running the worker.
 //
-// The error is ErrBadPath, ErrNotFound, ErrOutsideRoot, ErrInvalidName, or
-// fs.ErrPermission when the worker's user may not look inside a folder on
-// the way. A path that resolves outside is ErrOutsideRoot before its name is
-// looked at, so nothing about it is told.
+// The error is ErrBadPath, ErrNotFound, ErrOutsideRoot (ErrSymlinkLoop
+// included), ErrInvalidName, or fs.ErrPermission when the worker's user may
+// not look inside a folder on the way. A path that resolves outside is
+// ErrOutsideRoot before its name is looked at, so nothing about it is told.
 func (r Roots) ResolvePath(path string) (string, error) {
 	if path == "" || strings.ContainsRune(path, 0) {
 		return "", ErrBadPath
@@ -51,6 +57,10 @@ func (r Roots) ResolvePath(path string) (string, error) {
 	switch {
 	case errors.Is(err, fs.ErrPermission):
 		return "", fs.ErrPermission
+	case isLoop(err) && loopsAt(filepath.Clean(expanded)):
+		// A symlink loop leads nowhere inside the root: it is refused
+		// as a link leading out is.
+		return "", ErrSymlinkLoop
 	case err != nil:
 		return "", ErrNotFound
 	case !r.contains(resolved):
@@ -91,4 +101,18 @@ func expandHome(path string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(home, strings.TrimPrefix(path[1:], "/")), nil
+}
+
+// isLoop reports whether err from filepath.EvalSymlinks is a symlink loop:
+// the kernel's ELOOP, or EvalSymlinks' own count of links running out,
+// which it reports only as text.
+func isLoop(err error) bool {
+	return err != nil && (errors.Is(err, syscall.ELOOP) || strings.HasSuffix(err.Error(), "too many links"))
+}
+
+// loopsAt reports whether path, which EvalSymlinks found a loop on, is a
+// symlink or cannot be looked at for a loop on the way.
+func loopsAt(path string) bool {
+	fi, err := os.Lstat(path)
+	return err == nil && fi.Mode()&fs.ModeSymlink != 0 || errors.Is(err, syscall.ELOOP)
 }

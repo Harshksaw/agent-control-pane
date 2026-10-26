@@ -93,6 +93,15 @@ func TestLoadConfigReadsTheSessionSettings(t *testing.T) {
 	if cfg.Session.SnapshotLines != 9000 {
 		t.Fatalf("snapshot lines = %d, want it to follow the history limit", cfg.Session.SnapshotLines)
 	}
+	if cfg.RunsDir != "/var/lib/remote-orchestrator/runs" {
+		t.Fatalf("default RO_RUNS_DIR = %q, want /var/lib/remote-orchestrator/runs (D-049)", cfg.RunsDir)
+	}
+	cfg, err = daemon.LoadConfig(config.FromMap(map[string]string{
+		"RO_WORKER_STATE_DIR": t.TempDir(), "RO_RUNS_DIR": "/srv/runs",
+	}))
+	if err != nil || cfg.RunsDir != "/srv/runs" {
+		t.Fatalf("RO_RUNS_DIR = %q, %v; want /srv/runs", cfg.RunsDir, err)
+	}
 
 	if _, err := daemon.LoadConfig(config.FromMap(map[string]string{
 		"RO_WORKER_STATE_DIR": t.TempDir(), "RO_SNAPSHOT_LINES": "many",

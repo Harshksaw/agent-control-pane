@@ -23,21 +23,39 @@ func killGroup(cmd *exec.Cmd) {
 	}
 }
 
-// openNoBlock opens path for reading without waiting and without following
-// a symlink: a fifo swapped in after the type was checked must not hang the
-// request, and a link swapped in after the path was resolved must not lead
-// out of the root.
+// openNoBlock opens a file for reading without waiting and without
+// following a symlink: a fifo swapped in after the path was resolved must
+// not hang the request, and a link swapped in must not lead out of the
+// root (ELOOP).
 func openNoBlock(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 }
 
-// ownedByMe reports whether path itself (not a link's target) belongs to
-// the user running the worker.
-func ownedByMe(path string) bool {
-	fi, err := os.Lstat(path)
+// openDir opens a folder for reading its entries, refusing anything that
+// is not a folder (ENOTDIR) and a symlink swapped in after the path was
+// resolved (ELOOP).
+func openDir(path string) (*os.File, error) {
+	return os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
+}
+
+// statMeta stats path for the repository ownership check: with stat,
+// following symlinks as git does, when follow is set, else with lstat.
+func statMeta(path string, follow bool) (fileMeta, error) {
+	stat := os.Lstat
+	if follow {
+		stat = os.Stat
+	}
+	fi, err := stat(path)
 	if err != nil {
-		return false
+		return fileMeta{}, err
 	}
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && int(st.Uid) == os.Getuid()
+	if !ok {
+		return fileMeta{}, errors.New("no owner")
+	}
+	return fileMeta{
+		mode:     fi.Mode(),
+		mine:     int(st.Uid) == os.Getuid(),
+		ownGroup: int(st.Gid) == os.Getgid(),
+	}, nil
 }

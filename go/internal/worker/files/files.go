@@ -37,14 +37,13 @@ const (
 	BinaryCheckBytes = 8 << 10
 	// MaxInFlight is how many file requests may run at once; more are
 	// refused with CODE_BUSY. The slots belong to the service, not to a
-	// connection. A request past its deadline keeps its slot until its read
-	// really returns, so at most this many can ever be stuck on a hung file
-	// system; when all are, requests are refused with CODE_STUCK.
+	// connection. A request past its deadline keeps its slot until its
+	// operation really returns, so at most this many can ever be stuck on a
+	// hung file system; when every holder is past its deadline, requests
+	// are refused with CODE_STUCK.
 	MaxInFlight = 4
 	// GitTimeout is the budget for all the git commands of one listing.
 	GitTimeout = 3 * time.Second
-	// RepoCacheFor is how long a folder's repository root is remembered.
-	RepoCacheFor = 60 * time.Second
 	// RequestTimeout bounds one request, its sending included. It is shorter
 	// than the control plane's 10 s, so the worker's "timed out" arrives
 	// first.
@@ -64,6 +63,10 @@ const sendRetry = 5 * time.Millisecond
 type Config struct {
 	// Roots decides which paths may be listed and read.
 	Roots projects.Roots
+	// RunsDir is where supervised runs keep their clones (RO_RUNS_DIR,
+	// D-049); git never runs for a folder at or under it. Empty means
+	// DefaultRunsDir.
+	RunsDir string
 	// Git is the git program; empty means "git" on PATH.
 	Git string
 	// The limits below use the package's constants when zero.
@@ -72,24 +75,28 @@ type Config struct {
 	MaxInFlight     int
 	GitTimeout      time.Duration
 	RequestTimeout  time.Duration
-	// Now is the clock for the repository cache; nil means time.Now.
-	Now func() time.Time
 }
+
+// DefaultRunsDir is RO_RUNS_DIR's default (D-049).
+const DefaultRunsDir = "/var/lib/remote-orchestrator/runs"
 
 // Service answers file requests. It implements connection.Hooks, following
 // one connection at a time. Each request runs on its own goroutine, at most
 // MaxInFlight at once, and is answered by its deadline unless its
 // connection ends first.
 type Service struct {
-	cfg   Config
-	log   *slog.Logger
-	repos repoCache
+	cfg Config
+	log *slog.Logger
 	// readHook, if set, runs before a file is opened. For tests that need a
 	// read to block.
 	readHook func()
-	// owned reports whether a path belongs to the worker's user; a test
-	// replaces it, since it cannot give a folder away.
-	owned func(path string) bool
+	// openHook, if set, runs just before a resolved file or folder is
+	// opened. For tests that swap something in after resolving.
+	openHook func(path string)
+	// meta stats a path for the repository ownership check, following a
+	// final symlink when follow is set; a test replaces it, since it cannot
+	// give a file to another user.
+	meta func(path string, follow bool) (fileMeta, error)
 
 	// ctx ends with Close; each connection's context derives from it.
 	ctx    context.Context
@@ -99,10 +106,12 @@ type Service struct {
 	mu     sync.Mutex
 	conn   *conn // the current connection; nil while offline
 	closed bool
-	// inFlight counts the requests holding a slot, from this connection or
-	// an earlier one: a read stuck on a hung file system holds its slot
-	// across a reconnect. stuck counts those of them past their deadline.
-	inFlight, stuck int
+	// slots holds the start time of each request holding a slot, from this
+	// connection or an earlier one: an operation stuck on a hung file system
+	// holds its slot across a reconnect. A holder is past its deadline once
+	// the time is after its start plus RequestTimeout.
+	slots  map[uint64]time.Time
+	nextID uint64
 }
 
 // conn is one connection's share of the service.
@@ -132,11 +141,11 @@ func New(cfg Config, log *slog.Logger) *Service {
 	if cfg.RequestTimeout <= 0 {
 		cfg.RequestTimeout = RequestTimeout
 	}
-	if cfg.Now == nil {
-		cfg.Now = time.Now
+	if cfg.RunsDir == "" {
+		cfg.RunsDir = DefaultRunsDir
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, log: log, owned: ownedByMe, ctx: ctx, cancel: cancel}
+	return &Service{cfg: cfg, log: log, meta: statMeta, ctx: ctx, cancel: cancel, slots: map[uint64]time.Time{}}
 }
 
 // Connected implements connection.Hooks. The service serves a connection
@@ -186,16 +195,33 @@ func (s *Service) Handle(msg *workerv1.ControlPlaneMessage) {
 		s.mu.Unlock()
 		s.log.Warn("file request without a usable request id dropped", slog.Int("request_id_bytes", len(id)))
 		return
-	case s.inFlight >= s.cfg.MaxInFlight:
-		allStuck := s.stuck >= s.cfg.MaxInFlight
+	case len(s.slots) >= s.cfg.MaxInFlight:
+		allStuck := s.allStuckLocked(time.Now())
 		s.mu.Unlock()
 		s.refuseBusy(c, id, allStuck)
 		return
 	}
-	s.inFlight++
+	start := time.Now()
+	slot := s.nextID
+	s.nextID++
+	s.slots[slot] = start
 	s.work.Add(1)
 	s.mu.Unlock()
-	go s.serve(c, req)
+	go s.serve(c, req, slot, start.Add(s.cfg.RequestTimeout))
+}
+
+// allStuckLocked reports whether every slot's holder is past its deadline
+// at now. The deadline is computed from the same start time the request's
+// own deadline is, so once a request has been answered "timed out", its
+// slot counts as stuck for every later request: CODE_STUCK never lags the
+// time-out.
+func (s *Service) allStuckLocked(now time.Time) bool {
+	for _, start := range s.slots {
+		if now.Before(start.Add(s.cfg.RequestTimeout)) {
+			return false
+		}
+	}
+	return true
 }
 
 // Close drops every request and waits until none is being answered. A read
@@ -211,32 +237,17 @@ func (s *Service) Close() error {
 	return nil
 }
 
-func (s *Service) release() {
+func (s *Service) release(slot uint64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.inFlight--
+	delete(s.slots, slot)
 }
 
-// holdUntilDone keeps a request's slot until its work returns, on behalf of
-// a request that ended first (its deadline, or its connection). From the
-// request's deadline on, the slot counts as stuck.
-func (s *Service) holdUntilDone(answered <-chan result, deadline time.Time, free func()) {
-	t := time.NewTimer(time.Until(deadline))
-	defer t.Stop()
-	select {
-	case <-answered:
-		free()
-		return
-	case <-t.C:
-	}
+// held is how many slots are taken. For tests.
+func (s *Service) held() int {
 	s.mu.Lock()
-	s.stuck++
-	s.mu.Unlock()
-	<-answered
-	s.mu.Lock()
-	s.stuck--
-	s.mu.Unlock()
-	free()
+	defer s.mu.Unlock()
+	return len(s.slots)
 }
 
 // refuseBusy answers a request when every slot is taken: CODE_STUCK when
@@ -246,7 +257,7 @@ func (s *Service) holdUntilDone(answered <-chan result, deadline time.Time, free
 func (s *Service) refuseBusy(c *conn, id string, allStuck bool) {
 	code, detail := workerv1.FilesError_CODE_BUSY, "too many file requests are running on this worker"
 	if allStuck {
-		code, detail = workerv1.FilesError_CODE_STUCK, "every file request slot is held by a read blocked in the file system"
+		code, detail = workerv1.FilesError_CODE_STUCK, "every file request slot is held by an operation blocked in the file system"
 	}
 	s.log.Info("file request refused", slog.String("request_id", id), slog.String("code", code.String()))
 	if !c.send(frames(id, failure(code, detail))[0]) {
@@ -257,12 +268,11 @@ func (s *Service) refuseBusy(c *conn, id string, allStuck bool) {
 // serve answers one request and sends its parts in order. It holds a slot
 // until its final part is about to be queued, or, if the request ends
 // first, until the work on it really returns.
-func (s *Service) serve(c *conn, req *workerv1.FilesRequest) {
+func (s *Service) serve(c *conn, req *workerv1.FilesRequest, slot uint64, deadline time.Time) {
 	defer s.work.Done()
-	deadline := time.Now().Add(s.cfg.RequestTimeout)
 	ctx, cancel := context.WithDeadline(c.ctx, deadline)
 	defer cancel()
-	free := sync.OnceFunc(s.release)
+	free := sync.OnceFunc(func() { s.release(slot) })
 	// handedOff is set when the slot's release is left to the goroutine
 	// still working on the answer.
 	handedOff := false
@@ -287,8 +297,10 @@ func (s *Service) serve(c *conn, req *workerv1.FilesRequest) {
 		select {
 		case <-answered:
 		default:
+			// The slot is freed when the work returns; until then
+			// Handle counts it as stuck, from its start time.
 			handedOff = true
-			go s.holdUntilDone(answered, deadline, free)
+			go func() { <-answered; free() }()
 		}
 		if c.ctx.Err() != nil {
 			log.Info("file request dropped: the connection ended")
