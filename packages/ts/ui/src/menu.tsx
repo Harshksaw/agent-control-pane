@@ -100,7 +100,11 @@ export function Menu({
 
   useEffect(() => {
     if (!open) return;
-    const first = requestAnimationFrame(() => enabledItems(contentRef.current)[0]?.focus());
+    // The first item that can be chosen; the menu itself when none can, so
+    // Escape and Tab still reach it rather than leaving it open behind the trigger.
+    const first = requestAnimationFrame(() =>
+      (enabledItems(contentRef.current)[0] ?? contentRef.current)?.focus(),
+    );
     const outside = (e: Event) => {
       const target = e.target as Node | null;
       if (contentRef.current?.contains(target) || triggerRef.current?.contains(target)) return;
@@ -168,11 +172,12 @@ export function Menu({
           id={id}
           role="menu"
           aria-label={label}
+          tabIndex={-1}
           data-testid={testId}
           onKeyDown={onKeyDown}
           style={style}
           className={cn(
-            "fixed z-50 min-w-48 max-w-[calc(100vw-16px)] rounded-xl border border-zinc-200 bg-white p-1 text-sm shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900",
+            "fixed z-50 min-w-48 outline-none max-w-[calc(100vw-16px)] rounded-xl border border-zinc-200 bg-white p-1 text-sm shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900",
             className,
           )}
         >

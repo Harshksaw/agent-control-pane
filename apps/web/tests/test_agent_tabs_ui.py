@@ -3,11 +3,14 @@
 The mock control plane checks commands as the real one does (the same 409
 and 422 codes) and answers 202 with a pending request. The test plays the
 worker: it carries out a request, refuses it, or lets an agent exit, and the
-page sees the result in its next poll, as it would for real.
+page sees the result in its next poll, as it would for real. Terminal
+streams go to a local WebSocket server that holds them open, so a stream
+closes only when the page closes it.
 
 Build first (`pnpm build` in apps/web), then `python3 tests/test_agent_tabs_ui.py`.
 """
 
+import asyncio
 import atexit
 import http.server
 import json
@@ -25,9 +28,11 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
+from websockets.asyncio.server import serve
 
 MOCK_PORT = 8599
 WEB_PORT = 3599
+STREAM_PORT = 8598
 HOME = "/home/ro-agent"
 SHOP = f"{HOME}/projects/shop-api"
 WEBSITE = f"{HOME}/projects/website"
@@ -386,6 +391,32 @@ def run_mock_server():
     server.serve_forever()
 
 
+def run_stream_server():
+    """Holds each terminal stream open, sending nothing, until the page closes it."""
+
+    async def hold(conn):
+        await conn.wait_closed()
+
+    async def forever():
+        async with serve(hold, "127.0.0.1", STREAM_PORT):
+            await asyncio.Future()
+
+    asyncio.run(forever())
+
+
+# Points the page's terminal sockets at run_stream_server, so a stream stays
+# open until the page closes it, as with a real control plane.
+REDIRECT_STREAM = """(() => {
+  const Real = window.WebSocket;
+  window.WebSocket = class extends Real {
+    constructor(url, protocols) {
+      super(String(url).replace(/^wss?:\\/\\/[^/]+\\/api\\/v1\\/sessions\\//,
+        "ws://127.0.0.1:%d/api/v1/sessions/"), protocols);
+    }
+  };
+})()""" % STREAM_PORT
+
+
 # ---- the checks ------------------------------------------------------------------
 
 BASE = f"http://127.0.0.1:{WEB_PORT}"
@@ -409,6 +440,22 @@ def wait_mounted(page, sess, ws_urls, since):
         page.wait_for_timeout(100)
 
 
+def wait_closed(page, sess, ws_urls, ws_closed):
+    """Every stream this page opened for the session has been closed by it, and stays closed."""
+    def count(urls):
+        return sum(sess["id"] in u for u in urls)
+
+    deadline = time.time() + 10
+    while count(ws_closed) < count(ws_urls):
+        assert time.time() < deadline, (
+            f"a stream for {sess['id']} is still open: {count(ws_urls)} opened, {count(ws_closed)} closed"
+        )
+        page.wait_for_timeout(100)
+    opened = count(ws_urls)
+    page.wait_for_timeout(1500)
+    assert count(ws_urls) == opened, f"a stream for {sess['id']} was opened again after its tab was left"
+
+
 def last_post():
     with lock:
         return posts[-1]
@@ -421,7 +468,14 @@ def check_desktop(browser):
     )
     page = ctx.new_page()
     ws_urls = []
-    page.on("websocket", lambda ws: ws_urls.append(ws.url))
+    ws_closed = []
+    page.add_init_script(REDIRECT_STREAM)
+
+    def opened(ws):
+        ws_urls.append(ws.url)
+        ws.on("close", lambda _: ws_closed.append(ws.url))
+
+    page.on("websocket", opened)
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     main = sessions["worker_tabs"][0]
@@ -432,6 +486,7 @@ def check_desktop(browser):
     assert page.get_attribute("[data-testid=agent-tab][aria-selected=true]", "data-tab-key") == "ro-main"
     assert "Claude Code · shop-api" in page.inner_text("[data-testid=agent-tab][aria-selected=true]")
     assert page.get_attribute("[data-testid=agent-tab][aria-selected=true]", "title") == f"Claude Code in {SHOP}"
+    assert page.get_by_role("button", name="Start another agent", exact=True).count() == 1
     page.click("[data-testid=add-agent-button]")
     page.wait_for_selector("[data-testid=start-agent-dialog]")
     print("  ✓ One tab per live agent, the folder's last segment shown, its path in the tooltip")
@@ -461,9 +516,25 @@ def check_desktop(browser):
     shop.click(force=True)  # Playwright itself refuses: the radio is disabled.
     assert not shop.locator("input").is_checked()
     assert page.is_disabled("[data-testid=start-agent-submit]"), "a busy folder cannot be chosen"
+    # Enter in the search box never starts the agent, even with a folder
+    # chosen that the search has filtered out of view; one free match is chosen.
+    page.click("[data-testid=agent-option-codex]")
+    page.click(f"[data-testid=folder-option][data-path='{BLOG}']")
+    count = len(posts)
     page.fill("[data-testid=folder-search]", "web")
     assert page.eval_on_selector_all("[data-testid=folder-option]", "els => els.map(e => e.dataset.path)") == [WEBSITE]
+    page.press("[data-testid=folder-search]", "Enter")
+    page.wait_for_timeout(500)
+    assert len(posts) == count, f"Enter in the search box sent {posts[count:]}"
+    assert page.is_visible("[data-testid=start-agent-dialog]"), "the dialog stays open"
+    assert page.locator(f"[data-testid=folder-option][data-path='{WEBSITE}'] input").is_checked()
+    page.fill("[data-testid=folder-search]", "projects")
+    page.press("[data-testid=folder-search]", "Enter")
+    page.wait_for_timeout(300)
+    assert len(posts) == count and page.is_visible("[data-testid=start-agent-dialog]")
+    page.fill("[data-testid=folder-search]", "web")
     print("  ✓ Git repositories first, free before taken; the busy folder and the one around it are disabled and named")
+    print("  ✓ Enter in Search folders never starts the agent; it chooses the one free match")
 
     print("  2. Start Codex in website, then switch tabs...")
     page.click("[data-testid=agent-option-codex]")
@@ -493,15 +564,17 @@ def check_desktop(browser):
     since = len(ws_urls)
     tab(page, "shop-api").click()
     wait_mounted(page, main, ws_urls, since)
+    wait_closed(page, codex, ws_urls, ws_closed)
     assert page.inner_text("[data-testid=workspace-header]").count("Claude Code") >= 1
     since = len(ws_urls)
     tab(page, "website").click()
     wait_mounted(page, codex, ws_urls, since)
+    wait_closed(page, main, ws_urls, ws_closed)
     assert "Codex" in page.inner_text("[data-testid=workspace-header]")
     # A tab in the background has no terminal open here, so no fresh activity:
     # a neutral running dot, not a stale idle or working one.
     assert tab(page, "shop-api").locator("[data-testid=agent-tab-running]").count() == 1
-    print("  ✓ Selecting a tab mounts that session's terminal; the header follows it")
+    print("  ✓ Selecting a tab mounts that session's terminal and closes the other's stream; the header follows it")
 
     # The tablist holds only tabs; arrows move between them, Enter selects.
     roles = page.eval_on_selector_all("[data-testid=agent-tabs] > *", "els => els.map(e => e.getAttribute('role'))")
@@ -583,6 +656,20 @@ def check_desktop(browser):
     page.wait_for_selector("[data-testid=confirm-agent-dialog]", state="hidden")
     assert last_post() == (f"/api/v1/sessions/{codex['id']}/restart", {"agent_type": "claude-code"}), last_post()
     page.wait_for_selector("[data-testid=agent-pending]:has-text('Switching to Claude Code…')")
+    # While it is pending, every item in the menu is disabled; the keyboard
+    # still gets into the menu and out of it with Escape.
+    page.focus("[data-testid=agent-menu-button]")
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[data-testid=agent-menu]")
+    assert page.eval_on_selector_all(
+        "[data-testid=agent-menu] [role=menuitem]:not([aria-disabled=true])", "els => els.length"
+    ) == 0
+    page.wait_for_function("document.querySelector('[data-testid=agent-menu]')?.contains(document.activeElement)")
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=agent-menu]", state="detached")
+    assert page.evaluate("document.activeElement.dataset.testid") == "agent-menu-button"
+    print("  ✓ A menu with every item disabled takes focus, and Escape closes it")
     since = len(ws_urls)
     switched = complete(request_by(lambda r: r["kind"] == "restart" and r["session_id"] == codex["id"])["id"])
     page.wait_for_selector("[data-testid=agent-tab][aria-selected=true]:has-text('Claude Code · website')", timeout=POLL)
@@ -814,6 +901,7 @@ def check_narrow(browser):
 def main():
     print(f"[1/4] Starting mock control plane on 127.0.0.1:{MOCK_PORT}...")
     threading.Thread(target=run_mock_server, daemon=True).start()
+    threading.Thread(target=run_stream_server, daemon=True).start()
 
     print(f"[2/4] Starting Next.js app on port {WEB_PORT}...")
     web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))

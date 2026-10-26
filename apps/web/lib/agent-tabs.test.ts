@@ -263,11 +263,40 @@ describe("which session a request became", () => {
     expect(selectedAfter([sent(home, [main()]), polled(both)], both)).toBe("ro-k3f9");
   });
 
-  it("takes the oldest new session when none is in the folder asked for", () => {
-    const later = extra({ id: "tsess_b", tmux_name: "ro-bbbb", started_at: iso(105) });
-    const sessions = [main(), later, extra({ started_at: iso(102) })];
-    const elsewhere = req({ directory: "/home/me/linked" });
-    expect(selectedAfter([sent(elsewhere, [main()]), polled(sessions)], sessions)).toBe("ro-k3f9");
+  it("is not the same agent started in another folder by another browser", () => {
+    const theirs = extra({
+      id: "tsess_b",
+      tmux_name: "ro-bbbb",
+      workspace_dir: "/home/me/projects/blog",
+      started_at: iso(99),
+    });
+    const sessions = [main(), theirs];
+    const state = run([sent(req(), [main()]), polled(sessions, [req()])]);
+    expect(state.tracked.map((t) => t.request.id)).toEqual(["treq_1"]);
+    expect(state.completed).toEqual([]);
+    const { selected } = buildAgentTabs(state, sessions, [req()]);
+    expect(selected?.key).toBe("new:treq_1");
+    expect(selected?.state).toBe("pending");
+    // The worker refuses this page's request later: the refusal shows.
+    const refusal = req({ state: "refused", reason: "folder_in_use", at: iso(103) });
+    const refused = agentTabsReducer(state, polled(sessions, [refusal]));
+    const after = buildAgentTabs(refused, sessions, [refusal]).selected;
+    expect(after?.key).toBe("new:treq_1");
+    expect(after?.state).toBe("refused");
+    expect(after?.failed?.request.reason).toBe("folder_in_use");
+  });
+
+  it("does not take a session in another folder for a request never answered", () => {
+    const at = T0 + 100_000;
+    const lost = run([sent(req(), [main()], at), polled([main()], [], at + NO_ANSWER_MS + 1)]);
+    expect(lost.tracked[0]?.lost).toBe(true);
+    const elsewhere = [
+      main(),
+      extra({ id: "tsess_b", tmux_name: "ro-bbbb", workspace_dir: "/home/me/projects/blog" }),
+    ];
+    const later = agentTabsReducer(lost, polled(elsewhere, [], at + NO_ANSWER_MS + 2));
+    expect(later.tracked.map((t) => [t.request.id, t.lost])).toEqual([["treq_1", true]]);
+    expect(buildAgentTabs(later, elsewhere, []).selected?.key).toBe("new:treq_1");
   });
 
   it("is not the main tab started again, another agent, or a tab that was running", () => {

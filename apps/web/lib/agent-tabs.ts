@@ -171,19 +171,22 @@ function completion(
   switch (r.kind) {
     case "start": {
       // A new extra slot: a session the page had not seen, in a slot that
-      // had no live agent, running the agent asked for. Another browser may
-      // start the same agent at the same time, so the one in the folder
-      // asked for wins; the oldest otherwise, as a symlink can make the
-      // folder the worker resolved look different.
+      // had no live agent, running the agent asked for, in the folder asked
+      // for. The API does not say which request started a session, so the
+      // folder is what ties them: another browser may start the same agent
+      // elsewhere at the same time, and that session is not this one. A
+      // folder the worker resolved through a symlink does not match; the
+      // request then shows as unanswered, and its agent as a tab of its own.
       const started = fresh
         .filter(
           (s) =>
             s.slot === "extra" &&
             !t.liveSlots.includes(s.tmux_name) &&
-            s.agent_type === r.agent_type,
+            s.agent_type === r.agent_type &&
+            sameFolder(r.directory, s.workspace_dir),
         )
         .sort((a, b) => time(a.started_at) - time(b.started_at));
-      return started.find((s) => sameFolder(r.directory, s.workspace_dir)) ?? started[0] ?? null;
+      return started[0] ?? null;
     }
     case "restart": {
       const next = fresh.find((s) => s.tmux_name === r.tmux_name);

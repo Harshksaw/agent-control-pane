@@ -61,6 +61,14 @@ export function FolderPicker({
             placeholder="Search folders…"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter here searches; it never starts the agent, as the folder
+              // chosen may be filtered out of view. One free match is chosen.
+              if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+              e.preventDefault();
+              const [only, ...more] = shown.filter((c) => c.busy === null && !c.current);
+              if (only && more.length === 0) onChange({ kind: "listed", path: only.path });
+            }}
             className="h-8 pl-8 text-xs"
           />
         </div>

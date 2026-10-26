@@ -209,6 +209,7 @@ export function AgentTabStrip({
         <button
           type="button"
           data-testid="add-agent-button"
+          aria-label="Start another agent"
           onClick={onAdd}
           disabled={addBlock !== null}
           title={addBlock ? addBlock.text : "Start another agent, in a folder of your choice"}
