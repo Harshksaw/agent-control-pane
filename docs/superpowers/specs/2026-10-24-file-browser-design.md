@@ -284,7 +284,9 @@ it can write inside a checked repository. So:
    and no other git command runs.
    - `.git` at the top level is checked with `lstat`, because git does not
      follow a `.git` symlink for its own ownership check: the worker's uid
-     must own it, whether it is a folder, a file or a symlink.
+     must own it, whether it is a folder, a file or a symlink. No `.git` at
+     the top level (a `core.worktree` pointing elsewhere) is
+     `git.unavailable`.
    - The worker's uid must own the top level, the git dir and the common
      dir, as `rev-parse` resolved them (`stat`).
    - In both the git dir and the common dir, each of `config` and
@@ -298,7 +300,11 @@ it can write inside a checked repository. So:
    Every later call is pinned to what was checked: `git
    --git-dir=<git dir> --work-tree=<top level>`, run in the top level, with
    the listed folder's path relative to the top level as the pathspec (and
-   as the prefix of each name fed to `check-ignore`). Without the pin, git
+   as the prefix of each name fed to `check-ignore`). The top level itself
+   is the pathspec `.`, since an empty pathspec is an error; `check-ignore`
+   echoes each name as it was fed, so its output is matched in that form.
+   Pathspecs are literal (`--literal-pathspecs`), so a folder named `*` or
+   `:(exclude)x` is not read as a pattern. Without the pin, git
    would discover the repository again from the folder, and a `.git`
    planted in a writable folder below the checked top level (with its own
    `filter.<name>.clean`) would be used instead.
@@ -312,8 +318,8 @@ it can write inside a checked repository. So:
    as a second layer on the one call that discovers the repository,
    `rev-parse`. Pinned calls skip that check, which is why rule 3 comes
    first.
-5. **Flags on every call:** `git --no-optional-locks -c safe.directory=
-   -c core.fsmonitor=false -c core.hooksPath=/dev/null`, and
+5. **Flags on every call:** `git --no-optional-locks --literal-pathspecs
+   -c safe.directory= -c core.fsmonitor=false -c core.hooksPath=/dev/null`, and
    `--ignore-submodules=all` on `status`. These are defence in depth, not
    the control: a clean filter still runs. `--no-optional-locks` also keeps
    the worker from taking `index.lock` in the owner's repository, where it
@@ -587,6 +593,11 @@ One PR each, in this order:
       - `LANGUAGE` set to a translation: messages still matched, through
         `LC_ALL=C`.
       - A stray `.git` file that is not a valid gitfile: `git` unset.
+      - A folder named `*`, and one named `:(exclude)x`: badges and
+        `changed_inside` cover only that folder (literal pathspecs). The top
+        level lists with the pathspec `.`.
+      - No `.git` at the top level (`core.worktree` pointing elsewhere):
+        `git.unavailable`.
       - A git child that holds stdout open: cut off, and the listing
         answered, within the 3 s budget.
       - Blocked operations: busy, stuck, recovery; after a reconnect, a late
