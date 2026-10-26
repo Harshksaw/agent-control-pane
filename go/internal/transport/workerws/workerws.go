@@ -45,6 +45,12 @@ const FeatureManagedRuns = "managed_runs"
 // both did.
 const FeatureParallelTerminals = "parallel_terminals"
 
+// FeatureFileBrowser names the read-only file browser (D-047). A worker lists
+// it in WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. FilesRequest and FilesReply flow only on a
+// connection where both did.
+const FeatureFileBrowser = "file_browser"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.
@@ -72,6 +78,11 @@ func IsExecutionMessage(msg proto.Message) bool {
 
 // MaxFrameBytes bounds a single frame.
 const MaxFrameBytes = 64 << 10
+
+// MaxFilesPartBytes bounds one file browser reply part (D-047): proto.Size of
+// the whole WorkerMessage that carries it. It leaves MaxFrameBytes room to
+// spare, so a part never fails the frame limit.
+const MaxFilesPartBytes = 48 << 10
 
 // Application close codes (RFC 6455 reserves 4000-4999 for applications).
 const (

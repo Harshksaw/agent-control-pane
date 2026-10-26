@@ -71,7 +71,7 @@ message FilesRequest {
 }
 
 message ListDirectory {
-  string path = 1;             // absolute or "~/..."; empty: the projects root
+  string path = 1;             // absolute or "~/..."; empty: the projects root; UTF-8 only
 }
 
 message ReadFile {
@@ -79,8 +79,11 @@ message ReadFile {
   bool allow_sensitive = 2;    // the owner confirmed a sensitive name (§4.4)
 }
 
-// One request gets one or more replies with its request_id. A listing or a
-// file larger than one frame is split; the last part has last = true.
+// One or more replies with the request's id. The final one has last set,
+// single replies and errors included. An error is a single final reply:
+// earlier parts are discarded. Parts are never skipped; a part that cannot be
+// queued ends the reply. Each part's whole WorkerMessage is at most
+// workerws.MaxFilesPartBytes (48 KiB) by proto.Size.
 message FilesReply {
   string request_id = 1;
   bool last = 2;
@@ -89,13 +92,18 @@ message FilesReply {
     FileContent content = 4;
     FilesError error = 5;
   }
+  uint32 part = 6;             // from 0; a gap fails the call; not checked on an error
 }
 
+// path, root, parent and git on the first part; truncated on the last;
+// entries on every part.
 message DirectoryListing {
   string path = 1;             // resolved
-  repeated Entry entries = 2;  // this part's entries, in order
-  bool truncated = 3;          // more than MaxEntries; set on the last part
-  GitInfo git = 4;             // set on the first part when inside a repository
+  repeated Entry entries = 2;  // this part's entries, in the listing's order
+  bool truncated = 3;          // more than MaxEntries
+  GitInfo git = 4;             // when the folder is inside a repository
+  string root = 5;             // the projects root, resolved
+  string parent = 6;           // the folder above, inside the root or workspace; empty at the top
 
   message Entry {
     string name = 1;
@@ -105,14 +113,15 @@ message DirectoryListing {
     GitState git = 5;
     bool ignored = 6;          // matched by .gitignore
     bool sensitive = 7;        // §4.4
-    bool outside_root = 8;     // a symlink whose target is outside the root
+    bool outside_root = 8;     // a symlink whose target is outside both the root and the workspace
     bool changed_inside = 9;   // a folder holding changed paths
+    bool invalid_name = 10;    // not UTF-8, or a control character: U+FFFD shown, not openable
   }
   enum Kind {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    KIND_SYMLINK = 3;          // target missing or outside the root
+    KIND_SYMLINK = 3;          // target missing, or outside both the root and the workspace
     KIND_OTHER = 4;            // socket, device, fifo
   }
   enum GitState {
@@ -132,20 +141,23 @@ message GitInfo {
   int32 ahead = 4;
   int32 behind = 5;
   bool unavailable = 6;        // git failed or timed out; no badges
+  bool has_upstream = 7;       // false: ahead and behind are 0 and mean nothing
 }
 
+// path, size, binary and truncated on the first part; data on every part;
+// sha256 on the last.
 message FileContent {
   string path = 1;             // resolved
   uint64 size = 2;             // the file's size on disk
   bytes data = 3;              // this part's bytes
   bool binary = 4;             // a NUL in the first 8 KiB: no data is sent
   bool truncated = 5;          // larger than MaxPreviewBytes
-  string sha256 = 6;           // of all bytes sent; on the last part
+  string sha256 = 6;           // of all bytes sent
 }
 
 message FilesError {
   Code code = 1;
-  string detail = 2;
+  string detail = 2;           // may name files: relayed, never logged
   enum Code {
     CODE_UNSPECIFIED = 0;
     CODE_NOT_FOUND = 1;
@@ -154,14 +166,32 @@ message FilesError {
     CODE_NOT_A_FILE = 4;
     CODE_PERMISSION_DENIED = 5;  // the worker's user cannot read it
     CODE_SENSITIVE = 6;          // a sensitive name without allow_sensitive
-    CODE_BUSY = 7;               // too many requests in flight
-    CODE_FAILED = 8;
+    CODE_BUSY = 7;               // the worker's 4 slots are taken; try again
+    CODE_FAILED = 8;             // anything else, the worker's 8 s deadline included
+    CODE_INVALID_NAME = 9;       // resolves to a name not UTF-8 or with a control character
+    CODE_STUCK = 10;             // all 4 slots held by reads blocked past their deadline
   }
 }
 ```
 
-Parts are sized to stay under 48 KiB of payload each, so a frame never
-reaches `MaxFrameBytes`.
+**Part size.** Each part, encoded as a whole `WorkerMessage`, is at most
+`workerws.MaxFilesPartBytes` = 48 KiB by `proto.Size`, so a frame never
+reaches `MaxFrameBytes` (64 KiB), whatever the paths and names in it. A
+frame over that limit would make the receiver close the whole connection.
+
+**Every string is UTF-8**, as protobuf requires; Go's `proto.Marshal` fails
+on one that is not, which would fail the whole frame and end the
+connection. Both directions keep to it:
+
+- **The control plane** sends only UTF-8 paths. A `?path=` whose bytes are
+  not UTF-8 is refused with 422 `invalid_path` before anything is sent.
+- **The worker** passes every outgoing `FilesReply` through one sanitizer
+  that makes every string field valid (§4.2). A Linux file name may be any
+  bytes: a name that is not valid UTF-8, or holds a control character, is
+  sent as the sanitizer leaves it, with `invalid_name` set. A path that
+  resolves to such a name is refused with `CODE_INVALID_NAME`.
+
+(The same flaw in `ProjectsReport` is fixed by #99.)
 
 ### 4.2 The worker
 
@@ -176,24 +206,46 @@ workspace. A missing path is `CODE_NOT_FOUND`.
 **Listing** (`ListDirectory`):
 
 - `os.ReadDir` on the resolved folder; `Lstat` each entry. A symlink is
-  resolved: if its target is inside the root it is shown as what it points
-  to; otherwise as `KIND_SYMLINK` with `outside_root`, and it cannot be
-  opened.
+  resolved: if its target is inside the projects root or the workspace it
+  is shown as what it points to; otherwise as `KIND_SYMLINK` with
+  `outside_root`, and it cannot be opened.
 - `.git` is never listed. Other dot-files are listed (`.env`, `.github`).
-- Folders first, then files; names compared case-insensitively.
+- Folders first, then everything else (files, symlinks that are not
+  followed, sockets); names compared case-insensitively.
 - At most `MaxEntries` = 2,000 entries, cut after sorting, `truncated` set.
 - **Git.** If the folder is inside a repository (`git rev-parse
   --show-toplevel`, cached per folder for 60 s):
   - `git status --porcelain=v2 -z --branch --untracked-files=all -- <folder>`
-    gives the branch, ahead and behind, and each changed path. An entry gets
+    gives the branch, ahead and behind (with `has_upstream`), and each
+    changed path. An entry gets
     the state of its own path; a folder gets `changed_inside` when any changed
     path, deletions included, lies under it.
   - `git check-ignore --stdin -z`, fed only the listed names, sets
     `ignored`.
-  - Each git command has a 3 s timeout. On failure or timeout the listing is
-    sent without badges and `git.unavailable` is set.
+  - The git commands of one listing share one 3 s budget, a cache miss
+    included, so a listing stays well inside the 8 s deadline. On failure or
+    when the budget runs out the listing is sent without badges and
+    `git.unavailable` is set.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
+
+**Names that are not UTF-8, or hold a control character**, are sent as the
+sanitizer below leaves them, with `invalid_name` set; they keep their kind,
+size and git badge, and cannot be opened. Git paths are matched as bytes before
+any conversion. `ResolvePath` refuses a resolved path that is not valid
+UTF-8 or holds a control character (`CODE_INVALID_NAME`).
+
+**One sanitizer.** Every outgoing `FilesReply` passes through one function
+that cleans every string field (`path`, `root`, `parent`, `repo_root`,
+`branch`, names and `detail`), so no field is missed. It works in two
+steps: `strings.ToValidUTF8(s, "\uFFFD")` replaces each *run* of invalid
+bytes with one U+FFFD, then each control character (C0 U+0000–U+001F, DEL
+U+007F, C1 U+0080–U+009F) is replaced by U+FFFD; `ToValidUTF8` alone leaves
+control characters in place. "Control character" means Unicode Cc
+(`unicode.IsControl`) everywhere: the control plane's `invalid_path`,
+`ResolvePath`'s `CODE_INVALID_NAME` and this sanitizer use the same test. F2 tests it by walking every string field with
+protoreflect. Paths in details are quoted with `%q`. Each part carries its
+index in `part`, from 0.
 
 **Reading** (`ReadFile`):
 
@@ -204,22 +256,45 @@ workspace. A missing path is `CODE_NOT_FOUND`.
 - At most `MaxPreviewBytes` = 512 KiB are sent, `truncated` set if the file
   is larger; `sha256` covers the bytes sent.
 
-**Limits and queues.** At most 4 file requests run at a time per
-connection; more are refused with `CODE_BUSY`. Replies go on the data queue,
-so heartbeats and announces keep their priority; a maximum-size preview is
-about eleven frames. Requests are dropped when the connection closes.
+**Limits and queues.** The worker's files service has 4 slots, shared by
+all its connections and kept across reconnects; a request when all are
+taken is refused with `CODE_BUSY`. Each request has an 8 s deadline on the
+worker, shorter than the control plane's 10 s so that its answer arrives
+first: at the deadline it is answered `CODE_FAILED` "timed out". Its slot
+stays taken until the operation really returns, so a read blocked on a hung
+network file system keeps counting, and no reconnect frees it: at most 4
+such reads exist per worker process, never more. When all 4 slots are held
+by reads past their deadline, requests are refused with `CODE_STUCK`
+instead of `CODE_BUSY`: browsing on this worker is stopped until a read
+returns or the worker restarts, and the browser says so. The late result is
+dropped. Replies go on the data
+queue, so heartbeats and announces keep their priority; a maximum-size
+preview is about eleven frames. Each part is built to stay within
+`MaxFilesPartBytes`. When a connection closes, replies still queued for it
+are dropped; the operations behind them keep their slots until they return.
 
 ### 4.3 Control plane
 
 - **Relay.** A `files` service keeps calls in memory: a request id, a channel
   for the replies, and a 10 s deadline. The gateway routes `files_reply`
-  frames to it by request id. It joins the parts until `last`, refusing more
-  than 1 MiB for a listing or 512 KiB of file bytes, and
-  answers the HTTP request. A reply for an unknown or finished call is
+  frames to it by connection and request id: a reply from another
+  connection than the one the call was sent on is dropped. It joins the
+  parts until `last`, refusing more than 4 MiB for a listing (the sum of the
+  parts' `proto.Size` of their `DirectoryListing`; 2,000 names of 255 bytes,
+  each byte turned into a 3-byte U+FFFD, stay well inside it) or 512 KiB of
+  file bytes, and answers the HTTP request. A reply whose `part` is not the
+  next index fails the call with 502 `worker_error` (an error reply is
+  accepted at any index). A reply for an unknown or finished call is
   dropped.
+- **Paths.** A requested path must be absolute or start with `~/`, hold no
+  control character, and be valid UTF-8; anything else is 422
+  `invalid_path`, and nothing is sent.
 - **Per worker**, at most 4 calls in flight (409 `busy` beyond that), and
   calls are only sent on the worker's live connection. Calls end with the
   connection.
+- **Unencodable frames.** Both writers, the gateway's and the worker's, drop
+  and log a frame that cannot be encoded instead of closing the connection
+  (done in #99), so one bad string can never cut the terminals.
 - Nothing about a call is written to the database or the ledger.
 
 ### 4.4 Sensitive names
@@ -246,7 +321,8 @@ so.
 Each entry in JSON: `name`, `path` (absolute, for the next request), `kind`
 (`directory` / `file` / `symlink` / `other`), `size`, `modified_at`, `git`
 (`modified` / `added` / `untracked` / `renamed` / `conflicted` / null),
-`ignored`, `sensitive`, `outside_root`, `changed_inside`.
+`ignored`, `sensitive`, `outside_root`, `changed_inside`, `invalid_name`.
+`path` is null for an entry with `invalid_name`.
 
 Errors are problem details with a `code` member, as in D-035 §4.8:
 
@@ -255,12 +331,15 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 404 | `not_found` | Unknown or another account's worker; a missing path |
 | 409 | `worker_offline` | No live connection |
 | 409 | `not_supported` | The hello lacked `file_browser` (update the worker) |
-| 409 | `busy` | Four calls in flight for this worker |
+| 409 | `busy` | Four calls in flight for this worker, or the worker's 4 slots are taken (`CODE_BUSY`) |
 | 409 | `confirm_sensitive` | A sensitive name without `allow_sensitive=1` |
-| 422 | `invalid_path` | Neither absolute nor `~/` |
+| 422 | `invalid_path` | Neither absolute nor `~/`, a control character, or not valid UTF-8; refused before sending |
 | 422 | `outside_root` | Outside the projects root and the workspace |
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
+| 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
+| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s "timed out" included |
+| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by reads blocked in the file system; browsing returns when they end or the worker restarts |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
 OpenAPI and `@ro/api-client` are regenerated (`task generate`).
@@ -280,11 +359,17 @@ when offline) so the UI knows before asking.
   root ("All projects").
 - **Tree:** folders load when opened; results are kept for the page;
   `role="tree"` with arrow keys, Enter and Space. The header shows the
-  repository's branch and ahead/behind.
+  repository's branch, and ahead/behind when it has an upstream.
 - **Badges:** M (modified), A (added), U (untracked), R (renamed), ! (conflicted).
   Folders holding changes get a dot. Ignored entries are dimmed. A
-  symlink outside the root is shown with a link icon and cannot be opened.
+  symlink outside the root and the workspace is shown with a link icon and
+  cannot be opened. A name with `invalid_name` is shown as sent (with �),
+  dimmed, with the tooltip "This name has characters that cannot be shown,
+  so it cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
+  Every name is shown isolated (`<bdi>`, or `unicode-bidi: isolate`), so a
+  right-to-left override in a name (`invoice\u202Etxt.exe`) cannot reorder
+  the text around it. The sanitizer keeps such characters; they are not Cc.
 - **Refresh:** a button; when the window regains focus; and when the active
   tab's agent goes from working to idle (its activity status), which is when
   files have usually just changed. No polling.
@@ -302,7 +387,9 @@ terminal stays mounted and connected), closed with Esc or its close button.
   confirmation states.
 
 **States:** "Update this worker to browse files" (`not_supported`), offline,
-busy (retry once after 1 s, then say so), timeout, permission denied.
+busy (retry once after 1 s, then say so), timeout, worker error, permission
+denied, and stuck (`files_stuck`): "Reading files on this worker is stuck,
+probably on a network folder. Restart the worker to browse again."
 
 ### 4.7 Failure cases
 
@@ -314,6 +401,10 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed |
+| A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
+| `?path=` with bytes that are not UTF-8 (`%FF`) | 422 `invalid_path`; nothing reaches the worker |
+| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, across reconnects. Once all 4 slots are held so, requests get 503 `files_stuck` and the browser asks for a worker restart; the late result is dropped |
+| A part lost on the way (a frame dropped as unencodable) | If a later part arrives, its index shows the gap: 502 `worker_error` at once. If the lost part was the last, nothing follows: 504 `worker_timeout` at 10 s. Never a listing with entries missing |
 | Worker on v0.3.0 | 409 `not_supported`; the panel says to update |
 
 ## 5. Out of scope for v1
@@ -332,7 +423,7 @@ busy (retry once after 1 s, then say so), timeout, permission denied.
 
 One PR each, in this order:
 
-- [ ] F1 Protocol: the messages and fields in §4.1, the `file_browser`
+- [x] F1 Protocol: the messages and fields in §4.1, the `file_browser`
       feature; `task generate`; `buf breaking` clean.
 - [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the

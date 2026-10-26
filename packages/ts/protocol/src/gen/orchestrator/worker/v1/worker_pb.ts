@@ -24,7 +24,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file orchestrator/worker/v1/worker.proto.
  */
 export const file_orchestrator_worker_v1_worker: GenFile = /*@__PURE__*/
-  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSLYBwoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIABJKChJleGVjdXRpb25fYWNjZXB0ZWQYByABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkFjY2VwdGVkSAASSAoRZXhlY3V0aW9uX3JlZnVzZWQYCCABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvblJlZnVzZWRIABJECg9leGVjdXRpb25fZXZlbnQYCSABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50SAASQgoOYXBwcm92YWxfYXNrZWQYCiABKAsyKC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsQXNrZWRIABJECg9leGVjdXRpb25fZW5kZWQYCyABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkVuZGVkSAASRAoPaGVsZF9leGVjdXRpb25zGAwgASgLMikub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc0gAElAKF3Nlc3Npb25fY29tbWFuZF9yZWZ1c2VkGA0gASgLMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQ29tbWFuZFJlZnVzZWRIABJBCg9wcm9qZWN0c19yZXBvcnQYDiABKAsyJi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlByb2plY3RzUmVwb3J0SABCBgoEYm9keSLWBwoTQ29udHJvbFBsYW5lTWVzc2FnZRI4Cgd3ZWxjb21lGAEgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJXZWxjb21lSAASOgoIcmVqZWN0ZWQYAiABKAsyJi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlclJlamVjdGVkSAASQwoNaGVhcnRiZWF0X2FjaxgDIAEoCzIqLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVhcnRiZWF0QWNrSAASPwoOc2Vzc2lvbl9hdHRhY2gYBCABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25BdHRhY2hIABI9Cg1zZXNzaW9uX2lucHV0GAUgASgLMiQub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uSW5wdXRIABI/Cg5zZXNzaW9uX3Jlc2l6ZRgGIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblJlc2l6ZUgAEkMKEHNlc3Npb25fYXNzaWduZWQYByABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Bc3NpZ25lZEgAEkoKEmV4ZWN1dGlvbl9kaXNwYXRjaBgIIAEoCzIsLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uRGlzcGF0Y2hIABJNChRleGVjdXRpb25fZXZlbnRzX2FjaxgJIAEoCzItLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuRXhlY3V0aW9uRXZlbnRzQWNrSAASSAoRYXBwcm92YWxfZGVjaXNpb24YCiABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsRGVjaXNpb25IABJGChBleGVjdXRpb25fY2FuY2VsGAsgASgLMioub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5FeGVjdXRpb25DYW5jZWxIABJPChVoZWxkX2V4ZWN1dGlvbnNfcmVwbHkYDCABKAsyLi5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkhlbGRFeGVjdXRpb25zUmVwbHlIABI9Cg1zZXNzaW9uX3N0YXJ0GA0gASgLMiQub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uU3RhcnRIABI5CgtzZXNzaW9uX2VuZBgOIAEoCzIiLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkVuZEgAQgYKBGJvZHki7AEKC1dvcmtlckhlbGxvEhEKCXdvcmtlcl9pZBgBIAEoCRIWCg53b3JrZXJfdmVyc2lvbhgCIAEoCRIjChtzdXBwb3J0ZWRfcHJvdG9jb2xfdmVyc2lvbnMYAyADKAkSCgoCb3MYBCABKAkSFAoMYXJjaGl0ZWN0dXJlGAUgASgJEkAKDGNhcGFiaWxpdGllcxgGIAEoCzIqLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyQ2FwYWJpbGl0aWVzEhQKDGRpc3BsYXlfbmFtZRgHIAEoCRITCgtpbnN0YW5jZV9pZBgIIAEoCSKRAQoSV29ya2VyQ2FwYWJpbGl0aWVzEg4KBmFnZW50cxgBIAMoCRIQCghmZWF0dXJlcxgCIAMoCRI6CglyZXNvdXJjZXMYAyABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlclJlc291cmNlcxIdChVtYXhfdGVybWluYWxfc2Vzc2lvbnMYBCABKA0iOgoPV29ya2VyUmVzb3VyY2VzEhEKCWNwdV9jb3VudBgBIAEoDRIUCgxtZW1vcnlfYnl0ZXMYAiABKAQiswEKDVdvcmtlcldlbGNvbWUSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSFgoOc2VydmVyX3ZlcnNpb24YAiABKAkSIQoZc2VsZWN0ZWRfcHJvdG9jb2xfdmVyc2lvbhgDIAEoCRIiChpoZWFydGJlYXRfaW50ZXJ2YWxfc2Vjb25kcxgEIAEoDRIQCghmZWF0dXJlcxgFIAMoCRIWCg53b3JrZXJfcmVsZWFzZRgGIAEoCSKFAgoOV29ya2VyUmVqZWN0ZWQSPQoGcmVhc29uGAEgASgOMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJSZWplY3RlZC5SZWFzb24SDgoGZGV0YWlsGAIgASgJIqMBCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASJwojUkVBU09OX1VOU1VQUE9SVEVEX1BST1RPQ09MX1ZFUlNJT04QARIYChRSRUFTT05fSU5WQUxJRF9IRUxMTxACEhcKE1JFQVNPTl9VTkFVVEhPUklaRUQQAxIlCiFSRUFTT05fQU5PVEhFUl9JTlNUQU5DRV9DT05ORUNURUQQBCI+Cg9Xb3JrZXJIZWFydGJlYXQSGQoRd29ya2VyX3Nlc3Npb25faWQYASABKAkSEAoIc2VxdWVuY2UYAiABKAQiJgoSV29ya2VySGVhcnRiZWF0QWNrEhAKCHNlcXVlbmNlGAEgASgEIoYBCg9TZXNzaW9uQW5ub3VuY2USEQoJdG11eF9uYW1lGAEgASgJEhUKDXdvcmtzcGFjZV9kaXIYAiABKAkSEgoKYWdlbnRfdHlwZRgDIAEoCRIbChNyZXBsYWNlc19zZXNzaW9uX2lkGAQgASgJEhgKEHN0YXJ0X3JlcXVlc3RfaWQYBSABKAki3wEKD1Nlc3Npb25Bc3NpZ25lZBISCgpzZXNzaW9uX2lkGAEgASgJEkAKB3JlZnVzYWwYAiABKA4yLy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Bc3NpZ25lZC5SZWZ1c2FsEg4KBmRldGFpbBgDIAEoCRIRCgl0bXV4X25hbWUYBCABKAkiUwoHUmVmdXNhbBIXChNSRUZVU0FMX1VOU1BFQ0lGSUVEEAASGgoWUkVGVVNBTF9BR0VOVF9NSVNNQVRDSBABEhMKD1JFRlVTQUxfSU5WQUxJRBACIj4KDVNlc3Npb25PdXRwdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRILCgNzZXEYAiABKAQSDAoEZGF0YRgDIAEoDCJiCg9TZXNzaW9uU25hcHNob3QSEgoKc2Vzc2lvbl9pZBgBIAEoCRIRCgl2aWV3ZXJfaWQYAiABKAkSCwoDc2VxGAMgASgEEgwKBGRhdGEYBCABKAwSDQoFZmluYWwYBSABKAgi1QEKDVNlc3Npb25TdGF0dXMSEgoKc2Vzc2lvbl9pZBgBIAEoCRI6CgVzdGF0ZRgCIAEoDjIrLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblN0YXR1cy5TdGF0ZRIbChNsYXN0X291dHB1dF91bml4X21zGAMgASgDIlcKBVN0YXRlEhUKEVNUQVRFX1VOU1BFQ0lGSUVEEAASEgoOU1RBVEVfU1RBUlRJTkcQARIRCg1TVEFURV9SVU5OSU5HEAISEAoMU1RBVEVfRVhJVEVEEAMiUgoNU2Vzc2lvbkF0dGFjaBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRIMCgRjb2xzGAMgASgNEgwKBHJvd3MYBCABKA0iMAoMU2Vzc2lvbklucHV0EhIKCnNlc3Npb25faWQYASABKAkSDAoEZGF0YRgCIAEoDCI/Cg1TZXNzaW9uUmVzaXplEhIKCnNlc3Npb25faWQYASABKAkSDAoEY29scxgCIAEoDRIMCgRyb3dzGAMgASgNInkKDFNlc3Npb25TdGFydBISCgpyZXF1ZXN0X2lkGAEgASgJEhIKCmFnZW50X3R5cGUYAiABKAkSEQoJdG11eF9uYW1lGAMgASgJEhsKE3JlcGxhY2VzX3Nlc3Npb25faWQYBCABKAkSEQoJZGlyZWN0b3J5GAUgASgJIjQKClNlc3Npb25FbmQSEgoKcmVxdWVzdF9pZBgBIAEoCRISCgpzZXNzaW9uX2lkGAIgASgJItQCChVTZXNzaW9uQ29tbWFuZFJlZnVzZWQSEgoKcmVxdWVzdF9pZBgBIAEoCRJECgZyZWFzb24YAiABKA4yNC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25Db21tYW5kUmVmdXNlZC5SZWFzb24SDgoGZGV0YWlsGAMgASgJItABCgZSZWFzb24SFgoSUkVBU09OX1VOU1BFQ0lGSUVEEAASGAoUUkVBU09OX1VOS05PV05fQUdFTlQQARIYChRSRUFTT05fTk9UX0lOU1RBTExFRBACEhAKDFJFQVNPTl9TVEFMRRADEg8KC1JFQVNPTl9CVVNZEAQSEAoMUkVBU09OX0xJTUlUEAUSGAoUUkVBU09OX0JBRF9ESVJFQ1RPUlkQBhIYChRSRUFTT05fRk9MREVSX0lOX1VTRRAHEhEKDVJFQVNPTl9GQUlMRUQQCCKZAQoOUHJvamVjdHNSZXBvcnQSDAoEcm9vdBgBIAEoCRJACghwcm9qZWN0cxgCIAMoCzIuLm9yY2hlc3RyYXRvci53b3JrZXIudjEuUHJvamVjdHNSZXBvcnQuUHJvamVjdBIRCgl0cnVuY2F0ZWQYAyABKAgaJAoHUHJvamVjdBIMCgRwYXRoGAEgASgJEgsKA2dpdBgCIAEoCELzAQoaY29tLm9yY2hlc3RyYXRvci53b3JrZXIudjFCC1dvcmtlclByb3RvUAFaTmdpdGh1Yi5jb20vSGFyc2hrc2F3L2FnZW50LWNvbnRyb2wtcGFuZS9nby9nZW4vb3JjaGVzdHJhdG9yL3dvcmtlci92MTt3b3JrZXJ2MaICA09XWKoCFk9yY2hlc3RyYXRvci5Xb3JrZXIuVjHKAhZPcmNoZXN0cmF0b3JcV29ya2VyXFYx4gIiT3JjaGVzdHJhdG9yXFdvcmtlclxWMVxHUEJNZXRhZGF0YeoCGE9yY2hlc3RyYXRvcjo6V29ya2VyOjpWMWIGcHJvdG8z", [file_orchestrator_execution_v1_execution]);
+  fileDesc("CiNvcmNoZXN0cmF0b3Ivd29ya2VyL3YxL3dvcmtlci5wcm90bxIWb3JjaGVzdHJhdG9yLndvcmtlci52MSKTCAoNV29ya2VyTWVzc2FnZRI0CgVoZWxsbxgBIAEoCzIjLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VySGVsbG9IABI8CgloZWFydGJlYXQYAiABKAsyJy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlckhlYXJ0YmVhdEgAEj8KDnNlc3Npb25fb3V0cHV0GAMgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uT3V0cHV0SAASQwoQc2Vzc2lvbl9zbmFwc2hvdBgEIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvblNuYXBzaG90SAASPwoOc2Vzc2lvbl9zdGF0dXMYBSABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGF0dXNIABJDChBzZXNzaW9uX2Fubm91bmNlGAYgASgLMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQW5ub3VuY2VIABJKChJleGVjdXRpb25fYWNjZXB0ZWQYByABKAsyLC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkFjY2VwdGVkSAASSAoRZXhlY3V0aW9uX3JlZnVzZWQYCCABKAsyKy5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvblJlZnVzZWRIABJECg9leGVjdXRpb25fZXZlbnQYCSABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkV2ZW50SAASQgoOYXBwcm92YWxfYXNrZWQYCiABKAsyKC5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkFwcHJvdmFsQXNrZWRIABJECg9leGVjdXRpb25fZW5kZWQYCyABKAsyKS5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkVuZGVkSAASRAoPaGVsZF9leGVjdXRpb25zGAwgASgLMikub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5IZWxkRXhlY3V0aW9uc0gAElAKF3Nlc3Npb25fY29tbWFuZF9yZWZ1c2VkGA0gASgLMi0ub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uQ29tbWFuZFJlZnVzZWRIABJBCg9wcm9qZWN0c19yZXBvcnQYDiABKAsyJi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlByb2plY3RzUmVwb3J0SAASOQoLZmlsZXNfcmVwbHkYDyABKAsyIi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLkZpbGVzUmVwbHlIAEIGCgRib2R5IpUIChNDb250cm9sUGxhbmVNZXNzYWdlEjgKB3dlbGNvbWUYASABKAsyJS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlcldlbGNvbWVIABI6CghyZWplY3RlZBgCIAEoCzImLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVqZWN0ZWRIABJDCg1oZWFydGJlYXRfYWNrGAMgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJIZWFydGJlYXRBY2tIABI/Cg5zZXNzaW9uX2F0dGFjaBgEIAEoCzIlLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkF0dGFjaEgAEj0KDXNlc3Npb25faW5wdXQYBSABKAsyJC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25JbnB1dEgAEj8KDnNlc3Npb25fcmVzaXplGAYgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uUmVzaXplSAASQwoQc2Vzc2lvbl9hc3NpZ25lZBgHIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkFzc2lnbmVkSAASSgoSZXhlY3V0aW9uX2Rpc3BhdGNoGAggASgLMiwub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5FeGVjdXRpb25EaXNwYXRjaEgAEk0KFGV4ZWN1dGlvbl9ldmVudHNfYWNrGAkgASgLMi0ub3JjaGVzdHJhdG9yLmV4ZWN1dGlvbi52MS5FeGVjdXRpb25FdmVudHNBY2tIABJIChFhcHByb3ZhbF9kZWNpc2lvbhgKIAEoCzIrLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuQXBwcm92YWxEZWNpc2lvbkgAEkYKEGV4ZWN1dGlvbl9jYW5jZWwYCyABKAsyKi5vcmNoZXN0cmF0b3IuZXhlY3V0aW9uLnYxLkV4ZWN1dGlvbkNhbmNlbEgAEk8KFWhlbGRfZXhlY3V0aW9uc19yZXBseRgMIAEoCzIuLm9yY2hlc3RyYXRvci5leGVjdXRpb24udjEuSGVsZEV4ZWN1dGlvbnNSZXBseUgAEj0KDXNlc3Npb25fc3RhcnQYDSABKAsyJC5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLlNlc3Npb25TdGFydEgAEjkKC3Nlc3Npb25fZW5kGA4gASgLMiIub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uRW5kSAASPQoNZmlsZXNfcmVxdWVzdBgPIAEoCzIkLm9yY2hlc3RyYXRvci53b3JrZXIudjEuRmlsZXNSZXF1ZXN0SABCBgoEYm9keSLsAQoLV29ya2VySGVsbG8SEQoJd29ya2VyX2lkGAEgASgJEhYKDndvcmtlcl92ZXJzaW9uGAIgASgJEiMKG3N1cHBvcnRlZF9wcm90b2NvbF92ZXJzaW9ucxgDIAMoCRIKCgJvcxgEIAEoCRIUCgxhcmNoaXRlY3R1cmUYBSABKAkSQAoMY2FwYWJpbGl0aWVzGAYgASgLMioub3JjaGVzdHJhdG9yLndvcmtlci52MS5Xb3JrZXJDYXBhYmlsaXRpZXMSFAoMZGlzcGxheV9uYW1lGAcgASgJEhMKC2luc3RhbmNlX2lkGAggASgJIpEBChJXb3JrZXJDYXBhYmlsaXRpZXMSDgoGYWdlbnRzGAEgAygJEhAKCGZlYXR1cmVzGAIgAygJEjoKCXJlc291cmNlcxgDIAEoCzInLm9yY2hlc3RyYXRvci53b3JrZXIudjEuV29ya2VyUmVzb3VyY2VzEh0KFW1heF90ZXJtaW5hbF9zZXNzaW9ucxgEIAEoDSI6Cg9Xb3JrZXJSZXNvdXJjZXMSEQoJY3B1X2NvdW50GAEgASgNEhQKDG1lbW9yeV9ieXRlcxgCIAEoBCKzAQoNV29ya2VyV2VsY29tZRIZChF3b3JrZXJfc2Vzc2lvbl9pZBgBIAEoCRIWCg5zZXJ2ZXJfdmVyc2lvbhgCIAEoCRIhChlzZWxlY3RlZF9wcm90b2NvbF92ZXJzaW9uGAMgASgJEiIKGmhlYXJ0YmVhdF9pbnRlcnZhbF9zZWNvbmRzGAQgASgNEhAKCGZlYXR1cmVzGAUgAygJEhYKDndvcmtlcl9yZWxlYXNlGAYgASgJIoUCCg5Xb3JrZXJSZWplY3RlZBI9CgZyZWFzb24YASABKA4yLS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLldvcmtlclJlamVjdGVkLlJlYXNvbhIOCgZkZXRhaWwYAiABKAkiowEKBlJlYXNvbhIWChJSRUFTT05fVU5TUEVDSUZJRUQQABInCiNSRUFTT05fVU5TVVBQT1JURURfUFJPVE9DT0xfVkVSU0lPThABEhgKFFJFQVNPTl9JTlZBTElEX0hFTExPEAISFwoTUkVBU09OX1VOQVVUSE9SSVpFRBADEiUKIVJFQVNPTl9BTk9USEVSX0lOU1RBTkNFX0NPTk5FQ1RFRBAEIj4KD1dvcmtlckhlYXJ0YmVhdBIZChF3b3JrZXJfc2Vzc2lvbl9pZBgBIAEoCRIQCghzZXF1ZW5jZRgCIAEoBCImChJXb3JrZXJIZWFydGJlYXRBY2sSEAoIc2VxdWVuY2UYASABKAQihgEKD1Nlc3Npb25Bbm5vdW5jZRIRCgl0bXV4X25hbWUYASABKAkSFQoNd29ya3NwYWNlX2RpchgCIAEoCRISCgphZ2VudF90eXBlGAMgASgJEhsKE3JlcGxhY2VzX3Nlc3Npb25faWQYBCABKAkSGAoQc3RhcnRfcmVxdWVzdF9pZBgFIAEoCSLfAQoPU2Vzc2lvbkFzc2lnbmVkEhIKCnNlc3Npb25faWQYASABKAkSQAoHcmVmdXNhbBgCIAEoDjIvLm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkFzc2lnbmVkLlJlZnVzYWwSDgoGZGV0YWlsGAMgASgJEhEKCXRtdXhfbmFtZRgEIAEoCSJTCgdSZWZ1c2FsEhcKE1JFRlVTQUxfVU5TUEVDSUZJRUQQABIaChZSRUZVU0FMX0FHRU5UX01JU01BVENIEAESEwoPUkVGVVNBTF9JTlZBTElEEAIiPgoNU2Vzc2lvbk91dHB1dBISCgpzZXNzaW9uX2lkGAEgASgJEgsKA3NlcRgCIAEoBBIMCgRkYXRhGAMgASgMImIKD1Nlc3Npb25TbmFwc2hvdBISCgpzZXNzaW9uX2lkGAEgASgJEhEKCXZpZXdlcl9pZBgCIAEoCRILCgNzZXEYAyABKAQSDAoEZGF0YRgEIAEoDBINCgVmaW5hbBgFIAEoCCLVAQoNU2Vzc2lvblN0YXR1cxISCgpzZXNzaW9uX2lkGAEgASgJEjoKBXN0YXRlGAIgASgOMisub3JjaGVzdHJhdG9yLndvcmtlci52MS5TZXNzaW9uU3RhdHVzLlN0YXRlEhsKE2xhc3Rfb3V0cHV0X3VuaXhfbXMYAyABKAMiVwoFU3RhdGUSFQoRU1RBVEVfVU5TUEVDSUZJRUQQABISCg5TVEFURV9TVEFSVElORxABEhEKDVNUQVRFX1JVTk5JTkcQAhIQCgxTVEFURV9FWElURUQQAyJSCg1TZXNzaW9uQXR0YWNoEhIKCnNlc3Npb25faWQYASABKAkSEQoJdmlld2VyX2lkGAIgASgJEgwKBGNvbHMYAyABKA0SDAoEcm93cxgEIAEoDSIwCgxTZXNzaW9uSW5wdXQSEgoKc2Vzc2lvbl9pZBgBIAEoCRIMCgRkYXRhGAIgASgMIj8KDVNlc3Npb25SZXNpemUSEgoKc2Vzc2lvbl9pZBgBIAEoCRIMCgRjb2xzGAIgASgNEgwKBHJvd3MYAyABKA0ieQoMU2Vzc2lvblN0YXJ0EhIKCnJlcXVlc3RfaWQYASABKAkSEgoKYWdlbnRfdHlwZRgCIAEoCRIRCgl0bXV4X25hbWUYAyABKAkSGwoTcmVwbGFjZXNfc2Vzc2lvbl9pZBgEIAEoCRIRCglkaXJlY3RvcnkYBSABKAkiNAoKU2Vzc2lvbkVuZBISCgpyZXF1ZXN0X2lkGAEgASgJEhIKCnNlc3Npb25faWQYAiABKAki1AIKFVNlc3Npb25Db21tYW5kUmVmdXNlZBISCgpyZXF1ZXN0X2lkGAEgASgJEkQKBnJlYXNvbhgCIAEoDjI0Lm9yY2hlc3RyYXRvci53b3JrZXIudjEuU2Vzc2lvbkNvbW1hbmRSZWZ1c2VkLlJlYXNvbhIOCgZkZXRhaWwYAyABKAki0AEKBlJlYXNvbhIWChJSRUFTT05fVU5TUEVDSUZJRUQQABIYChRSRUFTT05fVU5LTk9XTl9BR0VOVBABEhgKFFJFQVNPTl9OT1RfSU5TVEFMTEVEEAISEAoMUkVBU09OX1NUQUxFEAMSDwoLUkVBU09OX0JVU1kQBBIQCgxSRUFTT05fTElNSVQQBRIYChRSRUFTT05fQkFEX0RJUkVDVE9SWRAGEhgKFFJFQVNPTl9GT0xERVJfSU5fVVNFEAcSEQoNUkVBU09OX0ZBSUxFRBAIIpkBCg5Qcm9qZWN0c1JlcG9ydBIMCgRyb290GAEgASgJEkAKCHByb2plY3RzGAIgAygLMi4ub3JjaGVzdHJhdG9yLndvcmtlci52MS5Qcm9qZWN0c1JlcG9ydC5Qcm9qZWN0EhEKCXRydW5jYXRlZBgDIAEoCBokCgdQcm9qZWN0EgwKBHBhdGgYASABKAkSCwoDZ2l0GAIgASgIIpMBCgxGaWxlc1JlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRI1CgRsaXN0GAIgASgLMiUub3JjaGVzdHJhdG9yLndvcmtlci52MS5MaXN0RGlyZWN0b3J5SAASMAoEcmVhZBgDIAEoCzIgLm9yY2hlc3RyYXRvci53b3JrZXIudjEuUmVhZEZpbGVIAEIGCgRraW5kIh0KDUxpc3REaXJlY3RvcnkSDAoEcGF0aBgBIAEoCSIxCghSZWFkRmlsZRIMCgRwYXRoGAEgASgJEhcKD2FsbG93X3NlbnNpdGl2ZRgCIAEoCCLuAQoKRmlsZXNSZXBseRISCgpyZXF1ZXN0X2lkGAEgASgJEgwKBGxhc3QYAiABKAgSOwoHbGlzdGluZxgDIAEoCzIoLm9yY2hlc3RyYXRvci53b3JrZXIudjEuRGlyZWN0b3J5TGlzdGluZ0gAEjYKB2NvbnRlbnQYBCABKAsyIy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLkZpbGVDb250ZW50SAASMwoFZXJyb3IYBSABKAsyIi5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLkZpbGVzRXJyb3JIABIMCgRwYXJ0GAYgASgNQgYKBGJvZHki5wUKEERpcmVjdG9yeUxpc3RpbmcSDAoEcGF0aBgBIAEoCRI/CgdlbnRyaWVzGAIgAygLMi4ub3JjaGVzdHJhdG9yLndvcmtlci52MS5EaXJlY3RvcnlMaXN0aW5nLkVudHJ5EhEKCXRydW5jYXRlZBgDIAEoCBIsCgNnaXQYBCABKAsyHy5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLkdpdEluZm8SDAoEcm9vdBgFIAEoCRIOCgZwYXJlbnQYBiABKAkaogIKBUVudHJ5EgwKBG5hbWUYASABKAkSOwoEa2luZBgCIAEoDjItLm9yY2hlc3RyYXRvci53b3JrZXIudjEuRGlyZWN0b3J5TGlzdGluZy5LaW5kEgwKBHNpemUYAyABKAQSGAoQbW9kaWZpZWRfdW5peF9tcxgEIAEoAxI+CgNnaXQYBSABKA4yMS5vcmNoZXN0cmF0b3Iud29ya2VyLnYxLkRpcmVjdG9yeUxpc3RpbmcuR2l0U3RhdGUSDwoHaWdub3JlZBgGIAEoCBIRCglzZW5zaXRpdmUYByABKAgSFAoMb3V0c2lkZV9yb290GAggASgIEhYKDmNoYW5nZWRfaW5zaWRlGAkgASgIEhQKDGludmFsaWRfbmFtZRgKIAEoCCJhCgRLaW5kEhQKEEtJTkRfVU5TUEVDSUZJRUQQABISCg5LSU5EX0RJUkVDVE9SWRABEg0KCUtJTkRfRklMRRACEhAKDEtJTkRfU1lNTElOSxADEg4KCktJTkRfT1RIRVIQBCKcAQoIR2l0U3RhdGUSGQoVR0lUX1NUQVRFX1VOU1BFQ0lGSUVEEAASFgoSR0lUX1NUQVRFX01PRElGSUVEEAESEwoPR0lUX1NUQVRFX0FEREVEEAISFwoTR0lUX1NUQVRFX1VOVFJBQ0tFRBADEhUKEUdJVF9TVEFURV9SRU5BTUVEEAQSGAoUR0lUX1NUQVRFX0NPTkZMSUNURUQQBSKEAQoHR2l0SW5mbxIRCglyZXBvX3Jvb3QYASABKAkSDgoGYnJhbmNoGAIgASgJEgwKBGhlYWQYAyABKAkSDQoFYWhlYWQYBCABKAUSDgoGYmVoaW5kGAUgASgFEhMKC3VuYXZhaWxhYmxlGAYgASgIEhQKDGhhc191cHN0cmVhbRgHIAEoCCJqCgtGaWxlQ29udGVudBIMCgRwYXRoGAEgASgJEgwKBHNpemUYAiABKAQSDAoEZGF0YRgDIAEoDBIOCgZiaW5hcnkYBCABKAgSEQoJdHJ1bmNhdGVkGAUgASgIEg4KBnNoYTI1NhgGIAEoCSLDAgoKRmlsZXNFcnJvchI1CgRjb2RlGAEgASgOMicub3JjaGVzdHJhdG9yLndvcmtlci52MS5GaWxlc0Vycm9yLkNvZGUSDgoGZGV0YWlsGAIgASgJIu0BCgRDb2RlEhQKEENPREVfVU5TUEVDSUZJRUQQABISCg5DT0RFX05PVF9GT1VORBABEhUKEUNPREVfT1VUU0lERV9ST09UEAISGAoUQ09ERV9OT1RfQV9ESVJFQ1RPUlkQAxITCg9DT0RFX05PVF9BX0ZJTEUQBBIaChZDT0RFX1BFUk1JU1NJT05fREVOSUVEEAUSEgoOQ09ERV9TRU5TSVRJVkUQBhINCglDT0RFX0JVU1kQBxIPCgtDT0RFX0ZBSUxFRBAIEhUKEUNPREVfSU5WQUxJRF9OQU1FEAkSDgoKQ09ERV9TVFVDSxAKQvMBChpjb20ub3JjaGVzdHJhdG9yLndvcmtlci52MUILV29ya2VyUHJvdG9QAVpOZ2l0aHViLmNvbS9IYXJzaGtzYXcvYWdlbnQtY29udHJvbC1wYW5lL2dvL2dlbi9vcmNoZXN0cmF0b3Ivd29ya2VyL3YxO3dvcmtlcnYxogIDT1dYqgIWT3JjaGVzdHJhdG9yLldvcmtlci5WMcoCFk9yY2hlc3RyYXRvclxXb3JrZXJcVjHiAiJPcmNoZXN0cmF0b3JcV29ya2VyXFYxXEdQQk1ldGFkYXRh6gIYT3JjaGVzdHJhdG9yOjpXb3JrZXI6OlYxYgZwcm90bzM", [file_orchestrator_execution_v1_execution]);
 
 /**
  * Every frame a worker sends.
@@ -124,6 +124,15 @@ export type WorkerMessage = Message<"orchestrator.worker.v1.WorkerMessage"> & {
      */
     value: ProjectsReport;
     case: "projectsReport";
+  } | {
+    /**
+     * File browser (D-047). Sent only on a connection where the hello and
+     * the welcome both listed "file_browser".
+     *
+     * @generated from field: orchestrator.worker.v1.FilesReply files_reply = 15;
+     */
+    value: FilesReply;
+    case: "filesReply";
   } | { case: undefined; value?: undefined };
 };
 
@@ -233,6 +242,15 @@ export type ControlPlaneMessage = Message<"orchestrator.worker.v1.ControlPlaneMe
      */
     value: SessionEnd;
     case: "sessionEnd";
+  } | {
+    /**
+     * File browser (D-047). Sent only on a connection where the hello and
+     * the welcome both listed "file_browser".
+     *
+     * @generated from field: orchestrator.worker.v1.FilesRequest files_request = 15;
+     */
+    value: FilesRequest;
+    case: "filesRequest";
   } | { case: undefined; value?: undefined };
 };
 
@@ -1141,4 +1159,604 @@ export type ProjectsReport_Project = Message<"orchestrator.worker.v1.ProjectsRep
  */
 export const ProjectsReport_ProjectSchema: GenMessage<ProjectsReport_Project> = /*@__PURE__*/
   messageDesc(file_orchestrator_worker_v1_worker, 20, 0);
+
+/**
+ * Asks the worker for one folder's entries or one file's text, for the
+ * file browser (D-047). Read-only: nothing is written, renamed or deleted.
+ * Paths are absolute or start with "~/"; the worker resolves them and
+ * requires them inside the projects root or the workspace.
+ *
+ * Every string in these messages is UTF-8, as protobuf requires, though a
+ * Linux file name may be any bytes. The control plane sends only UTF-8
+ * paths: it refuses any other with 422 invalid_path before sending. The
+ * worker passes every reply's strings through one sanitizer, in two steps:
+ * strings.ToValidUTF8 replaces each run of invalid bytes with one U+FFFD,
+ * then each control character becomes U+FFFD. A control character is
+ * Unicode Cc (C0 U+0000-U+001F, DEL U+007F, C1 U+0080-U+009F; Go's
+ * unicode.IsControl), the same test everywhere paths and names are checked. A name changed by it has invalid_name set.
+ * A path that resolves to such a name is refused (CODE_INVALID_NAME).
+ * Replies are matched by connection and request_id: a reply arriving on
+ * another connection than its request is dropped.
+ *
+ * @generated from message orchestrator.worker.v1.FilesRequest
+ */
+export type FilesRequest = Message<"orchestrator.worker.v1.FilesRequest"> & {
+  /**
+   * Made by the control plane; every reply carries it.
+   *
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from oneof orchestrator.worker.v1.FilesRequest.kind
+   */
+  kind: {
+    /**
+     * @generated from field: orchestrator.worker.v1.ListDirectory list = 2;
+     */
+    value: ListDirectory;
+    case: "list";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.ReadFile read = 3;
+     */
+    value: ReadFile;
+    case: "read";
+  } | { case: undefined; value?: undefined };
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.FilesRequest.
+ * Use `create(FilesRequestSchema)` to create a new message.
+ */
+export const FilesRequestSchema: GenMessage<FilesRequest> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 21);
+
+/**
+ * @generated from message orchestrator.worker.v1.ListDirectory
+ */
+export type ListDirectory = Message<"orchestrator.worker.v1.ListDirectory"> & {
+  /**
+   * Empty: the projects root.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.ListDirectory.
+ * Use `create(ListDirectorySchema)` to create a new message.
+ */
+export const ListDirectorySchema: GenMessage<ListDirectory> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 22);
+
+/**
+ * @generated from message orchestrator.worker.v1.ReadFile
+ */
+export type ReadFile = Message<"orchestrator.worker.v1.ReadFile"> & {
+  /**
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * The owner confirmed showing a file with a sensitive name.
+   *
+   * @generated from field: bool allow_sensitive = 2;
+   */
+  allowSensitive: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.ReadFile.
+ * Use `create(ReadFileSchema)` to create a new message.
+ */
+export const ReadFileSchema: GenMessage<ReadFile> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 23);
+
+/**
+ * Answers a FilesRequest in one or more replies with its request_id. The
+ * final reply has last set, single replies and errors included. An error is
+ * a single final reply: any parts before it are discarded. Parts are never
+ * skipped; a part that cannot be queued ends the reply, and the control
+ * plane's deadline answers for it. The control plane checks part and
+ * fails the call on a gap, so a part dropped on the way cannot pass
+ * unnoticed. Each part, encoded as a whole
+ * WorkerMessage, is at most workerws.MaxFilesPartBytes (48 KiB) by
+ * proto.Size, so a frame never reaches workerws.MaxFrameBytes.
+ *
+ * @generated from message orchestrator.worker.v1.FilesReply
+ */
+export type FilesReply = Message<"orchestrator.worker.v1.FilesReply"> & {
+  /**
+   * @generated from field: string request_id = 1;
+   */
+  requestId: string;
+
+  /**
+   * @generated from field: bool last = 2;
+   */
+  last: boolean;
+
+  /**
+   * @generated from oneof orchestrator.worker.v1.FilesReply.body
+   */
+  body: {
+    /**
+     * @generated from field: orchestrator.worker.v1.DirectoryListing listing = 3;
+     */
+    value: DirectoryListing;
+    case: "listing";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.FileContent content = 4;
+     */
+    value: FileContent;
+    case: "content";
+  } | {
+    /**
+     * @generated from field: orchestrator.worker.v1.FilesError error = 5;
+     */
+    value: FilesError;
+    case: "error";
+  } | { case: undefined; value?: undefined };
+
+  /**
+   * The part's index, from 0. An error reply's part is not checked.
+   *
+   * @generated from field: uint32 part = 6;
+   */
+  part: number;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.FilesReply.
+ * Use `create(FilesReplySchema)` to create a new message.
+ */
+export const FilesReplySchema: GenMessage<FilesReply> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 24);
+
+/**
+ * One folder's entries. path, root, parent and git are set on the first
+ * part, truncated on the last; entries on every part.
+ *
+ * @generated from message orchestrator.worker.v1.DirectoryListing
+ */
+export type DirectoryListing = Message<"orchestrator.worker.v1.DirectoryListing"> & {
+  /**
+   * The folder, resolved.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * This part's entries. Across parts: folders first, then everything
+   * else, each by name compared case-insensitively.
+   *
+   * @generated from field: repeated orchestrator.worker.v1.DirectoryListing.Entry entries = 2;
+   */
+  entries: DirectoryListing_Entry[];
+
+  /**
+   * The folder had more entries than were listed.
+   *
+   * @generated from field: bool truncated = 3;
+   */
+  truncated: boolean;
+
+  /**
+   * The repository holding the folder, when it is inside one.
+   *
+   * @generated from field: orchestrator.worker.v1.GitInfo git = 4;
+   */
+  git?: GitInfo;
+
+  /**
+   * The projects root, resolved.
+   *
+   * @generated from field: string root = 5;
+   */
+  root: string;
+
+  /**
+   * The folder above path while that is still inside the projects root or
+   * the workspace; empty at the top.
+   *
+   * @generated from field: string parent = 6;
+   */
+  parent: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.DirectoryListing.
+ * Use `create(DirectoryListingSchema)` to create a new message.
+ */
+export const DirectoryListingSchema: GenMessage<DirectoryListing> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 25);
+
+/**
+ * @generated from message orchestrator.worker.v1.DirectoryListing.Entry
+ */
+export type DirectoryListing_Entry = Message<"orchestrator.worker.v1.DirectoryListing.Entry"> & {
+  /**
+   * @generated from field: string name = 1;
+   */
+  name: string;
+
+  /**
+   * @generated from field: orchestrator.worker.v1.DirectoryListing.Kind kind = 2;
+   */
+  kind: DirectoryListing_Kind;
+
+  /**
+   * Files only.
+   *
+   * @generated from field: uint64 size = 3;
+   */
+  size: bigint;
+
+  /**
+   * @generated from field: int64 modified_unix_ms = 4;
+   */
+  modifiedUnixMs: bigint;
+
+  /**
+   * @generated from field: orchestrator.worker.v1.DirectoryListing.GitState git = 5;
+   */
+  git: DirectoryListing_GitState;
+
+  /**
+   * Matched by the repository's ignore rules.
+   *
+   * @generated from field: bool ignored = 6;
+   */
+  ignored: boolean;
+
+  /**
+   * A name that often holds secrets; reading it needs allow_sensitive.
+   *
+   * @generated from field: bool sensitive = 7;
+   */
+  sensitive: boolean;
+
+  /**
+   * A symlink whose target is outside both the projects root and the
+   * workspace: not followed.
+   *
+   * @generated from field: bool outside_root = 8;
+   */
+  outsideRoot: boolean;
+
+  /**
+   * A folder holding changed paths, deletions included.
+   *
+   * @generated from field: bool changed_inside = 9;
+   */
+  changedInside: boolean;
+
+  /**
+   * The real name is not valid UTF-8 or holds a control character: name
+   * holds it as the sanitizer left it (see FilesRequest), and the entry
+   * cannot be opened.
+   *
+   * @generated from field: bool invalid_name = 10;
+   */
+  invalidName: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.DirectoryListing.Entry.
+ * Use `create(DirectoryListing_EntrySchema)` to create a new message.
+ */
+export const DirectoryListing_EntrySchema: GenMessage<DirectoryListing_Entry> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 25, 0);
+
+/**
+ * @generated from enum orchestrator.worker.v1.DirectoryListing.Kind
+ */
+export enum DirectoryListing_Kind {
+  /**
+   * @generated from enum value: KIND_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: KIND_DIRECTORY = 1;
+   */
+  DIRECTORY = 1,
+
+  /**
+   * @generated from enum value: KIND_FILE = 2;
+   */
+  FILE = 2,
+
+  /**
+   * A symlink whose target is missing, or outside both the projects root
+   * and the workspace.
+   *
+   * @generated from enum value: KIND_SYMLINK = 3;
+   */
+  SYMLINK = 3,
+
+  /**
+   * A socket, device or fifo.
+   *
+   * @generated from enum value: KIND_OTHER = 4;
+   */
+  OTHER = 4,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.DirectoryListing.Kind.
+ */
+export const DirectoryListing_KindSchema: GenEnum<DirectoryListing_Kind> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 25, 0);
+
+/**
+ * @generated from enum orchestrator.worker.v1.DirectoryListing.GitState
+ */
+export enum DirectoryListing_GitState {
+  /**
+   * Clean, or not in a repository.
+   *
+   * @generated from enum value: GIT_STATE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: GIT_STATE_MODIFIED = 1;
+   */
+  MODIFIED = 1,
+
+  /**
+   * A staged new file.
+   *
+   * @generated from enum value: GIT_STATE_ADDED = 2;
+   */
+  ADDED = 2,
+
+  /**
+   * @generated from enum value: GIT_STATE_UNTRACKED = 3;
+   */
+  UNTRACKED = 3,
+
+  /**
+   * @generated from enum value: GIT_STATE_RENAMED = 4;
+   */
+  RENAMED = 4,
+
+  /**
+   * @generated from enum value: GIT_STATE_CONFLICTED = 5;
+   */
+  CONFLICTED = 5,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.DirectoryListing.GitState.
+ */
+export const DirectoryListing_GitStateSchema: GenEnum<DirectoryListing_GitState> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 25, 1);
+
+/**
+ * @generated from message orchestrator.worker.v1.GitInfo
+ */
+export type GitInfo = Message<"orchestrator.worker.v1.GitInfo"> & {
+  /**
+   * @generated from field: string repo_root = 1;
+   */
+  repoRoot: string;
+
+  /**
+   * Empty when HEAD is detached.
+   *
+   * @generated from field: string branch = 2;
+   */
+  branch: string;
+
+  /**
+   * The short commit hash of HEAD.
+   *
+   * @generated from field: string head = 3;
+   */
+  head: string;
+
+  /**
+   * @generated from field: int32 ahead = 4;
+   */
+  ahead: number;
+
+  /**
+   * @generated from field: int32 behind = 5;
+   */
+  behind: number;
+
+  /**
+   * git failed or timed out: the listing has no badges.
+   *
+   * @generated from field: bool unavailable = 6;
+   */
+  unavailable: boolean;
+
+  /**
+   * HEAD's branch has an upstream; ahead and behind count against it.
+   * False: both are 0 and mean nothing.
+   *
+   * @generated from field: bool has_upstream = 7;
+   */
+  hasUpstream: boolean;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.GitInfo.
+ * Use `create(GitInfoSchema)` to create a new message.
+ */
+export const GitInfoSchema: GenMessage<GitInfo> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 26);
+
+/**
+ * The start of one file, up to the preview cap. path, size, binary and
+ * truncated are set on the first part, sha256 on the last; data on every
+ * part.
+ *
+ * @generated from message orchestrator.worker.v1.FileContent
+ */
+export type FileContent = Message<"orchestrator.worker.v1.FileContent"> & {
+  /**
+   * The file, resolved.
+   *
+   * @generated from field: string path = 1;
+   */
+  path: string;
+
+  /**
+   * The file's size on disk.
+   *
+   * @generated from field: uint64 size = 2;
+   */
+  size: bigint;
+
+  /**
+   * This part's bytes.
+   *
+   * @generated from field: bytes data = 3;
+   */
+  data: Uint8Array;
+
+  /**
+   * A NUL byte in the first 8 KiB: no data is sent.
+   *
+   * @generated from field: bool binary = 4;
+   */
+  binary: boolean;
+
+  /**
+   * The file is larger than the preview cap; only the cap was sent.
+   *
+   * @generated from field: bool truncated = 5;
+   */
+  truncated: boolean;
+
+  /**
+   * Hex SHA-256 of all bytes sent.
+   *
+   * @generated from field: string sha256 = 6;
+   */
+  sha256: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.FileContent.
+ * Use `create(FileContentSchema)` to create a new message.
+ */
+export const FileContentSchema: GenMessage<FileContent> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 27);
+
+/**
+ * @generated from message orchestrator.worker.v1.FilesError
+ */
+export type FilesError = Message<"orchestrator.worker.v1.FilesError"> & {
+  /**
+   * @generated from field: orchestrator.worker.v1.FilesError.Code code = 1;
+   */
+  code: FilesError_Code;
+
+  /**
+   * May name files: relayed, never logged.
+   *
+   * @generated from field: string detail = 2;
+   */
+  detail: string;
+};
+
+/**
+ * Describes the message orchestrator.worker.v1.FilesError.
+ * Use `create(FilesErrorSchema)` to create a new message.
+ */
+export const FilesErrorSchema: GenMessage<FilesError> = /*@__PURE__*/
+  messageDesc(file_orchestrator_worker_v1_worker, 28);
+
+/**
+ * @generated from enum orchestrator.worker.v1.FilesError.Code
+ */
+export enum FilesError_Code {
+  /**
+   * @generated from enum value: CODE_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * @generated from enum value: CODE_NOT_FOUND = 1;
+   */
+  NOT_FOUND = 1,
+
+  /**
+   * @generated from enum value: CODE_OUTSIDE_ROOT = 2;
+   */
+  OUTSIDE_ROOT = 2,
+
+  /**
+   * @generated from enum value: CODE_NOT_A_DIRECTORY = 3;
+   */
+  NOT_A_DIRECTORY = 3,
+
+  /**
+   * @generated from enum value: CODE_NOT_A_FILE = 4;
+   */
+  NOT_A_FILE = 4,
+
+  /**
+   * The worker's user cannot read it.
+   *
+   * @generated from enum value: CODE_PERMISSION_DENIED = 5;
+   */
+  PERMISSION_DENIED = 5,
+
+  /**
+   * A sensitive name without allow_sensitive.
+   *
+   * @generated from enum value: CODE_SENSITIVE = 6;
+   */
+  SENSITIVE = 6,
+
+  /**
+   * All 4 of the worker's file slots are taken; try again shortly. The
+   * slots belong to the worker, not to a connection.
+   *
+   * @generated from enum value: CODE_BUSY = 7;
+   */
+  BUSY = 7,
+
+  /**
+   * Anything else, including the worker's own 8 s deadline.
+   *
+   * @generated from enum value: CODE_FAILED = 8;
+   */
+  FAILED = 8,
+
+  /**
+   * The path resolves to a name that is not valid UTF-8 or holds a
+   * control character.
+   *
+   * @generated from enum value: CODE_INVALID_NAME = 9;
+   */
+  INVALID_NAME = 9,
+
+  /**
+   * All 4 slots are held by reads past their deadline, blocked in the
+   * file system (a hung network mount): nothing more is served until one
+   * returns or the worker restarts.
+   *
+   * @generated from enum value: CODE_STUCK = 10;
+   */
+  STUCK = 10,
+}
+
+/**
+ * Describes the enum orchestrator.worker.v1.FilesError.Code.
+ */
+export const FilesError_CodeSchema: GenEnum<FilesError_Code> = /*@__PURE__*/
+  enumDesc(file_orchestrator_worker_v1_worker, 28, 0);
 

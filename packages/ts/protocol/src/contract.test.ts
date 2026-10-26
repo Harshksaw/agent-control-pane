@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { fromBinary, toBinary } from "@bufbuild/protobuf";
+import { equals, fromBinary, toBinary } from "@bufbuild/protobuf";
 import { describe, expect, it } from "vitest";
 
 import { executionV1, workerV1 } from "./index";
@@ -262,5 +262,133 @@ describe("parallel terminals contract (D-035)", () => {
       ["/home/ro-agent/notes", false],
     ]);
     expect(report.value.truncated).toBe(true);
+  });
+});
+
+describe("file browser contract (D-047)", () => {
+  // Go writes a message's plain fields before its oneof, so FilesReply.part
+  // (6) comes before listing (3); this library writes them in number order.
+  // Both are valid encodings: for a fixture with part set, the decoded
+  // messages are compared instead of the bytes.
+  function worker(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    const again = toBinary(workerV1.WorkerMessageSchema, msg);
+    if (msg.body.case === "filesReply" && msg.body.value.part !== 0) {
+      expect(equals(workerV1.WorkerMessageSchema, fromBinary(workerV1.WorkerMessageSchema, again), msg)).toBe(true);
+      expect(again.length).toBe(bytes.length);
+    } else {
+      expect(again).toEqual(bytes);
+    }
+    return msg.body;
+  }
+
+  function controlPlane(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  it("decodes a hello with file_browser", () => {
+    const body = worker("worker_message_hello_file_browser.binpb");
+    if (body.case !== "hello") throw new Error(`body ${body.case}`);
+    expect(body.value.capabilities?.features).toContain("file_browser");
+  });
+
+  it("decodes both kinds of FilesRequest", () => {
+    const list = controlPlane("control_plane_message_files_request_list.binpb");
+    if (list.case !== "filesRequest") throw new Error(`body ${list.case}`);
+    expect(list.value.requestId).toBe("freq_01j00000000000000000000000");
+    if (list.value.kind.case !== "list") throw new Error(`kind ${list.value.kind.case}`);
+    expect(list.value.kind.value.path).toBe("~/projects/website");
+
+    const read = controlPlane("control_plane_message_files_request_read.binpb");
+    if (read.case !== "filesRequest") throw new Error(`body ${read.case}`);
+    if (read.value.kind.case !== "read") throw new Error(`kind ${read.value.kind.case}`);
+    expect(read.value.kind.value.path).toBe("/home/ro-agent/projects/website/.env");
+    expect(read.value.kind.value.allowSensitive).toBe(true);
+  });
+
+  it("decodes a listing, a file's content and an error", () => {
+    const listing = worker("worker_message_files_reply_listing.binpb");
+    if (listing.case !== "filesReply") throw new Error(`body ${listing.case}`);
+    expect(listing.value.last).toBe(true);
+    if (listing.value.body.case !== "listing") throw new Error(`reply ${listing.value.body.case}`);
+    const l = listing.value.body.value;
+    expect(l.git?.branch).toBe("main");
+    expect([l.git?.ahead, l.git?.hasUpstream]).toEqual([1, true]);
+    expect([l.root, l.parent]).toEqual(["/home/ro-agent", "/home/ro-agent/projects"]);
+    expect(
+      l.entries.map((e) => [e.name, e.kind, e.git, e.ignored, e.sensitive, e.outsideRoot, e.changedInside]),
+    ).toEqual([
+      ["node_modules", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, false, false, false],
+      ["src", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, true],
+      [".env", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, true, false, false],
+      ["caf\uFFFD.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, false],
+      ["README.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.MODIFIED, false, false, false, false],
+      ["shared", workerV1.DirectoryListing_Kind.SYMLINK, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, true, false],
+    ]);
+    expect(l.entries.map((e) => e.invalidName)).toEqual([false, false, false, true, false, false]);
+    expect(l.entries[4]?.size).toBe(12n);
+
+    const content = worker("worker_message_files_reply_content.binpb");
+    if (content.case !== "filesReply") throw new Error(`body ${content.case}`);
+    expect(content.value.requestId).toBe("freq_01j00000000000000000000003");
+    if (content.value.body.case !== "content") throw new Error(`reply ${content.value.body.case}`);
+    expect(content.value.body.value.size).toBe(12n);
+    expect(new TextDecoder().decode(content.value.body.value.data)).toBe("hello world\n");
+    expect(content.value.body.value.sha256).toBe(
+      "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447",
+    );
+
+    const error = worker("worker_message_files_reply_error.binpb");
+    if (error.case !== "filesReply") throw new Error(`body ${error.case}`);
+    if (error.value.body.case !== "error") throw new Error(`reply ${error.value.body.case}`);
+    expect(error.value.body.value.code).toBe(workerV1.FilesError_Code.SENSITIVE);
+  });
+
+  it("decodes a first part with every git state, a socket and an upstream", () => {
+    const part = worker("worker_message_files_reply_listing_first_part.binpb");
+    if (part.case !== "filesReply") throw new Error(`body ${part.case}`);
+    expect(part.value.last).toBe(false);
+    if (part.value.body.case !== "listing") throw new Error(`reply ${part.value.body.case}`);
+    const l = part.value.body.value;
+    expect([l.git?.ahead, l.git?.behind, l.git?.hasUpstream, l.git?.unavailable]).toEqual([1, 3, true, false]);
+    expect(l.git?.branch).toBe("feature/checkout");
+    expect(l.entries.map((e) => [e.name, e.kind, e.git])).toEqual([
+      ["assets", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED],
+      ["added.go", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.ADDED],
+      ["conflict.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.CONFLICTED],
+      ["events.sock", workerV1.DirectoryListing_Kind.OTHER, workerV1.DirectoryListing_GitState.UNSPECIFIED],
+      ["moved.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.RENAMED],
+      ["new.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNTRACKED],
+    ]);
+  });
+
+  it("decodes a truncated listing, a binary file and an invalid name", () => {
+    const listing = worker("worker_message_files_reply_listing_truncated.binpb");
+    if (listing.case !== "filesReply") throw new Error(`body ${listing.case}`);
+    if (listing.value.body.case !== "listing") throw new Error(`reply ${listing.value.body.case}`);
+    expect(listing.value.last).toBe(true);
+    expect(listing.value.body.value.truncated).toBe(true);
+    expect(listing.value.body.value.git?.unavailable).toBe(true);
+
+    const lastPart = worker("worker_message_files_reply_listing_last_part.binpb");
+    if (lastPart.case !== "filesReply") throw new Error(`body ${lastPart.case}`);
+    if (lastPart.value.body.case !== "listing") throw new Error(`reply ${lastPart.value.body.case}`);
+    expect([lastPart.value.part, lastPart.value.last, lastPart.value.body.value.truncated]).toEqual([1, true, true]);
+    expect(lastPart.value.body.value.entries.map((e) => [e.name, e.size])).toEqual([["README.md", 12n]]);
+
+    const binary = worker("worker_message_files_reply_content_binary.binpb");
+    if (binary.case !== "filesReply") throw new Error(`body ${binary.case}`);
+    if (binary.value.body.case !== "content") throw new Error(`reply ${binary.value.body.case}`);
+    const c = binary.value.body.value;
+    expect([c.binary, c.truncated, c.size, c.data.length]).toEqual([true, true, 3000000n, 0]);
+
+    const error = worker("worker_message_files_reply_error_invalid_name.binpb");
+    if (error.case !== "filesReply") throw new Error(`body ${error.case}`);
+    if (error.value.body.case !== "error") throw new Error(`reply ${error.value.body.case}`);
+    expect(error.value.body.value.code).toBe(workerV1.FilesError_Code.INVALID_NAME);
   });
 });
