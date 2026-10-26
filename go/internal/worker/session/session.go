@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
@@ -211,7 +212,8 @@ func New(cfg Config, log *slog.Logger) (*Runtime, error) {
 }
 
 // Validate reports a configuration New would refuse: an unknown adapter, no
-// tmux name, a missing workspace, or negative sizes.
+// tmux name, a missing workspace, a name or folder that is not UTF-8 (the
+// announce could not carry it), or negative sizes.
 func (cfg Config) Validate() error {
 	if _, err := agents.Get(cfg.Agent); err != nil {
 		return fmt.Errorf("RO_AGENT: %w", err)
@@ -219,8 +221,14 @@ func (cfg Config) Validate() error {
 	if cfg.TmuxSession == "" {
 		return errors.New("RO_TMUX_SESSION must not be empty")
 	}
+	if !utf8.ValidString(cfg.TmuxSession) {
+		return fmt.Errorf("RO_TMUX_SESSION %q is not UTF-8", cfg.TmuxSession)
+	}
 	if cfg.WorkspaceDir == "" {
 		return errors.New("RO_WORKSPACE_DIR is required: the directory the agent runs in")
+	}
+	if !utf8.ValidString(cfg.WorkspaceDir) {
+		return fmt.Errorf("RO_WORKSPACE_DIR %q is not UTF-8: rename the folder or choose another", cfg.WorkspaceDir)
 	}
 	if fi, err := os.Stat(cfg.WorkspaceDir); err != nil || !fi.IsDir() {
 		return fmt.Errorf("RO_WORKSPACE_DIR %q is not a directory", cfg.WorkspaceDir)
