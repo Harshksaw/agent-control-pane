@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // ErrBadDirectory means a folder is missing, not a directory, malformed, or
@@ -94,7 +95,8 @@ type Project struct {
 }
 
 // List returns the folders below the root, to listDepth levels, and the
-// workspace. Hidden folders, node_modules and symlinks are skipped, and a git
+// workspace. Hidden folders, node_modules, symlinks and names that are not
+// valid UTF-8 are skipped, and a git
 // repository is listed but not descended into. Git repositories come first.
 // truncated reports that more than MaxListed were found. Unreadable folders
 // are skipped.
@@ -119,6 +121,9 @@ func (r Roots) List() (list []Project, truncated bool) {
 			name := e.Name()
 			if !e.IsDir() || strings.HasPrefix(name, ".") || name == "node_modules" {
 				continue // e.IsDir is false for a symlink
+			}
+			if !utf8.ValidString(name) {
+				continue // a protobuf string could not carry it (resolveDir)
 			}
 			path := filepath.Join(dir, name)
 			git := isRepo(path)
@@ -157,9 +162,16 @@ func resolveDir(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%w: %q: %w", ErrBadDirectory, dir, err)
 	}
+	// The worker reports folders in protobuf strings, which must be UTF-8: a
+	// path that is not would fail the whole frame, and with it the
+	// connection. %q keeps the error itself UTF-8, since it becomes a
+	// refusal's detail.
+	if !utf8.ValidString(resolved) {
+		return "", fmt.Errorf("%w: %q is not valid UTF-8", ErrBadDirectory, resolved)
+	}
 	fi, err := os.Stat(resolved)
 	if err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("%w: %s is not a directory", ErrBadDirectory, resolved)
+		return "", fmt.Errorf("%w: %q is not a directory", ErrBadDirectory, resolved)
 	}
 	return resolved, nil
 }

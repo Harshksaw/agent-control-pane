@@ -243,6 +243,12 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				}
 			}
 			if err := workerws.Write(gctx, conn, msg); err != nil {
+				if errors.Is(err, workerws.ErrUnencodable) {
+					// A bug upstream, never the content: say which body.
+					log.Error("dropped a frame that cannot be encoded",
+						slog.String("body", fmt.Sprintf("%T", msg.GetBody())), slog.Any("error", err))
+					continue
+				}
 				return err
 			}
 		}
