@@ -121,7 +121,7 @@ message DirectoryListing {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    KIND_SYMLINK = 3;          // target missing, or outside both the root and the workspace
+    KIND_SYMLINK = 3;          // target missing, looping, or outside both the root and the workspace; cannot be opened
     KIND_OTHER = 4;            // socket, device, fifo
   }
   enum GitState {
@@ -211,9 +211,13 @@ the open then refuses a last component that has become a symlink since:
   `O_NONBLOCK`, a FIFO swapped in after resolving cannot block the open.
 - A folder is opened `O_RDONLY|O_DIRECTORY|O_NOFOLLOW` and read from that
   handle.
-- `ELOOP` from either open is `CODE_OUTSIDE_ROOT`, the same code as a
-  symlink whose target is outside both the root and the workspace. So is a
-  symlink loop met by `EvalSymlinks`.
+- If an open fails with `ELOOP` or `ENOTDIR`, or `EvalSymlinks` fails with
+  "too many links", the worker `lstat`s the path. A symlink there, or an
+  `lstat` that fails with `ELOOP`, is `CODE_OUTSIDE_ROOT`, the same code as
+  a symlink whose target is outside both the root and the workspace.
+  Otherwise `ENOTDIR` is `CODE_NOT_A_DIRECTORY`. Both errors are needed:
+  `O_DIRECTORY|O_NOFOLLOW` on a symlink gives `ENOTDIR`, and Go's
+  `EvalSymlinks` loop error is not `syscall.ELOOP`.
 - `O_NOFOLLOW` covers only the last component. An earlier folder swapped
   for a symlink between resolving and opening is followed. That race is
   accepted: the root guards against mistakes, not against the agent (§3).
@@ -222,14 +226,17 @@ the open then refuses a last component that has become a symlink since:
 
 - The folder's entries are read from its handle; `Lstat` each entry. A
   symlink is resolved: if its target is inside the projects root or the
-  workspace it is shown as what it points to; otherwise as `KIND_SYMLINK`
-  with `outside_root`, and it cannot be opened.
+  workspace it is shown as what it points to. A symlink whose target is
+  missing, loops, or is outside both is `KIND_SYMLINK`, with no target:
+  shown, not followed, and it cannot be opened. `outside_root` is set when
+  the target is outside.
 - `.git` is never listed. Other dot-files are listed (`.env`, `.github`).
 - Folders first, then everything else (files, symlinks that are not
   followed, sockets); names compared case-insensitively.
 - At most `MaxEntries` = 2,000 entries, cut after sorting, `truncated` set.
 - **Git.** If the folder is inside a repository that passes the checks in
-  "Running git safely" below:
+  "Running git safely" below, two calls follow. Both are pinned to the
+  repository that was checked (rule 3):
   - `git status --porcelain=v2 -z --branch --untracked-files=all
     --ignore-submodules=all -- <folder>` gives the branch, ahead and behind
     (with `has_upstream`), and each changed path. An entry gets the state
@@ -255,47 +262,76 @@ filter runs during `status` even with every flag below. No flag stops
 that. The control is not running git where someone else controls the
 config. A top level the worker owns is not enough: a run's clone is the
 worker's but group-writable by `ro-runs` (D-049), a `.git` file can point
-(`gitdir:`) at a git dir elsewhere, and a linked worktree reads the config
-in its common dir. So:
+(`gitdir:`) at a git dir elsewhere, a linked worktree reads the config in
+its common dir, and an agent can plant a `.git` of its own in any folder
+it can write inside a checked repository. So:
 
 1. **Never under `RO_RUNS_DIR`.** No git runs for a folder at or under the
    resolved `RO_RUNS_DIR`; such a listing has `git` unset. D-049: the
    worker never runs git inside a run's clone.
-2. **One `rev-parse` first.** `git rev-parse --show-toplevel
-   --absolute-git-dir --git-common-dir` in the folder. It reads the config
-   but runs nothing from it. It must print exactly three lines; the common
-   dir, which may be relative, is resolved against the folder. "not a git
-   repository", or "invalid gitfile format" (a stray or invalid `.git`
-   file), means `git` unset, not an error. Any other failure, git's own
-   "dubious ownership" included, is `git.unavailable`.
-3. **Ownership.** The worker's uid must own the top level, the git dir,
-   the common dir, and the `config` file in each of those two (where there
-   is one). The git dir, the common dir and those `config` files must be
-   neither group- nor other-writable. All are checked with `stat`,
-   following symlinks as git does, and none may lie at or under
-   `RO_RUNS_DIR`. If any check fails, the listing is `git.unavailable` and
-   no other git command runs. The check is one function that tests can
-   replace, since a test cannot create files another uid owns. The
-   `rev-parse` result and this check are cached together per folder for
-   60 s.
-4. **Never `safe.directory`.** The worker never sets it, so git's own
-   ownership check stays as a second layer.
-5. **Flags on every call:** `git --no-optional-locks -c core.fsmonitor=false
-   -c core.hooksPath=/dev/null`, and `--ignore-submodules=all` on `status`.
-   These are defence in depth, not the control: a clean filter still runs.
-   `--no-optional-locks` also keeps the worker from taking `index.lock` in
-   the owner's repository, where it would fail the agent's own git
-   commands.
+2. **One `rev-parse` finds the repository.** `git rev-parse
+   --show-toplevel --absolute-git-dir --git-common-dir` in the folder. It
+   reads the config but runs nothing from it. It must print exactly three
+   lines, else `git.unavailable`; the common dir, which may be relative, is
+   resolved against the folder. "not a git repository", or "invalid
+   gitfile format" (a stray or invalid `.git` file), means `git` unset, not
+   an error. Any other failure, git's own "dubious ownership" included, is
+   `git.unavailable`. It is the only call that discovers the repository.
+3. **The checks, then pinned calls.** Run on every listing; nothing is
+   cached. They are a few `stat` calls, inside the 3 s budget. One function
+   does them, and tests can replace it, since a test cannot create files
+   another uid owns. If any check fails, the listing is `git.unavailable`
+   and no other git command runs.
+   - `.git` at the top level is checked with `lstat`, because git does not
+     follow a `.git` symlink for its own ownership check: the worker's uid
+     must own it, whether it is a folder, a file or a symlink.
+   - The worker's uid must own the top level, the git dir and the common
+     dir, as `rev-parse` resolved them (`stat`).
+   - In both the git dir and the common dir, each of `config` and
+     `config.worktree` that exists must be owned by the worker's uid
+     (`stat`, which follows a symlink as git does when it reads the file).
+   - The git dir, the common dir and those files must be neither group-
+     nor other-writable, and none may lie at or under `RO_RUNS_DIR`.
+   - `include.path` and `includeIf` targets are not followed. An include
+     is the owner's choice, written in a config only the owner can change.
+
+   Every later call is pinned to what was checked: `git
+   --git-dir=<git dir> --work-tree=<top level>`, run in the top level, with
+   the listed folder's path relative to the top level as the pathspec (and
+   as the prefix of each name fed to `check-ignore`). Without the pin, git
+   would discover the repository again from the folder, and a `.git`
+   planted in a writable folder below the checked top level (with its own
+   `filter.<name>.clean`) would be used instead.
+
+   A filter, hook or fsmonitor defined in an accepted repository's own
+   config is the owner's. A filter there runs by design; the flags in rule
+   5 stop the others.
+4. **Never set `safe.directory`.** Every call passes `-c safe.directory=`:
+   the empty value resets any list from the owner's global or system
+   config, `safe.directory=*` included. So git's own ownership check stays
+   as a second layer on the one call that discovers the repository,
+   `rev-parse`. Pinned calls skip that check, which is why rule 3 comes
+   first.
+5. **Flags on every call:** `git --no-optional-locks -c safe.directory=
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null`, and
+   `--ignore-submodules=all` on `status`. These are defence in depth, not
+   the control: a clean filter still runs. `--no-optional-locks` also keeps
+   the worker from taking `index.lock` in the owner's repository, where it
+   would fail the agent's own git commands.
 6. **Environment:** inherited `GIT_*` variables are dropped, so a `GIT_DIR`
    or `GIT_CONFIG_*` in the worker's environment is ignored. `LC_ALL=C`
-   keeps the messages matched above in English.
-7. **One 3 s budget per listing** covers every git call, a `rev-parse` on
-   a cache miss included, so a listing stays well inside the 8 s deadline.
-   Each command runs in its own process group, and the whole group is
-   killed when its deadline passes, so no child of git keeps running. Each
-   command's deadline is the budget's end minus its `cmd.WaitDelay`, so the
-   kill and the wait, a child holding stdout open included, end within the
-   3 s.
+   keeps the messages matched above in English, even when `LANGUAGE`
+   names a translation.
+7. **One 3 s budget per listing** covers every git call and the checks, so
+   a listing stays well inside the 8 s deadline. Each command runs in its
+   own process group, and the whole group is killed when its deadline
+   passes, so no child of git keeps running. Each command's deadline is the
+   budget's end minus its `cmd.WaitDelay`, so the kill and the wait, a
+   child holding stdout open included, end within the 3 s. The budget
+   bounds the git calls; a git stuck in the kernel (a hung network file
+   system) can outlast it, and so can a `stat` in the checks, which cannot
+   be interrupted. Those count against the 8 s deadline, and the held slot
+   covers them.
 
 **Names that are not UTF-8, or hold a control character**, are sent as the
 sanitizer below leaves them, with `invalid_name` set; they keep their kind,
@@ -411,7 +447,7 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 409 | `busy` | Four calls in flight for this worker, or the worker's 4 slots are taken (`CODE_BUSY`) |
 | 409 | `confirm_sensitive` | A sensitive name without `allow_sensitive=1` |
 | 422 | `invalid_path` | Neither absolute nor `~/`, a control character, or not valid UTF-8; refused before sending |
-| 422 | `outside_root` | Outside the projects root and the workspace |
+| 422 | `outside_root` | Outside the projects root and the workspace; a symlink loop; a symlink swapped in after the path was resolved |
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
 | 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
@@ -439,8 +475,9 @@ when offline) so the UI knows before asking.
   repository's branch, and ahead/behind when it has an upstream.
 - **Badges:** M (modified), A (added), U (untracked), R (renamed), ! (conflicted).
   Folders holding changes get a dot. Ignored entries are dimmed. A
-  symlink outside the root and the workspace is shown with a link icon and
-  cannot be opened. A name with `invalid_name` is shown as sent (with �),
+  `symlink` entry (target missing, looping, or outside the root and the
+  workspace) is shown with a link icon and cannot be opened. A name with
+  `invalid_name` is shown as sent (with �),
   dimmed, with the tooltip "This name has characters that cannot be shown,
   so it cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
@@ -481,6 +518,8 @@ finish; otherwise restart the worker."
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed; opening it is 422 `outside_root` |
 | A repository whose config another user controls (a run's clone, a `gitdir:` or worktree pointing at a not-owned or group-writable git dir) | Listing without badges, `git.unavailable`; no git runs after `rev-parse` |
+| An agent plants `D/.git`, with its own clean filter, in a writable folder `D` inside a checked repository | Not used: `status` and `check-ignore` are pinned to the checked git dir and top level; the filter never runs |
+| `safe.directory=*` in the owner's global config | Reset by `-c safe.directory=`; git's own ownership check still applies to `rev-parse` |
 | A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
 | `?path=` with bytes that are not UTF-8 (`%FF`) | 422 `invalid_path`; nothing reaches the worker |
 | A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, across reconnects. Once all 4 slots are held so, requests get 503 `files_stuck`, and the browser says browsing resumes if the reads finish, else restart the worker; the late result is dropped |
@@ -510,27 +549,43 @@ One PR each, in this order:
       connection, each reply only on its request's connection; 4 slots per
       worker process kept across reconnects, `CODE_BUSY` versus
       `CODE_STUCK` decided at admission from each slot's start time, the 8 s
-      deadline; opening with `O_NOFOLLOW` and `fstat`, `ELOOP` as
-      `CODE_OUTSIDE_ROOT`; running git safely (§4.2: no git under
-      `RO_RUNS_DIR`, one `rev-parse`, the replaceable ownership check, the
-      flags, the environment, one 3 s budget with process groups); the
+      deadline; opening with `O_NOFOLLOW` and `fstat`, `ELOOP`, `ENOTDIR`
+      and "too many links" on a symlink as `CODE_OUTSIDE_ROOT`; running git
+      safely (§4.2: no git under `RO_RUNS_DIR`, one `rev-parse`, the
+      replaceable ownership check on every listing, pinned calls, the flags
+      with `-c safe.directory=`, the environment, one 3 s budget with
+      process groups); the
       two-step sanitizer; `part` indexes; the hello lists the feature.
       Tests, under race:
       - Temp trees with symlinks (inside, outside, loop), a temp git
         repository with every git state, a folder outside any repository, a
         truncated folder, a binary and an oversized file.
-      - A FIFO, and a symlink swapped in after resolving: refused, never
-        blocking.
-      - A hostile `core.fsmonitor`, a `filter.<name>.clean` selected by
-        `.gitattributes`, and a `post-index-change` hook, each writing a
-        marker file: no marker after a listing.
-      - A git dir or `config` not owned by the worker, or group-writable
-        (through the replaceable check): `git.unavailable`, and no git
-        command after `rev-parse`.
+      - A FIFO, and a symlink swapped in after resolving (a file and a
+        folder): refused, never blocking; the swapped symlink and a loop
+        are `CODE_OUTSIDE_ROOT`.
+      - In an accepted repository, a hostile `core.fsmonitor` and a
+        `post-index-change` hook, each writing a marker file: no marker
+        after a listing (the flags stop them). A filter defined in an
+        accepted repository's own config runs by design, so it is not
+        tested there.
+      - A `filter.<name>.clean` selected by `.gitattributes`, writing a
+        marker file, in a rejected repository: no marker. Rejected means a
+        group-writable `config`, a not-owned git dir (through the
+        replaceable check), or a `D/.git` planted inside a checked
+        repository, which the pinned calls do not use.
+      - A git dir, `config` or `config.worktree` not owned by the worker,
+        or group-writable, and a `.git` symlink not owned by the worker:
+        `git.unavailable`, and no git command after `rev-parse`.
       - A `.git` file whose `gitdir:` points at a not-owned git dir, and a
         linked worktree whose common dir is not owned: `git.unavailable`.
+      - `rev-parse` output that is not exactly three lines, and git's
+        "dubious ownership": `git.unavailable`.
+      - `safe.directory=*` in a global config does not let a not-owned
+        repository through.
       - A folder under `RO_RUNS_DIR`: `git` unset, and no git runs.
       - `GIT_DIR` set in the worker's environment: ignored.
+      - `LANGUAGE` set to a translation: messages still matched, through
+        `LC_ALL=C`.
       - A stray `.git` file that is not a valid gitfile: `git` unset.
       - A git child that holds stdout open: cut off, and the listing
         answered, within the 3 s budget.

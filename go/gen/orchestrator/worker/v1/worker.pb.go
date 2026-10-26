@@ -281,8 +281,8 @@ const (
 	DirectoryListing_KIND_UNSPECIFIED DirectoryListing_Kind = 0
 	DirectoryListing_KIND_DIRECTORY   DirectoryListing_Kind = 1
 	DirectoryListing_KIND_FILE        DirectoryListing_Kind = 2
-	// A symlink whose target is missing, or outside both the projects root
-	// and the workspace.
+	// A symlink whose target is missing, loops, or is outside both the
+	// projects root and the workspace: not followed, and it cannot be opened.
 	DirectoryListing_KIND_SYMLINK DirectoryListing_Kind = 3
 	// A socket, device or fifo.
 	DirectoryListing_KIND_OTHER DirectoryListing_Kind = 4

@@ -1474,8 +1474,8 @@ export enum DirectoryListing_Kind {
   FILE = 2,
 
   /**
-   * A symlink whose target is missing, or outside both the projects root
-   * and the workspace.
+   * A symlink whose target is missing, loops, or is outside both the
+   * projects root and the workspace: not followed, and it cannot be opened.
    *
    * @generated from enum value: KIND_SYMLINK = 3;
    */

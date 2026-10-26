@@ -440,8 +440,8 @@ message DirectoryListing {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    // A symlink whose target is missing, or outside both the projects root
-    // and the workspace.
+    // A symlink whose target is missing, loops, or is outside both the
+    // projects root and the workspace: not followed, and it cannot be opened.
     KIND_SYMLINK = 3;
     // A socket, device or fifo.
     KIND_OTHER = 4;
