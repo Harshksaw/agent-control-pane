@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 )
@@ -117,7 +118,7 @@ func DecideMain(ctx context.Context, tm Tmux, stateDir string, cfg Slot,
 	if tm.Exists(ctx) {
 		agent, errA := tm.Option(ctx, OptionAgent)
 		dir, errD := tm.Option(ctx, OptionDir)
-		if errA == nil && errD == nil && agent != "" && known(agent) && isDir(dir) {
+		if errA == nil && errD == nil && agent != "" && known(agent) && utf8.ValidString(dir) && isDir(dir) {
 			return Decision{Slot: Slot{Agent: agent, Dir: dir}, Source: FromTmux, Record: true}
 		}
 		d := Decision{Slot: cfg, Source: FromUnrecorded}

@@ -1116,3 +1116,71 @@ happened" for terminal sessions.
 **Rules out (v1):** writing files from the browser (edit, create, rename,
 delete, upload), downloads, search across files, a file watcher, image
 previews.
+
+## D-048 · 2026-10-25 · Production is watched by Uptime Kuma and Netdata, reachable only through SSH
+
+Asked for by the owner: a free tool to see whether the service and its
+jobs are healthy. Setup in `infra/monitoring/README.md`.
+
+- **Uptime Kuma** (one container, pinned `2.5.7`, `127.0.0.1:3001`) checks
+  the public site and certificate, the control plane's `/ready`, and the
+  dashboard every minute, and takes a push from each successful nightly
+  backup (later, each deploy). Alert channels are the owner's to add.
+- **Netdata**, already on the host, stays the metrics view.
+- **Both are reached through an SSH tunnel;** neither gets a public port or
+  an nginx route for now.
+- Monitoring runs outside the product: nothing in Run Control depends on
+  it, and the control plane stays the only thing that talks to Postgres.
+
+**Why:** auto-deploy is not installed yet and nothing told anyone when the
+site, the database or the backup failed. Kuma is light, free, and has push
+monitors for jobs; Netdata was already there.
+**Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
+VPS); a hosted monitoring service; a public status page.
+
+## D-049 · 2026-10-25 · Supervised agents run as a separate run user; same-user runs are for tests only
+
+Approved by the owner on 25 Oct, with "run user only" for real agents.
+Spec `docs/superpowers/specs/2026-10-25-credential-boundary-design.md`,
+tasks CB1–CB7. Closes the design half of #41-2 and F-01.
+
+- **A run user, `ro-run`** (group `ro-runs`), created by the root
+  installer, runs every supervised agent. The worker user enters it through
+  one sudoers line that allows only `ro-run`, never root. Kernel
+  permissions then keep the agent from the worker's home, state and `rowk_`
+  secret, the owner's git/SSH/`gh` credentials, the worker's tmux server
+  and user bus, and its `/proc/<pid>/environ`.
+- **The scope stays in the worker user's manager** (D-026). Checked on the
+  VPS: a stop kills another user's processes in it (S2), and another user
+  cannot move out of it (S4).
+- **Real-agent supervised runs need `ISOLATION_RUN_USER`** (new, value 3).
+  `ISOLATION_HOST` remains for tests and the fake agent only, and no longer
+  reports a verified stop: a same-user agent can move itself into another
+  of the user's cgroups and survive the stop (S3, found 25 Oct).
+- **Each run works in a `--no-local` clone** under `RO_RUNS_DIR`
+  (default `/var/lib/remote-orchestrator/runs`, `2770`, group `ro-runs`),
+  not a worktree; the worker fetches the run branch back.
+- **The run's environment is an allowlist** (D-045's denylist stays for
+  `ISOLATION_HOST`).
+- **`ro-worker` sets `PR_SET_DUMPABLE` to 0.**
+- **Production services get their own users,** none in `sudo`, `docker`
+  or `adm`; the control plane's database role is its own (Part B).
+
+**Why:** on Ubuntu 24.04 unprivileged user namespaces are blocked by
+AppArmor (S1), so bubblewrap needs a root-installed profile anyway;
+rootful Docker would hand the worker root; Landlock leaves tmux sockets and
+the cgroup escape open. A separate user needs root once, at install, and
+closes both the credential gap and S3.
+**Rules out:** real-agent runs as the worker's user; user namespaces,
+Landlock or rootful Docker as the boundary; sharing the source repository
+with the agent. **Not protected, and said so:** the network (and the
+agent's own provider token), world-readable files, and other runs of the
+same worker, which share `ro-run`. Interactive terminals and the Home agent
+are unchanged.
+
+**Added 25 Oct after CB1 (spec §3, S5–S10):** the worker user is a member
+of `ro-runs` (otherwise the kernel drops the runs root's setgid). The
+worker never runs git inside a run's clone: a `git status` there ran the
+agent's `core.fsmonitor` as the worker. It fetches the run's commits with
+`--upload-pack` run as `ro-run`, computes diffs in its own repository, and
+removes run directories as `ro-run`.

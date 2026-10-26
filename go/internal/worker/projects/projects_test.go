@@ -8,6 +8,9 @@ import (
 	"slices"
 	"testing"
 
+	"google.golang.org/protobuf/proto"
+
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 )
 
@@ -160,5 +163,74 @@ func TestListTruncates(t *testing.T) {
 	list, truncated := r.List()
 	if !truncated || len(list) != projects.MaxListed {
 		t.Fatalf("List = %d folders, truncated %v; want %d and true", len(list), truncated, projects.MaxListed)
+	}
+}
+
+// notUTF8 is "café" in Latin-1: a valid Linux file name, but not UTF-8.
+const notUTF8 = "caf\xe9"
+
+// A folder name that is not UTF-8 would fail the whole ProjectsReport frame,
+// and with it the worker's connection, on every connect.
+func TestListSkipsNamesThatAreNotUTF8(t *testing.T) {
+	root, workspace := tree(t)
+	if err := os.Mkdir(filepath.Join(root, notUTF8), 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "b", notUTF8), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := projects.New(root, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := r.List()
+	report := &workerv1.ProjectsReport{Root: r.Root()}
+	for _, p := range list {
+		report.Projects = append(report.Projects, &workerv1.ProjectsReport_Project{Path: p.Path, Git: p.Git})
+	}
+	if _, err := proto.Marshal(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ProjectsReport{ProjectsReport: report}}); err != nil {
+		t.Fatalf("the project list cannot be sent: %v", err)
+	}
+	if len(list) != 4 {
+		t.Fatalf("List = %v; want the four folders of TestList, nothing else", list)
+	}
+}
+
+func TestResolveRefusesATargetThatIsNotUTF8(t *testing.T) {
+	root, workspace := tree(t)
+	target := filepath.Join(root, notUTF8)
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	link := filepath.Join(root, "link")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	r, err := projects.New(root, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = r.Resolve(link)
+	if !errors.Is(err, projects.ErrBadDirectory) {
+		t.Fatalf("Resolve(link to %q) = %v; want ErrBadDirectory", notUTF8, err)
+	}
+	// The error becomes a refusal's detail, another protobuf string.
+	refused := &workerv1.SessionCommandRefused{Reason: workerv1.SessionCommandRefused_REASON_BAD_DIRECTORY, Detail: err.Error()}
+	if _, err := proto.Marshal(refused); err != nil {
+		t.Fatalf("the refusal cannot be sent: %v", err)
+	}
+}
+
+func TestNewRefusesARootThatIsNotUTF8(t *testing.T) {
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(base, notUTF8)
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Skipf("this file system refuses a name that is not UTF-8: %v", err)
+	}
+	if _, err := projects.New(root, ""); !errors.Is(err, projects.ErrBadDirectory) {
+		t.Fatalf("New(%q) = %v; want ErrBadDirectory", root, err)
 	}
 }

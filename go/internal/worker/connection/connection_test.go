@@ -466,3 +466,34 @@ func TestUnauthorizedHelloIsARefusedCredential(t *testing.T) {
 		t.Fatalf("Run = %v, want ErrCredentialRefused wrapping ErrRejected", err)
 	}
 }
+
+// A frame that cannot be encoded, such as a project path that is not UTF-8,
+// is dropped; the connection stays up and the next frame arrives (#99).
+func TestUnencodableFrameIsDroppedNotTheConnection(t *testing.T) {
+	cp := newTestControlPlane(t, nil)
+	hooks := newRecordingHooks()
+	startWorker(t, cp.URL, hooks)
+	waitConnected(t, hooks)
+	_, _, send := hooks.snapshot()
+
+	if !send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ProjectsReport{ProjectsReport: &workerv1.ProjectsReport{Root: "/home/caf\xe9"}}}) {
+		t.Fatal("the bad frame was not queued")
+	}
+	if !send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionOutput{SessionOutput: &workerv1.SessionOutput{
+		SessionId: "tsess_00000000000000000000000000", Seq: 1, Data: []byte("after"),
+	}}}) {
+		t.Fatal("the good frame was not queued")
+	}
+	deadline := time.After(5 * time.Second)
+	for arrived := false; !arrived; {
+		select {
+		case m := <-cp.got:
+			arrived = string(m.GetSessionOutput().GetData()) == "after"
+		case <-deadline:
+			t.Fatal("the frame after the unencodable one never arrived")
+		}
+	}
+	if n := cp.conns.Load(); n != 1 {
+		t.Fatalf("worker connected %d times, want 1: the bad frame dropped the connection", n)
+	}
+}
