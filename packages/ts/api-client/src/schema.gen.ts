@@ -867,7 +867,7 @@ export interface components {
             binary: boolean;
             /** @description The file is larger than 512 KiB; text is its first 512 KiB. */
             truncated: boolean;
-            /** @description Hex SHA-256 of the bytes the worker sent, before invalid UTF-8 was replaced in text; checked by the control plane. For a binary file, whatever the worker sent for no bytes. */
+            /** @description The SHA-256, in lowercase hex, of all the file bytes the worker sent: the bytes text was made from, before invalid UTF-8 was replaced. The control plane checks it against those bytes and answers 502 worker_error on a mismatch. A binary file sends no bytes, so its sha256 is that of no bytes, e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855. */
             sha256: string;
             /** @description The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary. */
             text: string | null;
@@ -969,7 +969,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
+        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8, or a query that cannot be parsed, such as one with a ";" or a bad %-escape; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
         FilesUnprocessable: {
             headers: {
                 [name: string]: unknown;
@@ -987,7 +987,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, or was too large (more than 4 MiB of listing or 512 KiB of file) (code worker_error) */
+        /** @description The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, had a sha256 that does not match its bytes, or was too large (more than 4 MiB of listing replies, more than 512 KiB of file, or more parts than an answer of that size needs) (code worker_error) */
         FilesWorkerError: {
             headers: {
                 [name: string]: unknown;

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 	"time"
@@ -83,7 +85,12 @@ type contentJSON struct {
 
 // ListDirectory serves GET /api/v1/workers/{id}/files.
 func (e *Endpoints) ListDirectory(w http.ResponseWriter, r *http.Request) {
-	l, err := e.svc.List(r.Context(), accountID(r), r.PathValue("id"), r.URL.Query().Get("path"))
+	q, err := query(r)
+	if err != nil {
+		e.fail(w, err)
+		return
+	}
+	l, err := e.svc.List(r.Context(), accountID(r), r.PathValue("id"), q.Get("path"))
 	if err != nil {
 		e.fail(w, err)
 		return
@@ -121,7 +128,11 @@ func (e *Endpoints) ListDirectory(w http.ResponseWriter, r *http.Request) {
 
 // ReadFile serves GET /api/v1/workers/{id}/files/content.
 func (e *Endpoints) ReadFile(w http.ResponseWriter, r *http.Request) {
-	q := r.URL.Query()
+	q, err := query(r)
+	if err != nil {
+		e.fail(w, err)
+		return
+	}
 	c, err := e.svc.Read(r.Context(), accountID(r), r.PathValue("id"), q.Get("path"), q.Get("allow_sensitive") == "1")
 	if err != nil {
 		e.fail(w, err)
@@ -133,6 +144,17 @@ func (e *Endpoints) ReadFile(w http.ResponseWriter, r *http.Request) {
 		out.Text = &text
 	}
 	writeJSON(w, out)
+}
+
+// query parses the request's query, refusing one Go cannot parse (a ";" or
+// a bad escape) as an invalid path. r.URL.Query would drop such a pair, and
+// a dropped path is the empty one: the projects root.
+func query(r *http.Request) (url.Values, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("%w: the query cannot be parsed", ErrInvalidPath)
+	}
+	return q, nil
 }
 
 // fail answers err with its status and code.

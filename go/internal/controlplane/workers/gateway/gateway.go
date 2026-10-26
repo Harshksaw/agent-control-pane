@@ -115,9 +115,9 @@ type ExecutionHandler interface {
 type FilesHandler interface {
 	// FromWorker takes a reply that arrived on connection conn.
 	FromWorker(ctx context.Context, conn ConnID, workerID string, reply *workerv1.FilesReply)
-	// ConnGone runs once when a connection that negotiated file_browser
-	// ends, whether or not a newer connection replaced it: a request sent
-	// on it can no longer be answered.
+	// ConnGone runs once for a connection that negotiated file_browser,
+	// when a newer connection retires it or, failing that, when it ends: a
+	// request sent on it can no longer be answered.
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
@@ -353,12 +353,28 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID),
 		slog.String("instance_id", out.instanceID))
 
+	// The file browser hears this connection go once: when a newer one
+	// retires it, or when it ends, whichever is first.
+	filesGone := sync.OnceFunc(func() {
+		if h.files == nil || !out.files {
+			return
+		}
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.files.ConnGone(goneCtx, out.id)
+	})
+
 	// A newer connection from the same worker retires this one, and revoking
 	// the worker's credential disconnects it. Close it so the read loop ends;
 	// a superseded session was already ended when the newer one opened.
 	go func() {
 		select {
 		case <-out.Retired():
+			// Nothing is sent on a retired connection, and its replies are
+			// no longer routed, so its file calls fail now rather than after
+			// the close handshake, which waits seconds for a worker that
+			// stopped reading.
+			filesGone()
 			log.Info("worker connection replaced by a newer one; closing")
 			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
 		case <-out.Revoked():
@@ -395,11 +411,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		defer cancel()
 		h.sessions.WorkerGone(goneCtx, workerID)
 	})
-	if h.files != nil && out.files {
-		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		h.files.ConnGone(goneCtx, out.id)
-		cancel()
-	}
+	filesGone()
 	h.closeSession(log, welcome.SessionID, reason)
 }
 

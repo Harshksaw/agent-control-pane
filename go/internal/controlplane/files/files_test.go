@@ -20,6 +20,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
 var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -124,19 +125,20 @@ func part(r *workerv1.FilesReply, n uint32) *workerv1.FilesReply {
 	return r
 }
 
-// listingOfSize returns a one-entry listing whose proto.Size is exactly n.
-func listingOfSize(t *testing.T, n int) *workerv1.DirectoryListing {
+// listingPartOfSize returns part n of a listing, one entry, whose whole
+// FilesReply has a proto.Size of exactly size.
+func listingPartOfSize(t *testing.T, id string, n uint32, last bool, size int) *workerv1.FilesReply {
 	t.Helper()
-	of := func(l int) *workerv1.DirectoryListing {
-		return &workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: []*workerv1.DirectoryListing_Entry{{Name: strings.Repeat("n", l)}}}
+	of := func(l int) *workerv1.FilesReply {
+		return part(listing(id, last, &workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: []*workerv1.DirectoryListing_Entry{{Name: strings.Repeat("n", l)}}}), n)
 	}
-	base := proto.Size(of(n/2)) - n/2
-	for l := n - base - 4; l <= n-base+4; l++ {
-		if l >= 0 && proto.Size(of(l)) == n {
+	base := proto.Size(of(size/2)) - size/2
+	for l := size - base - 4; l <= size-base+4; l++ {
+		if l >= 0 && proto.Size(of(l)) == size {
 			return of(l)
 		}
 	}
-	t.Fatalf("no listing of exactly %d bytes", n)
+	t.Fatalf("no listing part of exactly %d bytes", size)
 	return nil
 }
 
@@ -283,12 +285,39 @@ func TestReadChecksTheContentAgainstItsChecksum(t *testing.T) {
 		res := startRead(svc, "/home/ro-agent/a.bin", false)
 		req := nextRequest(t, conns)
 		svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
-			Path: "/home/ro-agent/a.bin", Size: 3, Binary: true,
+			Path: "/home/ro-agent/a.bin", Size: 3, Binary: true, Sha256: sum(nil),
 		}))
-		if r := waitRead(t, res); r.err != nil || !r.c.Binary {
-			t.Fatalf("content, err = %+v, %v; want a binary file", r.c, r.err)
+		if r := waitRead(t, res); r.err != nil || !r.c.Binary || r.c.SHA256 != sum(nil) {
+			t.Fatalf("content, err = %+v, %v; want a binary file with the sum of no bytes", r.c, r.err)
 		}
 	})
+	// sha256 is the lowercase hex SHA-256 of the bytes sent, for every file:
+	// a binary file sends none, so anything but the sum of no bytes is
+	// refused rather than relayed.
+	for _, tc := range []struct {
+		name, sha256 string
+		binary       bool
+		data         []byte
+	}{
+		{"binary with a checksum that is no hash", "not-a-hash", true, nil},
+		{"binary without a checksum", "", true, nil},
+		{"binary with another file's checksum", sum([]byte("x")), true, nil},
+		{"text with an uppercase checksum", strings.ToUpper(sum(data)), false, data},
+		{"text without a checksum", "", false, data},
+		{"an empty text file without a checksum", "", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startRead(svc, "/home/ro-agent/a", false)
+			req := nextRequest(t, conns)
+			svc.FromWorker(context.Background(), testConn, workerID, content(req.GetRequestId(), true, &workerv1.FileContent{
+				Path: "/home/ro-agent/a", Size: 3, Binary: tc.binary, Data: tc.data, Sha256: tc.sha256,
+			}))
+			if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "checksum") {
+				t.Fatalf("err = %v, want ErrBadReply for the checksum", r.err)
+			}
+		})
+	}
 }
 
 func TestReadSendsTheSensitiveConfirmation(t *testing.T) {
@@ -596,36 +625,36 @@ func TestMalformedRepliesAreRefused(t *testing.T) {
 			t.Fatalf("err = %v, want ErrBadReply", r.err)
 		}
 	})
-	t.Run("a listing over the cap", func(t *testing.T) {
-		svc, conns := newService(t, 0)
-		res := startList(svc, "")
-		req := nextRequest(t, conns)
-		// 4 MiB in 32 KiB parts, then one more small part.
-		chunk := listingOfSize(t, 32<<10)
-		n := uint32((4 << 20) / (32 << 10)) // the spec's 4 MiB
-		for i := range n {
-			svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), false, chunk), i))
-		}
-		svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Path: "/home/ro-agent"}), n))
-		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "larger than") {
-			t.Fatalf("err = %v, want ErrBadReply for the size", r.err)
-		}
-	})
-	t.Run("a listing at the cap", func(t *testing.T) {
-		svc, conns := newService(t, 0)
-		res := startList(svc, "")
-		req := nextRequest(t, conns)
-		// Exactly 4 MiB of DirectoryListing, however large the replies
-		// around them are.
-		chunk := listingOfSize(t, 32<<10)
-		n := uint32((4 << 20) / (32 << 10)) // the spec's 4 MiB
-		for i := range n {
-			svc.FromWorker(context.Background(), testConn, workerID, part(listing(req.GetRequestId(), i == n-1, chunk), i))
-		}
-		if r := waitList(t, res); r.err != nil || len(r.l.Entries) != int(n) {
-			t.Fatalf("listing of %d entries, %v; want %d entries", len(r.l.Entries), r.err, n)
-		}
-	})
+	// The cap counts each part's whole reply: 4 MiB in 128 parts of 32 KiB,
+	// the last one byte larger or not.
+	for _, tc := range []struct {
+		name  string
+		extra int
+	}{{"a listing at the cap", 0}, {"a listing over the cap", 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startList(svc, "")
+			req := nextRequest(t, conns)
+			n := uint32(files.MaxListingBytes / (32 << 10))
+			for i := range n {
+				size := 32 << 10
+				if i == n-1 {
+					size += tc.extra
+				}
+				svc.FromWorker(context.Background(), testConn, workerID, listingPartOfSize(t, req.GetRequestId(), i, i == n-1, size))
+			}
+			r := waitList(t, res)
+			if tc.extra == 0 {
+				if r.err != nil || len(r.l.Entries) != int(n) {
+					t.Fatalf("listing of %d entries, %v; want %d entries", len(r.l.Entries), r.err, n)
+				}
+				return
+			}
+			if !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "larger than") {
+				t.Fatalf("err = %v, want ErrBadReply for the size", r.err)
+			}
+		})
+	}
 	t.Run("a file over the cap", func(t *testing.T) {
 		svc, conns := newService(t, 0)
 		res := startRead(svc, "/home/ro-agent/big.txt", false)
@@ -761,4 +790,116 @@ func TestDetailsReachTheOwnerButNeverTheLogs(t *testing.T) {
 	if !strings.Contains(logs.String(), req.GetRequestId()) {
 		t.Fatalf("the logs do not name the request:\n%s", logs.String())
 	}
+}
+
+// Everything a call holds counts toward its caps, so a worker cannot pile up
+// memory with parts that carry little of what the content caps count: long
+// strings beside no file bytes, or endless empty parts. Over a cap, the call
+// fails as a bad reply, and the rest of its parts are dropped.
+func TestEveryPartCountsTowardTheCaps(t *testing.T) {
+	ctx := context.Background()
+	t.Run("file parts with long paths and no data", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startRead(svc, "/home/ro-agent/a.txt", false)
+		req := nextRequest(t, conns)
+		long := "/" + strings.Repeat("p", 40<<10)
+		const n = 5000
+		for i := range uint32(n) {
+			svc.FromWorker(ctx, testConn, workerID, part(content(req.GetRequestId(), false, &workerv1.FileContent{Path: long}), i))
+		}
+		svc.FromWorker(ctx, testConn, workerID, part(content(req.GetRequestId(), true, &workerv1.FileContent{Sha256: sum(nil)}), n))
+		if r := waitRead(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "larger than") {
+			t.Fatalf("err = %v, want ErrBadReply for the parts' size", r.err)
+		}
+	})
+	t.Run("empty listing parts", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startList(svc, "")
+		req := nextRequest(t, conns)
+		n := uint32(files.MaxListingParts + 1)
+		svc.FromWorker(ctx, testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		for i := uint32(1); i < n; i++ {
+			svc.FromWorker(ctx, testConn, workerID, part(listing(req.GetRequestId(), i == n-1, &workerv1.DirectoryListing{}), i))
+		}
+		if r := waitList(t, res); !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "parts") {
+			t.Fatalf("err = %v, want ErrBadReply for the number of parts", r.err)
+		}
+	})
+	t.Run("a listing with the most parts", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startList(svc, "")
+		req := nextRequest(t, conns)
+		n := uint32(files.MaxListingParts)
+		svc.FromWorker(ctx, testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent"}))
+		for i := uint32(1); i < n; i++ {
+			svc.FromWorker(ctx, testConn, workerID, part(listing(req.GetRequestId(), i == n-1, &workerv1.DirectoryListing{
+				Entries: []*workerv1.DirectoryListing_Entry{{Name: fmt.Sprint(i)}},
+			}), i))
+		}
+		if r := waitList(t, res); r.err != nil || len(r.l.Entries) != int(n-1) {
+			t.Fatalf("listing of %d entries, %v; want %d", len(r.l.Entries), r.err, n-1)
+		}
+	})
+	for _, tc := range []struct {
+		name  string
+		parts int
+		ok    bool
+	}{{"a file with the most parts", files.MaxReadParts, true}, {"a file with too many parts", files.MaxReadParts + 1, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startRead(svc, "/home/ro-agent/a.txt", false)
+			req := nextRequest(t, conns)
+			data := bytes.Repeat([]byte("x"), tc.parts)
+			for i := range tc.parts {
+				c := &workerv1.FileContent{Data: data[i : i+1]}
+				if i == 0 {
+					c.Path = "/home/ro-agent/a.txt"
+				}
+				if i == tc.parts-1 {
+					c.Sha256 = sum(data)
+				}
+				svc.FromWorker(ctx, testConn, workerID, part(content(req.GetRequestId(), i == tc.parts-1, c), uint32(i)))
+			}
+			r := waitRead(t, res)
+			if tc.ok {
+				if r.err != nil || !bytes.Equal(r.c.Data, data) {
+					t.Fatalf("content %q, %v; want %q", r.c.Data, r.err, data)
+				}
+				return
+			}
+			if !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "parts") {
+				t.Fatalf("err = %v, want ErrBadReply for the number of parts", r.err)
+			}
+		})
+	}
+	// The largest answer a worker sends: a full preview under the longest
+	// path, in parts as full as the frame allows.
+	t.Run("a full preview with the longest path", func(t *testing.T) {
+		svc, conns := newService(t, 0)
+		res := startRead(svc, "/home/ro-agent/big.txt", false)
+		req := nextRequest(t, conns)
+		path := "/" + strings.Repeat("p", 4095)
+		data := bytes.Repeat([]byte("a"), files.MaxPreviewBytes)
+		var parts []*workerv1.FilesReply
+		for rest := data; len(rest) > 0; {
+			c := &workerv1.FileContent{}
+			room := 47 << 10
+			if len(parts) == 0 {
+				c.Path, room = path, 43<<10
+			}
+			n := min(room, len(rest))
+			c.Data, rest = rest[:n], rest[n:]
+			parts = append(parts, part(content(req.GetRequestId(), len(rest) == 0, c), uint32(len(parts))))
+		}
+		parts[len(parts)-1].GetContent().Sha256 = sum(data)
+		for _, p := range parts {
+			if n := proto.Size(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_FilesReply{FilesReply: p}}); n > workerws.MaxFilesPartBytes {
+				t.Fatalf("a part of %d bytes, more than a frame allows", n)
+			}
+			svc.FromWorker(ctx, testConn, workerID, p)
+		}
+		if r := waitRead(t, res); r.err != nil || len(r.c.Data) != files.MaxPreviewBytes {
+			t.Fatalf("%d bytes, %v; want the full preview", len(r.c.Data), r.err)
+		}
+	})
 }

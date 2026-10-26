@@ -25,6 +25,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
 
 // Errors from List and Read. A store.ErrNotFound means an unknown worker, or
@@ -58,12 +59,29 @@ const (
 	// hung read reaches the owner as 502 worker_error before this 504. A
 	// reply that arrives after the call ended is dropped.
 	DefaultTimeout = 10 * time.Second
-	// MaxListingBytes bounds one listing: the sum of its parts' proto.Size
-	// of their DirectoryListing.
+	// MaxListingBytes bounds one listing: the sum of its parts' proto.Size,
+	// each whole FilesReply counted. 2,000 names of 255 bytes, each byte
+	// turned into a 3-byte U+FFFD, are about 1.6 MiB.
 	MaxListingBytes = 4 << 20
 	// MaxPreviewBytes is the worker's preview cap. More file bytes than this
 	// is a bad reply.
 	MaxPreviewBytes = 512 << 10
+	// MaxReadBytes bounds a read's parts in all, each whole FilesReply
+	// counted, so that parts with little data but long strings cannot pile
+	// up. Besides the file bytes, a read's parts carry its path (at most
+	// 4 KiB) once, its checksum once, and a request id and index each: far
+	// less than one more part.
+	MaxReadBytes = MaxPreviewBytes + workerws.MaxFilesPartBytes
+
+	// MaxListingParts and MaxReadParts bound the parts of one answer, so that
+	// endless small parts cannot hold memory either. The worker fills each
+	// part before it starts the next, and an entry is under 1 KiB while file
+	// bytes split anywhere, so every part but the first and the last carries
+	// more than half of MaxFilesPartBytes of what the cap counts. An answer
+	// within its cap therefore has at most cap / (MaxFilesPartBytes/2) + 2
+	// parts: 172 for a listing, 23 for a read (a full preview takes about 12).
+	MaxListingParts = MaxListingBytes/(workerws.MaxFilesPartBytes/2) + 2
+	MaxReadParts    = MaxPreviewBytes/(workerws.MaxFilesPartBytes/2) + 2
 
 	maxPathBytes   = 4096
 	maxDetailRunes = 300
@@ -149,7 +167,8 @@ type call struct {
 	conn     gateway.ConnID // the connection the request went on
 	kind     kind
 	parts    []*workerv1.FilesReply
-	bytes    int // encoded size of parts' listings, for a listing; file bytes, for a read
+	size     int // the parts' proto.Size, at least 1 each
+	data     int // file bytes, for a read
 	err      error
 	done     chan struct{}
 	finished bool
@@ -231,16 +250,17 @@ func (s *Service) Read(ctx context.Context, accountID, workerID, path string, al
 		out.Data = append(out.Data, c.GetData()...)
 		out.SHA256 = c.GetSha256()
 	}
+	// sha256 is the lowercase hex SHA-256 of all bytes sent, checked for
+	// every file: a binary file sends none, so its sum is that of no bytes.
+	// Matching it exactly also checks its form.
+	sum := sha256.Sum256(out.Data)
 	switch {
 	case out.Path == "":
 		return Content{}, fmt.Errorf("%w: content without its file", ErrBadReply)
 	case out.Binary && len(out.Data) > 0:
 		return Content{}, fmt.Errorf("%w: data for a binary file", ErrBadReply)
-	case !out.Binary:
-		sum := sha256.Sum256(out.Data)
-		if out.SHA256 != hex.EncodeToString(sum[:]) {
-			return Content{}, fmt.Errorf("%w: the content does not match its checksum", ErrBadReply)
-		}
+	case out.SHA256 != hex.EncodeToString(sum[:]):
+		return Content{}, fmt.Errorf("%w: the content does not match its checksum", ErrBadReply)
 	}
 	return out, nil
 }
@@ -330,14 +350,20 @@ func (s *Service) FromWorker(_ context.Context, conn gateway.ConnID, workerID st
 		s.finishLocked(c, fmt.Errorf("%w: part %d where %d was next", ErrBadReply, reply.GetPart(), want))
 		return
 	}
+	// Everything a call keeps is counted, whole replies and parts alike, so
+	// a worker cannot hold memory with parts that carry little of what the
+	// content caps count. Over a cap, the call fails and drops its parts.
+	c.size += max(proto.Size(reply), 1)
 	switch c.kind {
 	case kindList:
-		if reply.GetListing() == nil {
+		switch {
+		case reply.GetListing() == nil:
 			s.finishLocked(c, fmt.Errorf("%w: expected a listing", ErrBadReply))
 			return
-		}
-		c.bytes += proto.Size(reply.GetListing())
-		if c.bytes > MaxListingBytes {
+		case len(c.parts) >= MaxListingParts:
+			s.finishLocked(c, fmt.Errorf("%w: the listing has more than %d parts", ErrBadReply, MaxListingParts))
+			return
+		case c.size > MaxListingBytes:
 			s.finishLocked(c, fmt.Errorf("%w: the listing is larger than %d bytes", ErrBadReply, MaxListingBytes))
 			return
 		}
@@ -346,9 +372,16 @@ func (s *Service) FromWorker(_ context.Context, conn gateway.ConnID, workerID st
 			s.finishLocked(c, fmt.Errorf("%w: expected file content", ErrBadReply))
 			return
 		}
-		c.bytes += len(reply.GetContent().GetData())
-		if c.bytes > MaxPreviewBytes {
+		c.data += len(reply.GetContent().GetData())
+		switch {
+		case len(c.parts) >= MaxReadParts:
+			s.finishLocked(c, fmt.Errorf("%w: the file has more than %d parts", ErrBadReply, MaxReadParts))
+			return
+		case c.data > MaxPreviewBytes:
 			s.finishLocked(c, fmt.Errorf("%w: more than %d bytes of file", ErrBadReply, MaxPreviewBytes))
+			return
+		case c.size > MaxReadBytes:
+			s.finishLocked(c, fmt.Errorf("%w: the file's parts are larger than %d bytes", ErrBadReply, MaxReadBytes))
 			return
 		}
 	}

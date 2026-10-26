@@ -11,6 +11,7 @@ import (
 	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -56,9 +57,28 @@ func sendFiles(t *testing.T, reg *gateway.Registry, workerID string) gateway.Con
 	return conn
 }
 
+// registered returns once w's connection is the worker's live one. The
+// welcome is queued just before the connection registers, so a dial returns
+// before the registry knows it; the gateway reads frames only once it has
+// registered, so a heartbeat's ack proves it.
+func registered(t *testing.T, w *testWorker) {
+	t.Helper()
+	w.write(w.heartbeat(1))
+	if ack := w.read().GetHeartbeatAck(); ack == nil {
+		t.Fatal("no heartbeat ack")
+	}
+}
+
 // startGatewayFiles is startGateway with a files handler (nil: no file
 // browser) and no session handler.
 func startGatewayFiles(t *testing.T, files gateway.FilesHandler) (*target, *gateway.Registry) {
+	t.Helper()
+	return startGatewayFilesWith(t, func(*gateway.Registry) gateway.FilesHandler { return files })
+}
+
+// startGatewayFilesWith is startGatewayFiles with a handler built over the
+// gateway's registry, such as the real files service.
+func startGatewayFilesWith(t *testing.T, newFiles func(*gateway.Registry) gateway.FilesHandler) (*target, *gateway.Registry) {
 	t.Helper()
 	st := memory.New()
 	ctx := context.Background()
@@ -74,7 +94,7 @@ func startGatewayFiles(t *testing.T, files gateway.FilesHandler) (*target, *gate
 	}
 	reg := gateway.NewRegistry()
 	gw := gateway.New(svc, reg, nil, 3*time.Second, quiet)
-	if files != nil {
+	if files := newFiles(reg); files != nil {
 		gw.WithFiles(files)
 	}
 	mux := http.NewServeMux()
@@ -159,6 +179,7 @@ func TestRegistrySendsFilesRequestsOnlyOnANegotiatedConnection(t *testing.T) {
 	tg, reg := startGatewayFiles(t, files)
 
 	plain := dialWorker(t, tg, ids.New(ids.Worker))
+	registered(t, plain)
 	if connected, supported := reg.Files(plain.id); !connected || supported {
 		t.Fatalf("Files(plain) = %v, %v; want connected, not supported", connected, supported)
 	}
@@ -167,6 +188,7 @@ func TestRegistrySendsFilesRequestsOnlyOnANegotiatedConnection(t *testing.T) {
 	}
 
 	browsing := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureFileBrowser)
+	registered(t, browsing)
 	if connected, supported := reg.Files(browsing.id); !connected || !supported {
 		t.Fatalf("Files(browsing) = %v, %v; want connected and supported", connected, supported)
 	}
@@ -207,7 +229,9 @@ func TestFilesHandlerHearsASupersededConnectionGo(t *testing.T) {
 	workerID := ids.New(ids.Worker)
 	first := dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
 	old := sendFiles(t, reg, workerID)
-	dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	second := dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	// Until the newer connection registers, sends still reach the old one.
+	registered(t, second)
 	// Reading lets the gateway's close handshake with the old connection end.
 	_ = first.expectClose()
 	select {
@@ -220,5 +244,43 @@ func TestFilesHandlerHearsASupersededConnectionGo(t *testing.T) {
 	}
 	if fresh := sendFiles(t, reg, workerID); fresh == old {
 		t.Fatalf("the newer connection has the old id %d", old)
+	}
+}
+
+// A call sent on a connection that a newer one replaced fails as soon as the
+// connection is retired, as worker_offline, not once the old connection's
+// close handshake ends, which takes seconds when the old worker no longer
+// reads.
+func TestASupersededConnectionsCallFailsAtOnce(t *testing.T) {
+	var svc *files.Service
+	tg, _ := startGatewayFilesWith(t, func(reg *gateway.Registry) gateway.FilesHandler {
+		svc = files.New(func(context.Context, string, string) error { return nil }, reg, 0, quiet)
+		return svc
+	})
+	workerID := ids.New(ids.Worker)
+	first := dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	registered(t, first)
+	res := make(chan error, 1)
+	go func() {
+		_, err := svc.List(context.Background(), testAccount, workerID, "")
+		res <- err
+	}()
+	if req := first.read().GetFilesRequest(); req == nil {
+		t.Fatal("the request never reached the first connection")
+	}
+	// From here the first worker reads nothing more, so it never answers
+	// the gateway's close frame.
+	start := time.Now()
+	dialInstance(t, tg, workerID, "", workerws.FeatureFileBrowser)
+	select {
+	case err := <-res:
+		if !errors.Is(err, files.ErrWorkerOffline) {
+			t.Fatalf("err = %v, want ErrWorkerOffline", err)
+		}
+		if took := time.Since(start); took > time.Second {
+			t.Fatalf("the call failed %v after the connection was replaced, want well under 1s", took)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("the call never ended")
 	}
 }

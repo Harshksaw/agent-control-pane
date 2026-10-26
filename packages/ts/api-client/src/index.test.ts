@@ -336,7 +336,7 @@ describe("file browser (D-047)", () => {
       size: 3,
       binary: false,
       truncated: false,
-      sha256: "",
+      sha256: "f1d316d330440dea46d96ad43f6562ff9411c1b84700794dcd584f18146a18f6",
       text: "A=1",
     };
     const { f, calls } = fakeFetch(200, file);
