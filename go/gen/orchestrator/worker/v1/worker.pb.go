@@ -405,8 +405,9 @@ const (
 	FilesError_CODE_PERMISSION_DENIED FilesError_Code = 5
 	// A sensitive name without allow_sensitive.
 	FilesError_CODE_SENSITIVE FilesError_Code = 6
-	// All 4 of the worker's file slots are taken; try again shortly. The
-	// slots belong to the worker, not to a connection.
+	// All 4 of the worker's file slots are taken, not all of their holders
+	// past their 8 s deadline; try again shortly. The slots belong to the
+	// worker, not to a connection.
 	FilesError_CODE_BUSY FilesError_Code = 7
 	// Anything else, including the worker's own 8 s deadline.
 	FilesError_CODE_FAILED FilesError_Code = 8
@@ -414,8 +415,9 @@ const (
 	// control character.
 	FilesError_CODE_INVALID_NAME FilesError_Code = 9
 	// All 4 slots are held and every holder, listing or read, is past its
-	// deadline, blocked in the file system (a hung network mount): nothing
-	// more is served until one returns or the worker restarts.
+	// deadline (its start + 8 s, decided when the request is admitted),
+	// blocked in the file system (a hung network mount): nothing more is
+	// served until one returns or the worker restarts.
 	FilesError_CODE_STUCK FilesError_Code = 10
 )
 
@@ -2818,7 +2820,8 @@ type GitInfo struct {
 	Head   string `protobuf:"bytes,3,opt,name=head,proto3" json:"head,omitempty"`
 	Ahead  int32  `protobuf:"varint,4,opt,name=ahead,proto3" json:"ahead,omitempty"`
 	Behind int32  `protobuf:"varint,5,opt,name=behind,proto3" json:"behind,omitempty"`
-	// git failed or timed out: the listing has no badges.
+	// git failed, timed out, or was not safe to run (the repository's config
+	// is not the worker's alone): the listing has no badges.
 	Unavailable bool `protobuf:"varint,6,opt,name=unavailable,proto3" json:"unavailable,omitempty"`
 	// HEAD's branch has an upstream; ahead and behind count against it.
 	// False: both are 0 and mean nothing.

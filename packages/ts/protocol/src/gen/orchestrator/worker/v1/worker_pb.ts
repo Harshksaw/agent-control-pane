@@ -1574,7 +1574,8 @@ export type GitInfo = Message<"orchestrator.worker.v1.GitInfo"> & {
   behind: number;
 
   /**
-   * git failed or timed out: the listing has no badges.
+   * git failed, timed out, or was not safe to run (the repository's config
+   * is not the worker's alone): the listing has no badges.
    *
    * @generated from field: bool unavailable = 6;
    */
@@ -1722,8 +1723,9 @@ export enum FilesError_Code {
   SENSITIVE = 6,
 
   /**
-   * All 4 of the worker's file slots are taken; try again shortly. The
-   * slots belong to the worker, not to a connection.
+   * All 4 of the worker's file slots are taken, not all of their holders
+   * past their 8 s deadline; try again shortly. The slots belong to the
+   * worker, not to a connection.
    *
    * @generated from enum value: CODE_BUSY = 7;
    */
@@ -1746,8 +1748,9 @@ export enum FilesError_Code {
 
   /**
    * All 4 slots are held and every holder, listing or read, is past its
-   * deadline, blocked in the file system (a hung network mount): nothing
-   * more is served until one returns or the worker restarts.
+   * deadline (its start + 8 s, decided when the request is admitted),
+   * blocked in the file system (a hung network mount): nothing more is
+   * served until one returns or the worker restarts.
    *
    * @generated from enum value: CODE_STUCK = 10;
    */
