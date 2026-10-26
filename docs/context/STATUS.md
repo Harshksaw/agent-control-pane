@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 challenge FAIL on `42a1d52` (flaky gateway test, per-call memory unbounded), builder fixing; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, delta challenge PASS on `86bcedc`; builder merging `main` (proto:breaking was stale) and fixing 3 LOW; **#103** spec tightening, **ready to merge** at `eb509e5` (third challenge PASS on `7af18d2`; `eb509e5` is its three LOW wording fixes). The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 challenge FAIL on `42a1d52` (flaky gateway test, per-call memory unbounded), builder fixing; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, **ready to merge** at `171b00a` (delta challenge PASS on `86bcedc`; `171b00a` merges `main` and fixes its 3 LOW); **#103** spec tightening, **ready to merge** at `eb509e5` (third challenge PASS on `7af18d2`; `eb509e5` is its three LOW wording fixes). The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
@@ -149,7 +149,9 @@ Production runs `main` at `ef4983f`; workers are offered v0.3.0.
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
 `TerminalSession` in the public OpenAPI, so the web matches a start to its
 session exactly instead of by agent and folder (a folder reached through a
-symlink doesn't match today; #101's challenge, 25 Oct).
+symlink, or one typed with `~/`, doesn't match today; #101's challenge, 25 Oct).
+The worker's home folder isn't in the API either; `start_request_id` makes
+that unnecessary.
 
 0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
    archived. D-041 and D-042 moved to `main` (as D-043 had), so #91 and #94
