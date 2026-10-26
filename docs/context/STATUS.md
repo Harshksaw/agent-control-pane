@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 (`42a1d52`) challenge running; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, challenge PASS with 4 LOW, builder fixing them, then a delta challenge; **#103** spec tightening found uncommitted after #98 (spec and comments only), needs a challenge. The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 (`42a1d52`) challenge running; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, challenge PASS with 4 LOW, builder fixing them, then a delta challenge; **#103** spec tightening, challenge FAIL on `64eea33` (git rule would not stop D-049 S8; F2 tasks lack the git tests), builder rewriting. The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
