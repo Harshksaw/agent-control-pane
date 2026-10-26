@@ -177,7 +177,7 @@ export function Menu({
           onKeyDown={onKeyDown}
           style={style}
           className={cn(
-            "fixed z-50 min-w-48 outline-none max-w-[calc(100vw-16px)] rounded-xl border border-zinc-200 bg-white p-1 text-sm shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900",
+            "fixed z-50 min-w-48 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-950 dark:focus-visible:ring-zinc-300 max-w-[calc(100vw-16px)] rounded-xl border border-zinc-200 bg-white p-1 text-sm shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900",
             className,
           )}
         >

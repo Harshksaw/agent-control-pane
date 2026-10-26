@@ -100,8 +100,9 @@ describe("sameFolder", () => {
     expect(sameFolder("/home/me/a", "/home/me/a/b")).toBe(false);
   });
 
-  it("compares a folder in the home directory by its part after ~", () => {
-    expect(sameFolder("~/projects/a", "/home/me/projects/a")).toBe(true);
+  it("never matches a folder asked for with ~/, as the worker's home is not known", () => {
+    expect(sameFolder("~/blog", "/home/me/projects/blog")).toBe(false);
+    expect(sameFolder("~/projects/a", "/home/me/projects/a")).toBe(false);
     expect(sameFolder("~/projects/a", "/home/me/projects/ab")).toBe(false);
     expect(sameFolder("~/", "/home/me")).toBe(false);
     expect(sameFolder("projects/a", "/home/me/projects/a")).toBe(false);

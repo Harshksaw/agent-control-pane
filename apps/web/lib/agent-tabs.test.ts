@@ -251,16 +251,23 @@ describe("which session a request became", () => {
     expect(selectedAfter([sent(req(), [main()]), polled(both)], both)).toBe("ro-k3f9");
   });
 
-  it("matches a folder asked for with ~/", () => {
+  it("does not take another browser's session for a folder asked for with ~/", () => {
+    // ~/blog is /home/me/blog, not the /home/me/projects/blog another browser
+    // started; with the worker's home unknown, a ~/ folder matches nothing.
     const theirs = extra({
       id: "tsess_b",
       tmux_name: "ro-bbbb",
-      workspace_dir: "/home/me/blog",
+      workspace_dir: "/home/me/projects/blog",
       started_at: iso(101),
     });
-    const both = [main(), theirs, extra({ started_at: iso(102) })];
-    const home = req({ directory: "~/projects/website" });
-    expect(selectedAfter([sent(home, [main()]), polled(both)], both)).toBe("ro-k3f9");
+    const sessions = [main(), theirs];
+    const home = req({ directory: "~/blog" });
+    const state = run([sent(home, [main()]), polled(sessions, [home])]);
+    expect(state.tracked.map((t) => t.request.id)).toEqual(["treq_1"]);
+    expect(buildAgentTabs(state, sessions, [home]).selected?.key).toBe("new:treq_1");
+    // Once the control plane forgets it, it shows as unanswered.
+    const lost = agentTabsReducer(state, polled(sessions, [], T0 + 100_000 + NO_ANSWER_MS + 1));
+    expect(buildAgentTabs(lost, sessions, []).selected?.state).toBe("lost");
   });
 
   it("is not the same agent started in another folder by another browser", () => {

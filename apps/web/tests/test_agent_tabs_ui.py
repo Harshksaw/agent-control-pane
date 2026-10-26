@@ -391,17 +391,42 @@ def run_mock_server():
     server.serve_forever()
 
 
+# The streams run_stream_server accepted (open to the page) and saw closed, by path.
+streams = {"opened": [], "closed": []}
+stream_server_up = threading.Event()
+stream_server_error = []
+
+
 def run_stream_server():
     """Holds each terminal stream open, sending nothing, until the page closes it."""
 
     async def hold(conn):
-        await conn.wait_closed()
+        path = conn.request.path
+        with lock:
+            streams["opened"].append(path)
+        try:
+            await conn.wait_closed()
+        finally:
+            with lock:
+                streams["closed"].append(path)
 
     async def forever():
         async with serve(hold, "127.0.0.1", STREAM_PORT):
+            stream_server_up.set()
             await asyncio.Future()
 
-    asyncio.run(forever())
+    try:
+        asyncio.run(forever())
+    except Exception as e:  # a taken port, say: main() stops the test
+        stream_server_error.append(e)
+        stream_server_up.set()
+
+
+def start_stream_server():
+    threading.Thread(target=run_stream_server, daemon=True).start()
+    stream_server_up.wait(10)
+    if stream_server_error or not stream_server_up.is_set():
+        sys.exit(f"The stream server could not listen on 127.0.0.1:{STREAM_PORT}: {stream_server_error}")
 
 
 # Points the page's terminal sockets at run_stream_server, so a stream stays
@@ -441,14 +466,23 @@ def wait_mounted(page, sess, ws_urls, since):
 
 
 def wait_closed(page, sess, ws_urls, ws_closed):
-    """Every stream this page opened for the session has been closed by it, and stays closed."""
+    """
+    The session's stream was open, and every stream this page opened for it
+    has been closed by the page, and stays closed.
+    """
     def count(urls):
         return sum(sess["id"] in u for u in urls)
 
+    def served(kind):
+        with lock:
+            return count(streams[kind])
+
+    assert served("opened") >= 1, f"no stream for {sess['id']} was ever open, so its closing proves nothing"
     deadline = time.time() + 10
-    while count(ws_closed) < count(ws_urls):
+    while count(ws_closed) < count(ws_urls) or served("closed") < served("opened"):
         assert time.time() < deadline, (
-            f"a stream for {sess['id']} is still open: {count(ws_urls)} opened, {count(ws_closed)} closed"
+            f"a stream for {sess['id']} is still open: page {count(ws_urls)} opened, {count(ws_closed)} closed;"
+            f" server {served('opened')} opened, {served('closed')} closed"
         )
         page.wait_for_timeout(100)
     opened = count(ws_urls)
@@ -665,6 +699,13 @@ def check_desktop(browser):
         "[data-testid=agent-menu] [role=menuitem]:not([aria-disabled=true])", "els => els.length"
     ) == 0
     page.wait_for_function("document.querySelector('[data-testid=agent-menu]')?.contains(document.activeElement)")
+    # With no item to show it, the menu itself shows where focus is (WCAG 2.4.7).
+    assert page.evaluate("document.activeElement.dataset.testid") == "agent-menu"
+    # The ring is a 2px box-shadow with no offset or blur; the menu's own
+    # drop shadow is blurred, so it does not count.
+    assert page.evaluate("document.activeElement.matches(':focus-visible')")
+    ring = page.evaluate("getComputedStyle(document.activeElement).boxShadow")
+    assert "0px 0px 0px 2px" in ring, f"the focused menu shows no focus ring: {ring!r}"
     page.keyboard.press("ArrowDown")
     page.keyboard.press("Escape")
     page.wait_for_selector("[data-testid=agent-menu]", state="detached")
@@ -901,7 +942,7 @@ def check_narrow(browser):
 def main():
     print(f"[1/4] Starting mock control plane on 127.0.0.1:{MOCK_PORT}...")
     threading.Thread(target=run_mock_server, daemon=True).start()
-    threading.Thread(target=run_stream_server, daemon=True).start()
+    start_stream_server()
 
     print(f"[2/4] Starting Next.js app on port {WEB_PORT}...")
     web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
