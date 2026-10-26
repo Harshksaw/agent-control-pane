@@ -45,6 +45,12 @@ const FeatureManagedRuns = "managed_runs"
 // both did.
 const FeatureParallelTerminals = "parallel_terminals"
 
+// FeatureFileBrowser names the read-only file browser (D-047). A worker lists
+// it in WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. FilesRequest and FilesReply flow only on a
+// connection where both did.
+const FeatureFileBrowser = "file_browser"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.
@@ -72,6 +78,11 @@ func IsExecutionMessage(msg proto.Message) bool {
 
 // MaxFrameBytes bounds a single frame.
 const MaxFrameBytes = 64 << 10
+
+// MaxFilesPartBytes bounds one file browser reply part (D-047): proto.Size of
+// the whole WorkerMessage that carries it. It leaves MaxFrameBytes room to
+// spare, so a part never fails the frame limit.
+const MaxFilesPartBytes = 48 << 10
 
 // Application close codes (RFC 6455 reserves 4000-4999 for applications).
 const (
@@ -114,11 +125,18 @@ func Read(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
 	return nil
 }
 
-// Write sends msg as one binary frame.
+// ErrUnencodable means a frame could not be encoded, for example because a
+// string field holds bytes that are not UTF-8. Nothing was written and the
+// connection is as it was: a writer drops the frame, not the connection,
+// which the same frame would only drop again.
+var ErrUnencodable = errors.New("the frame cannot be encoded")
+
+// Write sends msg as one binary frame. An error wrapping ErrUnencodable
+// means nothing was sent.
 func Write(ctx context.Context, conn *websocket.Conn, msg proto.Message) error {
 	data, err := proto.Marshal(msg)
 	if err != nil {
-		return err
+		return errors.Join(ErrUnencodable, err)
 	}
 	wctx, cancel := context.WithTimeout(ctx, writeTimeout)
 	defer cancel()

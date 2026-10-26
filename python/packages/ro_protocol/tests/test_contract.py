@@ -64,7 +64,15 @@ EXECUTION_ID = "exec_01j00000000000000000000000"
 def _worker(name: str) -> worker_pb2.WorkerMessage:
     data = _read(name)
     msg = worker_pb2.WorkerMessage.FromString(data)
-    assert msg.SerializeToString(deterministic=True) == data
+    again = msg.SerializeToString(deterministic=True)
+    if msg.WhichOneof("body") == "files_reply" and msg.files_reply.part:
+        # Go writes a message's plain fields before its oneof, so
+        # FilesReply.part (6) comes before listing (3); Python writes them in
+        # number order. Both are valid encodings: compare the messages.
+        assert worker_pb2.WorkerMessage.FromString(again) == msg
+        assert len(again) == len(data)
+    else:
+        assert again == data
     return msg
 
 
@@ -189,3 +197,69 @@ def test_decodes_parallel_terminals_messages() -> None:
         ("/home/ro-agent/notes", False),
     ]
     assert report.truncated
+
+
+def test_decodes_file_browser_messages() -> None:
+    hello = _worker("worker_message_hello_file_browser.binpb").hello
+    assert "file_browser" in hello.capabilities.features
+    listed = _control_plane("control_plane_message_files_request_list.binpb").files_request
+    assert listed.WhichOneof("kind") == "list"
+    assert listed.list.path == "~/projects/website"
+    read = _control_plane("control_plane_message_files_request_read.binpb").files_request
+    assert (read.read.path, read.read.allow_sensitive) == (
+        "/home/ro-agent/projects/website/.env",
+        True,
+    )
+    reply = _worker("worker_message_files_reply_listing.binpb").files_reply
+    assert reply.last
+    listing = reply.listing
+    assert (listing.git.branch, listing.git.ahead, listing.git.has_upstream) == ("main", 1, True)
+    assert (listing.root, listing.parent) == ("/home/ro-agent", "/home/ro-agent/projects")
+    assert [e.name for e in listing.entries] == [
+        "node_modules",
+        "src",
+        ".env",
+        "caf\ufffd.txt",
+        "README.md",
+        "shared",
+    ]
+    assert [e.invalid_name for e in listing.entries] == [False, False, False, True, False, False]
+    assert listing.entries[1].changed_inside
+    assert listing.entries[2].sensitive
+    assert listing.entries[4].git == worker_pb2.DirectoryListing.GIT_STATE_MODIFIED
+    assert listing.entries[4].size == 12
+    assert listing.entries[5].kind == worker_pb2.DirectoryListing.KIND_SYMLINK
+    assert listing.entries[5].outside_root
+    content_reply = _worker("worker_message_files_reply_content.binpb").files_reply
+    assert content_reply.request_id == "freq_01j00000000000000000000003"
+    content = content_reply.content
+    assert content.size == 12
+    assert content.data == b"hello world\n"
+    assert content.sha256 == "a948904f2f0f479b8f8197694b30184b0d2ed1c1cd2a1ec0fb85d299a192a447"
+    error = _worker("worker_message_files_reply_error.binpb").files_reply.error
+    assert error.code == worker_pb2.FilesError.CODE_SENSITIVE
+
+
+def test_decodes_every_remaining_file_browser_field() -> None:
+    part = _worker("worker_message_files_reply_listing_first_part.binpb").files_reply
+    assert not part.last
+    git = part.listing.git
+    assert (git.ahead, git.behind, git.has_upstream, git.unavailable) == (1, 3, True, False)
+    states = worker_pb2.DirectoryListing
+    assert [(e.name, e.kind, e.git) for e in part.listing.entries] == [
+        ("assets", states.KIND_DIRECTORY, states.GIT_STATE_UNSPECIFIED),
+        ("added.go", states.KIND_FILE, states.GIT_STATE_ADDED),
+        ("conflict.txt", states.KIND_FILE, states.GIT_STATE_CONFLICTED),
+        ("events.sock", states.KIND_OTHER, states.GIT_STATE_UNSPECIFIED),
+        ("moved.md", states.KIND_FILE, states.GIT_STATE_RENAMED),
+        ("new.txt", states.KIND_FILE, states.GIT_STATE_UNTRACKED),
+    ]
+    truncated = _worker("worker_message_files_reply_listing_truncated.binpb").files_reply
+    assert truncated.last and truncated.listing.truncated and truncated.listing.git.unavailable
+    last_part = _worker("worker_message_files_reply_listing_last_part.binpb").files_reply
+    assert (last_part.part, last_part.last, last_part.listing.truncated) == (1, True, True)
+    assert [(e.name, e.size) for e in last_part.listing.entries] == [("README.md", 12)]
+    binary = _worker("worker_message_files_reply_content_binary.binpb").files_reply.content
+    assert (binary.binary, binary.truncated, binary.size, binary.data) == (True, True, 3000000, b"")
+    error = _worker("worker_message_files_reply_error_invalid_name.binpb").files_reply.error
+    assert error.code == worker_pb2.FilesError.CODE_INVALID_NAME

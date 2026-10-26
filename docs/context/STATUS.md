@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, early morning (**open:** **#98** file-browser protocol, fixed after a FAIL challenge, second challenge running; **#99** keeps the worker online when a folder name is not UTF-8 (a real flapping bug on `main`), challenge running; **#100** file-browser control plane and API (F3), finishing `has_upstream`. P8 (tabs and project picker) and F2 (worker file browser) builders running. Next for the owner: merge what passes, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 challenge FAIL on `42a1d52` (flaky gateway test, per-call memory unbounded), builder fixing; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, 4 LOW fixed at `86bcedc`, delta challenge running; **#103** spec tightening, rewritten at `359cb52` after a FAIL on `64eea33`, delta challenge running. The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
@@ -144,6 +144,12 @@ Home agent's delegation tools wait for them. The owner's worker runs as
 `ro-agent`, so its projects must sit under `/home/ro-agent` or in
 `RO_PROJECTS_DIR` readable by that user.
 Production runs `main` at `ef4983f`; workers are offered v0.3.0.
+
+**P8 follow-up (Claude Code, API contract):** expose the wire's
+`SessionAnnounce.start_request_id` as an additive `start_request_id` on
+`TerminalSession` in the public OpenAPI, so the web matches a start to its
+session exactly instead of by agent and folder (a folder reached through a
+symlink doesn't match today; #101's challenge, 25 Oct).
 
 0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
    archived. D-041 and D-042 moved to `main` (as D-043 had), so #91 and #94

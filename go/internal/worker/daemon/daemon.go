@@ -133,6 +133,8 @@ func LoadConfig(e *config.Env) (Config, error) {
 	if c.DisplayName == "" {
 		c.DisplayName, _ = os.Hostname()
 	}
+	// The hello carries it as a protobuf string, which must be UTF-8.
+	c.DisplayName = strings.ToValidUTF8(c.DisplayName, "\uFFFD")
 	return c, e.Err()
 }
 

@@ -581,3 +581,18 @@ func TestProjectsRootNeverFallsBackToTheFilesystemRoot(t *testing.T) {
 		t.Fatalf("projects root = %q, want RO_PROJECTS_DIR", got)
 	}
 }
+
+// The hello carries the display name as a protobuf string; a name that is
+// not UTF-8 would fail every handshake (#99).
+func TestLoadConfigMakesTheDisplayNameUTF8(t *testing.T) {
+	cfg, err := daemon.LoadConfig(config.FromMap(map[string]string{
+		"RO_WORKER_STATE_DIR":    t.TempDir(),
+		"RO_WORKER_DISPLAY_NAME": "caf\xe9",
+	}))
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.DisplayName != "caf\uFFFD" {
+		t.Fatalf("display name = %q, want %q", cfg.DisplayName, "caf\uFFFD")
+	}
+}
