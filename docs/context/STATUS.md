@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, afternoon (**open:** **#99** UTF-8 flapping fix, **ready to merge** at `795a18f` (both challenges passed; the permission check refused Claude Code's admin merge, so the owner merges); #98 file-browser protocol, third challenge FAIL fixed at `ab1bbe2`, fourth challenge running; #100 F3 updating to `ab1bbe2`; F2 builder running; **#101** P8 agent tabs, challenge running. Next for the owner: merge #99, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix, `83ae727`. **open:** **#98** file-browser protocol, **ready to merge** at `ab1bbe2` (fourth challenge PASS, 4 LOW; the owner merges, with `--admin` since `main` has moved); #100 F3 (`42a1d52`) and #102 F2 (`f9b5ebc`) both contain `ab1bbe2` and get their own challenges once #98 merges; **#101** P8 agent tabs, challenge running; branch `spec/file-browser-tighten` (`64eea33`) holds spec/proto-comment tightening found uncommitted, a follow-up PR after #98. Next for the owner: merge #98, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
 
 ## Where we are
 
