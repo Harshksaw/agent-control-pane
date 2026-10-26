@@ -1745,9 +1745,9 @@ export enum FilesError_Code {
   INVALID_NAME = 9,
 
   /**
-   * All 4 slots are held by reads past their deadline, blocked in the
-   * file system (a hung network mount): nothing more is served until one
-   * returns or the worker restarts.
+   * All 4 slots are held and every holder, listing or read, is past its
+   * deadline, blocked in the file system (a hung network mount): nothing
+   * more is served until one returns or the worker restarts.
    *
    * @generated from enum value: CODE_STUCK = 10;
    */

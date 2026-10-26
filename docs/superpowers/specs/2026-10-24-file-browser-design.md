@@ -169,7 +169,7 @@ message FilesError {
     CODE_BUSY = 7;               // the worker's 4 slots are taken; try again
     CODE_FAILED = 8;             // anything else, the worker's 8 s deadline included
     CODE_INVALID_NAME = 9;       // resolves to a name not UTF-8 or with a control character
-    CODE_STUCK = 10;             // all 4 slots held by reads blocked past their deadline
+    CODE_STUCK = 10;             // all 4 slots held, every holder past its deadline
   }
 }
 ```
@@ -223,9 +223,19 @@ workspace. A missing path is `CODE_NOT_FOUND`.
   - `git check-ignore --stdin -z`, fed only the listed names, sets
     `ignored`.
   - The git commands of one listing share one 3 s budget, a cache miss
-    included, so a listing stays well inside the 8 s deadline. On failure or
-    when the budget runs out the listing is sent without badges and
-    `git.unavailable` is set.
+    included, so a listing stays well inside the 8 s deadline. Each command
+    sets `cmd.WaitDelay`, so a git that keeps its pipes open cannot outlast
+    the budget.
+  - A folder outside any repository (`rev-parse` exits with "not a git
+    repository") has `git` unset: no badges, and not an error. Any other
+    failure, or the budget running out (`rev-parse` included, when it is
+    not known whether this is a repository), sends the listing without
+    badges and `git.unavailable` set.
+- Git never runs in a repository whose top level the worker's user does
+  not own: such a listing is `git.unavailable`. A repository's config can
+  run commands (`core.fsmonitor`), and D-049's finding S8 showed an agent
+  using that against the worker. Inherited `GIT_*` variables are dropped,
+  and files and folders are opened with `O_NOFOLLOW`.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
 
@@ -263,11 +273,14 @@ worker, shorter than the control plane's 10 s so that its answer arrives
 first: at the deadline it is answered `CODE_FAILED` "timed out". Its slot
 stays taken until the operation really returns, so a read blocked on a hung
 network file system keeps counting, and no reconnect frees it: at most 4
-such reads exist per worker process, never more. When all 4 slots are held
-by reads past their deadline, requests are refused with `CODE_STUCK`
-instead of `CODE_BUSY`: browsing on this worker is stopped until a read
-returns or the worker restarts, and the browser says so. The late result is
-dropped. Replies go on the data
+such operations exist per worker process, never more. A request is refused
+with `CODE_STUCK` if and only if all 4 slots are held and every holder,
+listing or read, is past its 8 s deadline; otherwise, when all are taken,
+with `CODE_BUSY`. With `CODE_STUCK`, browsing on this worker is stopped
+until an operation returns or the worker restarts, and the browser says so.
+The late result is dropped. A reply goes only on the connection its request
+came on: a result that finishes after that connection closed is dropped,
+never sent on a newer connection. Replies go on the data
 queue, so heartbeats and announces keep their priority; a maximum-size
 preview is about eleven frames. Each part is built to stay within
 `MaxFilesPartBytes`. When a connection closes, replies still queued for it
@@ -284,8 +297,10 @@ are dropped; the operations behind them keep their slots until they return.
   each byte turned into a 3-byte U+FFFD, stay well inside it) or 512 KiB of
   file bytes, and answers the HTTP request. A reply whose `part` is not the
   next index fails the call with 502 `worker_error` (an error reply is
-  accepted at any index). A reply for an unknown or finished call is
-  dropped.
+  accepted at any index). For a file it checks `sha256` against the joined
+  bytes; a mismatch is 502 `worker_error`. An error code it does not know
+  (`CODE_UNSPECIFIED`, or one from a newer worker) is 502 `worker_error`. A
+  reply for an unknown or finished call is dropped.
 - **Paths.** A requested path must be absolute or start with `~/`, hold no
   control character, and be valid UTF-8; anything else is 422
   `invalid_path`, and nothing is sent.
@@ -338,8 +353,8 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
 | 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
-| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s "timed out" included |
-| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by reads blocked in the file system; browsing returns when they end or the worker restarts |
+| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a `sha256` mismatch), the worker's `CODE_FAILED` (its 8 s "timed out" included), or an error code the control plane does not know |
+| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by operations blocked in the file system; browsing returns when they end or the worker restarts |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
 OpenAPI and `@ro/api-client` are regenerated (`task generate`).
@@ -367,9 +382,10 @@ when offline) so the UI knows before asking.
   dimmed, with the tooltip "This name has characters that cannot be shown,
   so it cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
-  Every name is shown isolated (`<bdi>`, or `unicode-bidi: isolate`), so a
-  right-to-left override in a name (`invoice\u202Etxt.exe`) cannot reorder
-  the text around it. The sanitizer keeps such characters; they are not Cc.
+  Every name and path is shown isolated (`<bdi>`, or `unicode-bidi:
+  isolate`): in the tree, the path bar, the preview header and error
+  details. So a right-to-left override in a name (`invoice\u202Etxt.exe`)
+  cannot reorder the text around it. The sanitizer keeps such characters; they are not Cc.
 - **Refresh:** a button; when the window regains focus; and when the active
   tab's agent goes from working to idle (its activity status), which is when
   files have usually just changed. No polling.
@@ -427,15 +443,20 @@ One PR each, in this order:
       feature; `task generate`; `buf breaking` clean.
 - [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the
-      connection; four in flight; the hello lists the feature. Tests on temp
-      trees with symlinks (inside, outside, loop), a temp git repository with
-      every git state, a truncated folder, a binary and an oversized file,
-      under race.
+      connection, each reply only on its request's connection; 4 slots per
+      worker process kept across reconnects, `CODE_BUSY` versus
+      `CODE_STUCK`, the 8 s deadline; the two-step sanitizer; `part`
+      indexes; the hello lists the feature. Tests on temp trees with
+      symlinks (inside, outside, loop), a temp git repository with every git
+      state, a folder outside any repository, a truncated folder, a binary
+      and an oversized file, blocked operations (busy, stuck, a reconnect,
+      recovery), under race.
 - [ ] F3 Control plane and API: the relay, joining parts with caps,
       deadlines, the per-worker limit, gateway routing, the welcome lists the
       feature, the two routes, `file_browser` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), offline, not
-      supported, busy, timeout, each worker error.
+      supported, busy, timeout, a `part` gap, a `sha256` mismatch, 503
+      `files_stuck`, an unknown code, each worker error.
 - [ ] F4 End-to-end (`go/internal/e2e`): list, open a folder, read a file
       through a real worker; a 512 KiB preview while heartbeats keep flowing;
       a disconnect mid-reply.

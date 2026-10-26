@@ -413,9 +413,9 @@ const (
 	// The path resolves to a name that is not valid UTF-8 or holds a
 	// control character.
 	FilesError_CODE_INVALID_NAME FilesError_Code = 9
-	// All 4 slots are held by reads past their deadline, blocked in the
-	// file system (a hung network mount): nothing more is served until one
-	// returns or the worker restarts.
+	// All 4 slots are held and every holder, listing or read, is past its
+	// deadline, blocked in the file system (a hung network mount): nothing
+	// more is served until one returns or the worker restarts.
 	FilesError_CODE_STUCK FilesError_Code = 10
 )
 
