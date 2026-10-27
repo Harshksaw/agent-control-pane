@@ -35,6 +35,7 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
@@ -59,7 +60,9 @@ type Deps struct {
 	ContextEngine HealthChecker
 	// Terminals serves the terminal-session routes. Nil leaves them out.
 	Terminals *terminals.Endpoints
-	Accounts  *accounts.Service
+	// Files serves the file browser's routes (D-047). Nil leaves them out.
+	Files    *files.Endpoints
+	Accounts *accounts.Service
 	// WebOrigins are the dashboard origins allowed to send state-changing
 	// requests besides the control plane's own host (RO_WEB_ORIGINS).
 	WebOrigins []string
@@ -114,6 +117,10 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/terminals", need(d.Terminals.StartAgent))
 		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
 		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
+	}
+	if d.Files != nil {
+		a.Handle("GET /api/v1/workers/{id}/files", need(d.Files.ListDirectory))
+		a.Handle("GET /api/v1/workers/{id}/files/content", need(d.Files.ReadFile))
 	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
 		a.Handle("/api/v1/"+p, need(notImplemented))
@@ -226,6 +233,14 @@ type workerJSON struct {
 	Session         *sessionJSON `json:"session"`
 	// Only on GET /api/v1/workers/{id}, when terminal routes are served.
 	*terminals.WorkerTerminals
+	// Only on GET /api/v1/workers/{id}, when file browser routes are served.
+	*FileBrowserState
+}
+
+// FileBrowserState says whether the worker's connection serves the file
+// browser (D-047): null while the worker is offline.
+type FileBrowserState struct {
+	FileBrowser *bool `json:"file_browser"`
 }
 
 type iconJSON struct {
@@ -307,6 +322,9 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	if h.Terminals != nil {
 		t := h.Terminals.WorkerTerminals(v.Worker.ID)
 		out.WorkerTerminals = &t
+	}
+	if h.Files != nil {
+		out.FileBrowserState = &FileBrowserState{FileBrowser: h.Files.Supported(v.Worker.ID)}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

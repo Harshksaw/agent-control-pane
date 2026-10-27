@@ -293,7 +293,8 @@ it can write inside a checked repository. So:
      dir, as `rev-parse` resolved them (`lstat`).
    - In both the git dir and the common dir, each of `config` and
      `config.worktree` that exists, and `commondir` in the git dir, must
-     be owned by the worker's uid. A symlink among them is walked link by
+     be owned by the worker's uid (a link in a chain may be root's; the
+     file it ends at must be the worker's). A symlink among them is walked link by
      link, as git follows the whole chain on every call: each link and its
      final target are checked (`lstat`), with the folders above each,
      which must be real folders, not links. A link's own mode is ignored
@@ -339,11 +340,16 @@ it can write inside a checked repository. So:
      is the owner's choice, written in a config only the owner can change.
 
    Every later call is pinned to what was checked: `git
-   --git-dir=<git dir> --work-tree=<top level>`, run in the top level, with
+   --git-dir=<git dir> --work-tree=<top level>` with `GIT_COMMON_DIR` set
+   to the checked common dir, run in the top level, with
    the listed folder's path relative to the top level as the pathspec (and
    as the prefix of each name fed to `check-ignore`). The top level itself
    is the pathspec `.`, since an empty pathspec is an error; `check-ignore`
    echoes each name as it was fed, so its output is matched in that form.
+   `GIT_COMMON_DIR` matters for a linked worktree: git re-reads the path
+   written in `commondir` on every call, and a link on that path in a
+   folder others can write could be swapped after the checks (a foreign
+   filter ran 278 times in 1,000 listings, 26 Oct).
    Pathspecs are literal (`--literal-pathspecs`), so a folder named `*` or
    `:(exclude)x` is not read as a pattern. `check-ignore` refuses that flag
    ("pathspec magic not supported"); it matches each fed name as a path,
@@ -675,7 +681,7 @@ One PR each, in this order:
         answered, within the 3 s budget.
       - Blocked operations: busy, stuck, recovery; after a reconnect, a late
         result is never sent on the new connection.
-- [ ] F3 Control plane and API: the relay, joining parts with caps,
+- [x] F3 Control plane and API: the relay, joining parts with caps,
       deadlines, the per-worker limit, gateway routing, the welcome lists the
       feature, the two routes, `file_browser` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), offline, not

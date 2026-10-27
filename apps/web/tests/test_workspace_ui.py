@@ -78,7 +78,9 @@ sessions_db = {
         {
             "id": "tsess_live",
             "tmux_name": "ro-main",
+            "slot": "main",
             "agent_type": "claude-code",
+            "workspace_dir": "/home/ro-agent/ro-workspace",
             "status": "running",
             "started_at": "2026-10-18T10:05:00Z",
             "ended_at": None,
@@ -86,7 +88,9 @@ sessions_db = {
         {
             "id": "tsess_old",
             "tmux_name": "ro-old",
+            "slot": "main",
             "agent_type": "claude-code",
+            "workspace_dir": "/home/ro-agent/ro-workspace",
             "status": "exited",
             "started_at": "2026-10-18T09:00:00Z",
             "ended_at": "2026-10-18T09:45:00Z",

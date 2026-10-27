@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-25, evening (**merged:** #99 UTF-8 flapping fix (`83ae727`), #98 file-browser protocol (`b181e69`). **open:** #100 F3 challenge FAIL on `42a1d52` (flaky gateway test, per-call memory unbounded), builder fixing; #102 F2 challenge FAIL on `f9b5ebc` (flaky CODE_STUCK test, repo filter driver runs as the worker), builder fixing; **#101** P8 agent tabs, delta challenge PASS on `86bcedc`; builder merging `main` (proto:breaking was stale) and fixing 3 LOW; **#103** spec tightening, delta challenge FAIL on `359cb52` (later git calls rediscover the repo; pin them), builder revising. The owner merges with `gh pr merge N --merge --admin --delete-branch` (the web button fails while a branch is behind `main`). Next for the owner: merges as PRs pass, then the VPS CI install (C5) and the first release since v0.3.0. Earlier: see the log)
+Last updated: 2026-10-26, night (**production** runs `14a1c3a` (same code as `ce8f9d9`); `main` at `6b9a4b8` has #101 and #100, **not deployed yet**. **Ready to merge (owner): #104** `b7f0533` (U18 full width; delta challenge PASS; web lint, tests, build and the full-width, agent-tabs and workspace UI tests also pass on its merge with `6b9a4b8`). **#102** builder fixing ACLs, symlink links, commondir (joint challenge FAIL on `206a5c2`); **#103** spec at `74b6df6`, challenged with #102 next. U13 sidebar starts after #104 merges. Before: see the log)
 
 ## Where we are
 
@@ -143,13 +143,15 @@ is a spike that spends model quota and needs the owner's go-ahead). Then steps 5
 Home agent's delegation tools wait for them. The owner's worker runs as
 `ro-agent`, so its projects must sit under `/home/ro-agent` or in
 `RO_PROJECTS_DIR` readable by that user.
-Production runs `main` at `ef4983f`; workers are offered v0.3.0.
+Production runs `main` at `14a1c3a` (deployed 26 Oct, 22:24 PDT); workers are offered v0.3.0.
 
 **P8 follow-up (Claude Code, API contract):** expose the wire's
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
 `TerminalSession` in the public OpenAPI, so the web matches a start to its
 session exactly instead of by agent and folder (a folder reached through a
-symlink doesn't match today; #101's challenge, 25 Oct).
+symlink, or one typed with `~/`, doesn't match today; #101's challenge, 25 Oct).
+The worker's home folder isn't in the API either; `start_request_id` makes
+that unnecessary.
 
 0. **Done 23 Oct:** the root checkout is on `main`; Codex's edits are
    archived. D-041 and D-042 moved to `main` (as D-043 had), so #91 and #94

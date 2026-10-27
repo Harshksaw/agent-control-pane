@@ -129,6 +129,25 @@ export function DetailsTab({ worker, onRename, onRevoke }: DetailsTabProps) {
             </dd>
           </div>
 
+          {/* Known only while the worker is online with parallel agents (D-035). */}
+          {worker.max_terminal_sessions != null && (
+            <div>
+              <dt className="font-mono text-zinc-400">Agents at Once</dt>
+              <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
+                {worker.max_terminal_sessions} at most
+              </dd>
+            </div>
+          )}
+
+          {worker.projects && (
+            <div>
+              <dt className="font-mono text-zinc-400">Projects Folder</dt>
+              <dd className="mt-1 break-all font-mono text-zinc-900 dark:text-zinc-100">
+                {worker.projects.root}
+              </dd>
+            </div>
+          )}
+
           <div>
             <dt className="font-mono text-zinc-400">First Seen</dt>
             <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
