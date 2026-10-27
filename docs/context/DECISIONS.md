@@ -1192,8 +1192,9 @@ From the delta challenges of #102 (`a4ed89e`) and #103 (`0a00d3d`).
 - **Every folder from `/` down to the top level, the git dir, the common
   dir and the config files, and those paths themselves,** must be owned by
   the worker's uid or root, and not writable by others. A sticky folder
-  (`/tmp`) may be world-writable, since others cannot rename the worker's
-  entries in it. `lstat` on each component; a symlink among the resolved
+  above (`/tmp`) may be group- and world-writable, since others cannot
+  rename the worker's entries in it; the checked paths themselves get no
+  such exception (a git dir others can write lets them add `commondir`). `lstat` on each component; a symlink among the resolved
   components is `git.unavailable`. Checked on every listing, as before.
 - **Group-write is allowed only for the worker's private group:** its
   primary group, when no other account in `/etc/passwd` has it as primary
