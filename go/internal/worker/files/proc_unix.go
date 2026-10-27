@@ -38,7 +38,8 @@ func openDir(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 }
 
-// statMeta lstats path for the repository checks.
+// statMeta lstats path for the repository checks, and looks for a POSIX
+// access ACL on it.
 func statMeta(path string) (fileMeta, error) {
 	fi, err := os.Lstat(path)
 	if err != nil {
@@ -48,10 +49,15 @@ func statMeta(path string) (fileMeta, error) {
 	if !ok {
 		return fileMeta{}, errors.New("no owner")
 	}
+	acl, err := hasACL(path)
+	if err != nil {
+		return fileMeta{}, err
+	}
 	return fileMeta{
 		mode: fi.Mode(),
 		mine: int(st.Uid) == os.Getuid(),
 		root: st.Uid == 0,
 		gid:  int(st.Gid),
+		acl:  acl,
 	}, nil
 }

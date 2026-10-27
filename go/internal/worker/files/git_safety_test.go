@@ -920,3 +920,238 @@ func TestGitPinnedCallsIgnoreARepointedGitfile(t *testing.T) {
 		t.Fatalf("the planted repository's programs ran: %v", m)
 	}
 }
+
+// fake makes the checks see the path picked by bad with change applied
+// to its lstat.
+func fake(s *Service, bad func(path string) bool, change func(m *fileMeta)) {
+	s.meta = func(path string) (fileMeta, error) {
+		m, err := statMeta(path)
+		if err == nil && bad(path) {
+			change(&m)
+		}
+		return m, err
+	}
+}
+
+func rootOwned(m *fileMeta) { m.mine, m.root = false, true }
+
+// refused lists repo and wants git.unavailable, nothing run after
+// rev-parse, and none of the hostile programs run.
+func refused(t *testing.T, s *Service, p *peer, calls func() []string, markers func() []string, repo string) {
+	t.Helper()
+	l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
+	if ferr != nil || !l.GetGit().GetUnavailable() || entryByName(l, ".gitattributes").GetGit() != cleanState {
+		t.Fatalf("listing %v, %v; want git.unavailable without badges", l.GetGit(), ferr)
+	}
+	onlyRevParse(t, calls())
+	if m := markers(); len(m) != 0 {
+		t.Fatalf("ran as the worker: %v", m)
+	}
+}
+
+// moveAside moves path to a new name in dir and returns where it went.
+func moveAside(t *testing.T, path, dir string) string {
+	t.Helper()
+	mkdir(t, dir)
+	to := filepath.Join(dir, filepath.Base(path))
+	if err := os.Rename(path, to); err != nil {
+		t.Fatal(err)
+	}
+	return to
+}
+
+// More of D-050, as amended: the checked paths themselves, a POSIX ACL,
+// symlink chains, and commondir. Each setup makes a repository and spoils
+// one thing; base is the folder that holds the projects root, and others
+// is a folder in it that anyone may write.
+func TestGitRefusesMoreThatOthersCouldChange(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, s *Service, root, others string) string
+		// late, if set, spoils the repository after hostile has armed it,
+		// for a config that git config could not write.
+		late func(t *testing.T, repo, others string)
+	}{
+		{"git dir sticky and writable by others", func(t *testing.T, s *Service, root, others string) string {
+			// config.worktree and commondir ("." is the git dir itself)
+			// exist, so no missing file's folder is what refuses it.
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			write(t, filepath.Join(repo, ".git", "config.worktree"), nil)
+			write(t, filepath.Join(repo, ".git", "commondir"), []byte(".\n"))
+			chmod(t, filepath.Join(repo, ".git"), 0o777|os.ModeSticky)
+			return repo
+		}, nil},
+		{"top level root's", func(t *testing.T, s *Service, root, others string) string {
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			fake(s, func(p string) bool { return p == repo }, rootOwned)
+			return repo
+		}, nil},
+		{"git dir root's", func(t *testing.T, s *Service, root, others string) string {
+			// The git dir is elsewhere, so .git at the top level, which
+			// must be the worker's, is another path.
+			repo, gitDir := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "x.git")
+			mkdir(t, repo)
+			gitCmd(t, repo, "init", "-q", "--separate-git-dir="+gitDir)
+			write(t, filepath.Join(repo, "a"), []byte("a\n"))
+			gitCmd(t, repo, "add", "a")
+			gitCmd(t, repo, "commit", "-q", "-m", "first")
+			fake(s, func(p string) bool { return p == gitDir }, rootOwned)
+			return repo
+		}, nil},
+		{"config root's", func(t *testing.T, s *Service, root, others string) string {
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			fake(s, func(p string) bool { return p == filepath.Join(repo, ".git", "config") }, rootOwned)
+			return repo
+		}, nil},
+		{"folder above with an ACL", func(t *testing.T, s *Service, root, others string) string {
+			repo := filepath.Join(root, "acl", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			groupWritable(t, filepath.Dir(repo))
+			fake(s, func(p string) bool { return p == filepath.Dir(repo) }, func(m *fileMeta) { m.acl = true })
+			return repo
+		}, nil},
+		{"config with an ACL", func(t *testing.T, s *Service, root, others string) string {
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			config := filepath.Join(repo, ".git", "config")
+			groupWritable(t, config)
+			fake(s, func(p string) bool { return p == config }, func(m *fileMeta) { m.acl = true })
+			return repo
+		}, nil},
+		{"config through a link in a folder others can write", func(t *testing.T, s *Service, root, others string) string {
+			// config -> others/hop -> safe/config: the last target is safe,
+			// the middle link is not.
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			config := filepath.Join(repo, ".git", "config")
+			real := moveAside(t, config, filepath.Join(filepath.Dir(root), "safe"))
+			symlink(t, real, filepath.Join(others, "hop"))
+			symlink(t, filepath.Join(others, "hop"), config)
+			return repo
+		}, nil},
+		{"config through a relative link", func(t *testing.T, s *Service, root, others string) string {
+			// Resolved against the link's own folder, the target is in
+			// the folder others can write.
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			config := filepath.Join(repo, ".git", "config")
+			moveAside(t, config, others)
+			symlink(t, "../../../others/config", config)
+			return repo
+		}, nil},
+		{"config through a name then ..", func(t *testing.T, s *Service, root, others string) string {
+			// safe/d/../config is others/config to the kernel, since d is
+			// a link into others, and safe/config once cleaned.
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			config := filepath.Join(repo, ".git", "config")
+			safe := filepath.Join(filepath.Dir(root), "safe")
+			mkdir(t, filepath.Join(others, "inner"))
+			b, err := os.ReadFile(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(safe, "config"), b)
+			moveAside(t, config, others)
+			symlink(t, filepath.Join(others, "inner"), filepath.Join(safe, "d"))
+			symlink(t, safe+"/d/../config", config)
+			return repo
+		}, nil},
+		{"config.worktree a link loop", plainRepo, func(t *testing.T, repo, others string) {
+			// git reads config.worktree only with extensions.worktreeConfig,
+			// so rev-parse does not trip on the loop; the check must.
+			config := filepath.Join(repo, ".git", "config.worktree")
+			safe := filepath.Join(filepath.Dir(filepath.Dir(repo)), "safe")
+			mkdir(t, safe)
+			symlink(t, filepath.Join(safe, "b"), filepath.Join(safe, "a"))
+			symlink(t, filepath.Join(safe, "a"), filepath.Join(safe, "b"))
+			symlink(t, filepath.Join(safe, "a"), config)
+		}},
+		{"config a dangling link into a sticky folder", plainRepo, func(t *testing.T, repo, others string) {
+			// Anyone may create the missing target there.
+			config := filepath.Join(repo, ".git", "config")
+			if err := os.Remove(config); err != nil {
+				t.Fatal(err)
+			}
+			chmod(t, others, 0o777|os.ModeSticky)
+			symlink(t, filepath.Join(others, "config"), config)
+		}},
+		{"commondir writable by others", func(t *testing.T, s *Service, root, others string) string {
+			wt := worktree(t, root)
+			chmod(t, commondirOf(t, root), 0o666)
+			return wt
+		}, nil},
+		{"commondir root's", func(t *testing.T, s *Service, root, others string) string {
+			wt := worktree(t, root)
+			commondir := commondirOf(t, root)
+			fake(s, func(p string) bool { return p == commondir }, rootOwned)
+			return wt
+		}, nil},
+		{"commondir through a link in a folder others can write", func(t *testing.T, s *Service, root, others string) string {
+			wt := worktree(t, root)
+			commondir := commondirOf(t, root)
+			real := moveAside(t, commondir, filepath.Join(filepath.Dir(root), "safe"))
+			symlink(t, real, filepath.Join(others, "hop"))
+			symlink(t, filepath.Join(others, "hop"), commondir)
+			return wt
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, workspace := testTree(t)
+			others := filepath.Join(filepath.Dir(root), "others")
+			mkdir(t, others)
+			chmod(t, others, 0o777)
+			git, calls := gitLogger(t)
+			s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
+			repo := tc.setup(t, s, root, others)
+			markers := hostile(t, repo)
+			if tc.late != nil {
+				tc.late(t, repo, others)
+			}
+			refused(t, s, p, calls, markers, repo)
+		})
+	}
+}
+
+func plainRepo(t *testing.T, s *Service, root, others string) string {
+	repo := filepath.Join(root, "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	return repo
+}
+
+// worktree makes a repository at root/main and a linked worktree of it at
+// root/wt, and returns the worktree. Its commondir is written absolute, so
+// it reads the same wherever the file is moved.
+func worktree(t *testing.T, root string) string {
+	t.Helper()
+	main, wt := filepath.Join(root, "main"), filepath.Join(root, "wt")
+	newRepo(t, main, map[string]string{"a": "a\n"})
+	gitCmd(t, main, "worktree", "add", "-q", wt)
+	write(t, commondirOf(t, root), []byte(filepath.Join(main, ".git")+"\n"))
+	return wt
+}
+
+func commondirOf(t *testing.T, root string) string {
+	return filepath.Join(root, "main", ".git", "worktrees", "wt", "commondir")
+}
+
+// The same chains, kept to folders only the worker can write, are fine:
+// git has badges.
+func TestGitAllowsSafeSymlinkChains(t *testing.T) {
+	root, workspace := testTree(t)
+	repo := filepath.Join(root, "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	write(t, filepath.Join(repo, "new"), nil)
+	safe := filepath.Join(filepath.Dir(root), "safe")
+	config := filepath.Join(repo, ".git", "config")
+	moveAside(t, config, safe)
+	symlink(t, "config", filepath.Join(safe, "hop"))
+	symlink(t, "../../../safe/hop", config)
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	if l, _, ferr := ask(t, s, p, listMsg("req_1", repo)); ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
+		t.Fatalf("git = %v, %v; want badges", l.GetGit(), ferr)
+	}
+}
