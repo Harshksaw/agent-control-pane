@@ -31,7 +31,8 @@ import (
 // Limits from the spec (§4.2). Config can lower them for tests.
 const (
 	// MaxEntries is the most entries one listing holds, cut after sorting.
-	MaxEntries = 2000
+	// It is the control plane's cap too (workerws), so the two cannot drift.
+	MaxEntries = workerws.MaxFilesEntries
 	// MaxPreviewBytes is the most bytes of a file that are sent.
 	MaxPreviewBytes = 512 << 10
 	// BinaryCheckBytes is how much of a file is searched for a NUL byte.
