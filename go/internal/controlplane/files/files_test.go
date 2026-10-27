@@ -841,6 +841,39 @@ func TestEveryPartCountsTowardTheCaps(t *testing.T) {
 		}
 	})
 	for _, tc := range []struct {
+		name    string
+		entries int
+		ok      bool
+	}{{"a listing with the most entries", files.MaxEntries, true}, {"empty entries past the cap", files.MaxEntries + 1, false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, conns := newService(t, 0)
+			res := startList(svc, "")
+			req := nextRequest(t, conns)
+			// Two parts, so the cap counts across parts. An empty entry is
+			// 2 bytes on the wire, far under the byte cap.
+			first := make([]*workerv1.DirectoryListing_Entry, tc.entries/2)
+			rest := make([]*workerv1.DirectoryListing_Entry, tc.entries-len(first))
+			for i := range first {
+				first[i] = &workerv1.DirectoryListing_Entry{}
+			}
+			for i := range rest {
+				rest[i] = &workerv1.DirectoryListing_Entry{}
+			}
+			svc.FromWorker(ctx, testConn, workerID, listing(req.GetRequestId(), false, &workerv1.DirectoryListing{Path: "/home/ro-agent", Entries: first}))
+			svc.FromWorker(ctx, testConn, workerID, part(listing(req.GetRequestId(), true, &workerv1.DirectoryListing{Entries: rest}), 1))
+			r := waitList(t, res)
+			if tc.ok {
+				if r.err != nil || len(r.l.Entries) != tc.entries {
+					t.Fatalf("listing of %d entries, %v; want %d", len(r.l.Entries), r.err, tc.entries)
+				}
+				return
+			}
+			if !errors.Is(r.err, files.ErrBadReply) || !strings.Contains(r.err.Error(), "entries") {
+				t.Fatalf("err = %v, want ErrBadReply for the number of entries", r.err)
+			}
+		})
+	}
+	for _, tc := range []struct {
 		name  string
 		parts int
 		ok    bool

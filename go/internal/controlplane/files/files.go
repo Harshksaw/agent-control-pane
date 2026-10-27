@@ -63,6 +63,10 @@ const (
 	// each whole FilesReply counted. 2,000 names of 255 bytes, each byte
 	// turned into a 3-byte U+FFFD, are about 1.6 MiB.
 	MaxListingBytes = 4 << 20
+	// MaxEntries is the worker's cap on one listing's entries. An empty
+	// entry is 2 bytes on the wire but about 100 in memory, so the byte cap
+	// alone would let 2 million of them through.
+	MaxEntries = 2000
 	// MaxPreviewBytes is the worker's preview cap. More file bytes than this
 	// is a bad reply.
 	MaxPreviewBytes = 512 << 10
@@ -169,6 +173,7 @@ type call struct {
 	parts    []*workerv1.FilesReply
 	size     int // the parts' proto.Size, at least 1 each
 	data     int // file bytes, for a read
+	entries  int // a listing's entries so far
 	err      error
 	done     chan struct{}
 	finished bool
@@ -356,12 +361,16 @@ func (s *Service) FromWorker(_ context.Context, conn gateway.ConnID, workerID st
 	c.size += max(proto.Size(reply), 1)
 	switch c.kind {
 	case kindList:
+		c.entries += len(reply.GetListing().GetEntries())
 		switch {
 		case reply.GetListing() == nil:
 			s.finishLocked(c, fmt.Errorf("%w: expected a listing", ErrBadReply))
 			return
 		case len(c.parts) >= MaxListingParts:
 			s.finishLocked(c, fmt.Errorf("%w: the listing has more than %d parts", ErrBadReply, MaxListingParts))
+			return
+		case c.entries > MaxEntries:
+			s.finishLocked(c, fmt.Errorf("%w: the listing has more than %d entries", ErrBadReply, MaxEntries))
 			return
 		case c.size > MaxListingBytes:
 			s.finishLocked(c, fmt.Errorf("%w: the listing is larger than %d bytes", ErrBadReply, MaxListingBytes))
