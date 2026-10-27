@@ -292,8 +292,15 @@ it can write inside a checked repository. So:
    - In both the git dir and the common dir, each of `config` and
      `config.worktree` that exists must be owned by the worker's uid
      (`stat`, which follows a symlink as git does when it reads the file).
-   - The git dir, the common dir and those files must be neither group-
-     nor other-writable, and none may lie at or under `RO_RUNS_DIR`.
+   - The top level, the git dir, the common dir and those files must not
+     be other-writable, and not group-writable unless the group is the
+     worker's own primary group and is not the group of `RO_RUNS_DIR`
+     (`ro-runs`). Ubuntu's default umask (002) makes a repository's `.git`
+     775 and its `config` 664 under the user's own group, so a stricter
+     rule would turn git off for every repository. The top level is
+     included because the pin is by path: whoever can write the top level
+     could swap `.git` between the checks and the pinned calls.
+   - None of them may lie at or under `RO_RUNS_DIR`.
    - `include.path` and `includeIf` targets are not followed. An include
      is the owner's choice, written in a config only the owner can change.
 
@@ -304,7 +311,9 @@ it can write inside a checked repository. So:
    is the pathspec `.`, since an empty pathspec is an error; `check-ignore`
    echoes each name as it was fed, so its output is matched in that form.
    Pathspecs are literal (`--literal-pathspecs`), so a folder named `*` or
-   `:(exclude)x` is not read as a pattern. Without the pin, git
+   `:(exclude)x` is not read as a pattern. `check-ignore` refuses that flag
+   ("pathspec magic not supported"); it matches each fed name as a path,
+   not a pattern, and the `./` prefix keeps a name from being read as magic. Without the pin, git
    would discover the repository again from the folder, and a `.git`
    planted in a writable folder below the checked top level (with its own
    `filter.<name>.clean`) would be used instead.
@@ -318,8 +327,9 @@ it can write inside a checked repository. So:
    as a second layer on the one call that discovers the repository,
    `rev-parse`. Pinned calls skip that check, which is why rule 3 comes
    first.
-5. **Flags on every call:** `git --no-optional-locks --literal-pathspecs
-   -c safe.directory= -c core.fsmonitor=false -c core.hooksPath=/dev/null`, and
+5. **Flags on every call:** `git --no-optional-locks -c safe.directory=
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null`;
+   `--literal-pathspecs` on every call but `check-ignore`; and
    `--ignore-submodules=all` on `status`. These are defence in depth, not
    the control: a clean filter still runs. `--no-optional-locks` also keeps
    the worker from taking `index.lock` in the owner's repository, where it
@@ -387,7 +397,8 @@ came on: a result that finishes after that connection closed is dropped,
 never sent on a newer connection. Replies go on the data
 queue, so heartbeats and announces keep their priority; a maximum-size
 preview is about eleven frames. Each part is built to stay within
-`MaxFilesPartBytes`. When a connection closes, replies still queued for it
+`MaxFilesPartBytes`, and the worker fills each part before it starts the
+next: the control plane's part caps (§4.3) rely on it. When a connection closes, replies still queued for it
 are dropped; the operations behind them keep their slots until they return.
 
 ### 4.3 Control plane
@@ -396,10 +407,21 @@ are dropped; the operations behind them keep their slots until they return.
   for the replies, and a 10 s deadline. The gateway routes `files_reply`
   frames to it by connection and request id: a reply from another
   connection than the one the call was sent on is dropped. It joins the
-  parts until `last`, refusing more than 4 MiB for a listing (the sum of the
-  parts' `proto.Size` of their `DirectoryListing`; 2,000 names of 255 bytes,
-  each byte turned into a 3-byte U+FFFD, stay well inside it) or 512 KiB of
-  file bytes, and answers the HTTP request. A reply whose `part` is not the
+  parts until `last` and answers the HTTP request. Everything a call keeps
+  is counted, so a worker cannot hold memory with parts that carry little:
+  - a listing: at most 4 MiB, the sum of each whole `FilesReply`'s
+    `proto.Size` (at least 1 each; 2,000 names of 255 bytes, each byte
+    turned into a 3-byte U+FFFD, stay well inside it), at most `MaxEntries`
+    = 2,000 entries across its parts (an empty entry is 2 bytes on the wire
+    but about 100 in memory), and at most 172 parts;
+  - a file: at most 512 KiB of file bytes, its parts' `proto.Size` at most
+    512 KiB plus one part, and at most 23 parts (a full preview takes
+    about 12).
+
+  The part caps are cap / (`MaxFilesPartBytes`/2) + 2: since the worker
+  fills each part, every part but the first and last carries more than half
+  a part of what the cap counts. Past any cap the call fails with 502
+  `worker_error`. A reply whose `part` is not the
   next index fails the call with 502 `worker_error` (an error reply is
   accepted at any index). For a file it checks `sha256` against the joined
   bytes; a mismatch is 502 `worker_error`. An error code it does not know
@@ -523,7 +545,7 @@ finish; otherwise restart the worker."
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed; opening it is 422 `outside_root` |
-| A repository whose config another user controls (a run's clone, a `gitdir:` or worktree pointing at a not-owned or group-writable git dir) | Listing without badges, `git.unavailable`; no git runs after `rev-parse` |
+| A repository whose config another user controls (a run's clone, a `gitdir:` or worktree pointing at a not-owned git dir, or one group-writable by another group) | Listing without badges, `git.unavailable`; no git runs after `rev-parse` |
 | An agent plants `D/.git`, with its own clean filter, in a writable folder `D` inside a checked repository | Not used: `status` and `check-ignore` are pinned to the checked git dir and top level; the filter never runs |
 | `safe.directory=*` in the owner's global config | Reset by `-c safe.directory=`; git's own ownership check still applies to `rev-parse` |
 | A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
@@ -576,7 +598,7 @@ One PR each, in this order:
         tested there.
       - A `filter.<name>.clean` selected by `.gitattributes`, writing a
         marker file, in a rejected repository: no marker. Rejected means a
-        group-writable `config`, a not-owned git dir (through the
+        `config` group-writable by another group, a not-owned git dir (through the
         replaceable check), or a `D/.git` planted inside a checked
         repository, which the pinned calls do not use.
       - A git dir, `config` or `config.worktree` not owned by the worker,
@@ -598,6 +620,9 @@ One PR each, in this order:
         level lists with the pathspec `.`.
       - No `.git` at the top level (`core.worktree` pointing elsewhere):
         `git.unavailable`.
+      - A git dir or `config` group-writable by the worker's own primary
+        group: accepted. Group-writable by any other group, `ro-runs`
+        included, or a top level writable by others: `git.unavailable`.
       - A git child that holds stdout open: cut off, and the listing
         answered, within the 3 s budget.
       - Blocked operations: busy, stuck, recovery; after a reconnect, a late
