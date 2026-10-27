@@ -193,7 +193,7 @@ type repo struct {
 // errNotRepo means dir is in no repository. rev-parse reads the
 // repository's config but runs nothing from it.
 func (s *Service) repoFor(ctx context.Context, dir string) (repo, error) {
-	out, err := s.git(ctx, dir, nil, 0, "--literal-pathspecs", "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
+	out, err := s.git(ctx, dir, nil, nil, 0, "--literal-pathspecs", "rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-common-dir")
 	if err != nil {
 		return repo{}, err
 	}
@@ -467,7 +467,7 @@ func (s *Service) status(ctx context.Context, r repo, rel string) (status, error
 		rel = "."
 	}
 	args := []string{"--literal-pathspecs", "status", "--porcelain=v2", "-z", "--branch", "--untracked-files=all", "--ignore-submodules=all", "--", rel}
-	out, err := s.git(ctx, r.top, nil, 0, pinned(r, args...)...)
+	out, err := s.git(ctx, r.top, pinnedEnv(r), nil, 0, pinned(r, args...)...)
 	if err != nil {
 		return status{}, err
 	}
@@ -497,7 +497,7 @@ func (s *Service) checkIgnore(ctx context.Context, r repo, rel string, names []s
 		in.WriteByte(0)
 	}
 	// Exit status 1 means none of the names is ignored.
-	out, err := s.git(ctx, r.top, in.Bytes(), 1, pinned(r, "check-ignore", "--stdin", "-z")...)
+	out, err := s.git(ctx, r.top, pinnedEnv(r), in.Bytes(), 1, pinned(r, "check-ignore", "--stdin", "-z")...)
 	if err != nil {
 		return nil, err
 	}
@@ -516,8 +516,17 @@ func pinned(r repo, args ...string) []string {
 	return append([]string{"--git-dir=" + r.gitDir, "--work-tree=" + r.top}, args...)
 }
 
-// git runs the git program in dir, feeding it stdin, and returns its
-// standard output. Exit status 0, and okExit when it is not 0, count as
+// pinnedEnv pins the common dir that trustRepo checked. Without it git
+// reads the git dir's commondir file again on every call and opens the
+// path written in it, which may lead through a link that someone else
+// could repoint after the checks. In a repository without linked
+// worktrees it is the git dir, as git would find it.
+func pinnedEnv(r repo) []string {
+	return []string{"GIT_COMMON_DIR=" + r.commonDir}
+}
+
+// git runs the git program in dir, with env added to its environment,
+// feeding it stdin, and returns its standard output. Exit status 0, and okExit when it is not 0, count as
 // success. git's standard error is never logged or returned: it may name
 // paths. It is only matched for "no repository here" (errNotRepo).
 //
@@ -529,7 +538,7 @@ func pinned(r repo, args ...string) []string {
 // safe.directory is reset to empty, so a safe.directory=* in the owner's
 // global config cannot turn off git's own ownership check, which stays as
 // a second layer; the worker never sets it otherwise.
-func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int, args ...string) ([]byte, error) {
+func (s *Service) git(ctx context.Context, dir string, env []string, stdin []byte, okExit int, args ...string) ([]byte, error) {
 	// The command's deadline is the budget's end minus the time its pipes
 	// may stay open after the kill, so both end within the budget.
 	delay := waitDelay
@@ -546,7 +555,9 @@ func (s *Service) git(ctx context.Context, dir string, stdin []byte, okExit int,
 	}, args...)
 	cmd := exec.CommandContext(ctx, s.cfg.Git, full...)
 	// LC_ALL=C keeps the messages matched below in English.
+	// env is added after the inherited GIT_* variables are dropped.
 	cmd.Env = append(gitEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0", "GIT_OPTIONAL_LOCKS=0", "LC_ALL=C")
+	cmd.Env = append(cmd.Env, env...)
 	if stdin != nil {
 		cmd.Stdin = bytes.NewReader(stdin)
 	}

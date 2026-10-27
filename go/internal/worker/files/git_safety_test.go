@@ -888,7 +888,9 @@ func TestGitDoesNotRunInsideAGitDir(t *testing.T) {
 // level's .git file is pointed at a planted git dir once the checks have
 // begun: git left to find the repository from the top level would read the
 // planted config and run its clean filter; pinned, it uses the git dir
-// that was checked.
+// that was checked. With the common dir pinned alone, git would still
+// read the planted git dir's index, where b, tracked in the checked
+// repository, is missing: b would show as untracked.
 func TestGitPinnedCallsIgnoreARepointedGitfile(t *testing.T) {
 	root, workspace := testTree(t)
 	repo, gitDir := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "checked.git")
@@ -896,7 +898,8 @@ func TestGitPinnedCallsIgnoreARepointedGitfile(t *testing.T) {
 	gitCmd(t, repo, "init", "-q", "--separate-git-dir="+gitDir)
 	write(t, filepath.Join(repo, "a"), []byte("a\n"))
 	write(t, filepath.Join(repo, ".gitattributes"), []byte("* filter=evil\n"))
-	gitCmd(t, repo, "add", "a", ".gitattributes")
+	write(t, filepath.Join(repo, "b"), []byte("b\n"))
+	gitCmd(t, repo, "add", "a", "b", ".gitattributes")
 	gitCmd(t, repo, "commit", "-q", "-m", "first")
 	write(t, filepath.Join(repo, "new"), nil)
 	staged := filepath.Join(filepath.Dir(root), "staged")
@@ -913,8 +916,8 @@ func TestGitPinnedCallsIgnoreARepointedGitfile(t *testing.T) {
 		return statMeta(path)
 	}
 	l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
-	if ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
-		t.Fatalf("git = %v, %v; want the checked repository's badges", l.GetGit(), ferr)
+	if ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked || entryByName(l, "b").GetGit() != cleanState {
+		t.Fatalf("git = %v, %v, b %v; want the checked repository's badges", l.GetGit(), ferr, entryByName(l, "b"))
 	}
 	if m := markers(); len(m) != 0 {
 		t.Fatalf("the planted repository's programs ran: %v", m)
@@ -1153,5 +1156,57 @@ func TestGitAllowsSafeSymlinkChains(t *testing.T) {
 	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
 	if l, _, ferr := ask(t, s, p, listMsg("req_1", repo)); ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
 		t.Fatalf("git = %v, %v; want badges", l.GetGit(), ferr)
+	}
+}
+
+// The common dir is pinned too. A linked worktree's commondir file names
+// its common dir through a link in a folder others can write; the checks
+// see where the link points, and git would read the file and follow the
+// link again on every call. Here the link is repointed once the checks
+// have begun, at a copy of the common dir whose config defines the clean
+// filter: pinned, git keeps to the common dir that was checked.
+func TestGitPinnedCallsKeepTheCheckedCommonDir(t *testing.T) {
+	root, workspace := testTree(t)
+	main, wt := filepath.Join(root, "main"), filepath.Join(root, "wt")
+	newRepo(t, main, map[string]string{"a": "a\n"})
+	gitCmd(t, main, "worktree", "add", "-q", wt)
+	others := filepath.Join(filepath.Dir(root), "others")
+	mkdir(t, others)
+	chmod(t, others, 0o777)
+	link := filepath.Join(others, "cdlink")
+	symlink(t, filepath.Join(main, ".git"), link)
+	write(t, filepath.Join(main, ".git", "worktrees", "wt", "commondir"), []byte(link+"\n"))
+	// The planted common dir: a copy of the real one, armed.
+	staged := filepath.Join(filepath.Dir(root), "staged")
+	if out, err := exec.Command("cp", "-a", main, staged).CombinedOutput(); err != nil {
+		t.Fatalf("cp: %v %s", err, out)
+	}
+	markers := hostile(t, staged)
+	write(t, filepath.Join(wt, ".gitattributes"), []byte("* filter=evil\n"))
+	future := time.Now().Add(5 * time.Second)
+	if err := os.Chtimes(filepath.Join(wt, "a"), future, future); err != nil {
+		t.Fatal(err)
+	}
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	var once sync.Once
+	s.meta = func(path string) (fileMeta, error) {
+		once.Do(func() {
+			// Swapped in by rename, as another user would.
+			tmp := link + ".new"
+			if err := os.Symlink(filepath.Join(staged, ".git"), tmp); err != nil {
+				t.Error(err)
+			}
+			if err := os.Rename(tmp, link); err != nil {
+				t.Error(err)
+			}
+		})
+		return statMeta(path)
+	}
+	l, _, ferr := ask(t, s, p, listMsg("req_1", wt))
+	if ferr != nil || l.GetGit().GetUnavailable() || l.GetGit().GetRepoRoot() != wt || entryByName(l, ".gitattributes").GetGit() != untracked {
+		t.Fatalf("git = %v, %v; want the checked repository's badges", l.GetGit(), ferr)
+	}
+	if m := markers(); len(m) != 0 {
+		t.Fatalf("the planted common dir's programs ran: %v", m)
 	}
 }

@@ -59,3 +59,23 @@ func TestGitRefusesAFolderAboveWithARealACL(t *testing.T) {
 	markers := hostile(t, repo)
 	refused(t, s, p, calls, markers, repo)
 }
+
+// An error reading a path's ACL, other than "no ACL" or "no ACLs on this
+// file system", refuses the path: git is unavailable.
+func TestGitRefusesAPathWhoseACLCannotBeRead(t *testing.T) {
+	root, workspace := testTree(t)
+	repo := filepath.Join(root, "eio", "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	real := lgetxattr
+	t.Cleanup(func() { lgetxattr = real })
+	lgetxattr = func(path, attr string, dest []byte) (int, error) {
+		if path == filepath.Dir(repo) {
+			return 0, unix.EIO
+		}
+		return real(path, attr, dest)
+	}
+	git, calls := gitLogger(t)
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
+	markers := hostile(t, repo)
+	refused(t, s, p, calls, markers, repo)
+}
