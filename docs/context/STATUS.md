@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-26, night (**production** runs `14a1c3a` (same code as `ce8f9d9`); `main` at `6b9a4b8` has #101 and #100, **not deployed yet**. **Ready to merge (owner): #104** `b7f0533` (U18 full width; delta challenge PASS; web lint, tests, build and the full-width, agent-tabs and workspace UI tests also pass on its merge with `6b9a4b8`). **#102** builder fixing ACLs, symlink links, commondir (joint challenge FAIL on `206a5c2`); **#103** spec at `74b6df6`, challenged with #102 next. U13 sidebar starts after #104 merges. Before: see the log)
+Last updated: 2026-10-27, early (**production** runs `14a1c3a`; `main` has #101 and #100, **not deployed yet**. **Ready to merge (owner), in this order: #103** `fea8a4e` (spec), **#102** `de113a6` (F2 worker, D-050), **#104** `b7f0533` (U18 full width). All challenges passed; they merge cleanly in sequence. After #102 merges, tick F2 in the spec on `main`. U13 sidebar starts after #104 merges. Before: see the log)
 
 ## Where we are
 
