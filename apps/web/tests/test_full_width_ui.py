@@ -25,12 +25,19 @@ import test_workspace_ui as mock  # noqa: E402
 
 MOCK_PORT = 8499
 WEB_PORT = 3499
-GUTTER = 24  # the widest gutter (§11.1): 16 px, 24 px from 1024 px
+FLEET_WIDTHS = (320, 390, 1440, 1920)
 LONG_NAME = "a-very-long-machine-name-that-does-not-fit-on-any-card-" * 2
+LONG_AGENT = "an-agent-type-this-dashboard-has-never-heard-of-" * 2
+
+
+def gutter(width):
+    """16 px, 24 px from 1024 px (§11.1)."""
+    return 24 if width >= 1024 else 16
 
 
 def add_workers():
-    """Ten more workers, one with names far wider than a card."""
+    """Ten more workers: one with names far wider than a card, one with an
+    agent type the dashboard does not know, so its raw name is the label."""
     online, offline = mock.workers_db
     for i in range(10):
         w = copy.deepcopy(online if i % 2 == 0 else offline)
@@ -41,6 +48,8 @@ def add_workers():
             w["display_name"] = w["name"] = LONG_NAME
             w["host_name"] = "host-" + LONG_NAME
             w["worker_version"] = "v0.2.1-" + "rc" * 40
+        if i == 5:
+            w["capabilities"]["agents"] = [LONG_AGENT]
         mock.workers_db.append(w)
         mock.sessions_db[w["id"]] = []
 
@@ -59,62 +68,98 @@ def point_build_at_mock(web_dir):
     atexit.register(manifest.write_text, original)
 
 
-# Card boxes, the overflow of each card, and the page's sideways scroll.
-MEASURE = """() => {
+def new_page(browser, width, height=900):
+    ctx = browser.new_context(
+        viewport={"width": width, "height": height},
+        extra_http_headers={"Cookie": "ro_session=valid_session"},
+    )
+    return ctx, ctx.new_page()
+
+
+# The content edges (inside the padding) of the top bar and the page area,
+# and the page's sideways scroll.
+EDGES = """() => {
+  const inner = (sel) => {
+    const e = document.querySelector(sel);
+    const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return {left: r.left + parseFloat(s.paddingLeft), right: r.right - parseFloat(s.paddingRight)};
+  };
+  return {
+    scroll: document.documentElement.scrollWidth - window.innerWidth,
+    header: inner('header > div'),
+    main: inner('header ~ main'),
+  };
+}"""
+
+# Card boxes and the overflow of each card.
+CARDS = """() => {
   const cards = [...document.querySelectorAll('[data-testid^="worker-card-"]')];
   const grid = cards[0].parentElement.getBoundingClientRect();
   return {
-    scroll: document.documentElement.scrollWidth - window.innerWidth,
     grid: {left: grid.left, right: grid.right},
     columns: new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left))).size,
     overflowing: cards.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.dataset.testid),
-    header: (() => {
-      const r = document.querySelector('header > div').getBoundingClientRect();
-      return {left: r.left, right: r.right};
-    })(),
   };
 }"""
 
 
+def check_edges(page, width, what):
+    """No sideways scroll; the top bar and page area share the gutter."""
+    e = page.evaluate(EDGES)
+    g = gutter(width)
+    assert e["scroll"] <= 0, f"{width}px {what}: {e['scroll']}px of horizontal scroll"
+    for name in ("header", "main"):
+        box = e[name]
+        assert abs(box["left"] - g) < 1 and abs(width - box["right"] - g) < 1, (
+            f"{width}px {what}: {name} content spans {box}, want a {g} px gutter"
+        )
+    return e
+
+
 def check_fleet(browser, width, shots):
-    ctx = browser.new_context(
-        viewport={"width": width, "height": 900},
-        extra_http_headers={"Cookie": "ro_session=valid_session"},
-    )
-    page = ctx.new_page()
+    ctx, page = new_page(browser, width)
     page.goto(f"http://127.0.0.1:{WEB_PORT}/")
     page.wait_for_selector("[data-testid=worker-card-wrk_more09]")
-    m = page.evaluate(MEASURE)
     if shots:
         page.screenshot(path=os.path.join(shots, f"fleet-{width}.png"), full_page=True)
+    e = check_edges(page, width, "fleet")
+    m = page.evaluate(CARDS)
 
-    assert m["scroll"] <= 0, f"{width}px: {m['scroll']}px of horizontal scroll"
     assert not m["overflowing"], f"{width}px: cards overflow: {m['overflowing']}"
-    long_title = page.locator("[data-testid=worker-card-wrk_more03] h3")
-    assert long_title.evaluate("e => e.scrollWidth > e.clientWidth"), "the long name truncates"
+    grid = m["grid"]
+    assert abs(grid["left"] - e["main"]["left"]) < 1 and abs(grid["right"] - e["main"]["right"]) < 1, (
+        f"{width}px: fleet grid {grid} does not fill the page area {e['main']}"
+    )
+    # Truncated text keeps its full value in a tooltip.
+    name = page.locator("[data-testid=worker-card-wrk_more03] h3")
+    agent = page.locator("[data-testid=worker-card-wrk_more05]").get_by_text(LONG_AGENT, exact=True)
+    for what, el, full in (("name", name, LONG_NAME), ("agent label", agent, LONG_AGENT)):
+        assert el.inner_text() == full, f"{width}px: the {what} is not the full text"
+        assert el.get_attribute("title") == full, f"{width}px: the {what} has no full-text title"
     if width < 640:
         assert m["columns"] == 1, f"{width}px: {m['columns']} columns"
-    if width >= 1024:
-        for name, box in (("fleet grid", m["grid"]), ("top bar", m["header"])):
-            assert box["left"] <= GUTTER, f"{width}px: {name} starts at {box['left']}"
-            assert width - box["right"] <= GUTTER, f"{width}px: {name} ends at {box['right']}"
     if width >= 1920:
         assert m["columns"] > 3, f"{width}px: only {m['columns']} columns"
-    print(f"  ✓ {width}px: {m['columns']} columns, grid {m['grid']}, no horizontal scroll")
+    print(f"  ✓ fleet {width}px: {m['columns']} columns, grid {grid}, gutter {gutter(width)} px")
     ctx.close()
 
 
-def check_workspace(browser):
-    ctx = browser.new_context(
-        viewport={"width": 390, "height": 844},
-        extra_http_headers={"Cookie": "ro_session=valid_session"},
-    )
-    page = ctx.new_page()
+def check_workspace(browser, width):
+    ctx, page = new_page(browser, width)
     page.goto(f"http://127.0.0.1:{WEB_PORT}/workers/wrk_online01")
     page.wait_for_selector(".xterm")
+    check_edges(page, width, "workspace")
+    print(f"  ✓ workspace {width}px: no horizontal scroll, gutter {gutter(width)} px")
+    ctx.close()
+
+
+def check_install(browser, width):
+    ctx, page = new_page(browser, width)
+    page.goto(f"http://127.0.0.1:{WEB_PORT}/install")
+    page.wait_for_selector("pre")
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
-    assert overflow <= 0, f"390px workspace: {overflow}px of horizontal scroll"
-    print("  ✓ 390px workspace: no horizontal scroll")
+    assert overflow <= 0, f"{width}px /install: {overflow}px of horizontal scroll"
+    print(f"  ✓ /install {width}px: no horizontal scroll")
     ctx.close()
 
 
@@ -141,10 +186,12 @@ def main():
             sys.exit("Next.js did not start within 30 seconds")
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
-            # Every width runs, so one failure does not hide another.
+            checks = [lambda w=w: check_fleet(browser, w, shots) for w in FLEET_WIDTHS]
+            checks += [lambda w=w: check_workspace(browser, w) for w in (390, 1440)]
+            checks += [lambda w=w: check_install(browser, w) for w in (320, 390)]
+            # Every check runs, so one failure does not hide another.
             failures = []
-            checks = [lambda w=w: check_fleet(browser, w, shots) for w in (390, 1440, 1920)]
-            for check in checks + [lambda: check_workspace(browser)]:
+            for check in checks:
                 try:
                     check()
                 except AssertionError as e:

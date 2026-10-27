@@ -31,7 +31,8 @@ function Code({ children }: { children: string }) {
 
 function Panel({ children }: { children: ReactNode }) {
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+    // min-w-0: in a grid, a wide <pre> scrolls inside the panel instead of widening the page.
+    <div className="min-w-0 rounded-xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
       {children}
     </div>
   );
@@ -182,17 +183,21 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Installs <code className="font-mono text-xs">ro</code> and{" "}
-                  <code className="font-mono text-xs">ro-worker</code> into{" "}
-                  <code className="font-mono text-xs">~/.local/bin</code>.
+                  <span className="min-w-0 break-words">
+                    Installs <code className="font-mono text-xs">ro</code> and{" "}
+                    <code className="font-mono text-xs">ro-worker</code> into{" "}
+                    <code className="font-mono text-xs">~/.local/bin</code>.
+                  </span>
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Writes{" "}
-                  <code className="font-mono text-xs">
-                    ~/.config/remote-orchestrator/worker.env
-                  </code>
-                  , so the join and the service read the same settings.
+                  <span className="min-w-0 break-words">
+                    Writes{" "}
+                    <code className="font-mono text-xs">
+                      ~/.config/remote-orchestrator/worker.env
+                    </code>
+                    , so the join and the service read the same settings.
+                  </span>
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
@@ -201,8 +206,10 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-3">
                   <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  Starts it as a <em>systemd user service</em>. It comes back after a reboot when
-                  the user has linger enabled; run as root, the installer turns that on for you.
+                  <span className="min-w-0 break-words">
+                    Starts it as a <em>systemd user service</em>. It comes back after a reboot when
+                    the user has linger enabled; run as root, the installer turns that on for you.
+                  </span>
                 </li>
               </ul>
             </li>
@@ -287,15 +294,17 @@ sudo -E bash infra/deploy/install.sh update  # later: pull, rebuild, migrate, re
             </li>
             <li className="flex gap-3">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-              The first visit goes to <code className="font-mono text-xs">/setup</code>, which asks
-              for a one-time token the control plane prints to its journal at first start.
+              <span className="min-w-0 break-words">
+                The first visit goes to <code className="font-mono text-xs">/setup</code>, which
+                asks for a one-time token the control plane prints to its journal at first start.
+              </span>
             </li>
           </ul>
         </Panel>
       </Section>
 
       <Section id="use" kicker="Day to day" title="Using it">
-        <div className="grid gap-6 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2">
           <Panel>
             <h4 className="text-sm font-semibold tracking-tight">The live terminal</h4>
             <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">

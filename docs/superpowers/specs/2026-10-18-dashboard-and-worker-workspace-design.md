@@ -416,10 +416,12 @@ width:
   it grows on a wide screen instead of leaving dead space beside the
   terminal, which takes the rest.
 - **Reading widths stay narrow on purpose:** the empty fleet state, the
-  login, sign-up and connect cards, and the landing and `/install` text
-  keep their `max-w-*`, because long lines are hard to read.
+  fleet load-error state, the login, sign-up and connect cards, and the
+  landing and `/install` text keep their `max-w-*`, because long lines are
+  hard to read.
 - Checked at 390, 768, 1024, 1440 and 1920 px: no horizontal scroll, no
-  empty band wider than the gutter on either side of a signed-in page.
+  empty band wider than the gutter on either side of a signed-in page,
+  except the reading-width pages and states listed above.
 
 ### 11.2 Worker workspace: the terminal gets the screen
 

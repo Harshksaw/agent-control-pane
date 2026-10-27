@@ -37,7 +37,10 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
           <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
             <WorkerAvatar icon={iconOf(worker)} size="md" />
             <div className="min-w-0">
-              <h3 className="font-semibold text-zinc-950 dark:text-zinc-50 truncate text-sm sm:text-base">
+              <h3
+                className="font-semibold text-zinc-950 dark:text-zinc-50 truncate text-sm sm:text-base"
+                title={worker.display_name}
+              >
                 {worker.display_name}
               </h3>
               <p
@@ -67,7 +70,10 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
         {/* Middle: Agent and Activity Status */}
         <div className="mt-3 sm:mt-4 space-y-1 border-t border-zinc-100 pt-2.5 sm:pt-3 dark:border-zinc-800">
           <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
-            <span className="min-w-0 truncate font-semibold text-zinc-900 dark:text-zinc-100">
+            <span
+              className="min-w-0 truncate font-semibold text-zinc-900 dark:text-zinc-100"
+              title={agentLabel}
+            >
               {agentLabel}
             </span>
             {isOnline ? (
