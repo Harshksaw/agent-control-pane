@@ -267,7 +267,9 @@ its common dir, and an agent can plant a `.git` of its own in any folder
 it can write inside a checked repository. So:
 
 1. **Never under `RO_RUNS_DIR`.** No git runs for a folder at or under the
-   resolved `RO_RUNS_DIR`; such a listing has `git` unset. D-049: the
+   resolved `RO_RUNS_DIR`; such a listing has `git` unset. A relative
+   `RO_RUNS_DIR` is refused when the worker starts, since it would match
+   no absolute path and so turn this rule off. D-049: the
    worker never runs git inside a run's clone.
 2. **One `rev-parse` finds the repository.** `git rev-parse
    --show-toplevel --absolute-git-dir --git-common-dir` in the folder. It
@@ -292,14 +294,30 @@ it can write inside a checked repository. So:
    - In both the git dir and the common dir, each of `config` and
      `config.worktree` that exists must be owned by the worker's uid
      (`stat`, which follows a symlink as git does when it reads the file).
-   - The top level, the git dir, the common dir and those files must not
-     be other-writable, and not group-writable unless the group is the
-     worker's own primary group and is not the group of `RO_RUNS_DIR`
-     (`ro-runs`). Ubuntu's default umask (002) makes a repository's `.git`
-     775 and its `config` 664 under the user's own group, so a stricter
-     rule would turn git off for every repository. The top level is
-     included because the pin is by path: whoever can write the top level
-     could swap `.git` between the checks and the pinned calls.
+   - **No one else can write them or any folder above them (D-050).** The
+     pin is by path, so the checks only hold if no other user can rename
+     anything on those paths between the checks and the pinned calls (a
+     `RENAME_EXCHANGE` of `.git` with a planted git dir won that race 82
+     times in 1,000 listings). For the top level, the git dir, the common
+     dir and the config files, and for every folder from `/` down to each
+     of them (`lstat` on each component; a symlink among the resolved
+     components is `git.unavailable`):
+     - the owner is the worker's uid or root;
+     - not other-writable, unless it is a folder with the sticky bit
+       (`/tmp`), where others cannot rename the worker's entries;
+     - not group-writable, unless the group is the worker's **private**
+       group.
+   - **A private group** is the worker's primary group when no other
+     account in `/etc/passwd` has it as its primary group and its
+     `/etc/group` line lists no member but the worker. The worker decides
+     this once at start; if it cannot read either file, or the group is
+     not private, group-write is refused. Ubuntu's default umask (002)
+     makes `.git` 775 and `config` 664 under the user's own private group,
+     so refusing every group-writable path would turn git off for every
+     repository; a shared group (`users`, or `ro-runs`, which has the run
+     user in it) is not private. Accounts from NSS sources other than these
+     files (LDAP) are not seen; such hosts should not give the worker a
+     shared primary group.
    - None of them may lie at or under `RO_RUNS_DIR`.
    - `include.path` and `includeIf` targets are not followed. An include
      is the owner's choice, written in a config only the owner can change.
@@ -416,7 +434,7 @@ are dropped; the operations behind them keep their slots until they return.
     but about 100 in memory), and at most 172 parts;
   - a file: at most 512 KiB of file bytes, its parts' `proto.Size` at most
     512 KiB plus one part, and at most 23 parts (a full preview takes
-    about 12).
+    about 11).
 
   The part caps are cap / (`MaxFilesPartBytes`/2) + 2: since the worker
   fills each part, every part but the first and last carries more than half
@@ -598,11 +616,11 @@ One PR each, in this order:
         tested there.
       - A `filter.<name>.clean` selected by `.gitattributes`, writing a
         marker file, in a rejected repository: no marker. Rejected means a
-        `config` group-writable by another group, a not-owned git dir (through the
+        `config` group-writable by a group that is not private, a not-owned git dir (through the
         replaceable check), or a `D/.git` planted inside a checked
         repository, which the pinned calls do not use.
       - A git dir, `config` or `config.worktree` not owned by the worker,
-        or group-writable, and a `.git` symlink not owned by the worker:
+        or group-writable by a group that is not private, and a `.git` symlink not owned by the worker:
         `git.unavailable`, and no git command after `rev-parse`.
       - A `.git` file whose `gitdir:` points at a not-owned git dir, and a
         linked worktree whose common dir is not owned: `git.unavailable`.
@@ -620,9 +638,17 @@ One PR each, in this order:
         level lists with the pathspec `.`.
       - No `.git` at the top level (`core.worktree` pointing elsewhere):
         `git.unavailable`.
-      - A git dir or `config` group-writable by the worker's own primary
-        group: accepted. Group-writable by any other group, `ro-runs`
-        included, or a top level writable by others: `git.unavailable`.
+      - A git dir or `config` group-writable by the worker's private
+        group: accepted. Group-writable by a shared group (another account
+        has it as primary, or `/etc/group` lists another member), or a top
+        level, a folder above it, or a folder above the git dir writable by
+        others: `git.unavailable`. A world-writable sticky folder above
+        (`/tmp`) is accepted.
+      - The swap race: another user exchanging `.git` with a planted git
+        dir in a loop while the worker lists, the top level being writable
+        by them: refused before any pinned call, so the planted filter
+        never runs (the challenge's `renameat2` loop, run in a test where
+        the host allows a second uid, else skipped).
       - A git child that holds stdout open: cut off, and the listing
         answered, within the 3 s budget.
       - Blocked operations: busy, stuck, recovery; after a reconnect, a late
