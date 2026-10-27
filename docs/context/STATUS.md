@@ -143,7 +143,7 @@ is a spike that spends model quota and needs the owner's go-ahead). Then steps 5
 Home agent's delegation tools wait for them. The owner's worker runs as
 `ro-agent`, so its projects must sit under `/home/ro-agent` or in
 `RO_PROJECTS_DIR` readable by that user.
-Production runs `main` at `ef4983f`; workers are offered v0.3.0.
+Production runs `main` at `ce8f9d9` (deployed 26 Oct, 22:01 PDT); workers are offered v0.3.0.
 
 **P8 follow-up (Claude Code, API contract):** expose the wire's
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
