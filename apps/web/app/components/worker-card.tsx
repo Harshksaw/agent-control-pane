@@ -29,7 +29,7 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
   return (
     <div
       data-testid={`worker-card-${worker.id}`}
-      className="flex flex-col justify-between rounded-xl border border-zinc-200/90 bg-white p-3.5 sm:p-5 shadow-sm hover:border-blue-400 hover:shadow-md hover:shadow-blue-500/5 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-blue-500/70 transition-all duration-200"
+      className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-200/90 bg-white p-3.5 sm:p-5 shadow-sm hover:border-blue-400 hover:shadow-md hover:shadow-blue-500/5 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-blue-500/70 transition-all duration-200"
     >
       <div>
         {/* Header: Name and Status */}
@@ -66,16 +66,19 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
 
         {/* Middle: Agent and Activity Status */}
         <div className="mt-3 sm:mt-4 space-y-1 border-t border-zinc-100 pt-2.5 sm:pt-3 dark:border-zinc-800">
-          <div className="flex items-center justify-between text-xs sm:text-sm">
-            <span className="font-semibold text-zinc-900 dark:text-zinc-100">{agentLabel}</span>
+          <div className="flex items-center justify-between gap-2 text-xs sm:text-sm">
+            <span className="min-w-0 truncate font-semibold text-zinc-900 dark:text-zinc-100">
+              {agentLabel}
+            </span>
             {isOnline ? (
               <ActivityDot
                 workerStatus="online"
                 sessionStatus={liveSession?.status ?? "running"}
                 endedAt={liveSession?.ended_at}
+                className="shrink-0"
               />
             ) : (
-              <span className="text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-mono">
+              <span className="shrink-0 text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 font-mono">
                 {worker.session?.last_heartbeat_at
                   ? `last seen ${formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}`
                   : "never seen"}
@@ -85,12 +88,15 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
 
           {/* Machine info or end reason */}
           <div className="flex items-center justify-between text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300 font-mono pt-0.5 sm:pt-1">
-            <span>
+            <span
+              className="min-w-0 truncate"
+              title={`${worker.os}/${worker.architecture} ${worker.worker_version}`}
+            >
               {worker.os}/{worker.architecture} {worker.worker_version}
             </span>
             {!isOnline && endReasonText && (
               <span
-                className="text-rose-600 dark:text-rose-400 truncate ml-2 font-medium"
+                className="max-w-[60%] shrink-0 text-rose-600 dark:text-rose-400 truncate ml-2 font-medium"
                 title={endReasonText}
               >
                 {endReasonText}

@@ -537,7 +537,7 @@ Rules:
       `worker_version` as semver, link to the update command on
       `/install`. Hidden when the file is missing (self-hosted, dev) or
       every worker is current.
-- [ ] U18 Full width (§11.1, revised 18 Oct): drop `max-w-7xl` from the
+- [x] U18 Full width (§11.1, revised 18 Oct): drop `max-w-7xl` from the
       top bar and page area, the auto-fill fleet grid, the clamped rail
       width; keep reading widths narrow. Playwright at 390, 1440 and
       1920 px: no horizontal scroll, and at 1920 px the fleet grid spans

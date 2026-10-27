@@ -268,13 +268,13 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
         </div>
       </div>
 
-      {/* Cards Grid */}
+      {/* Cards grid: as many 300 px columns as fit, no breakpoint list (§11.1) */}
       {filteredWorkers.length === 0 ? (
         <div className="rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
           No {filter} workers found
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3 sm:gap-4">
           {filteredWorkers.map((worker) => {
             const sessions = sessionsByWorker[worker.id] || [];
             const live = sessions.find((s) => s.status === "running") ?? sessions[0];

@@ -146,11 +146,8 @@ export function AppShell({
       {/* Top Bar (§3); focus mode hides it */}
       {layout !== "focus" && (
         <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/80 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/80">
-          <div
-            className={`mx-auto flex h-14 items-center justify-between px-3 sm:px-6 ${
-              layout === "page" ? "max-w-7xl" : "w-full max-w-none"
-            }`}
-          >
+          {/* Full width with a 16 px gutter, 24 px from 1024 px (§11.1) */}
+          <div className="flex h-14 w-full items-center justify-between px-4 lg:px-6">
             {/* Left: Product link & Worker Switcher */}
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
               <Link
@@ -411,9 +408,9 @@ export function AppShell({
         <main
           className={
             layout === "page"
-              ? "mx-auto max-w-7xl px-3 py-4 sm:px-6 sm:py-8"
+              ? "w-full px-4 py-4 sm:py-8 lg:px-6"
               : layout === "workspace"
-                ? "flex w-full min-h-0 flex-1 flex-col overflow-y-auto px-3 py-3 sm:px-6 sm:py-4"
+                ? "flex w-full min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3 sm:py-4 lg:px-6"
                 : "flex w-full min-h-0 flex-1 flex-col"
           }
         >
