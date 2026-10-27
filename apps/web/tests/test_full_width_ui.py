@@ -27,7 +27,8 @@ MOCK_PORT = 8499
 WEB_PORT = 3499
 FLEET_WIDTHS = (320, 390, 1440, 1920)
 LONG_NAME = "a-very-long-machine-name-that-does-not-fit-on-any-card-" * 2
-LONG_AGENT = "an-agent-type-this-dashboard-has-never-heard-of-" * 2
+# No hyphen or space, so it cannot wrap: without truncation it overflows.
+LONG_AGENT = "anagenttypethisdashboardhasneverheardof" * 3
 
 
 def gutter(width):
@@ -91,7 +92,7 @@ EDGES = """() => {
   };
 }"""
 
-# Card boxes and the overflow of each card.
+# Card boxes, the overflow of each card, and cards wider than the grid.
 CARDS = """() => {
   const cards = [...document.querySelectorAll('[data-testid^="worker-card-"]')];
   const grid = cards[0].parentElement.getBoundingClientRect();
@@ -99,6 +100,10 @@ CARDS = """() => {
     grid: {left: grid.left, right: grid.right},
     columns: new Set(cards.map((c) => Math.round(c.getBoundingClientRect().left))).size,
     overflowing: cards.filter((c) => c.scrollWidth > c.clientWidth).map((c) => c.dataset.testid),
+    outside: cards.filter((c) => {
+      const r = c.getBoundingClientRect();
+      return r.left < grid.left - 0.5 || r.right > grid.right + 0.5;
+    }).map((c) => c.dataset.testid),
   };
 }"""
 
@@ -126,6 +131,7 @@ def check_fleet(browser, width, shots):
     m = page.evaluate(CARDS)
 
     assert not m["overflowing"], f"{width}px: cards overflow: {m['overflowing']}"
+    assert not m["outside"], f"{width}px: cards stick out of the grid: {m['outside'][:3]}"
     grid = m["grid"]
     assert abs(grid["left"] - e["main"]["left"]) < 1 and abs(grid["right"] - e["main"]["right"]) < 1, (
         f"{width}px: fleet grid {grid} does not fill the page area {e['main']}"
