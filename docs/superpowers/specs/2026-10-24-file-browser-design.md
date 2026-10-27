@@ -290,10 +290,12 @@ it can write inside a checked repository. So:
      the top level (a `core.worktree` pointing elsewhere) is
      `git.unavailable`.
    - The worker's uid must own the top level, the git dir and the common
-     dir, as `rev-parse` resolved them (`stat`).
+     dir, as `rev-parse` resolved them (`lstat`).
    - In both the git dir and the common dir, each of `config` and
-     `config.worktree` that exists must be owned by the worker's uid
-     (`stat`, which follows a symlink as git does when it reads the file).
+     `config.worktree` that exists, and `commondir` in the git dir, must
+     be owned by the worker's uid. A symlink among them is walked link by
+     link, as git follows the whole chain on every call: each link and its
+     final target are checked (`lstat`), with the folders above each.
    - **No one else can write them or any folder above them (D-050).** The
      pin is by path, so the checks only hold if no other user can rename
      anything on those paths between the checks and the pinned calls (a
@@ -310,8 +312,11 @@ it can write inside a checked repository. So:
        may be group- and other-writable, since no one else can rename the
        worker's entries in it. The checked paths get no sticky exception:
        a git dir others can write lets them add files git reads
-       (`commondir`). A config symlink is resolved first, and its target
-       is the path checked, as git follows it.
+       (`commondir`).
+     - **ACLs:** a path with a POSIX access ACL (`system.posix_acl_access`)
+       whose mask grants write (the group-write bit) counts as writable by
+       others, whatever its group: with an ACL the group bits are the
+       mask, and a named user may hold the write.
    - **A private group** is the worker's primary group when no other
      account in `/etc/passwd` has it as its primary group and its
      `/etc/group` line lists no member but the worker. The worker decides
@@ -643,17 +648,23 @@ One PR each, in this order:
         level lists with the pathspec `.`.
       - No `.git` at the top level (`core.worktree` pointing elsewhere):
         `git.unavailable`.
+      - A folder above, the top level, a git dir or `config` with an
+        access ACL whose mask grants write: `git.unavailable`, even when
+        its group is private.
+      - A `config` or `commondir` symlink whose middle link lies in a
+        folder others can write: `git.unavailable`. A sticky checked path
+        (a git dir with mode 1777): `git.unavailable`. A top level or git
+        dir owned by root: `git.unavailable` (root is trusted only for the
+        folders above).
+      - The swap race itself needs a second uid, which CI does not have:
+        it is covered by these rules' unit tests and was run by hand
+        (26 Oct: `renameat2` loops as `nobody`, 1,000 listings a case).
       - A git dir or `config` group-writable by the worker's private
         group: accepted. Group-writable by a shared group (another account
         has it as primary, or `/etc/group` lists another member), or a top
         level, a folder above it, or a folder above the git dir writable by
         others: `git.unavailable`. A world-writable sticky folder above
         (`/tmp`) is accepted.
-      - The swap race: another user exchanging `.git` with a planted git
-        dir in a loop while the worker lists, the top level being writable
-        by them: refused before any pinned call, so the planted filter
-        never runs (the challenge's `renameat2` loop, run in a test where
-        the host allows a second uid, else skipped).
       - A git child that holds stdout open: cut off, and the listing
         answered, within the 3 s budget.
       - Blocked operations: busy, stuck, recovery; after a reconnect, a late
