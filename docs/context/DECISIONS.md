@@ -1212,6 +1212,9 @@ From the delta challenges of #102 (`a4ed89e`) and #103 (`0a00d3d`).
     by link, and each link, not only the last target, passes the same
     check: git follows the whole chain on every call.
   - `commondir` in the git dir is a checked file, like `config`.
+  - Pinned calls also set `GIT_COMMON_DIR` to the checked common dir: git
+    re-reads the path written in `commondir` on every call (third joint
+    challenge: 278 runs in 1,000 through a link on that path).
   - Members listed only in `/etc/gshadow`, or a group password there, can
     still `newgrp` into a private group; the worker cannot read gshadow.
     An owner who does that has shared the group.
