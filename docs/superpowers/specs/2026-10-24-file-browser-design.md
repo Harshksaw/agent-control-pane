@@ -302,11 +302,16 @@ it can write inside a checked repository. So:
      dir and the config files, and for every folder from `/` down to each
      of them (`lstat` on each component; a symlink among the resolved
      components is `git.unavailable`):
-     - the owner is the worker's uid or root;
-     - not other-writable, unless it is a folder with the sticky bit
-       (`/tmp`), where others cannot rename the worker's entries;
-     - not group-writable, unless the group is the worker's **private**
-       group.
+     - the owner is the worker's uid or root (the checked paths
+       themselves: the worker's uid, as above);
+     - not writable by others, and not group-writable unless the group is
+       the worker's **private** group;
+     - except a folder **above** with the sticky bit (`/tmp`, 1777), which
+       may be group- and other-writable, since no one else can rename the
+       worker's entries in it. The checked paths get no sticky exception:
+       a git dir others can write lets them add files git reads
+       (`commondir`). A config symlink is resolved first, and its target
+       is the path checked, as git follows it.
    - **A private group** is the worker's primary group when no other
      account in `/etc/passwd` has it as its primary group and its
      `/etc/group` line lists no member but the worker. The worker decides
