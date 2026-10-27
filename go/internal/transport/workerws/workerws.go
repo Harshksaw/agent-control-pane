@@ -84,6 +84,11 @@ const MaxFrameBytes = 64 << 10
 // spare, so a part never fails the frame limit.
 const MaxFilesPartBytes = 48 << 10
 
+// MaxFilesEntries is the most entries one file browser listing holds, across
+// its parts (D-047). The worker cuts a folder to it; the control plane
+// refuses a listing with more.
+const MaxFilesEntries = 2000
+
 // Application close codes (RFC 6455 reserves 4000-4999 for applications).
 const (
 	// CloseProtocolViolation: bad frame, missing hello, or wrong session id.

@@ -108,6 +108,19 @@ type ExecutionHandler interface {
 	FromWorker(ctx context.Context, from Sender, msg *workerv1.WorkerMessage)
 }
 
+// FilesHandler receives a worker's file browser replies (D-047). The gateway
+// calls it only for the worker's current connection, and only when that
+// connection negotiated file_browser. Called from the connection's read loop;
+// it must not block.
+type FilesHandler interface {
+	// FromWorker takes a reply that arrived on connection conn.
+	FromWorker(ctx context.Context, conn ConnID, workerID string, reply *workerv1.FilesReply)
+	// ConnGone runs once for a connection that negotiated file_browser,
+	// when a newer connection retires it or, failing that, when it ends: a
+	// request sent on it can no longer be answered.
+	ConnGone(ctx context.Context, conn ConnID)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	// mu orders conns.Add before Drain's conns.Wait: once draining is set,
@@ -119,6 +132,7 @@ type Handler struct {
 	reg            *Registry
 	sessions       SessionHandler
 	executions     ExecutionHandler
+	files          FilesHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
@@ -129,6 +143,14 @@ type Handler struct {
 // may stay silent before it is dropped.
 func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTimeout time.Duration, log *slog.Logger) *Handler {
 	return &Handler{svc: svc, reg: reg, sessions: sessions, sessionTimeout: sessionTimeout, log: log}
+}
+
+// WithFiles makes h serve the file browser: its welcome lists file_browser,
+// and file replies from a worker that listed it too go to f. Call it before
+// h serves any connection.
+func (h *Handler) WithFiles(f FilesHandler) *Handler {
+	h.files = f
+	return h
 }
 
 // WithExecutions makes h handle supervised runs: its welcome lists
@@ -258,6 +280,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.managedRuns = h.executions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns)
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
+	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
 	go func() {
@@ -288,6 +311,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.executions != nil {
 		features = append(features, workerws.FeatureManagedRuns)
+	}
+	if h.files != nil {
+		features = append(features, workerws.FeatureFileBrowser)
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -327,12 +353,28 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	log := h.log.With(slog.String(logging.WorkerID, workerID), slog.String(logging.WorkerSessionID, welcome.SessionID),
 		slog.String("instance_id", out.instanceID))
 
+	// The file browser hears this connection go once: when a newer one
+	// retires it, or when it ends, whichever is first.
+	filesGone := sync.OnceFunc(func() {
+		if h.files == nil || !out.files {
+			return
+		}
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.files.ConnGone(goneCtx, out.id)
+	})
+
 	// A newer connection from the same worker retires this one, and revoking
 	// the worker's credential disconnects it. Close it so the read loop ends;
 	// a superseded session was already ended when the newer one opened.
 	go func() {
 		select {
 		case <-out.Retired():
+			// Nothing is sent on a retired connection, and its replies are
+			// no longer routed, so its file calls fail now rather than after
+			// the close handshake, which waits seconds for a worker that
+			// stopped reading.
+			filesGone()
 			log.Info("worker connection replaced by a newer one; closing")
 			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
 		case <-out.Revoked():
@@ -369,6 +411,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		defer cancel()
 		h.sessions.WorkerGone(goneCtx, workerID)
 	})
+	filesGone()
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
@@ -442,6 +485,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.sessions.FromWorker(ctx, workerID, &msg) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_FilesReply:
+			wd.Kick()
+			if h.files == nil || !out.files {
+				log.Debug("ignoring a file browser reply on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

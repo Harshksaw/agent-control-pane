@@ -805,6 +805,7 @@ func TestWelcomeOffersTheStampedRelease(t *testing.T) {
 func TestUnencodableFrameIsDroppedNotTheConnection(t *testing.T) {
 	tg, reg := startGateway(t, newFakeSessions(nil))
 	w := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureParallelTerminals)
+	registered(t, w)
 
 	bad := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: &workerv1.SessionStart{
 		RequestId: "treq_bad", AgentType: "codex", Directory: "/home/caf\xe9",
@@ -821,7 +822,7 @@ func TestUnencodableFrameIsDroppedNotTheConnection(t *testing.T) {
 	if got := w.read().GetSessionEnd(); got.GetRequestId() != "treq_good" {
 		t.Fatalf("worker read %v, want the frame after the unencodable one", got)
 	}
-	w.write(w.heartbeat(1))
+	w.write(w.heartbeat(2))
 	if ack := w.read().GetHeartbeatAck(); ack == nil {
 		t.Fatal("no heartbeat ack: the connection did not survive")
 	}

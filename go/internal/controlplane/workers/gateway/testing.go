@@ -19,3 +19,11 @@ func NewTestParallelOutbound(n int, max uint32) (*Outbound, <-chan *workerv1.Con
 	o.parallel, o.maxTerminals = true, max
 	return o, o.ch
 }
+
+// NewTestFilesOutbound is NewTestOutbound for a connection that negotiated
+// the file browser.
+func NewTestFilesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o := newOutbound(n)
+	o.files = true
+	return o, o.ch
+}
