@@ -295,7 +295,13 @@ it can write inside a checked repository. So:
      `config.worktree` that exists, and `commondir` in the git dir, must
      be owned by the worker's uid. A symlink among them is walked link by
      link, as git follows the whole chain on every call: each link and its
-     final target are checked (`lstat`), with the folders above each.
+     final target are checked (`lstat`), with the folders above each,
+     which must be real folders, not links. A link's own mode is ignored
+     (always 0777 on Linux); its folder decides who can replace it. At most
+     40 links. A target with `..` after a name (`d/../config`) is refused,
+     since cleaning it would skip the lookup of `d`. A missing file, at
+     either end of a chain, passes only if its folder is writable by no one
+     else, with no sticky exception: anyone can create an entry in `/tmp`.
    - **No one else can write them or any folder above them (D-050).** The
      pin is by path, so the checks only hold if no other user can rename
      anything on those paths between the checks and the pinned calls (a
