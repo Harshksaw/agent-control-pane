@@ -1201,6 +1201,20 @@ From the delta challenges of #102 (`a4ed89e`) and #103 (`0a00d3d`).
   and its `/etc/group` line lists no member but the worker. Decided once
   at start; unreadable files or a shared group mean group-write is refused.
 - **A relative `RO_RUNS_DIR` is refused at start.**
+- **Amended 26 Oct, from the joint challenge of #102 (`206a5c2`) and #103
+  (`d5ff585`):**
+  - A path with a POSIX access ACL (`system.posix_acl_access`) whose
+    mask grants write (the group-write bit) counts as writable by others:
+    with an ACL the group bits are the mask, so a named user could write
+    (a foreign filter ran 278 times in 1,000 listings through
+    `user:nobody:rwx`).
+  - A `config`, `config.worktree` or `commondir` symlink is walked link
+    by link, and each link, not only the last target, passes the same
+    check: git follows the whole chain on every call.
+  - `commondir` in the git dir is a checked file, like `config`.
+  - Members listed only in `/etc/gshadow`, or a group password there, can
+    still `newgrp` into a private group; the worker cannot read gshadow.
+    An owner who does that has shared the group.
 
 **Why:** the pinned git calls run by path, so a user who can rename
 anything on the path can swap `.git` for a planted git dir between the
