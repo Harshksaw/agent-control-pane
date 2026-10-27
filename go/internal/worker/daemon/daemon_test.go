@@ -102,6 +102,15 @@ func TestLoadConfigReadsTheSessionSettings(t *testing.T) {
 	if err != nil || cfg.RunsDir != "/srv/runs" {
 		t.Fatalf("RO_RUNS_DIR = %q, %v; want /srv/runs", cfg.RunsDir, err)
 	}
+	// A relative RO_RUNS_DIR would match no path, turning off the file
+	// browser's rule that git never runs under it (D-050).
+	for _, dir := range []string{"runs", "./runs", "~/runs"} {
+		if _, err := daemon.LoadConfig(config.FromMap(map[string]string{
+			"RO_WORKER_STATE_DIR": t.TempDir(), "RO_RUNS_DIR": dir,
+		})); err == nil || !strings.Contains(err.Error(), "RO_RUNS_DIR") {
+			t.Errorf("RO_RUNS_DIR=%q: err %v, want it refused", dir, err)
+		}
+	}
 
 	if _, err := daemon.LoadConfig(config.FromMap(map[string]string{
 		"RO_WORKER_STATE_DIR": t.TempDir(), "RO_SNAPSHOT_LINES": "many",

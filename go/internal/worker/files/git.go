@@ -218,25 +218,25 @@ func (s *Service) repoFor(ctx context.Context, dir string) (repo, error) {
 	return r, nil
 }
 
-// trustRepo is the ownership check (spec §4.2, "Running git safely"): it
-// returns why git must not run in the repository, or "" when it may.
+// trustRepo is the ownership check (spec §4.2, "Running git safely";
+// D-050): it returns why git must not run in the repository, or "" when it
+// may.
 //
+//   - None of the top level, the git dir, the common dir and their config
+//     files lies at or under the runs folder.
 //   - The worker's user owns the top level, and its .git entry itself
 //     (lstat: a folder, a gitfile or a symlink).
-//   - The worker's user owns the git dir and the common dir, and neither
-//     is writable by others.
-//   - The same for config and, where present, config.worktree in each of
-//     those two. Includes are not followed: they are the owner's choice.
-//   - None lies at or under the runs folder.
+//   - The worker's user owns the git dir and the common dir, and config
+//     and, where present, config.worktree in each of them. Includes are
+//     not followed: they are the owner's choice.
+//   - No one else can write any of those paths, or any folder from / down
+//     to them (pathCheck).
 //
-// The git dir, the common dir and their config files are checked with
-// stat, following symlinks as git does. "Writable by others" means by
-// other users, or by a group that is not the worker's primary group: a
-// user's own group is how most Linux systems set up users (Ubuntu's umask
-// 002 makes every repository group-writable), and it holds only that
-// user. A run's clone is group-writable by ro-runs (D-049), not the
-// worker's primary group, so it is refused here too, besides lying under
-// the runs folder.
+// The pinned calls name the git dir and top level by path, so the checks
+// hold only while no other user can rename anything on those paths: a
+// .git swapped for a planted git dir between the checks and the calls
+// would have git run its config. A config symlink is resolved, as git
+// follows it, and its target's path is checked the same way.
 func (s *Service) trustRepo(r repo) string {
 	runs := s.runsDir()
 	for _, p := range []string{r.top, r.gitDir, r.commonDir} {
@@ -244,48 +244,128 @@ func (s *Service) trustRepo(r repo) string {
 			return "repository under the runs folder"
 		}
 	}
-	if m, err := s.meta(r.top, true); err != nil || !m.mode.IsDir() || !m.mine {
+	c := pathCheck{s: s, seen: map[string]fileMeta{}}
+	if m, why := c.path(r.top); why != "" {
+		return why
+	} else if !m.mode.IsDir() || !m.mine {
 		return "top level not owned by the worker's user"
 	}
 	// No .git at the top level (a core.worktree pointing elsewhere) fails
 	// here too.
-	if m, err := s.meta(filepath.Join(r.top, ".git"), false); err != nil || !m.mine {
+	if m, err := s.meta(filepath.Join(r.top, ".git")); err != nil || !m.mine {
 		return ".git missing, or not owned by the worker's user"
 	}
 	for _, d := range []string{r.gitDir, r.commonDir} {
-		m, err := s.meta(d, true)
-		if err != nil || !m.mode.IsDir() || !m.mine || writableByOthers(m) {
-			return "git dir not owned by the worker's user, or writable by others"
+		if m, why := c.path(d); why != "" {
+			return why
+		} else if !m.mode.IsDir() || !m.mine {
+			return "git dir not owned by the worker's user"
 		}
 		for _, name := range []string{"config", "config.worktree"} {
-			config := filepath.Join(d, name)
-			m, err = s.meta(config, true)
+			config, err := filepath.EvalSymlinks(filepath.Join(d, name))
 			if errors.Is(err, fs.ErrNotExist) {
 				continue
 			}
-			if err != nil || !m.mode.IsRegular() || !m.mine || writableByOthers(m) {
-				return "config not owned by the worker's user, or writable by others"
+			if err != nil {
+				return "config unreadable"
 			}
-			if resolved, err := filepath.EvalSymlinks(config); err != nil || within(runs, resolved) {
+			if within(runs, config) {
 				return "config under the runs folder"
+			}
+			if m, why := c.path(config); why != "" {
+				return why
+			} else if !m.mode.IsRegular() || !m.mine {
+				return "config not owned by the worker's user"
 			}
 		}
 	}
 	return ""
 }
 
-// fileMeta is what the ownership check needs to know about a path.
+// fileMeta is what the repository checks need to know about a path, from
+// lstat.
 type fileMeta struct {
 	mode fs.FileMode
-	// mine is set when the worker's user owns the path; ownGroup when its
-	// group is the worker's primary group.
-	mine, ownGroup bool
+	// mine is set when the worker's user owns the path, root when root does.
+	mine, root bool
+	gid        int
+}
+
+// pathCheck checks resolved paths for one listing (D-050). Every folder
+// from / down to a path, and the path itself, is lstat'ed: none may be a
+// symlink, since the paths were resolved and a link there was swapped in
+// since; each must be owned by the worker's user or root; and none may be
+// writable by others (writableByOthers). A folder above with the sticky
+// bit (/tmp) may be writable by anyone: others cannot rename or remove the
+// worker's entries in it. The paths themselves get no such exception, as
+// others could still add entries git reads. seen shares the lstat results
+// between the paths of one listing; nothing is kept across listings.
+type pathCheck struct {
+	s    *Service
+	seen map[string]fileMeta
+}
+
+// path returns path's own lstat once it and every folder above it pass,
+// else why not. The caller checks the path's own kind, folder or file,
+// which a symlink fails.
+func (c *pathCheck) path(path string) (fileMeta, string) {
+	for _, d := range above(path) {
+		m, err := c.lstat(d)
+		switch {
+		case err != nil:
+			return fileMeta{}, "a folder above the repository's paths cannot be read"
+		case !m.mode.IsDir():
+			return fileMeta{}, "a symlink on the repository's paths"
+		case !m.mine && !m.root:
+			return fileMeta{}, "a folder above the repository's paths is owned by another user"
+		case m.mode&fs.ModeSticky == 0 && c.s.writableByOthers(m):
+			return fileMeta{}, "a folder above the repository's paths is writable by others"
+		}
+	}
+	m, err := c.lstat(path)
+	switch {
+	case err != nil:
+		return fileMeta{}, "a repository path cannot be read"
+	case !m.mine && !m.root:
+		return fileMeta{}, "a repository path is owned by another user"
+	case c.s.writableByOthers(m):
+		return fileMeta{}, "a repository path is writable by others"
+	}
+	return m, ""
+}
+
+func (c *pathCheck) lstat(path string) (fileMeta, error) {
+	if m, ok := c.seen[path]; ok {
+		return m, nil
+	}
+	m, err := c.s.meta(path)
+	if err == nil {
+		c.seen[path] = m
+	}
+	return m, err
+}
+
+// above returns the folders from / down to the parent of path, which is
+// absolute and clean.
+func above(path string) []string {
+	var out []string
+	for d := filepath.Dir(path); ; d = filepath.Dir(d) {
+		out = append(out, d)
+		if filepath.Dir(d) == d {
+			break
+		}
+	}
+	slices.Reverse(out)
+	return out
 }
 
 // writableByOthers reports whether anyone but the worker's user may write
-// to a path: other users, or a group that is not the worker's own.
-func writableByOthers(m fileMeta) bool {
-	return m.mode.Perm()&0o002 != 0 || m.mode.Perm()&0o020 != 0 && !m.ownGroup
+// to a path: other users, or a group that is not the worker's private
+// group (D-050). A group the worker shares, its primary group included,
+// would let every member edit the config.
+func (s *Service) writableByOthers(m fileMeta) bool {
+	perm := m.mode.Perm()
+	return perm&0o002 != 0 || perm&0o020 != 0 && (s.group < 0 || m.gid != s.group)
 }
 
 // status runs git status on the folder rel of the repository r.

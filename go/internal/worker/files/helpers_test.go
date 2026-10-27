@@ -2,6 +2,7 @@ package files
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -126,13 +127,33 @@ func (p *peer) wait(t *testing.T, id string) []*workerv1.FilesReply {
 
 // newService returns a service following a connection that negotiated
 // file_browser, and that connection's peer.
+//
+// Unless cfg names account files, the service reads ones in which the
+// test's primary group is private (D-050), so a group-writable repository
+// gets badges whatever the host's accounts are.
 func newService(t *testing.T, cfg Config) (*Service, *peer) {
 	t.Helper()
+	if cfg.PasswdFile == "" && cfg.GroupFile == "" {
+		cfg.PasswdFile, cfg.GroupFile = accounts(t, "", "")
+	}
 	s := New(cfg, quietLog())
 	t.Cleanup(func() { _ = s.Close() })
 	p := newPeer()
 	s.Connected([]string{workerws.FeatureTerminalSessions, workerws.FeatureFileBrowser}, p.send)
 	return s, p
+}
+
+// accounts writes a passwd and a group file in which the test's user is
+// "worker", with its primary group as its own. otherUsers is added to the
+// passwd file, and members is the group's member list.
+func accounts(t *testing.T, otherUsers, members string) (passwd, group string) {
+	t.Helper()
+	dir := t.TempDir()
+	passwd, group = filepath.Join(dir, "passwd"), filepath.Join(dir, "group")
+	uid, gid := os.Getuid(), os.Getgid()
+	write(t, passwd, []byte(fmt.Sprintf("root:x:0:0:root:/root:/bin/sh\nworker:x:%d:%d::/home/worker:/bin/sh\n%s", uid, gid, otherUsers)))
+	write(t, group, []byte(fmt.Sprintf("root:x:0:\nworker:x:%d:%s\n", gid, members)))
+	return passwd, group
 }
 
 func listMsg(id, path string) *workerv1.ControlPlaneMessage {

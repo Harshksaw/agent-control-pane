@@ -94,7 +94,7 @@ func (s *Service) list(ctx context.Context, log *slog.Logger, path string) resul
 // cut to the cap; total counts every entry. .git is never listed.
 func (s *Service) readDir(dir string) (kept []entry, total int, err error) {
 	// dir is resolved, so Lstat sees what it names.
-	if fi, err := os.Lstat(dir); err != nil {
+	if fi, err := s.lstatResolved(dir); err != nil {
 		return nil, 0, err
 	} else if !fi.IsDir() {
 		return nil, 0, errNotDirectory

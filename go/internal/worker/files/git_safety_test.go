@@ -2,6 +2,7 @@ package files
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -66,10 +67,10 @@ func gitDirOf(t *testing.T, repo string) string {
 // distrust makes the ownership check see the paths bad picks as owned by
 // another user.
 func distrust(s *Service, bad func(path string) bool) {
-	s.meta = func(path string, follow bool) (fileMeta, error) {
-		m, err := statMeta(path, follow)
+	s.meta = func(path string) (fileMeta, error) {
+		m, err := statMeta(path)
 		if err == nil && bad(path) {
-			m.mine = false
+			m.mine, m.root = false, false
 		}
 		return m, err
 	}
@@ -140,10 +141,10 @@ func TestGitNeverRunsWhereOthersControlTheConfig(t *testing.T) {
 			if err := os.Chmod(config, 0o664); err != nil {
 				t.Fatal(err)
 			}
-			s.meta = func(path string, follow bool) (fileMeta, error) {
-				m, err := statMeta(path, follow)
+			s.meta = func(path string) (fileMeta, error) {
+				m, err := statMeta(path)
 				if path == config {
-					m.ownGroup = false
+					m.gid = s.group + 1
 				}
 				return m, err
 			}
@@ -184,14 +185,10 @@ func TestGitNeverRunsWhereOthersControlTheConfig(t *testing.T) {
 	}
 }
 
-// Group-writable by the worker's own primary group is allowed: that is
-// every repository under Ubuntu's default umask 002.
-func TestGitAllowsTheWorkersOwnGroup(t *testing.T) {
-	root, workspace := testTree(t)
-	repo := filepath.Join(root, "repo")
-	newRepo(t, repo, map[string]string{"a": "a\n"})
-	write(t, filepath.Join(repo, "new"), nil)
-	for _, p := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".git", "config")} {
+// groupWritable adds group-write to each path.
+func groupWritable(t *testing.T, paths ...string) {
+	t.Helper()
+	for _, p := range paths {
 		fi, err := os.Stat(p)
 		if err != nil {
 			t.Fatal(err)
@@ -200,13 +197,89 @@ func TestGitAllowsTheWorkersOwnGroup(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
-	if m, err := statMeta(filepath.Join(repo, ".git"), true); err != nil || !m.ownGroup {
-		t.Skip("the test's files are not in the user's primary group")
+}
+
+// Group-write is allowed only for the worker's private group (D-050): its
+// primary group, when no other account has it as primary and its group
+// line lists no member but the worker. That is every repository under
+// Ubuntu's default umask 002. A shared group, or account files that cannot
+// be read, refuse it.
+func TestGitGroupWriteOnlyForAPrivateGroup(t *testing.T) {
+	other := fmt.Sprintf("other:x:%d:%d::/home/other:/bin/sh\n", os.Getuid()+1, os.Getgid())
+	for _, tc := range []struct {
+		name               string
+		otherUsers, member string
+		unreadable, badges bool
+	}{
+		{name: "private", badges: true},
+		{name: "the worker listed as a member", member: "worker", badges: true},
+		{name: "another account's primary group", otherUsers: other},
+		{name: "another user listed as a member", member: "worker,other"},
+		{name: "account files unreadable", unreadable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, workspace := testTree(t)
+			repo := filepath.Join(root, "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			markers := hostile(t, repo)
+			gitCmd(t, repo, "config", "--unset", "filter.evil.clean")
+			write(t, filepath.Join(repo, "new"), nil)
+			groupWritable(t, root, repo, filepath.Join(repo, ".git"), filepath.Join(repo, ".git", "config"))
+			passwd, group := accounts(t, tc.otherUsers, tc.member)
+			if tc.unreadable {
+				passwd = filepath.Join(t.TempDir(), "missing")
+			}
+			git, calls := gitLogger(t)
+			s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git, PasswdFile: passwd, GroupFile: group})
+			l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
+			if ferr != nil {
+				t.Fatal(ferr)
+			}
+			if tc.badges {
+				if l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
+					t.Fatalf("git = %v; want badges", l.GetGit())
+				}
+				return
+			}
+			if !l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != cleanState {
+				t.Fatalf("git = %v; want unavailable", l.GetGit())
+			}
+			onlyRevParse(t, calls())
+			if m := markers(); len(m) != 0 {
+				t.Fatalf("ran as the worker: %v", m)
+			}
+		})
 	}
-	l, _, _ := ask(t, s, p, listMsg("req_1", repo))
-	if l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
-		t.Fatalf("git = %v; want badges", l.GetGit())
+}
+
+// The private group is decided from the two files alone: anything that
+// leaves a doubt refuses it.
+func TestPrivateGroupReadsTheAccountFiles(t *testing.T) {
+	const uid, gid = 1000, 1000
+	for _, tc := range []struct {
+		name, passwd, group string
+		want                int
+	}{
+		{"private", "me:x:1000:1000::/:/bin/sh\n", "me:x:1000:\n", gid},
+		{"two names for the worker's uid", "me:x:1000:1000::/:/bin/sh\nalias:x:1000:1000::/:/bin/sh\n", "me:x:1000:alias,me\n", gid},
+		{"another account's primary group", "me:x:1000:1000::/:/bin/sh\nyou:x:1001:1000::/:/bin/sh\n", "me:x:1000:\n", -1},
+		{"another member", "me:x:1000:1000::/:/bin/sh\n", "me:x:1000:me,you\n", -1},
+		{"a second line for the group", "me:x:1000:1000::/:/bin/sh\n", "me:x:1000:\nshared:x:1000:you\n", -1},
+		{"no line for the group", "me:x:1000:1000::/:/bin/sh\n", "users:x:100:\n", -1},
+		{"no account for the worker", "you:x:1001:1001::/:/bin/sh\n", "me:x:1000:\n", -1},
+		{"accounts kept elsewhere (NIS)", "me:x:1000:1000::/:/bin/sh\n+::::::\n", "me:x:1000:\n", -1},
+		{"a line that does not parse", "me:x:1000:1000::/:/bin/sh\nbroken\n", "me:x:1000:\n", -1},
+	} {
+		dir := t.TempDir()
+		passwd, group := filepath.Join(dir, "passwd"), filepath.Join(dir, "group")
+		write(t, passwd, []byte(tc.passwd))
+		write(t, group, []byte(tc.group))
+		if got := privateGroup(passwd, group, uid, gid); got != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, got, tc.want)
+		}
+	}
+	if got := privateGroup(filepath.Join(t.TempDir(), "missing"), "/dev/null", uid, gid); got != -1 {
+		t.Errorf("no passwd file: %d, want -1", got)
 	}
 }
 
@@ -389,7 +462,7 @@ func TestGitPlantedDotGitAfterTheCheckIsNotUsed(t *testing.T) {
 	markers := hostile(t, staged)
 	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
 	var once sync.Once
-	s.meta = func(path string, follow bool) (fileMeta, error) {
+	s.meta = func(path string) (fileMeta, error) {
 		once.Do(func() {
 			if err := os.Rename(filepath.Join(staged, ".git"), filepath.Join(planted, ".git")); err != nil {
 				t.Error(err)
@@ -397,7 +470,7 @@ func TestGitPlantedDotGitAfterTheCheckIsNotUsed(t *testing.T) {
 			future := time.Now().Add(10 * time.Second)
 			_ = os.Chtimes(filepath.Join(planted, "a"), future, future)
 		})
-		return statMeta(path, follow)
+		return statMeta(path)
 	}
 	l, _, ferr := ask(t, s, p, listMsg("req_1", planted))
 	if ferr != nil || l.GetGit().GetUnavailable() || l.GetGit().GetRepoRoot() != repo || entryByName(l, "new").GetGit() != untracked {
@@ -550,4 +623,300 @@ func TestGitNoDotGitAtTheTopLevelIsUnavailable(t *testing.T) {
 		t.Fatalf("git = %v, %v; want unavailable, root %s", l.GetGit(), ferr, top)
 	}
 	onlyRevParse(t, calls())
+}
+
+func chmod(t *testing.T, path string, mode os.FileMode) {
+	t.Helper()
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// swapForLink moves path aside and puts a symlink to it in its place at
+// the check's first lstat, after rev-parse resolved the paths. The link is
+// given mode 0755, as some systems allow, so that only its being a link
+// refuses it: a Linux link's 0777 would fail the mode check anyway.
+func swapForLink(t *testing.T, s *Service, path string) {
+	var once sync.Once
+	s.meta = func(p string) (fileMeta, error) {
+		once.Do(func() {
+			if err := os.Rename(path, path+"2"); err != nil {
+				t.Error(err)
+			}
+			if err := os.Symlink(path+"2", path); err != nil {
+				t.Error(err)
+			}
+		})
+		m, err := statMeta(p)
+		if m.mode&fs.ModeSymlink != 0 {
+			m.mode = fs.ModeSymlink | 0o755
+		}
+		return m, err
+	}
+}
+
+// Every folder from / down to the top level, the git dir, the common dir
+// and the config files, and those paths themselves, must be the worker's
+// or root's, and writable by no one else (D-050). The pinned calls name
+// them by path, so another user who could rename anything on them could
+// swap .git for a planted git dir between the checks and the calls. Each
+// setup makes a repository, returns its top level, and spoils one path.
+func TestGitRefusesPathsOthersCanWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, s *Service, root string) string
+	}{
+		{"top level writable by others", func(t *testing.T, s *Service, root string) string {
+			// The git dir is elsewhere, so the top level is not above it.
+			repo := filepath.Join(root, "repo")
+			mkdir(t, repo)
+			gitCmd(t, repo, "init", "-q", "--separate-git-dir="+filepath.Join(filepath.Dir(root), "x.git"))
+			write(t, filepath.Join(repo, "a"), []byte("a\n"))
+			gitCmd(t, repo, "add", "a")
+			gitCmd(t, repo, "commit", "-q", "-m", "first")
+			chmod(t, repo, 0o777)
+			return repo
+		}},
+		{"worktree's own git dir writable by others", func(t *testing.T, s *Service, root string) string {
+			// It holds no config, but anyone could add a commondir file
+			// pointing git at a config of their own.
+			main, wt := filepath.Join(root, "main"), filepath.Join(root, "wt")
+			newRepo(t, main, map[string]string{"a": "a\n"})
+			gitCmd(t, main, "worktree", "add", "-q", wt)
+			chmod(t, filepath.Join(main, ".git", "worktrees", "wt"), 0o777)
+			return wt
+		}},
+		{"folder above writable by others", func(t *testing.T, s *Service, root string) string {
+			repo := filepath.Join(root, "open", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			chmod(t, filepath.Dir(repo), 0o777)
+			return repo
+		}},
+		{"folder above group-writable by another group", func(t *testing.T, s *Service, root string) string {
+			repo := filepath.Join(root, "shared", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			chmod(t, filepath.Dir(repo), 0o775)
+			s.meta = func(path string) (fileMeta, error) {
+				m, err := statMeta(path)
+				if path == filepath.Dir(repo) {
+					m.gid = s.group + 1
+				}
+				return m, err
+			}
+			return repo
+		}},
+		{"folder above owned by another user", func(t *testing.T, s *Service, root string) string {
+			repo := filepath.Join(root, "theirs", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			distrust(s, func(p string) bool { return p == filepath.Dir(repo) })
+			return repo
+		}},
+		{"symlink swapped in above after rev-parse", func(t *testing.T, s *Service, root string) string {
+			repo := filepath.Join(root, "mid", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			swapForLink(t, s, filepath.Dir(repo))
+			return repo
+		}},
+		{"git dir swapped for a symlink after rev-parse", func(t *testing.T, s *Service, root string) string {
+			repo, gitDir := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "x.git")
+			mkdir(t, repo)
+			gitCmd(t, repo, "init", "-q", "--separate-git-dir="+gitDir)
+			write(t, filepath.Join(repo, "a"), []byte("a\n"))
+			gitCmd(t, repo, "add", "a")
+			gitCmd(t, repo, "commit", "-q", "-m", "first")
+			swapForLink(t, s, gitDir)
+			return repo
+		}},
+		{"git dir under a folder others can write", func(t *testing.T, s *Service, root string) string {
+			repo, open := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "open")
+			mkdir(t, repo)
+			mkdir(t, open)
+			gitCmd(t, repo, "init", "-q", "--separate-git-dir="+filepath.Join(open, "x.git"))
+			write(t, filepath.Join(repo, "a"), []byte("a\n"))
+			gitCmd(t, repo, "add", "a")
+			gitCmd(t, repo, "commit", "-q", "-m", "first")
+			chmod(t, open, 0o777)
+			return repo
+		}},
+		{"common dir under a folder others can write", func(t *testing.T, s *Service, root string) string {
+			// A linked worktree whose own git dir is in a safe folder, while
+			// its common dir, the main repository's, is not.
+			base := filepath.Dir(root)
+			main, wt, admin := filepath.Join(base, "open", "main"), filepath.Join(root, "wt"), filepath.Join(base, "safe", "wt")
+			newRepo(t, main, map[string]string{"a": "a\n"})
+			gitCmd(t, main, "worktree", "add", "-q", wt)
+			mkdir(t, filepath.Dir(admin))
+			if err := os.Rename(filepath.Join(main, ".git", "worktrees", "wt"), admin); err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(admin, "commondir"), []byte(filepath.Join(main, ".git")+"\n"))
+			write(t, filepath.Join(wt, ".git"), []byte("gitdir: "+admin+"\n"))
+			chmod(t, filepath.Dir(main), 0o777)
+			return wt
+		}},
+		{"config's target under a folder others can write", func(t *testing.T, s *Service, root string) string {
+			repo, open := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "open")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			config := filepath.Join(repo, ".git", "config")
+			mkdir(t, open)
+			if err := os.Rename(config, filepath.Join(open, "config")); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, filepath.Join(open, "config"), config)
+			chmod(t, open, 0o777)
+			return repo
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, workspace := testTree(t)
+			git, calls := gitLogger(t)
+			s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
+			repo := tc.setup(t, s, root)
+			markers := hostile(t, repo)
+			l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
+			if ferr != nil || !l.GetGit().GetUnavailable() || entryByName(l, ".gitattributes").GetGit() != cleanState {
+				t.Fatalf("listing %v, %v; want git.unavailable without badges", l.GetGit(), ferr)
+			}
+			onlyRevParse(t, calls())
+			if m := markers(); len(m) != 0 {
+				t.Fatalf("ran as the worker: %v", m)
+			}
+		})
+	}
+}
+
+// A sticky folder above (/tmp), which anyone may write but in which no one
+// may rename the worker's entries, and a folder above that root owns, are
+// allowed.
+func TestGitAllowsStickyAndRootOwnedFoldersAbove(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, s *Service, above string)
+	}{
+		{"sticky", func(t *testing.T, s *Service, above string) { chmod(t, above, 0o777|os.ModeSticky) }},
+		{"root's", func(t *testing.T, s *Service, above string) {
+			s.meta = func(path string) (fileMeta, error) {
+				m, err := statMeta(path)
+				if path == above {
+					m.mine, m.root = false, true
+				}
+				return m, err
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, workspace := testTree(t)
+			repo := filepath.Join(root, "above", "repo")
+			newRepo(t, repo, map[string]string{"a": "a\n"})
+			write(t, filepath.Join(repo, "new"), nil)
+			s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+			tc.setup(t, s, filepath.Dir(repo))
+			l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
+			if ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
+				t.Fatalf("git = %v, %v; want badges", l.GetGit(), ferr)
+			}
+		})
+	}
+}
+
+// trustRepo checks the runs folder itself, besides gitFor's check of the
+// listed folder: a git dir under it, with no config there for the config
+// check to catch, and a config that is a symlink into it, from a git dir
+// outside.
+func TestGitRefusesAGitDirOrConfigUnderTheRunsDir(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, runs, outside string)
+	}{
+		{"git dir, no config", func(t *testing.T, runs, outside string) {
+			clone := filepath.Join(runs, "exec_1", "repo")
+			newRepo(t, clone, map[string]string{"a": "a\n"})
+			if err := os.Remove(filepath.Join(clone, ".git", "config")); err != nil {
+				t.Fatal(err)
+			}
+			mkdir(t, outside)
+			write(t, filepath.Join(outside, ".git"), []byte("gitdir: "+filepath.Join(clone, ".git")+"\n"))
+			write(t, filepath.Join(outside, "new"), nil)
+		}},
+		{"config a symlink into it", func(t *testing.T, runs, outside string) {
+			newRepo(t, outside, map[string]string{"a": "a\n"})
+			write(t, filepath.Join(outside, "new"), nil)
+			config := filepath.Join(outside, ".git", "config")
+			target := filepath.Join(runs, "exec_1", "config")
+			mkdir(t, filepath.Dir(target))
+			if err := os.Rename(config, target); err != nil {
+				t.Fatal(err)
+			}
+			symlink(t, target, config)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, workspace := testTree(t)
+			runs, outside := filepath.Join(root, "runs"), filepath.Join(root, "outside")
+			tc.setup(t, runs, outside)
+			git, calls := gitLogger(t)
+			s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git, RunsDir: runs})
+			l, _, ferr := ask(t, s, p, listMsg("req_1", outside))
+			if ferr != nil || !l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != cleanState {
+				t.Fatalf("git = %v, %v; want unavailable", l.GetGit(), ferr)
+			}
+			onlyRevParse(t, calls())
+		})
+	}
+}
+
+// A folder inside a .git folder is no repository's work tree: git is
+// unset, and git is not even asked.
+func TestGitDoesNotRunInsideAGitDir(t *testing.T) {
+	root, workspace := testTree(t)
+	repo := filepath.Join(root, "repo")
+	newRepo(t, repo, map[string]string{"a": "a\n"})
+	git, calls := gitLogger(t)
+	s, p := newService(t, Config{Roots: roots(t, root, workspace), Git: git})
+	for i, dir := range []string{filepath.Join(repo, ".git"), filepath.Join(repo, ".git", "refs")} {
+		l, _, ferr := ask(t, s, p, listMsg(fmt.Sprintf("req_%d", i), dir))
+		if ferr != nil || l.GetGit() != nil {
+			t.Fatalf("%s: git = %v, %v; want unset", dir, l.GetGit(), ferr)
+		}
+	}
+	if c := calls(); len(c) != 0 {
+		t.Fatalf("git ran inside a .git folder: %v", c)
+	}
+}
+
+// The pin is what keeps git on the checked repository. Here the top
+// level's .git file is pointed at a planted git dir once the checks have
+// begun: git left to find the repository from the top level would read the
+// planted config and run its clean filter; pinned, it uses the git dir
+// that was checked.
+func TestGitPinnedCallsIgnoreARepointedGitfile(t *testing.T) {
+	root, workspace := testTree(t)
+	repo, gitDir := filepath.Join(root, "repo"), filepath.Join(filepath.Dir(root), "checked.git")
+	mkdir(t, repo)
+	gitCmd(t, repo, "init", "-q", "--separate-git-dir="+gitDir)
+	write(t, filepath.Join(repo, "a"), []byte("a\n"))
+	write(t, filepath.Join(repo, ".gitattributes"), []byte("* filter=evil\n"))
+	gitCmd(t, repo, "add", "a", ".gitattributes")
+	gitCmd(t, repo, "commit", "-q", "-m", "first")
+	write(t, filepath.Join(repo, "new"), nil)
+	staged := filepath.Join(filepath.Dir(root), "staged")
+	newRepo(t, staged, map[string]string{"a": "a\n", ".gitattributes": "* filter=evil\n"})
+	markers := hostile(t, staged)
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	var once sync.Once
+	s.meta = func(path string) (fileMeta, error) {
+		once.Do(func() {
+			if err := os.WriteFile(filepath.Join(repo, ".git"), []byte("gitdir: "+filepath.Join(staged, ".git")+"\n"), 0o644); err != nil {
+				t.Error(err)
+			}
+		})
+		return statMeta(path)
+	}
+	l, _, ferr := ask(t, s, p, listMsg("req_1", repo))
+	if ferr != nil || l.GetGit().GetUnavailable() || entryByName(l, "new").GetGit() != untracked {
+		t.Fatalf("git = %v, %v; want the checked repository's badges", l.GetGit(), ferr)
+	}
+	if m := markers(); len(m) != 0 {
+		t.Fatalf("the planted repository's programs ran: %v", m)
+	}
 }

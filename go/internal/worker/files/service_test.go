@@ -453,7 +453,7 @@ func TestStuckCountsBlockedListings(t *testing.T) {
 	unblock := func() { once.Do(func() { close(block) }) }
 	t.Cleanup(unblock)
 	// The listing blocks in the ownership check's stat, as on a hung mount.
-	s.meta = func(path string, follow bool) (fileMeta, error) { <-block; return statMeta(path, follow) }
+	s.meta = func(path string) (fileMeta, error) { <-block; return statMeta(path) }
 	for i := range MaxInFlight - 1 {
 		s.Handle(readMsg(fmt.Sprintf("hung_%d", i), f, false))
 	}

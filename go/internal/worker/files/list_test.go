@@ -286,3 +286,27 @@ func TestListRefusesWhatIsSwappedInAfterResolving(t *testing.T) {
 		}
 	}
 }
+
+// A symlink swapped in for a folder after its path was resolved, before
+// the first lstat, is refused as outside the root, as the open would
+// refuse it.
+func TestListRefusesASymlinkSwappedInBeforeTheLstat(t *testing.T) {
+	root, workspace := testTree(t)
+	elsewhere := filepath.Join(filepath.Dir(root), "elsewhere")
+	mkdir(t, elsewhere)
+	d := filepath.Join(root, "d")
+	mkdir(t, d)
+	s, p := newService(t, Config{Roots: roots(t, root, workspace)})
+	s.resolvedHook = func(path string) {
+		if err := os.Remove(path); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(elsewhere, path); err != nil {
+			t.Error(err)
+		}
+	}
+	l, _, ferr := ask(t, s, p, listMsg("req_1", d))
+	if ferr.GetCode() != workerv1.FilesError_CODE_OUTSIDE_ROOT || l != nil {
+		t.Fatalf("%v, want CODE_OUTSIDE_ROOT", ferr)
+	}
+}

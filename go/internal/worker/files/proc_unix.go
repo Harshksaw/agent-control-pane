@@ -38,14 +38,9 @@ func openDir(path string) (*os.File, error) {
 	return os.OpenFile(path, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW, 0)
 }
 
-// statMeta stats path for the repository ownership check: with stat,
-// following symlinks as git does, when follow is set, else with lstat.
-func statMeta(path string, follow bool) (fileMeta, error) {
-	stat := os.Lstat
-	if follow {
-		stat = os.Stat
-	}
-	fi, err := stat(path)
+// statMeta lstats path for the repository checks.
+func statMeta(path string) (fileMeta, error) {
+	fi, err := os.Lstat(path)
 	if err != nil {
 		return fileMeta{}, err
 	}
@@ -54,8 +49,9 @@ func statMeta(path string, follow bool) (fileMeta, error) {
 		return fileMeta{}, errors.New("no owner")
 	}
 	return fileMeta{
-		mode:     fi.Mode(),
-		mine:     int(st.Uid) == os.Getuid(),
-		ownGroup: int(st.Gid) == os.Getgid(),
+		mode: fi.Mode(),
+		mine: int(st.Uid) == os.Getuid(),
+		root: st.Uid == 0,
+		gid:  int(st.Gid),
 	}, nil
 }

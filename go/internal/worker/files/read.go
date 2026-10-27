@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
-	"os"
 	"path/filepath"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -21,7 +20,7 @@ func (s *Service) read(path string, allowSensitive bool) result {
 	}
 	// resolved has no symlinks left, so Lstat sees the file itself. Checking
 	// first keeps a fifo or a device from being opened at all.
-	fi, err := os.Lstat(resolved)
+	fi, err := s.lstatResolved(resolved)
 	if err != nil {
 		return failure(codeFor(err))
 	}

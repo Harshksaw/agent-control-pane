@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -124,6 +125,11 @@ func LoadConfig(e *config.Env) (Config, error) {
 	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
 	if c.MaxTerminals < 1 || c.MaxTerminals > MaxTerminalsLimit {
 		return c, fmt.Errorf("RO_MAX_TERMINALS is %d; it must be between 1 and %d", c.MaxTerminals, MaxTerminalsLimit)
+	}
+	// A relative folder would match no resolved path, and so turn off the
+	// file browser's rule that git never runs under it (D-050).
+	if !filepath.IsAbs(c.RunsDir) {
+		return c, fmt.Errorf("RO_RUNS_DIR %q is relative; it must be an absolute path", c.RunsDir)
 	}
 	if c.WorkerID != "" && !ids.Valid(ids.Worker, c.WorkerID) {
 		return c, fmt.Errorf("RO_WORKER_ID %q is not a valid worker id (worker_ + 26 base32 chars)", c.WorkerID)

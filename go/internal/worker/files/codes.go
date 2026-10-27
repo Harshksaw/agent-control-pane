@@ -61,3 +61,20 @@ func swapped(path string, err error) error {
 	}
 	return err
 }
+
+// lstatResolved lstats a path that ResolvePath returned. A symlink there
+// was swapped in since resolving, and is refused as ELOOP
+// (CODE_OUTSIDE_ROOT), as the open would refuse it.
+func (s *Service) lstatResolved(path string) (fs.FileInfo, error) {
+	if s.resolvedHook != nil {
+		s.resolvedHook(path)
+	}
+	fi, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if fi.Mode()&fs.ModeSymlink != 0 {
+		return nil, syscall.ELOOP
+	}
+	return fi, nil
+}

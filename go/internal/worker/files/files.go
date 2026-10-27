@@ -18,6 +18,7 @@ package files
 import (
 	"context"
 	"log/slog"
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -69,6 +70,10 @@ type Config struct {
 	RunsDir string
 	// Git is the git program; empty means "git" on PATH.
 	Git string
+	// PasswdFile and GroupFile are where accounts are read from, once, to
+	// decide whether the worker's primary group is private (D-050). Empty
+	// means /etc/passwd and /etc/group. For tests.
+	PasswdFile, GroupFile string
 	// The limits below use the package's constants when zero.
 	MaxEntries      int
 	MaxPreviewBytes int
@@ -93,10 +98,15 @@ type Service struct {
 	// openHook, if set, runs just before a resolved file or folder is
 	// opened. For tests that swap something in after resolving.
 	openHook func(path string)
-	// meta stats a path for the repository ownership check, following a
-	// final symlink when follow is set; a test replaces it, since it cannot
-	// give a file to another user.
-	meta func(path string, follow bool) (fileMeta, error)
+	// resolvedHook, if set, runs just after a path is resolved, before
+	// anything looks at it. For tests that swap something in there.
+	resolvedHook func(path string)
+	// meta lstats a path for the repository checks; a test replaces it,
+	// since it cannot give a file to another user.
+	meta func(path string) (fileMeta, error)
+	// group is the worker's private group, or -1 when its primary group is
+	// shared or could not be decided (D-050). Decided once, in New.
+	group int
 
 	// ctx ends with Close; each connection's context derives from it.
 	ctx    context.Context
@@ -144,8 +154,18 @@ func New(cfg Config, log *slog.Logger) *Service {
 	if cfg.RunsDir == "" {
 		cfg.RunsDir = DefaultRunsDir
 	}
+	if cfg.PasswdFile == "" {
+		cfg.PasswdFile = passwdFile
+	}
+	if cfg.GroupFile == "" {
+		cfg.GroupFile = groupFile
+	}
+	group := privateGroup(cfg.PasswdFile, cfg.GroupFile, os.Getuid(), os.Getgid())
+	if group < 0 {
+		log.Info("the worker's primary group is not private: group-writable repositories get no git badges")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Service{cfg: cfg, log: log, meta: statMeta, ctx: ctx, cancel: cancel, slots: map[uint64]time.Time{}}
+	return &Service{cfg: cfg, log: log, meta: statMeta, group: group, ctx: ctx, cancel: cancel, slots: map[uint64]time.Time{}}
 }
 
 // Connected implements connection.Hooks. The service serves a connection
