@@ -431,7 +431,7 @@ One PR each, in this order:
       trees with symlinks (inside, outside, loop), a temp git repository with
       every git state, a truncated folder, a binary and an oversized file,
       under race.
-- [ ] F3 Control plane and API: the relay, joining parts with caps,
+- [x] F3 Control plane and API: the relay, joining parts with caps,
       deadlines, the per-worker limit, gateway routing, the welcome lists the
       feature, the two routes, `file_browser` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), offline, not

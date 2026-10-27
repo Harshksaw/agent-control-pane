@@ -17,6 +17,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
@@ -274,14 +275,19 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 	reg := gateway.NewRegistry()
 	bridge := terminals.NewBridge(terms, hub, reg, log)
 	streams := terminals.NewEndpoints(terms, hub, bridge, cfg.WebOrigins, log)
+	// The file browser (D-047): requests relayed to workers, nothing stored.
+	fileBrowser := files.New(func(ctx context.Context, workerID, accountID string) error {
+		_, err := svc.Get(ctx, workerID, accountID)
+		return err
+	}, reg, 0, log)
 
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Accounts: accts, Connections: reg,
+		Terminals: streams, Files: files.NewEndpoints(fileBrowser, log), Accounts: accts, Connections: reg,
 		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, DownloadURL: cfg.DownloadURL, Log: log,
 	})
-	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log)
+	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser)
 	mux.Handle("GET "+gateway.Path, gw)
 	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, gateway: gw, streams: streams}, nil
 }

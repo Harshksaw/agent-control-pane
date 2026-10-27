@@ -15,6 +15,7 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
@@ -38,6 +39,7 @@ func (p probe) Health(context.Context) error { return p.err }
 type envOptions struct {
 	db, ce       error    // database and context engine health
 	terminals    bool     // register the terminal routes
+	files        bool     // register the file browser routes
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
 	recheck      time.Duration // how often an open stream re-checks its session
@@ -49,6 +51,7 @@ type env struct {
 	st      *memory.Store
 	workers *workers.Service
 	terms   *terminals.Service
+	files   *files.Service
 	reg     *gateway.Registry
 	conns   *disconnects
 	accts   *accounts.Service
@@ -79,11 +82,19 @@ func newEnv(t *testing.T, o envOptions) *env {
 		hub := terminals.NewHub()
 		d.Terminals = terminals.NewEndpoints(terms, hub, terminals.NewBridge(terms, hub, reg, log), nil, log)
 	}
+	var fileBrowser *files.Service
+	if o.files {
+		fileBrowser = files.New(func(ctx context.Context, workerID, accountID string) error {
+			_, err := svc.Get(ctx, workerID, accountID)
+			return err
+		}, reg, 0, log)
+		d.Files = files.NewEndpoints(fileBrowser, log)
+	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, reg: reg, conns: conns, accts: accts}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, reg: reg, conns: conns, accts: accts}
 }
 
 // disconnects records the workers the API disconnects, then disconnects them.

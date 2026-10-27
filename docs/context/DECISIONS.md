@@ -1184,3 +1184,49 @@ worker never runs git inside a run's clone: a `git status` there ran the
 agent's `core.fsmonitor` as the worker. It fetches the run's commits with
 `--upload-pack` run as `ro-run`, computes diffs in its own repository, and
 removes run directories as `ro-run`.
+
+## D-050 · 2026-10-26 · The file browser trusts a repository only if no one else can write any folder on its paths; group-write only for a private group
+
+From the delta challenges of #102 (`a4ed89e`) and #103 (`0a00d3d`).
+
+- **Every folder from `/` down to the top level, the git dir, the common
+  dir and the config files, and those paths themselves,** must be owned by
+  the worker's uid or root, and not writable by others. A sticky folder
+  above (`/tmp`) may be group- and world-writable, since others cannot
+  rename the worker's entries in it; the checked paths themselves get no
+  such exception (a git dir others can write lets them add `commondir`). `lstat` on each component; a symlink among the resolved
+  components is `git.unavailable`. Checked on every listing, as before.
+- **Group-write is allowed only for the worker's private group:** its
+  primary group, when no other account in `/etc/passwd` has it as primary
+  and its `/etc/group` line lists no member but the worker. Decided once
+  at start; unreadable files or a shared group mean group-write is refused.
+- **A relative `RO_RUNS_DIR` is refused at start.**
+- **Amended 26 Oct, from the joint challenge of #102 (`206a5c2`) and #103
+  (`d5ff585`):**
+  - A path with a POSIX access ACL (`system.posix_acl_access`) whose
+    mask grants write (the group-write bit) counts as writable by others:
+    with an ACL the group bits are the mask, so a named user could write
+    (a foreign filter ran 278 times in 1,000 listings through
+    `user:nobody:rwx`).
+  - A `config`, `config.worktree` or `commondir` symlink is walked link
+    by link, and each link, not only the last target, passes the same
+    check: git follows the whole chain on every call.
+  - `commondir` in the git dir is a checked file, like `config`.
+  - Members listed only in `/etc/gshadow`, or a group password there, can
+    still `newgrp` into a private group; the worker cannot read gshadow.
+    An owner who does that has shared the group.
+
+**Why:** the pinned git calls run by path, so a user who can rename
+anything on the path can swap `.git` for a planted git dir between the
+checks and the calls: the challenger's `renameat2(RENAME_EXCHANGE)` loop
+had a foreign clean filter run as the worker 82 times in 1,000 listings,
+through a top level writable by others. Refusing every group-writable path
+would turn git off for every repository under Ubuntu's umask 002, but a
+shared primary group (`users`, `ro-runs`) would let any member edit
+`.git/config`. A private group is the common Ubuntu case and has only the
+worker in it.
+**Rules out:** trusting a repository by the ownership of its git dir
+alone; trusting any group-writable path because its group is the worker's
+primary group; reading accounts from NSS sources other than the two files
+(a host with LDAP accounts gives the worker a private primary group, or git
+badges stay off).

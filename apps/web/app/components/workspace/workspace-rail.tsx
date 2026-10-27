@@ -1,48 +1,15 @@
 "use client";
 
-import type { TerminalSession, Worker } from "@ro/api-client";
-import { CollapsibleSection } from "@ro/ui";
+import type { Worker } from "@ro/api-client";
+import { CollapsibleSection, cn } from "@ro/ui";
 
-import { formatAgentLabel } from "@/lib/agents";
+import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import { formatDuration, formatTimeAgo } from "@/lib/status";
 import { RAIL_ACTIVITY_KEY, RAIL_MACHINE_KEY } from "@/lib/workspace-layout";
 
 const RECENT_LIMIT = 5;
 const openByDefault = () => true;
-
-interface RecentEntry {
-  key: string;
-  label: string;
-  atMs: number;
-}
-
-// Session starts and exits and the worker's connect, newest first.
-function recentEntries(worker: Worker, sessions: TerminalSession[]): RecentEntry[] {
-  const entries: RecentEntry[] = [];
-  for (const s of sessions) {
-    const agent = formatAgentLabel(s.agent_type);
-    entries.push({
-      key: `${s.id}:start`,
-      label: `${agent} started`,
-      atMs: Date.parse(s.started_at),
-    });
-    if (s.ended_at) {
-      entries.push({ key: `${s.id}:end`, label: `${agent} exited`, atMs: Date.parse(s.ended_at) });
-    }
-  }
-  if (worker.session) {
-    entries.push({
-      key: `${worker.session.id}:connect`,
-      label: "worker connected",
-      atMs: Date.parse(worker.session.started_at),
-    });
-  }
-  return entries
-    .filter((e) => Number.isFinite(e.atMs))
-    .sort((a, b) => b.atMs - a.atMs)
-    .slice(0, RECENT_LIMIT);
-}
 
 const sectionTitle =
   "font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
@@ -51,16 +18,17 @@ const panel =
 
 interface WorkspaceRailProps {
   worker: Worker;
-  sessions: TerminalSession[];
+  /** The worker's activity, newest first (lib/agent-activity). */
+  activity: ActivityLine[];
   onShowActivity: () => void;
 }
 
 /** The terminal tab's side panel (§5.3, §11.2): Machine and Recent activity. */
-export function WorkspaceRail({ worker, sessions, onShowActivity }: WorkspaceRailProps) {
+export function WorkspaceRail({ worker, activity, onShowActivity }: WorkspaceRailProps) {
   const [machineOpen, setMachineOpen] = usePersistedToggle(RAIL_MACHINE_KEY, openByDefault);
   const [activityOpen, setActivityOpen] = usePersistedToggle(RAIL_ACTIVITY_KEY, openByDefault);
   const isOnline = worker.status === "online";
-  const recent = recentEntries(worker, sessions);
+  const recent = activity.slice(0, RECENT_LIMIT);
 
   return (
     <aside
@@ -132,7 +100,17 @@ export function WorkspaceRail({ worker, sessions, onShowActivity }: WorkspaceRai
           <ul className="space-y-2 font-mono text-[11px]">
             {recent.map((e) => (
               <li key={e.key} className="flex items-center justify-between gap-3">
-                <span className="truncate text-zinc-600 dark:text-zinc-400">{e.label}</span>
+                <span
+                  className={cn(
+                    "truncate",
+                    e.tone === "warning"
+                      ? "text-amber-700 dark:text-amber-400"
+                      : "text-zinc-600 dark:text-zinc-400",
+                  )}
+                  title={e.detail ? `${e.text}: ${e.detail}` : e.text}
+                >
+                  {e.text}
+                </span>
                 <span className="shrink-0 text-zinc-400" title={new Date(e.atMs).toLocaleString()}>
                   {formatTimeAgo(e.atMs)}
                 </span>

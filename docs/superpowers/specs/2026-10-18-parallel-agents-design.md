@@ -465,10 +465,19 @@ Backend, Claude Code, one PR each:
 
 UI, Gemini or Codex, after P5:
 
-- [ ] P8 Tabs, the "+ Agent" dialog with the folder picker, the tab menu
+- [x] P8 Tabs, the "+ Agent" dialog with the folder picker, the tab menu
       and its confirmations, pending and refused states, ended slots,
       Activity lines. Playwright with a mocked API: start a second agent in
       another folder and switch tabs; a busy folder disabled; a typed path
       refused inline; change an agent; end one; uninstalled agent disabled;
       limit, offline and `not_supported` states; 390 px with three tabs and
-      no horizontal scroll.
+      no horizontal scroll. Built by Claude Code (D-037). Choices beyond
+      the text above: the tab strip is hidden in focus mode (leave it to
+      switch tabs); a request the worker has not answered after 40 s shows
+      as "no answer"; a refusal dismissed in a browser stays dismissed
+      there; an extra tab whose agent exited by itself stays, with Start
+      again and Close, while one ended from the page closes; the folder
+      list puts free folders before taken ones within each group; the
+      Activity lines come from the sessions and `terminal_requests` until
+      the ledger timeline has an API (B4). The tab menu is a new `Menu` in
+      `@ro/ui`, with no new dependency.

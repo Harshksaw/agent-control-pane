@@ -19,3 +19,22 @@ export function formatAgentLabel(agentType: string | undefined | null): string {
       return agentType;
   }
 }
+
+/** The agents a worker can run, in the order the dashboard offers them (D-030, D-035). */
+export const KNOWN_AGENTS: readonly string[] = ["claude-code", "codex", "opencode"];
+
+export interface AgentChoice {
+  type: string;
+  label: string;
+  /** In the worker's capabilities.agents: found on its PATH when it connected. */
+  installed: boolean;
+}
+
+/** The known agents, then any other the worker reports, each marked installed or not. */
+export function agentChoices(installed: string[]): AgentChoice[] {
+  return [...KNOWN_AGENTS, ...installed.filter((a) => !KNOWN_AGENTS.includes(a))].map((type) => ({
+    type,
+    label: formatAgentLabel(type),
+    installed: installed.includes(type),
+  }));
+}

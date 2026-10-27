@@ -244,6 +244,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * One folder's entries on the worker, for the file browser (D-047).
+         * @description Read-only. The worker resolves the path, symlinks included, and lists
+         *     it only inside its projects root (RO_PROJECTS_DIR) or its workspace.
+         *     The control plane relays the answer and never stores or logs it.
+         *     Folders come first, then files, by name; at most 2,000 entries
+         *     (truncated). Inside a git repository, entries carry git badges and
+         *     the listing names the branch. The worker gives up after 8 seconds
+         *     (502 worker_error, for example a read stuck on a hung network file
+         *     system); no complete answer within 10 seconds is 504. Never cached
+         *     (Cache-Control: no-store).
+         */
+        get: operations["listFiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/{id}/files/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The start of one file on the worker, as text, for the file browser (D-047).
+         * @description Read-only, with the same path rules as listFiles. At most 512 KiB
+         *     are sent (truncated). A file with a NUL byte in its first 8 KiB is
+         *     binary: no text. A name that often holds secrets (.env, keys,
+         *     credentials) is refused with 409 confirm_sensitive unless
+         *     allow_sensitive=1; that guards against showing a secret by accident,
+         *     not against the agent, which can read the same file. Relayed, never
+         *     stored or logged, never cached.
+         */
+        get: operations["readFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{id}/restart": {
         parameters: {
             query?: never;
@@ -628,6 +682,12 @@ export interface components {
              *     does not list parallel_terminals in capabilities.features.
              */
             max_terminal_sessions?: number | null;
+            /**
+             * @description Only on GET /api/v1/workers/{id}. Whether the worker's connection
+             *     serves the file browser (D-047, listFiles and readFile): null while
+             *     the worker is offline, false for a worker that predates it.
+             */
+            file_browser?: boolean | null;
         };
         /**
          * @description A Lucide glyph. The Go list in domain/worker is checked against this enum.
@@ -740,6 +800,78 @@ export interface components {
             /** @description More than 200 folders were found. */
             truncated: boolean;
         };
+        DirectoryListing: {
+            /** @description The folder, resolved. */
+            path: string;
+            /** @description The worker's projects root, resolved. */
+            root: string;
+            /** @description The folder above path while that is still inside the projects root or the workspace; null at the top. */
+            parent: string | null;
+            /** @description The repository holding the folder, or null outside one. */
+            git: components["schemas"]["GitInfo"] | null;
+            /** @description Folders first, then files, by name, case-insensitively. */
+            entries: components["schemas"]["FileEntry"][];
+            /** @description The folder has more than 2,000 entries; the first 2,000 are listed. */
+            truncated: boolean;
+        };
+        GitInfo: {
+            repo_root: string;
+            /** @description Empty when HEAD is detached. */
+            branch: string;
+            /** @description HEAD's short commit hash. */
+            head: string;
+            /** @description Commits on the branch but not its upstream; 0 without one. */
+            ahead: number;
+            /** @description Commits on the upstream but not the branch; 0 without one. */
+            behind: number;
+            /** @description The branch tracks an upstream; without one, ahead and behind are 0 and mean nothing. */
+            has_upstream: boolean;
+            /** @description git failed or timed out: the entries have no git badges. */
+            unavailable: boolean;
+        };
+        FileEntry: {
+            name: string;
+            /** @description Absolute, for the next listFiles or readFile; null when invalid_name, since no path reaches it. */
+            path: string | null;
+            /**
+             * @description symlink: its target is missing or outside the projects root, and it is not followed. other: a socket, device or fifo.
+             * @enum {string}
+             */
+            kind: "directory" | "file" | "symlink" | "other";
+            /** @description Bytes, for files only; null otherwise. */
+            size: number | null;
+            /** Format: date-time */
+            modified_at: string | null;
+            /**
+             * @description The entry's own git state; null when clean or outside a repository.
+             * @enum {string|null}
+             */
+            git: "modified" | "added" | "untracked" | "renamed" | "conflicted" | null;
+            /** @description Matched by the repository's ignore rules. */
+            ignored: boolean;
+            /** @description A name that often holds secrets: readFile needs allow_sensitive=1. */
+            sensitive: boolean;
+            /** @description A symlink whose target is outside both the projects root and the workspace: not followed. */
+            outside_root: boolean;
+            /** @description A folder holding changed paths, deletions included. */
+            changed_inside: boolean;
+            /** @description The real name is not valid UTF-8 or holds a control character: name shows it with invalid sequences and control characters replaced by U+FFFD, and it cannot be opened. */
+            invalid_name: boolean;
+        };
+        FileContent: {
+            /** @description The file, resolved. */
+            path: string;
+            /** @description The file's size on disk, in bytes. */
+            size: number;
+            /** @description A NUL byte in the first 8 KiB: no text is sent. */
+            binary: boolean;
+            /** @description The file is larger than 512 KiB; text is its first 512 KiB. */
+            truncated: boolean;
+            /** @description The SHA-256, in lowercase hex, of all the file bytes the worker sent: the bytes text was made from, before invalid UTF-8 was replaced. The control plane checks it against those bytes and answers 502 worker_error on a mismatch. A binary file sends no bytes, so its sha256 is that of no bytes, e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855. */
+            sha256: string;
+            /** @description The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary. */
+            text: string | null;
+        };
         Problem: {
             type: string;
             title: string;
@@ -812,6 +944,69 @@ export interface components {
          *     or invalid_directory (not absolute and not starting with ~/).
          */
         TerminalUnprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No such worker, another account's, or no such file or folder (code not_found) */
+        FilesNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection), not_supported (the worker or its connection predates the file browser; update it), busy (four file requests to this worker are in flight already), confirm_sensitive (readFile only: a sensitive name without allow_sensitive=1). */
+        FilesConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8, or a query that cannot be parsed, such as one with a ";" or a bad %-escape; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character). */
+        FilesUnprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker's user cannot read it (code permission_denied) */
+        FilesForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, had a sha256 that does not match its bytes, or was too large (more than 4 MiB of listing replies, more than 512 KiB of file, or more parts than an answer of that size needs) (code worker_error) */
+        FilesWorkerError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker. */
+        FilesStuck: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No complete answer from the worker within 10 seconds (code worker_timeout) */
+        FilesTimeout: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1300,6 +1495,74 @@ export interface operations {
             };
             409: components["responses"]["TerminalConflict"];
             422: components["responses"]["TerminalUnprocessable"];
+        };
+    };
+    listFiles: {
+        parameters: {
+            query?: {
+                /** @description Absolute, or starting with ~/. Absent or empty lists the projects root. */
+                path?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The folder's entries */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryListing"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["FilesForbidden"];
+            404: components["responses"]["FilesNotFound"];
+            409: components["responses"]["FilesConflict"];
+            422: components["responses"]["FilesUnprocessable"];
+            502: components["responses"]["FilesWorkerError"];
+            503: components["responses"]["FilesStuck"];
+            504: components["responses"]["FilesTimeout"];
+        };
+    };
+    readFile: {
+        parameters: {
+            query: {
+                /** @description Absolute, or starting with ~/. */
+                path: string;
+                /** @description 1 when the owner confirmed showing a file with a sensitive name. */
+                allow_sensitive?: "1";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file's start */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileContent"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["FilesForbidden"];
+            404: components["responses"]["FilesNotFound"];
+            409: components["responses"]["FilesConflict"];
+            422: components["responses"]["FilesUnprocessable"];
+            502: components["responses"]["FilesWorkerError"];
+            503: components["responses"]["FilesStuck"];
+            504: components["responses"]["FilesTimeout"];
         };
     };
     restartTerminal: {

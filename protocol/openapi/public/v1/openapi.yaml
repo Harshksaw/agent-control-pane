@@ -377,6 +377,85 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409": { $ref: "#/components/responses/TerminalConflict" }
         "422": { $ref: "#/components/responses/TerminalUnprocessable" }
+  /api/v1/workers/{id}/files:
+    get:
+      operationId: listFiles
+      summary: One folder's entries on the worker, for the file browser (D-047).
+      description: |
+        Read-only. The worker resolves the path, symlinks included, and lists
+        it only inside its projects root (RO_PROJECTS_DIR) or its workspace.
+        The control plane relays the answer and never stores or logs it.
+        Folders come first, then files, by name; at most 2,000 entries
+        (truncated). Inside a git repository, entries carry git badges and
+        the listing names the branch. The worker gives up after 8 seconds
+        (502 worker_error, for example a read stuck on a hung network file
+        system); no complete answer within 10 seconds is 504. Never cached
+        (Cache-Control: no-store).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+        - name: path
+          in: query
+          required: false
+          description: Absolute, or starting with ~/. Absent or empty lists the projects root.
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The folder's entries
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryListing" }
+        "403": { $ref: "#/components/responses/FilesForbidden" }
+        "404": { $ref: "#/components/responses/FilesNotFound" }
+        "409": { $ref: "#/components/responses/FilesConflict" }
+        "422": { $ref: "#/components/responses/FilesUnprocessable" }
+        "502": { $ref: "#/components/responses/FilesWorkerError" }
+        "503": { $ref: "#/components/responses/FilesStuck" }
+        "504": { $ref: "#/components/responses/FilesTimeout" }
+  /api/v1/workers/{id}/files/content:
+    get:
+      operationId: readFile
+      summary: The start of one file on the worker, as text, for the file browser (D-047).
+      description: |
+        Read-only, with the same path rules as listFiles. At most 512 KiB
+        are sent (truncated). A file with a NUL byte in its first 8 KiB is
+        binary: no text. A name that often holds secrets (.env, keys,
+        credentials) is refused with 409 confirm_sensitive unless
+        allow_sensitive=1; that guards against showing a secret by accident,
+        not against the agent, which can read the same file. Relayed, never
+        stored or logged, never cached.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+        - name: path
+          in: query
+          required: true
+          description: Absolute, or starting with ~/.
+          schema: { type: string, minLength: 1, maxLength: 4096 }
+        - name: allow_sensitive
+          in: query
+          required: false
+          description: 1 when the owner confirmed showing a file with a sensitive name.
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The file's start
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/FileContent" }
+        "403": { $ref: "#/components/responses/FilesForbidden" }
+        "404": { $ref: "#/components/responses/FilesNotFound" }
+        "409": { $ref: "#/components/responses/FilesConflict" }
+        "422": { $ref: "#/components/responses/FilesUnprocessable" }
+        "502": { $ref: "#/components/responses/FilesWorkerError" }
+        "503": { $ref: "#/components/responses/FilesStuck" }
+        "504": { $ref: "#/components/responses/FilesTimeout" }
   /api/v1/sessions/{id}/restart:
     post:
       operationId: restartTerminal
@@ -704,6 +783,44 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    FilesNotFound:
+      description: No such worker, another account's, or no such file or folder (code not_found)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesConflict:
+      description: |
+        code is one of: worker_offline (no live connection), not_supported (the worker or its connection predates the file browser; update it), busy (four file requests to this worker are in flight already), confirm_sensitive (readFile only: a sensitive name without allow_sensitive=1).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesUnprocessable:
+      description: |
+        code is one of: invalid_path (not absolute and not starting with ~/, a control character (Unicode Cc: C0, DEL or C1), or not valid UTF-8, or a query that cannot be parsed, such as one with a ";" or a bad %-escape; refused before reaching the worker), outside_root (outside both the projects root and the workspace), not_a_directory (listFiles on a file), not_a_file (readFile on anything but a regular file), invalid_name (the path resolves to a name that is not valid UTF-8 or holds a control character).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesForbidden:
+      description: The worker's user cannot read it (code permission_denied)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesWorkerError:
+      description: The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, had a sha256 that does not match its bytes, or was too large (more than 4 MiB of listing replies, more than 512 KiB of file, or more parts than an answer of that size needs) (code worker_error)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesStuck:
+      description: |
+        code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    FilesTimeout:
+      description: No complete answer from the worker within 10 seconds (code worker_timeout)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     BadRequest:
       description: The body is malformed, or an email or password does not meet the rules
       content:
@@ -899,6 +1016,12 @@ components:
             at most, the main one included, while it is online with parallel
             terminals and sent a limit; null otherwise. A worker without parallel terminals
             does not list parallel_terminals in capabilities.features.
+        file_browser:
+          type: [boolean, "null"]
+          description: |
+            Only on GET /api/v1/workers/{id}. Whether the worker's connection
+            serves the file browser (D-047, listFiles and readFile): null while
+            the worker is offline, false for a worker that predates it.
     WorkerIconGlyph:
       type: string
       description: A Lucide glyph. The Go list in domain/worker is checked against this enum.
@@ -1036,6 +1159,81 @@ components:
               path: { type: string }
               git: { type: boolean }
         truncated: { type: boolean, description: "More than 200 folders were found." }
+    DirectoryListing:
+      type: object
+      required: [path, root, parent, git, entries, truncated]
+      properties:
+        path: { type: string, description: "The folder, resolved." }
+        root: { type: string, description: "The worker's projects root, resolved." }
+        parent:
+          type: [string, "null"]
+          description: "The folder above path while that is still inside the projects root or the workspace; null at the top."
+        git:
+          oneOf:
+            - $ref: "#/components/schemas/GitInfo"
+            - type: "null"
+          description: "The repository holding the folder, or null outside one."
+        entries:
+          type: array
+          description: "Folders first, then files, by name, case-insensitively."
+          items: { $ref: "#/components/schemas/FileEntry" }
+        truncated: { type: boolean, description: "The folder has more than 2,000 entries; the first 2,000 are listed." }
+    GitInfo:
+      type: object
+      required: [repo_root, branch, head, ahead, behind, has_upstream, unavailable]
+      properties:
+        repo_root: { type: string }
+        branch: { type: string, description: "Empty when HEAD is detached." }
+        head: { type: string, description: "HEAD's short commit hash." }
+        ahead: { type: integer, minimum: 0, description: "Commits on the branch but not its upstream; 0 without one." }
+        behind: { type: integer, minimum: 0, description: "Commits on the upstream but not the branch; 0 without one." }
+        has_upstream:
+          type: boolean
+          description: "The branch tracks an upstream; without one, ahead and behind are 0 and mean nothing."
+        unavailable: { type: boolean, description: "git failed or timed out: the entries have no git badges." }
+    FileEntry:
+      type: object
+      required: [name, path, kind, size, modified_at, git, ignored, sensitive, outside_root, changed_inside, invalid_name]
+      properties:
+        name: { type: string }
+        path:
+          type: [string, "null"]
+          description: "Absolute, for the next listFiles or readFile; null when invalid_name, since no path reaches it."
+        kind:
+          type: string
+          enum: [directory, file, symlink, other]
+          description: "symlink: its target is missing or outside the projects root, and it is not followed. other: a socket, device or fifo."
+        size:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Bytes, for files only; null otherwise."
+        modified_at: { type: [string, "null"], format: date-time }
+        git:
+          type: [string, "null"]
+          enum: [modified, added, untracked, renamed, conflicted, null]
+          description: "The entry's own git state; null when clean or outside a repository."
+        ignored: { type: boolean, description: "Matched by the repository's ignore rules." }
+        sensitive: { type: boolean, description: "A name that often holds secrets: readFile needs allow_sensitive=1." }
+        outside_root: { type: boolean, description: "A symlink whose target is outside both the projects root and the workspace: not followed." }
+        changed_inside: { type: boolean, description: "A folder holding changed paths, deletions included." }
+        invalid_name:
+          type: boolean
+          description: "The real name is not valid UTF-8 or holds a control character: name shows it with invalid sequences and control characters replaced by U+FFFD, and it cannot be opened."
+    FileContent:
+      type: object
+      required: [path, size, binary, truncated, sha256, text]
+      properties:
+        path: { type: string, description: "The file, resolved." }
+        size: { type: integer, minimum: 0, description: "The file's size on disk, in bytes." }
+        binary: { type: boolean, description: "A NUL byte in the first 8 KiB: no text is sent." }
+        truncated: { type: boolean, description: "The file is larger than 512 KiB; text is its first 512 KiB." }
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: "The SHA-256, in lowercase hex, of all the file bytes the worker sent: the bytes text was made from, before invalid UTF-8 was replaced. The control plane checks it against those bytes and answers 502 worker_error on a mismatch. A binary file sends no bytes, so its sha256 is that of no bytes, e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855."
+        text:
+          type: [string, "null"]
+          description: "The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary."
     Problem:
       type: object
       required: [type, title, status]
