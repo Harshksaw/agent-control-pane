@@ -14,6 +14,8 @@ export interface HeaderActivity {
   sessionStatus: TerminalSessionStatus | null;
   lastOutputUnixMs?: number | undefined;
   endedAt?: string | null | undefined;
+  /** Shown instead of the activity dot for an agent not running yet: "starting…". */
+  note?: string | undefined;
 }
 
 interface WorkspaceHeaderProps {
@@ -115,13 +117,22 @@ export function WorkspaceHeader({
           <span className="text-xs font-semibold text-zinc-900 sm:text-sm dark:text-zinc-100">
             {agentLabel}
           </span>
-          <ActivityDot
-            workerStatus={worker.status}
-            sessionStatus={activity.sessionStatus}
-            lastOutputUnixMs={activity.lastOutputUnixMs}
-            endedAt={activity.endedAt}
-            lastHeartbeatAt={worker.session?.last_heartbeat_at}
-          />
+          {activity.note ? (
+            <span
+              data-testid="header-agent-note"
+              className="font-mono text-xs text-zinc-500 dark:text-zinc-400"
+            >
+              {activity.note}
+            </span>
+          ) : (
+            <ActivityDot
+              workerStatus={worker.status}
+              sessionStatus={activity.sessionStatus}
+              lastOutputUnixMs={activity.lastOutputUnixMs}
+              endedAt={activity.endedAt}
+              lastHeartbeatAt={worker.session?.last_heartbeat_at}
+            />
+          )}
         </div>
       </div>
 
