@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-27, early (**production** runs `14a1c3a`; `main` has #101 and #100, **not deployed yet**. **Ready to merge (owner), in this order: #103** `fea8a4e` (spec), **#102** `de113a6` (F2 worker, D-050), **#104** `b7f0533` (U18 full width). All challenges passed; they merge cleanly in sequence. After #102 merges, tick F2 in the spec on `main`. U13 sidebar starts after #104 merges. Before: see the log)
+Last updated: 2026-10-27, evening (**production** runs `14a1c3a`; `main` at `ea67d27` has all of #100–#104, **not deployed yet**. Zero open PRs. **Claude's next:** file-browser F4 end-to-end tests, then F5/F6. **Owner's next:** deploy `main`, VPS CI install (C5). Before: see the log)
 
 ## Where we are
 
