@@ -145,7 +145,7 @@ Home agent's delegation tools wait for them. The owner's worker runs as
 `RO_PROJECTS_DIR` readable by that user.
 Production runs `main` at `14a1c3a` (deployed 26 Oct, 22:24 PDT); workers are offered v0.3.0.
 
-**P8 follow-up (Claude Code, API contract):** expose the wire's
+**P8 follow-up (Claude Code, API contract; designed 27 Oct as D-051, build after F4 merges):** expose the wire's
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
 `TerminalSession` in the public OpenAPI, so the web matches a start to its
 session exactly instead of by agent and folder (a folder reached through a

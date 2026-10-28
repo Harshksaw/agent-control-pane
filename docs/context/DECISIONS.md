@@ -1233,3 +1233,31 @@ alone; trusting any group-writable path because its group is the worker's
 primary group; reading accounts from NSS sources other than the two files
 (a host with LDAP accounts gives the worker a private primary group, or git
 badges stay off).
+
+## D-051 · 2026-10-27 · A TerminalSession records the request that started it
+
+From #101's challenge (25 Oct): the web matches a start request to its
+session by agent and folder, which fails for a folder reached through a
+symlink or typed with `~/`.
+
+- **`terminal_sessions.start_request_id`** (migration 00007,
+  `text NOT NULL DEFAULT ''`): the `treq_` of the start or restart request
+  whose `SessionAnnounce.start_request_id` created the row. Set once, in the
+  same transaction as `EnsureTerminalSession`; an announce for an existing
+  row never changes it. `''` for main sessions, sessions found on reconnect
+  and rows from before 00007. No index: it is read with the worker's
+  sessions, never looked up on its own.
+- **API:** `TerminalSession.start_request_id`, required, a string, empty or
+  `^treq_[0-9a-z]{26}$`. Additive in OpenAPI and `@ro/api-client`; no
+  protobuf change (field 5 of `SessionAnnounce` already carries it).
+- **The web** matches a start by `start_request_id` once the API has it, and
+  keeps the agent-and-folder match only for an empty value.
+
+**Why:** the announce already carries the id and the event ledger already
+stores it, but a session list must not be built by scanning events. A
+column fixed at creation is the smallest durable answer, and makes the
+worker's home folder unnecessary in the API.
+**Rules out:** keeping the request in memory after its announce (lost on a
+control-plane restart, and requests are dropped once announced); matching
+by resolved folder in the browser; putting the worker's home folder in the
+API for this.

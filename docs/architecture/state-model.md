@@ -76,6 +76,12 @@ agent or folder ends the row and creates a new one; the new announce names
 the row it replaces, and both happen in one transaction. The worker's
 project list is held in memory, never stored.
 
+Since D-051 the row also records `start_request_id`: the start or restart
+request (`treq_...`) whose announce created it, or `''` for a main session,
+a session found on reconnect, or a row older than D-051. It is fixed when
+the row is created, like `agent_type`, and lets the browser find the session
+its request started without matching by agent and folder.
+
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
 either — only the number of bytes sent, in the event ledger.
