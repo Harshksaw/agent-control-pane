@@ -416,10 +416,12 @@ width:
   it grows on a wide screen instead of leaving dead space beside the
   terminal, which takes the rest.
 - **Reading widths stay narrow on purpose:** the empty fleet state, the
-  login, sign-up and connect cards, and the landing and `/install` text
-  keep their `max-w-*`, because long lines are hard to read.
+  fleet load-error state, the login, sign-up and connect cards, and the
+  landing and `/install` text keep their `max-w-*`, because long lines are
+  hard to read.
 - Checked at 390, 768, 1024, 1440 and 1920 px: no horizontal scroll, no
-  empty band wider than the gutter on either side of a signed-in page.
+  empty band wider than the gutter on either side of a signed-in page,
+  except the reading-width pages and states listed above.
 
 ### 11.2 Worker workspace: the terminal gets the screen
 
@@ -537,7 +539,7 @@ Rules:
       `worker_version` as semver, link to the update command on
       `/install`. Hidden when the file is missing (self-hosted, dev) or
       every worker is current.
-- [ ] U18 Full width (§11.1, revised 18 Oct): drop `max-w-7xl` from the
+- [x] U18 Full width (§11.1, revised 18 Oct): drop `max-w-7xl` from the
       top bar and page area, the auto-fill fleet grid, the clamped rail
       width; keep reading widths narrow. Playwright at 390, 1440 and
       1920 px: no horizontal scroll, and at 1920 px the fleet grid spans
