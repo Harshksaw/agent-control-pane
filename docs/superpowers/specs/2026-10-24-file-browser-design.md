@@ -688,7 +688,7 @@ One PR each, in this order:
       supported, busy, timeout, a `part` gap, a `sha256` mismatch, 503
       `files_stuck`, an unknown code, each worker error, and a reply from
       another connection than the call's is dropped.
-- [ ] F4 End-to-end (`go/internal/e2e`): list, open a folder, read a file
+- [x] F4 End-to-end (`go/internal/e2e`): list, open a folder, read a file
       through a real worker; a 512 KiB preview while heartbeats keep flowing;
       a disconnect mid-reply.
 - [ ] F5 Browser: the Explorer panel, preview, badges, folder menu, the
