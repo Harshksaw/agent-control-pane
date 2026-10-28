@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-27, evening (**production** runs `14a1c3a`; `main` at `ea67d27` has all of #100–#104, **not deployed yet**. Zero open PRs. **Claude's next:** file-browser F4 end-to-end tests, then F5/F6. **Owner's next:** deploy `main`, VPS CI install (C5). Before: see the log)
+Last updated: 2026-10-28 (**production** runs `43df7b4`, deployed 28 Oct 02:21Z by the owner: all of #100–#104, three workers back within a second. **F4 in #105**, challenge running; then D-051. **Owner's next:** the token in `/etc/ro-ci/github-token` on this host, then the VPS CI install (C5). Before: see the log)
 
 ## Where we are
 
@@ -143,7 +143,7 @@ is a spike that spends model quota and needs the owner's go-ahead). Then steps 5
 Home agent's delegation tools wait for them. The owner's worker runs as
 `ro-agent`, so its projects must sit under `/home/ro-agent` or in
 `RO_PROJECTS_DIR` readable by that user.
-Production runs `main` at `14a1c3a` (deployed 26 Oct, 22:24 PDT); workers are offered v0.3.0.
+Production runs `main` at `43df7b4` (deployed 27 Oct, 19:21 PDT); workers are offered v0.3.0.
 
 **P8 follow-up (Claude Code, API contract; designed 27 Oct as D-051, build after F4 merges):** expose the wire's
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
