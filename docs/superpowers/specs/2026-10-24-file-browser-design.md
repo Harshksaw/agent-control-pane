@@ -583,7 +583,7 @@ finish; otherwise restart the worker."
 | A huge folder (`node_modules`) | First 2,000 entries, sorted, "more not shown" |
 | A huge repository, slow `git status` | Listing without badges after 3 s, `git.unavailable` |
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
-| The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
+| The worker disconnects mid-reply | 409 `worker_offline` if the control plane had not accepted the first part (one still in flight when a newer connection retires the old one is dropped, so also 409), else 504 |
 | A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed; opening it is 422 `outside_root` |
 | A repository whose config another user controls (a run's clone, a `gitdir:` or worktree pointing at a not-owned git dir, or one group-writable by another group) | Listing without badges, `git.unavailable`; no git runs after `rev-parse` |
 | An agent plants `D/.git`, with its own clean filter, in a writable folder `D` inside a checked repository | Not used: `status` and `check-ignore` are pinned to the checked git dir and top level; the filter never runs |
