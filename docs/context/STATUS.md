@@ -165,7 +165,7 @@ that unnecessary.
 2. **Owner: install the VPS CI (C5 part 1):** the fine-grained token, then
    `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` from an
    up-to-date `main`, with the first-install checklist in
-   `infra/ci/README.md`. Remove the stale D-033 `ro-deploy` user (commands
+   `infra/ci/README.md`. **Done 27 Oct:** the stale D-033 `ro-deploy` user and the container on :5434 are removed (commands
    in #91). #91 is merged, so this can go ahead.
 3. **C5 part 2 (Claude Code):** the VPS signing key's public half into
    `keys.go`; branch protection takes `ro-ci`'s statuses.
