@@ -1474,8 +1474,8 @@ export enum DirectoryListing_Kind {
   FILE = 2,
 
   /**
-   * A symlink whose target is missing, or outside both the projects root
-   * and the workspace.
+   * A symlink whose target is missing, loops, or is outside both the
+   * projects root and the workspace: not followed, and it cannot be opened.
    *
    * @generated from enum value: KIND_SYMLINK = 3;
    */
@@ -1574,7 +1574,8 @@ export type GitInfo = Message<"orchestrator.worker.v1.GitInfo"> & {
   behind: number;
 
   /**
-   * git failed or timed out: the listing has no badges.
+   * git failed, timed out, or was not safe to run (the repository's config
+   * is not the worker's alone): the listing has no badges.
    *
    * @generated from field: bool unavailable = 6;
    */
@@ -1722,8 +1723,9 @@ export enum FilesError_Code {
   SENSITIVE = 6,
 
   /**
-   * All 4 of the worker's file slots are taken; try again shortly. The
-   * slots belong to the worker, not to a connection.
+   * All 4 of the worker's file slots are taken, not all of their holders
+   * past their 8 s deadline; try again shortly. The slots belong to the
+   * worker, not to a connection.
    *
    * @generated from enum value: CODE_BUSY = 7;
    */
@@ -1745,9 +1747,10 @@ export enum FilesError_Code {
   INVALID_NAME = 9,
 
   /**
-   * All 4 slots are held by reads past their deadline, blocked in the
-   * file system (a hung network mount): nothing more is served until one
-   * returns or the worker restarts.
+   * All 4 slots are held and every holder, listing or read, is past its
+   * deadline (its start + 8 s, decided when the request is admitted),
+   * blocked in the file system (a hung network mount): nothing more is
+   * served until one returns or the worker restarts.
    *
    * @generated from enum value: CODE_STUCK = 10;
    */

@@ -440,8 +440,8 @@ message DirectoryListing {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    // A symlink whose target is missing, or outside both the projects root
-    // and the workspace.
+    // A symlink whose target is missing, loops, or is outside both the
+    // projects root and the workspace: not followed, and it cannot be opened.
     KIND_SYMLINK = 3;
     // A socket, device or fifo.
     KIND_OTHER = 4;
@@ -467,7 +467,8 @@ message GitInfo {
   string head = 3;
   int32 ahead = 4;
   int32 behind = 5;
-  // git failed or timed out: the listing has no badges.
+  // git failed, timed out, or was not safe to run (the repository's config
+  // is not the worker's alone): the listing has no badges.
   bool unavailable = 6;
   // HEAD's branch has an upstream; ahead and behind count against it.
   // False: both are 0 and mean nothing.
@@ -507,17 +508,19 @@ message FilesError {
     CODE_PERMISSION_DENIED = 5;
     // A sensitive name without allow_sensitive.
     CODE_SENSITIVE = 6;
-    // All 4 of the worker's file slots are taken; try again shortly. The
-    // slots belong to the worker, not to a connection.
+    // All 4 of the worker's file slots are taken, not all of their holders
+    // past their 8 s deadline; try again shortly. The slots belong to the
+    // worker, not to a connection.
     CODE_BUSY = 7;
     // Anything else, including the worker's own 8 s deadline.
     CODE_FAILED = 8;
     // The path resolves to a name that is not valid UTF-8 or holds a
     // control character.
     CODE_INVALID_NAME = 9;
-    // All 4 slots are held by reads past their deadline, blocked in the
-    // file system (a hung network mount): nothing more is served until one
-    // returns or the worker restarts.
+    // All 4 slots are held and every holder, listing or read, is past its
+    // deadline (its start + 8 s, decided when the request is admitted),
+    // blocked in the file system (a hung network mount): nothing more is
+    // served until one returns or the worker restarts.
     CODE_STUCK = 10;
   }
 }

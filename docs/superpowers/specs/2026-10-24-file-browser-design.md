@@ -121,7 +121,7 @@ message DirectoryListing {
     KIND_UNSPECIFIED = 0;
     KIND_DIRECTORY = 1;
     KIND_FILE = 2;
-    KIND_SYMLINK = 3;          // target missing, or outside both the root and the workspace
+    KIND_SYMLINK = 3;          // target missing, looping, or outside both the root and the workspace; cannot be opened
     KIND_OTHER = 4;            // socket, device, fifo
   }
   enum GitState {
@@ -140,7 +140,7 @@ message GitInfo {
   string head = 3;             // short commit hash
   int32 ahead = 4;
   int32 behind = 5;
-  bool unavailable = 6;        // git failed or timed out; no badges
+  bool unavailable = 6;        // git failed, timed out, or was not safe to run (§4.2); no badges
   bool has_upstream = 7;       // false: ahead and behind are 0 and mean nothing
 }
 
@@ -166,10 +166,10 @@ message FilesError {
     CODE_NOT_A_FILE = 4;
     CODE_PERMISSION_DENIED = 5;  // the worker's user cannot read it
     CODE_SENSITIVE = 6;          // a sensitive name without allow_sensitive
-    CODE_BUSY = 7;               // the worker's 4 slots are taken; try again
+    CODE_BUSY = 7;               // the worker's 4 slots are taken, not all past their deadline; try again
     CODE_FAILED = 8;             // anything else, the worker's 8 s deadline included
     CODE_INVALID_NAME = 9;       // resolves to a name not UTF-8 or with a control character
-    CODE_STUCK = 10;             // all 4 slots held by reads blocked past their deadline
+    CODE_STUCK = 10;             // all 4 slots held, every holder past its start + 8 s
   }
 }
 ```
@@ -203,31 +203,191 @@ without the directory requirement: expand `~/`, require an absolute path,
 `filepath.Clean`, `EvalSymlinks`, then require it inside the resolved root or
 workspace. A missing path is `CODE_NOT_FOUND`.
 
+**Opening.** `ResolvePath` resolves every component first (`EvalSymlinks`);
+the open then refuses a last component that has become a symlink since:
+
+- A file is opened `O_RDONLY|O_NOFOLLOW|O_NONBLOCK`, then `fstat` on that
+  handle must show a regular file, else `CODE_NOT_A_FILE`. With
+  `O_NONBLOCK`, a FIFO swapped in after resolving cannot block the open.
+- A folder is opened `O_RDONLY|O_DIRECTORY|O_NOFOLLOW` and read from that
+  handle.
+- If an open fails with `ELOOP` or `ENOTDIR`, or `EvalSymlinks` fails with
+  "too many links", the worker `lstat`s the path. A symlink there, or an
+  `lstat` that fails with `ELOOP`, is `CODE_OUTSIDE_ROOT`, the same code as
+  a symlink whose target is outside both the root and the workspace.
+  Otherwise `ENOTDIR` is `CODE_NOT_A_DIRECTORY`. Both errors are needed:
+  `O_DIRECTORY|O_NOFOLLOW` on a symlink gives `ENOTDIR`, and Go's
+  `EvalSymlinks` loop error is not `syscall.ELOOP`.
+- `O_NOFOLLOW` covers only the last component. An earlier folder swapped
+  for a symlink between resolving and opening is followed. That race is
+  accepted: the root guards against mistakes, not against the agent (§3).
+
 **Listing** (`ListDirectory`):
 
-- `os.ReadDir` on the resolved folder; `Lstat` each entry. A symlink is
-  resolved: if its target is inside the projects root or the workspace it
-  is shown as what it points to; otherwise as `KIND_SYMLINK` with
-  `outside_root`, and it cannot be opened.
+- The folder's entries are read from its handle; `Lstat` each entry. A
+  symlink is resolved: if its target is inside the projects root or the
+  workspace it is shown as what it points to. A symlink whose target is
+  missing, loops, or is outside both is `KIND_SYMLINK`, with no target:
+  shown, not followed, and it cannot be opened. `outside_root` is set when
+  the target is outside.
 - `.git` is never listed. Other dot-files are listed (`.env`, `.github`).
 - Folders first, then everything else (files, symlinks that are not
   followed, sockets); names compared case-insensitively.
 - At most `MaxEntries` = 2,000 entries, cut after sorting, `truncated` set.
-- **Git.** If the folder is inside a repository (`git rev-parse
-  --show-toplevel`, cached per folder for 60 s):
-  - `git status --porcelain=v2 -z --branch --untracked-files=all -- <folder>`
-    gives the branch, ahead and behind (with `has_upstream`), and each
-    changed path. An entry gets
-    the state of its own path; a folder gets `changed_inside` when any changed
-    path, deletions included, lies under it.
+- **Git.** If the folder is inside a repository that passes the checks in
+  "Running git safely" below, two calls follow. Both are pinned to the
+  repository that was checked (rule 3):
+  - `git status --porcelain=v2 -z --branch --untracked-files=all
+    --ignore-submodules=all -- <folder>` gives the branch, ahead and behind
+    (with `has_upstream`), and each changed path. An entry gets the state
+    of its own path; a folder gets `changed_inside` when any changed path,
+    deletions included, lies under it.
   - `git check-ignore --stdin -z`, fed only the listed names, sets
     `ignored`.
-  - The git commands of one listing share one 3 s budget, a cache miss
-    included, so a listing stays well inside the 8 s deadline. On failure or
-    when the budget runs out the listing is sent without badges and
-    `git.unavailable` is set.
+  - A folder outside any repository has `git` unset: no badges, and not an
+    error. Any other failure, a failed check, or the budget running out
+    (`rev-parse` included, when it is not known whether this is a
+    repository), sends the listing without badges and `git.unavailable`
+    set.
 - Git output is repository data from the `git` program, not agent terminal
   output, so the parsing rule holds (as in the dashboard spec §9).
+
+**Running git safely.** A repository's config can run commands as whoever
+runs git: `core.fsmonitor`, hooks such as `post-index-change`, and a
+`filter.<name>.clean` that `.gitattributes` selects. D-049's finding S8
+showed an agent using that against the worker. Checked on git 2.43:
+`status` runs `core.fsmonitor`, and `post-index-change` without
+`--no-optional-locks`; `check-ignore` runs `core.fsmonitor`; and a clean
+filter runs during `status` even with every flag below. No flag stops
+that. The control is not running git where someone else controls the
+config. A top level the worker owns is not enough: a run's clone is the
+worker's but group-writable by `ro-runs` (D-049), a `.git` file can point
+(`gitdir:`) at a git dir elsewhere, a linked worktree reads the config in
+its common dir, and an agent can plant a `.git` of its own in any folder
+it can write inside a checked repository. So:
+
+1. **Never under `RO_RUNS_DIR`.** No git runs for a folder at or under the
+   resolved `RO_RUNS_DIR`; such a listing has `git` unset. A relative
+   `RO_RUNS_DIR` is refused when the worker starts, since it would match
+   no absolute path and so turn this rule off. D-049: the
+   worker never runs git inside a run's clone.
+2. **One `rev-parse` finds the repository.** `git rev-parse
+   --show-toplevel --absolute-git-dir --git-common-dir` in the folder. It
+   reads the config but runs nothing from it. It must print exactly three
+   lines, else `git.unavailable`; the common dir, which may be relative, is
+   resolved against the folder. "not a git repository", or "invalid
+   gitfile format" (a stray or invalid `.git` file), means `git` unset, not
+   an error. Any other failure, git's own "dubious ownership" included, is
+   `git.unavailable`. It is the only call that discovers the repository.
+3. **The checks, then pinned calls.** Run on every listing; nothing is
+   cached. They are a few `stat` calls, inside the 3 s budget. One function
+   does them, and tests can replace it, since a test cannot create files
+   another uid owns. If any check fails, the listing is `git.unavailable`
+   and no other git command runs.
+   - `.git` at the top level is checked with `lstat`, because git does not
+     follow a `.git` symlink for its own ownership check: the worker's uid
+     must own it, whether it is a folder, a file or a symlink. No `.git` at
+     the top level (a `core.worktree` pointing elsewhere) is
+     `git.unavailable`.
+   - The worker's uid must own the top level, the git dir and the common
+     dir, as `rev-parse` resolved them (`lstat`).
+   - In both the git dir and the common dir, each of `config` and
+     `config.worktree` that exists, and `commondir` in the git dir, must
+     be owned by the worker's uid (a link in a chain may be root's; the
+     file it ends at must be the worker's). A symlink among them is walked link by
+     link, as git follows the whole chain on every call: each link and its
+     final target are checked (`lstat`), with the folders above each,
+     which must be real folders, not links. A link's own mode is ignored
+     (always 0777 on Linux); its folder decides who can replace it. At most
+     40 links. A target with `..` after a name (`d/../config`) is refused,
+     since cleaning it would skip the lookup of `d`. A missing file, at
+     either end of a chain, passes only if its folder is writable by no one
+     else, with no sticky exception: anyone can create an entry in `/tmp`.
+   - **No one else can write them or any folder above them (D-050).** The
+     pin is by path, so the checks only hold if no other user can rename
+     anything on those paths between the checks and the pinned calls (a
+     `RENAME_EXCHANGE` of `.git` with a planted git dir won that race 82
+     times in 1,000 listings). For the top level, the git dir, the common
+     dir and the config files, and for every folder from `/` down to each
+     of them (`lstat` on each component; a symlink among the resolved
+     components is `git.unavailable`):
+     - the owner is the worker's uid or root (the checked paths
+       themselves: the worker's uid, as above);
+     - not writable by others, and not group-writable unless the group is
+       the worker's **private** group;
+     - except a folder **above** with the sticky bit (`/tmp`, 1777), which
+       may be group- and other-writable, since no one else can rename the
+       worker's entries in it. The checked paths get no sticky exception:
+       a git dir others can write lets them add files git reads
+       (`commondir`).
+     - **ACLs:** a path with a POSIX access ACL (`system.posix_acl_access`)
+       whose mask grants write (the group-write bit) counts as writable by
+       others, whatever its group: with an ACL the group bits are the
+       mask, and a named user may hold the write.
+   - **A private group** is the worker's primary group when no other
+     account in `/etc/passwd` has it as its primary group and its
+     `/etc/group` line lists no member but the worker. The worker decides
+     this once at start; if it cannot read either file, or the group is
+     not private, group-write is refused. Ubuntu's default umask (002)
+     makes `.git` 775 and `config` 664 under the user's own private group,
+     so refusing every group-writable path would turn git off for every
+     repository; a shared group (`users`, or `ro-runs`, which has the run
+     user in it) is not private. Accounts from NSS sources other than these
+     files (LDAP) are not seen; such hosts should not give the worker a
+     shared primary group.
+   - None of them may lie at or under `RO_RUNS_DIR`.
+   - `include.path` and `includeIf` targets are not followed. An include
+     is the owner's choice, written in a config only the owner can change.
+
+   Every later call is pinned to what was checked: `git
+   --git-dir=<git dir> --work-tree=<top level>` with `GIT_COMMON_DIR` set
+   to the checked common dir, run in the top level, with
+   the listed folder's path relative to the top level as the pathspec (and
+   as the prefix of each name fed to `check-ignore`). The top level itself
+   is the pathspec `.`, since an empty pathspec is an error; `check-ignore`
+   echoes each name as it was fed, so its output is matched in that form.
+   `GIT_COMMON_DIR` matters for a linked worktree: git re-reads the path
+   written in `commondir` on every call, and a link on that path in a
+   folder others can write could be swapped after the checks (a foreign
+   filter ran 278 times in 1,000 listings, 26 Oct).
+   Pathspecs are literal (`--literal-pathspecs`), so a folder named `*` or
+   `:(exclude)x` is not read as a pattern. `check-ignore` refuses that flag
+   ("pathspec magic not supported"); it matches each fed name as a path,
+   not a pattern, and the `./` prefix keeps a name from being read as magic. Without the pin, git
+   would discover the repository again from the folder, and a `.git`
+   planted in a writable folder below the checked top level (with its own
+   `filter.<name>.clean`) would be used instead.
+
+   A filter, hook or fsmonitor defined in an accepted repository's own
+   config is the owner's. A filter there runs by design; the flags in rule
+   5 stop the others.
+4. **Never set `safe.directory`.** Every call passes `-c safe.directory=`:
+   the empty value resets any list from the owner's global or system
+   config, `safe.directory=*` included. So git's own ownership check stays
+   as a second layer on the one call that discovers the repository,
+   `rev-parse`. Pinned calls skip that check, which is why rule 3 comes
+   first.
+5. **Flags on every call:** `git --no-optional-locks -c safe.directory=
+   -c core.fsmonitor=false -c core.hooksPath=/dev/null`;
+   `--literal-pathspecs` on every call but `check-ignore`; and
+   `--ignore-submodules=all` on `status`. These are defence in depth, not
+   the control: a clean filter still runs. `--no-optional-locks` also keeps
+   the worker from taking `index.lock` in the owner's repository, where it
+   would fail the agent's own git commands.
+6. **Environment:** inherited `GIT_*` variables are dropped, so a `GIT_DIR`
+   or `GIT_CONFIG_*` in the worker's environment is ignored. `LC_ALL=C`
+   keeps the messages matched above in English, even when `LANGUAGE`
+   names a translation.
+7. **One 3 s budget per listing** covers every git call and the checks, so
+   a listing stays well inside the 8 s deadline. Each command runs in its
+   own process group, and the whole group is killed when its deadline
+   passes, so no child of git keeps running. Each command's deadline is the
+   budget's end minus its `cmd.WaitDelay`, so the kill and the wait, a
+   child holding stdout open included, end within the 3 s. The budget
+   bounds the git calls; a git stuck in the kernel (a hung network file
+   system) can outlast it, and so can a `stat` in the checks, which cannot
+   be interrupted. Those count against the 8 s deadline, and the held slot
+   covers them.
 
 **Names that are not UTF-8, or hold a control character**, are sent as the
 sanitizer below leaves them, with `invalid_name` set; they keep their kind,
@@ -249,7 +409,8 @@ index in `part`, from 0.
 
 **Reading** (`ReadFile`):
 
-- The resolved path must be a regular file, else `CODE_NOT_A_FILE`.
+- The opened handle must be a regular file ("Opening" above), else
+  `CODE_NOT_A_FILE`.
 - A sensitive name (§4.4) without `allow_sensitive` is `CODE_SENSITIVE`.
 - The first 8 KiB are checked for a NUL byte. If there is one, the reply
   has `binary` set and no data.
@@ -263,14 +424,21 @@ worker, shorter than the control plane's 10 s so that its answer arrives
 first: at the deadline it is answered `CODE_FAILED` "timed out". Its slot
 stays taken until the operation really returns, so a read blocked on a hung
 network file system keeps counting, and no reconnect frees it: at most 4
-such reads exist per worker process, never more. When all 4 slots are held
-by reads past their deadline, requests are refused with `CODE_STUCK`
-instead of `CODE_BUSY`: browsing on this worker is stopped until a read
-returns or the worker restarts, and the browser says so. The late result is
-dropped. Replies go on the data
+such operations exist per worker process, never more. A request is refused
+with `CODE_STUCK` if and only if all 4 slots are held and every holder,
+listing or read, is past its 8 s deadline; otherwise, when all are taken,
+with `CODE_BUSY`. This is decided at admission, under the slot lock, from
+each slot's start time: a holder is past its deadline when the time is
+after its start + 8 s. So `CODE_STUCK` never lags the "timed out" reply. With
+`CODE_STUCK`, browsing on this worker stops until an operation returns,
+when it resumes on its own, or the worker restarts; the browser says so.
+The late result is dropped. A reply goes only on the connection its request
+came on: a result that finishes after that connection closed is dropped,
+never sent on a newer connection. Replies go on the data
 queue, so heartbeats and announces keep their priority; a maximum-size
 preview is about eleven frames. Each part is built to stay within
-`MaxFilesPartBytes`. When a connection closes, replies still queued for it
+`MaxFilesPartBytes`, and the worker fills each part before it starts the
+next: the control plane's part caps (§4.3) rely on it. When a connection closes, replies still queued for it
 are dropped; the operations behind them keep their slots until they return.
 
 ### 4.3 Control plane
@@ -279,13 +447,26 @@ are dropped; the operations behind them keep their slots until they return.
   for the replies, and a 10 s deadline. The gateway routes `files_reply`
   frames to it by connection and request id: a reply from another
   connection than the one the call was sent on is dropped. It joins the
-  parts until `last`, refusing more than 4 MiB for a listing (the sum of the
-  parts' `proto.Size` of their `DirectoryListing`; 2,000 names of 255 bytes,
-  each byte turned into a 3-byte U+FFFD, stay well inside it) or 512 KiB of
-  file bytes, and answers the HTTP request. A reply whose `part` is not the
+  parts until `last` and answers the HTTP request. Everything a call keeps
+  is counted, so a worker cannot hold memory with parts that carry little:
+  - a listing: at most 4 MiB, the sum of each whole `FilesReply`'s
+    `proto.Size` (at least 1 each; 2,000 names of 255 bytes, each byte
+    turned into a 3-byte U+FFFD, stay well inside it), at most `MaxEntries`
+    = 2,000 entries across its parts (an empty entry is 2 bytes on the wire
+    but about 100 in memory), and at most 172 parts;
+  - a file: at most 512 KiB of file bytes, its parts' `proto.Size` at most
+    512 KiB plus one part, and at most 23 parts (a full preview takes
+    about 11).
+
+  The part caps are cap / (`MaxFilesPartBytes`/2) + 2: since the worker
+  fills each part, every part but the first and last carries more than half
+  a part of what the cap counts. Past any cap the call fails with 502
+  `worker_error`. A reply whose `part` is not the
   next index fails the call with 502 `worker_error` (an error reply is
-  accepted at any index). A reply for an unknown or finished call is
-  dropped.
+  accepted at any index). For a file it checks `sha256` against the joined
+  bytes; a mismatch is 502 `worker_error`. An error code it does not know
+  (`CODE_UNSPECIFIED`, or one from a newer worker) is 502 `worker_error`. A
+  reply for an unknown or finished call is dropped.
 - **Paths.** A requested path must be absolute or start with `~/`, hold no
   control character, and be valid UTF-8; anything else is 422
   `invalid_path`, and nothing is sent.
@@ -334,12 +515,12 @@ Errors are problem details with a `code` member, as in D-035 §4.8:
 | 409 | `busy` | Four calls in flight for this worker, or the worker's 4 slots are taken (`CODE_BUSY`) |
 | 409 | `confirm_sensitive` | A sensitive name without `allow_sensitive=1` |
 | 422 | `invalid_path` | Neither absolute nor `~/`, a control character, or not valid UTF-8; refused before sending |
-| 422 | `outside_root` | Outside the projects root and the workspace |
+| 422 | `outside_root` | Outside the projects root and the workspace; a symlink loop; a symlink swapped in after the path was resolved |
 | 422 | `not_a_directory` / `not_a_file` | The wrong kind for the route |
 | 422 | `invalid_name` | The path resolves to a name that is not valid UTF-8 or holds a control character |
 | 403 | `permission_denied` | The worker's user cannot read it |
-| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a checksum mismatch), or the worker's `CODE_FAILED`, its 8 s "timed out" included |
-| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by reads blocked in the file system; browsing returns when they end or the worker restarts |
+| 502 | `worker_error` | A malformed or oversized answer (more than 4 MiB of listing or 512 KiB of file, the wrong kind of part, a gap in `part`, a `sha256` mismatch), the worker's `CODE_FAILED` (its 8 s "timed out" included), or an error code the control plane does not know |
+| 503 | `files_stuck` | The worker's `CODE_STUCK`: its 4 file slots are held by operations blocked in the file system; browsing returns when they end or the worker restarts |
 | 504 | `worker_timeout` | No complete answer within 10 s |
 
 OpenAPI and `@ro/api-client` are regenerated (`task generate`).
@@ -362,14 +543,16 @@ when offline) so the UI knows before asking.
   repository's branch, and ahead/behind when it has an upstream.
 - **Badges:** M (modified), A (added), U (untracked), R (renamed), ! (conflicted).
   Folders holding changes get a dot. Ignored entries are dimmed. A
-  symlink outside the root and the workspace is shown with a link icon and
-  cannot be opened. A name with `invalid_name` is shown as sent (with �),
+  `symlink` entry (target missing, looping, or outside the root and the
+  workspace) is shown with a link icon and cannot be opened. A name with
+  `invalid_name` is shown as sent (with �),
   dimmed, with the tooltip "This name has characters that cannot be shown,
   so it cannot be opened here".
   A truncated folder ends with "Showing the first 2,000 entries".
-  Every name is shown isolated (`<bdi>`, or `unicode-bidi: isolate`), so a
-  right-to-left override in a name (`invoice\u202Etxt.exe`) cannot reorder
-  the text around it. The sanitizer keeps such characters; they are not Cc.
+  Every name and path is shown isolated (`<bdi>`, or `unicode-bidi:
+  isolate`): in the tree, the path bar, the preview header and error
+  details. So a right-to-left override in a name (`invoice\u202Etxt.exe`)
+  cannot reorder the text around it. The sanitizer keeps such characters; they are not Cc.
 - **Refresh:** a button; when the window regains focus; and when the active
   tab's agent goes from working to idle (its activity status), which is when
   files have usually just changed. No polling.
@@ -389,7 +572,8 @@ terminal stays mounted and connected), closed with Esc or its close button.
 **States:** "Update this worker to browse files" (`not_supported`), offline,
 busy (retry once after 1 s, then say so), timeout, worker error, permission
 denied, and stuck (`files_stuck`): "Reading files on this worker is stuck,
-probably on a network folder. Restart the worker to browse again."
+probably on a network folder. Browsing resumes on its own if those reads
+finish; otherwise restart the worker."
 
 ### 4.7 Failure cases
 
@@ -400,10 +584,13 @@ probably on a network folder. Restart the worker to browse again."
 | A huge repository, slow `git status` | Listing without badges after 3 s, `git.unavailable` |
 | A maximum-size preview while an agent prints a lot | Heartbeats keep flowing (control queue first); terminal output and preview share the data queue |
 | The worker disconnects mid-reply | 409 `worker_offline` if before the first part, else 504 |
-| A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed |
+| A symlink loop | `EvalSymlinks` fails; the entry is shown as `KIND_SYMLINK`, not followed; opening it is 422 `outside_root` |
+| A repository whose config another user controls (a run's clone, a `gitdir:` or worktree pointing at a not-owned git dir, or one group-writable by another group) | Listing without badges, `git.unavailable`; no git runs after `rev-parse` |
+| An agent plants `D/.git`, with its own clean filter, in a writable folder `D` inside a checked repository | Not used: `status` and `check-ignore` are pinned to the checked git dir and top level; the filter never runs |
+| `safe.directory=*` in the owner's global config | Reset by `-c safe.directory=`; git's own ownership check still applies to `rev-parse` |
 | A name that is not UTF-8 (`caf\xe9\xe8`) or holds a tab (`a\tb`) | Listed as `caf�` (one U+FFFD per run of invalid bytes) or `a�b` with `invalid_name`; opening a path that resolves to it is 422 `invalid_name`; the frame never fails |
 | `?path=` with bytes that are not UTF-8 (`%FF`) | 422 `invalid_path`; nothing reaches the worker |
-| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, across reconnects. Once all 4 slots are held so, requests get 503 `files_stuck` and the browser asks for a worker restart; the late result is dropped |
+| A read blocked on a hung network file system | The worker answers `CODE_FAILED` "timed out" at its 8 s deadline (502 `worker_error`); the slot stays taken until the read returns, across reconnects. Once all 4 slots are held so, requests get 503 `files_stuck`, and the browser says browsing resumes if the reads finish, else restart the worker; the late result is dropped |
 | A part lost on the way (a frame dropped as unencodable) | If a later part arrives, its index shows the gap: 502 `worker_error` at once. If the lost part was the last, nothing follows: 504 `worker_timeout` at 10 s. Never a listing with entries missing |
 | Worker on v0.3.0 | 409 `not_supported`; the panel says to update |
 
@@ -427,15 +614,80 @@ One PR each, in this order:
       feature; `task generate`; `buf breaking` clean.
 - [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the
-      connection; four in flight; the hello lists the feature. Tests on temp
-      trees with symlinks (inside, outside, loop), a temp git repository with
-      every git state, a truncated folder, a binary and an oversized file,
-      under race.
+      connection, each reply only on its request's connection; 4 slots per
+      worker process kept across reconnects, `CODE_BUSY` versus
+      `CODE_STUCK` decided at admission from each slot's start time, the 8 s
+      deadline; opening with `O_NOFOLLOW` and `fstat`, `ELOOP`, `ENOTDIR`
+      and "too many links" on a symlink as `CODE_OUTSIDE_ROOT`; running git
+      safely (§4.2: no git under `RO_RUNS_DIR`, one `rev-parse`, the
+      replaceable ownership check on every listing, pinned calls, the flags
+      with `-c safe.directory=`, the environment, one 3 s budget with
+      process groups); the
+      two-step sanitizer; `part` indexes; the hello lists the feature.
+      Tests, under race:
+      - Temp trees with symlinks (inside, outside, loop), a temp git
+        repository with every git state, a folder outside any repository, a
+        truncated folder, a binary and an oversized file.
+      - A FIFO, and a symlink swapped in after resolving (a file and a
+        folder): refused, never blocking; the swapped symlink and a loop
+        are `CODE_OUTSIDE_ROOT`.
+      - In an accepted repository, a hostile `core.fsmonitor` and a
+        `post-index-change` hook, each writing a marker file: no marker
+        after a listing (the flags stop them). A filter defined in an
+        accepted repository's own config runs by design, so it is not
+        tested there.
+      - A `filter.<name>.clean` selected by `.gitattributes`, writing a
+        marker file, in a rejected repository: no marker. Rejected means a
+        `config` group-writable by a group that is not private, a not-owned git dir (through the
+        replaceable check), or a `D/.git` planted inside a checked
+        repository, which the pinned calls do not use.
+      - A git dir, `config` or `config.worktree` not owned by the worker,
+        or group-writable by a group that is not private, and a `.git` symlink not owned by the worker:
+        `git.unavailable`, and no git command after `rev-parse`.
+      - A `.git` file whose `gitdir:` points at a not-owned git dir, and a
+        linked worktree whose common dir is not owned: `git.unavailable`.
+      - `rev-parse` output that is not exactly three lines, and git's
+        "dubious ownership": `git.unavailable`.
+      - `safe.directory=*` in a global config does not let a not-owned
+        repository through.
+      - A folder under `RO_RUNS_DIR`: `git` unset, and no git runs.
+      - `GIT_DIR` set in the worker's environment: ignored.
+      - `LANGUAGE` set to a translation: messages still matched, through
+        `LC_ALL=C`.
+      - A stray `.git` file that is not a valid gitfile: `git` unset.
+      - A folder named `*`, and one named `:(exclude)x`: badges and
+        `changed_inside` cover only that folder (literal pathspecs). The top
+        level lists with the pathspec `.`.
+      - No `.git` at the top level (`core.worktree` pointing elsewhere):
+        `git.unavailable`.
+      - A folder above, the top level, a git dir or `config` with an
+        access ACL whose mask grants write: `git.unavailable`, even when
+        its group is private.
+      - A `config` or `commondir` symlink whose middle link lies in a
+        folder others can write: `git.unavailable`. A sticky checked path
+        (a git dir with mode 1777): `git.unavailable`. A top level or git
+        dir owned by root: `git.unavailable` (root is trusted only for the
+        folders above).
+      - The swap race itself needs a second uid, which CI does not have:
+        it is covered by these rules' unit tests and was run by hand
+        (26 Oct: `renameat2` loops as `nobody`, 1,000 listings a case).
+      - A git dir or `config` group-writable by the worker's private
+        group: accepted. Group-writable by a shared group (another account
+        has it as primary, or `/etc/group` lists another member), or a top
+        level, a folder above it, or a folder above the git dir writable by
+        others: `git.unavailable`. A world-writable sticky folder above
+        (`/tmp`) is accepted.
+      - A git child that holds stdout open: cut off, and the listing
+        answered, within the 3 s budget.
+      - Blocked operations: busy, stuck, recovery; after a reconnect, a late
+        result is never sent on the new connection.
 - [x] F3 Control plane and API: the relay, joining parts with caps,
       deadlines, the per-worker limit, gateway routing, the welcome lists the
       feature, the two routes, `file_browser` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), offline, not
-      supported, busy, timeout, each worker error.
+      supported, busy, timeout, a `part` gap, a `sha256` mismatch, 503
+      `files_stuck`, an unknown code, each worker error, and a reply from
+      another connection than the call's is dropped.
 - [ ] F4 End-to-end (`go/internal/e2e`): list, open a folder, read a file
       through a real worker; a 512 KiB preview while heartbeats keep flowing;
       a disconnect mid-reply.
