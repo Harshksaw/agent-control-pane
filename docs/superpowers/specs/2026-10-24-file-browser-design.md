@@ -612,7 +612,7 @@ One PR each, in this order:
 
 - [x] F1 Protocol: the messages and fields in §4.1, the `file_browser`
       feature; `task generate`; `buf breaking` clean.
-- [ ] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
+- [x] F2 Worker: `internal/worker/files` (listing, git badges, reading, caps,
       sensitive names, symlinks) and `Roots.ResolvePath`; routed from the
       connection, each reply only on its request's connection; 4 slots per
       worker process kept across reconnects, `CODE_BUSY` versus

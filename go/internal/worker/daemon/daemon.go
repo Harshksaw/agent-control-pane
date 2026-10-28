@@ -16,6 +16,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -30,6 +31,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
@@ -58,6 +60,9 @@ type Config struct {
 	// ProjectsDir is the root the browser may choose agent folders under
 	// (RO_PROJECTS_DIR); empty means the home directory.
 	ProjectsDir string
+	// RunsDir is where supervised runs keep their clones (RO_RUNS_DIR,
+	// D-049). The file browser never runs git at or under it.
+	RunsDir string
 	// MaxTerminals is how many agents may run at once, the main one
 	// included (RO_MAX_TERMINALS, default 4).
 	MaxTerminals int
@@ -106,6 +111,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
+		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
 		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
 	}
 	c.Session = session.Config{
@@ -119,6 +125,11 @@ func LoadConfig(e *config.Env) (Config, error) {
 	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
 	if c.MaxTerminals < 1 || c.MaxTerminals > MaxTerminalsLimit {
 		return c, fmt.Errorf("RO_MAX_TERMINALS is %d; it must be between 1 and %d", c.MaxTerminals, MaxTerminalsLimit)
+	}
+	// A relative folder would match no resolved path, and so turn off the
+	// file browser's rule that git never runs under it (D-050).
+	if !filepath.IsAbs(c.RunsDir) {
+		return c, fmt.Errorf("RO_RUNS_DIR %q is relative; it must be an absolute path", c.RunsDir)
 	}
 	if c.WorkerID != "" && !ids.Valid(ids.Worker, c.WorkerID) {
 		return c, fmt.Errorf("RO_WORKER_ID %q is not a valid worker id (worker_ + 26 base32 chars)", c.WorkerID)
@@ -209,6 +220,12 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		}
 	}
 	slotsRunner := session.NewManager(mcfg, log)
+	// The file browser (D-047) needs the folders it may show.
+	var fileBrowser *files.Service
+	if mcfg.Roots != nil {
+		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
+		defer func() { _ = fileBrowser.Close() }()
+	}
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this worker has not joined an account (no %s in %s); run: ro-worker join --server https://<your domain> (and approve it in the browser), or use the code from Add worker with --code XXXX-XXXX",
@@ -250,7 +267,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
-			Features: helloFeatures(cfg.Executions != nil),
+			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
 			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
@@ -273,11 +290,15 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	defer restart(nil)
 	onWelcome := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
 
-	err = connection.Run(ctx, connection.Config{
+	connCfg := connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
 		MinBackoff: cfg.MinBackoff, MaxBackoff: cfg.MaxBackoff,
 		Session: slotsRunner, Executions: cfg.Executions, OnWelcome: onWelcome,
-	})
+	}
+	if fileBrowser != nil {
+		connCfg.Files = fileBrowser // never a nil *files.Service in the interface
+	}
+	err = connection.Run(ctx, connCfg)
 	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
 		return ErrRestartForUpdate
 	}
@@ -342,11 +363,14 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them.
-func helloFeatures(managedRuns bool) []string {
+// cannot run them, and file_browser only with the folders it may show.
+func helloFeatures(managedRuns, fileBrowser bool) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
+	}
+	if fileBrowser {
+		features = append(features, workerws.FeatureFileBrowser)
 	}
 	return features
 }
