@@ -38,6 +38,9 @@ message WorkerMessage {
     // File browser (D-047). Sent only on a connection where the hello and
     // the welcome both listed "file_browser".
     FilesReply files_reply = 15;
+    // Update control (D-056). Sent only on a connection where the hello and
+    // the welcome both listed "update_control".
+    UpdateStatus update_status = 16;
   }
 }
 
@@ -65,6 +68,9 @@ message ControlPlaneMessage {
     // File browser (D-047). Sent only on a connection where the hello and
     // the welcome both listed "file_browser".
     FilesRequest files_request = 15;
+    // Update control (D-056). Sent only on a connection where the hello and
+    // the welcome both listed "update_control".
+    UpdateCommand update_command = 16;
   }
 }
 
@@ -522,5 +528,75 @@ message FilesError {
     // blocked in the file system (a hung network mount): nothing more is
     // served until one returns or the worker restarts.
     CODE_STUCK = 10;
+  }
+}
+
+// Update control (D-056): the owner asks a worker, from the dashboard, to
+// look for an update or to install one. The command carries no binary, URL
+// or version. The worker updates only to the release the control plane
+// offers in its welcome (WorkerWelcome.worker_release), verifies the
+// signature itself, and still refuses a downgrade, a development build and a
+// release that failed to start here before (D-033). Listed as the feature
+// "update_control" in the hello and the welcome.
+message UpdateCommand {
+  // Made by the control plane. The UpdateStatus that answers carries it.
+  string request_id = 1;
+  Mode mode = 2;
+
+  enum Mode {
+    MODE_UNSPECIFIED = 0;
+    // Look at the offered release now and report. Installs only when the
+    // worker's own auto-update is on, as it would on a welcome.
+    MODE_CHECK = 1;
+    // As MODE_CHECK, and install a newer offered release even when
+    // auto-update is off. The owner's consent for this one update.
+    MODE_INSTALL = 2;
+  }
+}
+
+// Where a worker stands on updating. Sent after the welcome, when the state
+// changes, and as the answer to an UpdateCommand. Reported, not trusted: it
+// is shown to the owner and never decides anything on the control plane.
+message UpdateStatus {
+  // The request_id of the UpdateCommand this answers; empty when the worker
+  // reports on its own.
+  string request_id = 1;
+  State state = 2;
+  // The running ro-worker's version.
+  string current_version = 3;
+  // The release the control plane offered in the last welcome; empty if none.
+  string offered_version = 4;
+  // Why, in words for the owner: for WAITING_FOR_RUN, NOT_WRITABLE,
+  // FAILED_HERE and ERROR. May name a directory; never a secret.
+  string reason = 5;
+  // Whether the worker updates by itself (RO_AUTO_UPDATE is not "off").
+  bool auto_update = 6;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Running the offered release, or newer, or none is offered.
+    STATE_UP_TO_DATE = 1;
+    // A newer release is offered and will be installed.
+    STATE_PENDING = 2;
+    // A newer release is offered; a supervised run is active, so the worker
+    // waits and tries again every minute.
+    STATE_WAITING_FOR_RUN = 3;
+    // A newer release is offered; auto-update is off, so the owner must ask
+    // for MODE_INSTALL.
+    STATE_AUTO_UPDATE_OFF = 4;
+    // The worker cannot replace its own binary (a root install); the owner
+    // re-runs install.sh on the machine.
+    STATE_NOT_WRITABLE = 5;
+    // The offered release started badly here before and was rolled back.
+    STATE_FAILED_HERE = 6;
+    STATE_DOWNLOADING = 7;
+    // The new binary is in place and the worker is restarting.
+    STATE_RESTARTING = 8;
+    // A development build: it never updates.
+    STATE_DEV_BUILD = 9;
+    // This build has no release key, so it installs nothing.
+    STATE_NO_RELEASE_KEY = 10;
+    // The last attempt failed; the reason says how.
+    STATE_ERROR = 11;
   }
 }

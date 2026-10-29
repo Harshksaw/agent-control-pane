@@ -267,7 +267,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
-			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil),
+			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil, cfg.Binary != ""),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
 			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
@@ -288,7 +288,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 
 	ctx, restart := context.WithCancelCause(ctx)
 	defer restart(nil)
-	onWelcome := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
+	onWelcome, updates := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
 
 	connCfg := connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
@@ -297,6 +297,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	}
 	if fileBrowser != nil {
 		connCfg.Files = fileBrowser // never a nil *files.Service in the interface
+	}
+	if updates != nil {
+		connCfg.Updates = updates
 	}
 	err = connection.Run(ctx, connCfg)
 	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
@@ -312,43 +315,43 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 }
 
 // selfUpdate returns the welcome hook that records a finished update and
-// offers the release the control plane offers to the updater (D-033, D-040).
-func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) func(*workerv1.WorkerWelcome) {
+// offers the release the control plane offers to the updater (D-033, D-040),
+// and the hook that lets the owner ask for a check or an install from the
+// dashboard (D-056). Both are nil without a binary path to replace.
+func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) (func(*workerv1.WorkerWelcome), connection.Hooks) {
 	if cfg.Binary == "" {
-		return nil
+		return nil, nil
 	}
-	var u *update.Updater
 	keys := cfg.ReleaseKeys
 	if keys == nil {
 		keys = update.ReleaseKeys()
 	}
-	if cfg.AutoUpdate && len(keys) > 0 {
-		base := cfg.DownloadURL
-		if base == "" {
-			base = strings.TrimRight(serverURL, "/") + "/downloads"
-		}
-		var busy func() bool
-		if b, ok := cfg.Executions.(interface{ Busy() bool }); ok {
-			busy = b.Busy
-		}
-		u = update.New(ctx, update.Config{
-			Binary: cfg.Binary, StateDir: cfg.StateDir, DownloadBase: base,
-			Current: cfg.Version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-			Keys: keys, Busy: busy, Log: log,
-		}, func(string) { restart() })
-	} else if !cfg.AutoUpdate {
-		log.Info("auto-update is off (RO_AUTO_UPDATE=off)")
+	base := cfg.DownloadURL
+	if base == "" {
+		base = strings.TrimRight(serverURL, "/") + "/downloads"
 	}
+	var busy func() bool
+	if b, ok := cfg.Executions.(interface{ Busy() bool }); ok {
+		busy = b.Busy
+	}
+	u := update.New(ctx, update.Config{
+		Binary: cfg.Binary, StateDir: cfg.StateDir, DownloadBase: base,
+		Current: cfg.Version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
+		AutoUpdateOff: !cfg.AutoUpdate,
+		Keys:          keys, Busy: busy, Log: log,
+	}, func(string) { restart() })
+	if !cfg.AutoUpdate {
+		log.Info("auto-update is off (RO_AUTO_UPDATE=off); the dashboard's Update now still works")
+	}
+	control := newUpdateControl(u)
 	return func(w *workerv1.WorkerWelcome) {
 		if from, err := update.Registered(cfg.StateDir, cfg.Version); err != nil {
 			log.Warn("recording the update", slog.Any("error", err))
 		} else if from != "" {
 			log.Info("updated", slog.String("from", from), slog.String("to", cfg.Version))
 		}
-		if u != nil {
-			u.Offer(offeredRelease(w))
-		}
-	}
+		u.Offer(offeredRelease(w))
+	}, control
 }
 
 // offeredRelease is the release the control plane offers: worker_release
@@ -363,14 +366,18 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them, and file_browser only with the folders it may show.
-func helloFeatures(managedRuns, fileBrowser bool) []string {
+// cannot run them, file_browser only with the folders it may show, and
+// update_control only with a binary it can replace (D-056).
+func helloFeatures(managedRuns, fileBrowser, updateControl bool) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
 	}
 	if fileBrowser {
 		features = append(features, workerws.FeatureFileBrowser)
+	}
+	if updateControl {
+		features = append(features, workerws.FeatureUpdateControl)
 	}
 	return features
 }

@@ -55,8 +55,11 @@ type Config struct {
 	// https://cockpit.example.com/downloads. HTTPS, or http to loopback.
 	DownloadBase string
 	// Current is the running version.
-	Current      string
-	GOOS, GOARCH string
+	Current string
+	// AutoUpdateOff is RO_AUTO_UPDATE=off: a welcome only reports, and only
+	// Recheck(true) installs (D-056).
+	AutoUpdateOff bool
+	GOOS, GOARCH  string
 	// Keys are the trusted release keys; with none, nothing is installed.
 	Keys []ed25519.PublicKey
 	// Busy reports whether a supervised execution is running. Optional.
@@ -76,6 +79,9 @@ type Updater struct {
 	applied  bool // swapped in; waiting for the restart
 	timer    *time.Timer
 	reported map[string]bool // reasons already logged, so reconnects stay quiet
+	offered  string          // the release the last welcome offered
+	status   Status
+	watch    func(Status)
 }
 
 // New returns an Updater. ready is called once, after a new binary has been
@@ -85,34 +91,156 @@ func New(ctx context.Context, cfg Config, ready func(version string)) *Updater {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 10 * time.Minute}
 	}
-	return &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}}
+	u := &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}}
+	u.set(PhaseUpToDate, "")
+	return u
+}
+
+// Phase is where an Updater stands, for the owner to read (D-056).
+type Phase string
+
+// The phases an Updater reports.
+const (
+	// PhaseUpToDate: running the offered release or newer, or none is offered.
+	PhaseUpToDate Phase = "up_to_date"
+	// PhasePending: a newer release is offered and will be installed.
+	PhasePending Phase = "pending"
+	// PhaseWaitingForRun: a newer release is offered; a supervised run is
+	// active, so the Updater tries again every minute.
+	PhaseWaitingForRun Phase = "waiting_for_run"
+	// PhaseAutoUpdateOff: a newer release is offered; only an explicit
+	// request installs it.
+	PhaseAutoUpdateOff Phase = "auto_update_off"
+	// PhaseNotWritable: the worker cannot replace its own binary.
+	PhaseNotWritable Phase = "not_writable"
+	// PhaseFailedHere: the offered release started badly here before.
+	PhaseFailedHere Phase = "failed_here"
+	// PhaseDownloading: fetching, verifying or swapping in the release.
+	PhaseDownloading Phase = "downloading"
+	// PhaseRestarting: the new binary is in place.
+	PhaseRestarting Phase = "restarting"
+	// PhaseDevBuild: a development build never updates.
+	PhaseDevBuild Phase = "dev_build"
+	// PhaseNoReleaseKey: this build carries no release key.
+	PhaseNoReleaseKey Phase = "no_release_key"
+	// PhaseError: the last attempt failed; Reason says how.
+	PhaseError Phase = "error"
+)
+
+// Status is what an Updater reports.
+type Status struct {
+	Phase Phase
+	// Current is the running version; Offered the release last offered.
+	Current, Offered string
+	// Reason is words for the owner, for the phases that need them.
+	Reason string
+	// AutoUpdate is false when the owner turned auto-update off.
+	AutoUpdate bool
+}
+
+// Status returns where the Updater stands now.
+func (u *Updater) Status() Status {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.status
+}
+
+// Watch calls fn, outside any lock, whenever the status may have changed.
+// Call it before the Updater is used. fn must not block.
+func (u *Updater) Watch(fn func(Status)) {
+	u.mu.Lock()
+	u.watch = fn
+	u.mu.Unlock()
+}
+
+// notify tells the watcher; the caller holds no lock.
+func (u *Updater) notify() {
+	u.mu.Lock()
+	fn, st := u.watch, u.status
+	u.mu.Unlock()
+	if fn != nil {
+		fn(st)
+	}
+}
+
+// set records the status; the caller holds u.mu.
+func (u *Updater) set(p Phase, reason string) {
+	u.status = Status{Phase: p, Current: u.cfg.Current, Offered: u.offered, Reason: reason, AutoUpdate: !u.cfg.AutoUpdateOff}
 }
 
 // Offer is called with the release the control plane offers on every welcome. It
-// returns at once; the update, if any, runs in the background.
-func (u *Updater) Offer(serverVersion string) {
+// returns at once; the update, if any, runs in the background. With
+// Config.AutoUpdateOff it only reports.
+func (u *Updater) Offer(serverVersion string) { u.request(serverVersion, false) }
+
+// Recheck looks at the release last offered again, as a welcome would. With
+// install it installs a newer one even when auto-update is off: the owner's
+// consent for this update. It returns at once, like Offer.
+func (u *Updater) Recheck(install bool) {
 	u.mu.Lock()
-	defer u.mu.Unlock()
+	target := u.offered
+	u.mu.Unlock()
+	u.request(target, install)
+}
+
+func (u *Updater) request(serverVersion string, install bool) {
+	u.mu.Lock()
+	u.offered = serverVersion
 	if u.running || u.applied || u.ctx.Err() != nil {
+		// Downloading or restarting is already the status.
+		u.status.Offered = serverVersion
+		u.mu.Unlock()
+		u.notify()
 		return
 	}
 	if err := u.wanted(serverVersion); err != nil {
-		if errors.Is(err, errNotNewer) {
-			return
-		}
-		u.once(slog.LevelInfo, "auto-update skipped", err.Error(), serverVersion)
+		u.skipped(err, serverVersion)
+		u.mu.Unlock()
+		u.notify()
+		return
+	}
+	if u.cfg.AutoUpdateOff && !install {
+		u.set(PhaseAutoUpdateOff, "")
+		u.once(slog.LevelInfo, "auto-update is off; waiting for the owner", "", serverVersion)
+		u.mu.Unlock()
+		u.notify()
 		return
 	}
 	if u.cfg.Busy != nil && u.cfg.Busy() {
+		u.set(PhaseWaitingForRun, "a supervised run is active; trying again every minute")
 		u.once(slog.LevelInfo, "auto-update waits for the running execution to end", "", serverVersion)
 		if u.timer != nil {
 			u.timer.Stop()
 		}
-		u.timer = time.AfterFunc(busyRetry, func() { u.Offer(serverVersion) })
+		u.timer = time.AfterFunc(busyRetry, func() { u.request(serverVersion, install) })
+		u.mu.Unlock()
+		u.notify()
 		return
 	}
 	u.running = true
+	u.set(PhaseDownloading, "")
+	u.mu.Unlock()
+	u.notify()
 	go u.install(serverVersion)
+}
+
+// skipped sets the status for a release that wanted refused; the caller
+// holds u.mu.
+func (u *Updater) skipped(err error, target string) {
+	switch {
+	case errors.Is(err, errNotNewer):
+		u.set(PhaseUpToDate, "")
+		return
+	case errors.Is(err, errDevBuild):
+		u.set(PhaseDevBuild, "this is a development build")
+	case errors.Is(err, errNoKey):
+		u.set(PhaseNoReleaseKey, "this build has no release key")
+	case errors.Is(err, errFailedHere):
+		u.set(PhaseFailedHere, err.Error())
+	default:
+		u.set(PhaseError, err.Error())
+	}
+	u.once(slog.LevelInfo, "auto-update skipped", err.Error(), target)
 }
 
 func (u *Updater) once(level slog.Level, msg, reason, target string) {
@@ -128,7 +256,12 @@ func (u *Updater) once(level slog.Level, msg, reason, target string) {
 	u.cfg.Log.Log(u.ctx, level, msg, attrs...)
 }
 
-var errNotNewer = errors.New("not newer")
+var (
+	errNotNewer   = errors.New("not newer")
+	errDevBuild   = errors.New("this is a development build")
+	errNoKey      = errors.New("no release key is built in")
+	errFailedHere = errors.New("this version failed to start here before; re-run install.sh to try again")
+)
 
 // wanted returns nil when target should be installed.
 func (u *Updater) wanted(target string) error {
@@ -138,20 +271,20 @@ func (u *Updater) wanted(target string) error {
 	}
 	cv, ok := release.Parse(u.cfg.Current)
 	if !ok {
-		return errors.New("this is a development build")
+		return errDevBuild
 	}
 	if tv.Compare(cv) <= 0 {
 		return errNotNewer
 	}
 	if len(u.cfg.Keys) == 0 {
-		return errors.New("no release key is built in")
+		return errNoKey
 	}
 	s, err := loadState(u.cfg.StateDir)
 	if err != nil {
 		return err
 	}
 	if s.failed(target) {
-		return errors.New("this version failed to start here before; re-run install.sh to try again")
+		return errFailedHere
 	}
 	return nil
 }
@@ -171,13 +304,17 @@ func (u *Updater) install(target string) {
 	switch {
 	case err == nil:
 		u.applied = true
+		u.set(PhaseRestarting, "")
 	case errors.Is(err, ErrNotWritable):
+		u.set(PhaseNotWritable, err.Error()+"; re-run install.sh")
 		u.once(slog.LevelWarn, "auto-update unavailable", err.Error()+"; re-run install.sh", target)
 	case u.ctx.Err() == nil:
 		// The next welcome tries again.
+		u.set(PhaseError, err.Error())
 		log.Error("auto-update failed; staying on the current version", slog.Any("error", err))
 	}
 	u.mu.Unlock()
+	u.notify()
 	if err == nil {
 		log.Info("auto-update: new version in place; restarting")
 		u.ready(target)
