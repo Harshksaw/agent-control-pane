@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,6 +36,9 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionConcurrentEnsure":              testTerminalSessionConcurrentEnsure,
 		"TerminalSessionEnsureReturnsStoredRow":        testTerminalSessionStoredRow,
 		"TerminalSessionReplacedInOneTransaction":      testTerminalSessionReplaced,
+		"TerminalSessionKeepsTheRequestThatStartedIt":  testTerminalSessionStartRequest,
+		"TerminalSessionMainHasNoStartRequest":         testTerminalSessionNoStartRequest,
+		"TerminalSessionStartRequestIsWellFormed":      testTerminalSessionBadStartRequest,
 		"WorkerNameAndIconBelongToTheOwner":            testWorkerNameAndIcon,
 		"SetWorkerNameOrIconNeedsAKnownWorker":         testSetWorkerAppearanceUnknown,
 		"WorkerTagsAndNotesBelongToTheOwner":           testWorkerTagsAndNotes,
@@ -596,5 +600,87 @@ func testTerminalSessionStoredRow(t *testing.T, s store.Store) {
 	}
 	if !got.StartedAt.Equal(at.Truncate(time.Microsecond)) {
 		t.Fatalf("StartedAt = %v, want %v to the microsecond", got.StartedAt, at)
+	}
+}
+
+// A session records the start request whose announce created it (D-051),
+// and no later ensure of the live row changes it: not one naming another
+// request, nor one naming none.
+func testTerminalSessionStartRequest(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	req := ids.New(ids.TerminalRequest)
+	want := newTerminalSession(w.ID, t0)
+	want.StartRequestID = req
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, want)
+		if err == nil && (!created || got.StartRequestID != req) {
+			t.Errorf("create = %+v, created %v; want StartRequestID %q", got, created, req)
+		}
+		return err
+	})
+
+	for _, later := range []string{ids.New(ids.TerminalRequest), ""} {
+		again := newTerminalSession(w.ID, t0.Add(time.Minute))
+		again.StartRequestID = later
+		tx(t, s, func(tx store.Tx) error {
+			got, created, err := tx.EnsureTerminalSession(ctx, again)
+			if err == nil && (created || got.ID != want.ID || got.StartRequestID != req) {
+				t.Errorf("ensure with %q = %+v, created %v; want row %s still naming %q", later, got, created, want.ID, req)
+			}
+			return err
+		})
+	}
+
+	if got, err := s.GetTerminalSession(ctx, want.ID); err != nil || got.StartRequestID != req {
+		t.Fatalf("get = %+v, %v; want StartRequestID %q", got, err, req)
+	}
+	list, err := s.ListTerminalSessions(ctx, w.ID)
+	if err != nil || len(list) != 1 || list[0].StartRequestID != req {
+		t.Fatalf("list = %+v, %v; want one row naming %q", list, err, req)
+	}
+}
+
+// A main session, or one found on reconnect, names no start request.
+func testTerminalSessionNoStartRequest(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	main := newTerminalSession(w.ID, t0)
+	tx(t, s, func(tx store.Tx) error {
+		got, _, err := tx.EnsureTerminalSession(ctx, main)
+		if err == nil && got.StartRequestID != "" {
+			t.Errorf("create = %+v; want no StartRequestID", got)
+		}
+		return err
+	})
+	if got, err := s.GetTerminalSession(ctx, main.ID); err != nil || got.StartRequestID != "" {
+		t.Fatalf("get = %+v, %v; want no StartRequestID", got, err)
+	}
+	list, err := s.ListTerminalSessions(ctx, w.ID)
+	if err != nil || len(list) != 1 || list[0].StartRequestID != "" {
+		t.Fatalf("list = %+v, %v; want one row with no StartRequestID", list, err)
+	}
+}
+
+// A start request id is empty or treq_ and 26 characters, as the API says.
+func testTerminalSessionBadStartRequest(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	for _, bad := range []string{"treq_short", "tsess_" + strings.Repeat("0", 26), "TREQ_" + strings.Repeat("0", 26)} {
+		cs := newTerminalSession(w.ID, t0)
+		cs.StartRequestID = bad
+		err := s.InTx(ctx, func(tx store.Tx) error { _, _, err := tx.EnsureTerminalSession(ctx, cs); return err })
+		if err == nil {
+			t.Errorf("ensure with start request %q: err = nil", bad)
+		}
+	}
+	if list, err := s.ListTerminalSessions(ctx, w.ID); err != nil || len(list) != 0 {
+		t.Fatalf("list = %+v, %v; want no rows", list, err)
 	}
 }

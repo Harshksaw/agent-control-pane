@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -311,6 +312,10 @@ func (t *tx) OpenSessionsHeartbeatBefore(_ context.Context, cutoff time.Time) ([
 	return out, nil
 }
 
+// startRequestID is the pattern migration 00007 checks a start request id
+// against.
+var startRequestID = regexp.MustCompile(`^treq_[0-9a-z]{26}$`)
+
 func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRecord) (store.TerminalSessionRecord, bool, error) {
 	if _, ok := t.state.workers[cs.WorkerID]; !ok {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: unknown worker %s", cs.ID, cs.WorkerID)
@@ -322,6 +327,10 @@ func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRe
 	}
 	if _, ok := t.state.terms[cs.ID]; ok {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: duplicate id", cs.ID)
+	}
+	// Mirrors the CHECK on terminal_sessions.start_request_id (00007).
+	if cs.StartRequestID != "" && !startRequestID.MatchString(cs.StartRequestID) {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: malformed start request id %q", cs.ID, cs.StartRequestID)
 	}
 	// Keep times as store/postgres does: UTC, truncated to the microsecond.
 	cs.StartedAt = pgTime(cs.StartedAt)
