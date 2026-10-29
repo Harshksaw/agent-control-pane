@@ -1343,3 +1343,26 @@ F-20.
 volume; removing a container on this host (including stale ones) without
 the owner's go-ahead.
 
+
+## D-055 · 2026-10-29 · A worker that is behind says so; it still updates itself
+
+Raised by the owner on 29 Oct after opening the Explorer on a worker that
+showed "Update this worker to browse files". The cause: the file-browser
+worker code (F2) merged after `v0.3.0`, and no later tag exists, so no
+published `ro-worker` reports `file_browser`. Workers update only to a
+tagged release the control plane offers (D-033, D-040).
+
+- **Updates stay automatic (D-033).** No per-worker "Update" button, and
+  nothing in the dashboard starts an update.
+- **The dashboard may explain, not act.** The "Update this worker" notice
+  can say the worker is behind the server and will update on its own, with
+  the reasons it may wait (a supervised run, `RO_AUTO_UPDATE=off`, a rolled
+  back version). It needs the worker's version and the version the control
+  plane offers in the Worker API. That is a Claude Code task (contract);
+  the notice itself is a Gemini or Codex task (D-017).
+- **Tagging is the owner's step.** Pushing `vX.Y.Z` on a green `main` is
+  what builds and offers a release.
+
+**Why:** the notice tells the owner what to do ("update") but the only action
+is a tag, which the dashboard cannot take. **Rules out:** an update button;
+the control plane pushing a binary to a worker.
