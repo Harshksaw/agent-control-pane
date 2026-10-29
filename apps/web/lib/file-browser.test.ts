@@ -96,6 +96,7 @@ const session = (over: Partial<TerminalSession>): TerminalSession => ({
   workspace_dir: SHOP,
   status: "running",
   started_at: "2026-10-24T10:00:00Z",
+  start_request_id: "",
   ended_at: null,
   ...over,
 });
