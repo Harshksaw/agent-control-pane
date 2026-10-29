@@ -1381,7 +1381,9 @@ sidebar. Design: `docs/superpowers/specs/2026-10-29-worker-control-panel-design.
   binary, URL or version. The worker updates only to the release the
   control plane offers, verifies the signature, refuses a downgrade or a
   dev build, and waits during a supervised run.
-- **Who builds it is the owner's choice;** the spec lists D-017 defaults.
+- **Who builds it is the owner's choice;** the spec lists D-017 defaults. The
+  owner chose Claude Code for all of W-1 to W-7 on 29 Oct, the dashboard
+  panel included, so D-017's split was not followed for this feature.
 
 **Why:** the owner has no access to the machines and could not see why a
 worker stayed on an old version. **Rules out:** the dashboard sending a

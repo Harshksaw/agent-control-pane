@@ -1,11 +1,14 @@
 # Worker control panel: versions, "Check for update" and "Update now" — Design
 
-Date: 2026-10-29. Decision: D-056 (amends D-055). Status: proposal.
+Date: 2026-10-29. Decision: D-056 (amends D-055). Status: W-1 to W-7 built
+(the owner asked for the whole feature in one go, so Claude Code built the
+UI too, instead of the D-017 default); W-8 not started.
 The owner asked on 29 Oct for a panel in the workspace sidebar that shows
 versions and lets them control the worker: check for an update, update,
 and later change or restart the agent. "Full" was chosen over the
 read-only first step. **Who builds each task is the owner's call; the
-splits below are the D-017 defaults, not assignments.**
+splits below are the D-017 defaults, not assignments.** The owner chose Claude
+Code for all of W-1 to W-7.
 
 ## 1. Why
 
