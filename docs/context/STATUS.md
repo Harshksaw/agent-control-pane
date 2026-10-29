@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-29 (**production** runs `3373252` (deployed automatically 11:58 PDT; #106–#114 merged; `main` green). **C5 part 2 done:** VPS key in `keys.go` (#110), branch protection takes the VPS's statuses, `install.sh` re-run from `main` (11:35). **Owner's next:** push the `v0.4.0` tag (Claude Code's push was refused by the permission check), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** watch v0.4.0 go out, expose worker version and offered version in the Worker API (D-055; UI notice for Gemini or Codex), then F6 (docs), per-worker AI usage U1–U6 (D-053), then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-29 (**production** runs `3373252` (deployed automatically 11:58 PDT; #106–#114 merged; `main` green). **C5 part 2 done:** VPS key in `keys.go` (#110), branch protection takes the VPS's statuses, `install.sh` re-run from `main` (11:35). **Owner's next:** push the `v0.4.0` tag (Claude Code's push was refused by the permission check), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** watch v0.4.0 go out, worker control panel W-1–W-7 (D-056, spec `2026-10-29-worker-control-panel-design.md`; the owner picks who builds each task, UI default Gemini or Codex), then F6 (docs), per-worker AI usage U1–U6 (D-053), then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
