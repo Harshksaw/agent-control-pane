@@ -1,0 +1,14 @@
+# CodeBurn's dashboard on 127.0.0.1:4747 (D-052). User unit:
+# install with infra/monitoring/codeburn/install.sh.
+[Unit]
+Description=CodeBurn AI usage dashboard (localhost only)
+After=network.target
+
+[Service]
+Environment=PATH=@NODE_BIN@:/usr/local/bin:/usr/bin:/bin
+ExecStart=@NODE_BIN@/codeburn web --port 4747 --no-open --period week
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,10 @@
+[Unit]
+Description=Send CodeBurn usage to Netdata every five minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target
