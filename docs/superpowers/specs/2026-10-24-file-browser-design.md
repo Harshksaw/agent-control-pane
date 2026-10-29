@@ -695,7 +695,7 @@ One PR each, in this order:
       drawer below 1024 px and the states in §4.6. Playwright with a mocked
       API, including 390 px with no horizontal scroll and the sensitive-name
       confirmation.
-- [ ] F6 Docs: `docs/install.md` "Browsing files", including what the
+- [x] F6 Docs: `docs/install.md` "Browsing files", including what the
       sensitive-name check does not do.
 
 Ships with the next worker release and control-plane deploy; workers on
