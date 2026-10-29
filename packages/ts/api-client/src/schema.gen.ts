@@ -298,6 +298,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/update/check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to look for an update now (D-056).
+         * @description The worker looks at the release the control plane offers, as it does
+         *     when it connects, and answers with where it stands. It installs only
+         *     if its own auto-update is on. The command carries no binary, URL or
+         *     version: the worker updates to the offered release only, verifies the
+         *     signature itself, and still refuses a downgrade, a development build
+         *     and a release that failed to start there before. One request per
+         *     worker waits at a time. The answer is the worker's own report and is
+         *     never cached (Cache-Control: no-store).
+         */
+        post: operations["checkWorkerUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/{id}/update/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to install the offered release even with auto-update off (D-056).
+         * @description As checkWorkerUpdate, and the worker installs a newer offered release
+         *     even when its auto-update is off: the owner's consent for this one
+         *     update. It does not get around the other rules: a worker with a run
+         *     active waits (state waiting_for_run), and a downgrade, a development
+         *     build and a release that failed there before are refused. The answer
+         *     is usually downloading, then the worker restarts and reconnects on the
+         *     new version. Never cached.
+         */
+        post: operations["installWorkerUpdate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{id}/restart": {
         parameters: {
             query?: never;
@@ -688,6 +741,42 @@ export interface components {
              *     the worker is offline, false for a worker that predates it.
              */
             file_browser?: boolean | null;
+            /**
+             * @description Only on GET /api/v1/workers/{id}. Where the worker stands on
+             *     updating (D-056), as the worker reported it: null while the worker
+             *     is offline. A connected worker older than update control has
+             *     supported false and state unknown.
+             */
+            update?: components["schemas"]["UpdateInfo"] | null;
+        };
+        UpdateInfo: {
+            /** @description False for a worker that predates update control; it cannot be updated from the dashboard. */
+            supported: boolean;
+            /**
+             * @description unknown (the worker has not reported, or cannot), up_to_date,
+             *     pending (a newer release is offered and will be installed),
+             *     waiting_for_run (a supervised run is active; the worker tries again
+             *     every minute), auto_update_off (a newer release is offered; only
+             *     installWorkerUpdate installs it), not_writable (a root install; the
+             *     owner re-runs install.sh on the machine), failed_here (the offered
+             *     release started badly there before), downloading, restarting,
+             *     dev_build, no_release_key, error (the reason says how).
+             * @enum {string}
+             */
+            state: "unknown" | "up_to_date" | "pending" | "waiting_for_run" | "auto_update_off" | "not_writable" | "failed_here" | "downloading" | "restarting" | "dev_build" | "no_release_key" | "error";
+            /** @description The running ro-worker's version; empty when unknown. */
+            current_version: string;
+            /** @description The release the control plane offered in the worker's last welcome; empty when none. */
+            offered_version: string;
+            /** @description The worker's own words for the owner, at most 300 characters; empty when there is none. May name a directory. */
+            reason: string;
+            /** @description False when the worker's auto-update is off (RO_AUTO_UPDATE=off). */
+            auto_update: boolean;
+            /**
+             * Format: date-time
+             * @description When the worker last reported; null if it has not.
+             */
+            reported_at: string | null;
         };
         /**
          * @description A Lucide glyph. The Go list in domain/worker is checked against this enum.
@@ -960,6 +1049,42 @@ export interface components {
         };
         /** @description No such worker, another account's, or no such file or folder (code not_found) */
         FilesNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No worker with that id (code not_found) */
+        UpdateNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection), not_supported (the worker is older than update control; update it on its machine once, and it can be updated from the dashboard after that), busy (a request to this worker is already waiting for its answer). */
+        UpdateConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker's connection is not keeping up (code worker_busy); try again */
+        UpdateWorkerBusy: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker did not answer within 10 seconds (code worker_timeout) */
+        UpdateTimeout: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1570,6 +1695,60 @@ export interface operations {
             502: components["responses"]["FilesWorkerError"];
             503: components["responses"]["FilesStuck"];
             504: components["responses"]["FilesTimeout"];
+        };
+    };
+    checkWorkerUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker's update status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["UpdateNotFound"];
+            409: components["responses"]["UpdateConflict"];
+            503: components["responses"]["UpdateWorkerBusy"];
+            504: components["responses"]["UpdateTimeout"];
+        };
+    };
+    installWorkerUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker's update status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["UpdateNotFound"];
+            409: components["responses"]["UpdateConflict"];
+            503: components["responses"]["UpdateWorkerBusy"];
+            504: components["responses"]["UpdateTimeout"];
         };
     };
     restartTerminal: {

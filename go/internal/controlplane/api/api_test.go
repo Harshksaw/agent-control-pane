@@ -19,6 +19,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
@@ -40,6 +41,7 @@ type envOptions struct {
 	db, ce       error    // database and context engine health
 	terminals    bool     // register the terminal routes
 	files        bool     // register the file browser routes
+	updates      bool     // register the update control routes
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
 	recheck      time.Duration // how often an open stream re-checks its session
@@ -52,6 +54,7 @@ type env struct {
 	workers *workers.Service
 	terms   *terminals.Service
 	files   *files.Service
+	updates *updates.Service
 	reg     *gateway.Registry
 	conns   *disconnects
 	accts   *accounts.Service
@@ -90,11 +93,21 @@ func newEnv(t *testing.T, o envOptions) *env {
 		}, reg, 0, log)
 		d.Files = files.NewEndpoints(fileBrowser, log)
 	}
+	var updateControl *updates.Service
+	if o.updates {
+		updateControl = updates.New(func(ctx context.Context, workerID, accountID string) error {
+			_, err := svc.Get(ctx, workerID, accountID)
+			return err
+		}, func(ctx context.Context, workerID, accountID, requestID string, mode updates.Mode) error {
+			return svc.RecordUpdateCommand(ctx, workerID, accountID, requestID, mode == updates.Install)
+		}, reg, 200*time.Millisecond, log)
+		d.Updates = updates.NewEndpoints(updateControl, log)
+	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, reg: reg, conns: conns, accts: accts}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, updates: updateControl, reg: reg, conns: conns, accts: accts}
 }
 
 // disconnects records the workers the API disconnects, then disconnects them.

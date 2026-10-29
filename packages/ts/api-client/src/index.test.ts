@@ -382,3 +382,46 @@ describe("file browser (D-047)", () => {
     expect((err as ApiError).problem?.code).toBe("confirm_sensitive");
   });
 });
+
+describe("update control (D-056)", () => {
+  const info = {
+    supported: true,
+    state: "auto_update_off",
+    current_version: "v0.3.0",
+    offered_version: "v0.4.0",
+    reason: "",
+    auto_update: false,
+    reported_at: "2026-10-29T21:00:00Z",
+  };
+
+  it("posts check and install to the worker's update routes, with the id encoded", async () => {
+    const seen: { url: string; method: string; body: unknown }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET", body: init?.body });
+      return new Response(JSON.stringify(info), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.checkWorkerUpdate("worker_a/b")).resolves.toEqual(info);
+    await expect(client.installWorkerUpdate("worker_x")).resolves.toEqual(info);
+    expect(seen.map((s) => [s.method, s.url, s.body])).toEqual([
+      ["POST", "/api/v1/workers/worker_a%2Fb/update/check", undefined],
+      ["POST", "/api/v1/workers/worker_x/update/install", undefined],
+    ]);
+  });
+
+  it("surfaces the problem code of a refused request", async () => {
+    const { f } = fakeFetch(
+      409,
+      { type: "about:blank", title: "Conflict", status: 409, code: "not_supported" },
+      "application/problem+json",
+    );
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .installWorkerUpdate("worker_x")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("not_supported");
+  });
+});

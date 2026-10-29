@@ -121,6 +121,19 @@ type FilesHandler interface {
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
+// UpdatesHandler receives a worker's update status (D-056). The gateway calls
+// it only for the worker's current connection, and only when that connection
+// negotiated update_control. Called from the connection's read loop; it must
+// not block.
+type UpdatesHandler interface {
+	// FromWorker takes a status that arrived on connection conn.
+	FromWorker(ctx context.Context, conn ConnID, workerID string, status *workerv1.UpdateStatus)
+	// ConnGone runs once for a connection that negotiated update_control,
+	// when a newer connection retires it or, failing that, when it ends: a
+	// command sent on it can no longer be answered, and its status is stale.
+	ConnGone(ctx context.Context, conn ConnID)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	// mu orders conns.Add before Drain's conns.Wait: once draining is set,
@@ -133,6 +146,7 @@ type Handler struct {
 	sessions       SessionHandler
 	executions     ExecutionHandler
 	files          FilesHandler
+	updates        UpdatesHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
@@ -150,6 +164,14 @@ func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTi
 // h serves any connection.
 func (h *Handler) WithFiles(f FilesHandler) *Handler {
 	h.files = f
+	return h
+}
+
+// WithUpdates makes h serve update control: its welcome lists
+// update_control, and update statuses from a worker that listed it too go to
+// u. Call it before h serves any connection.
+func (h *Handler) WithUpdates(u UpdatesHandler) *Handler {
+	h.updates = u
 	return h
 }
 
@@ -281,6 +303,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
+	out.updates = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUpdateControl)
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
 	go func() {
@@ -314,6 +337,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.files != nil {
 		features = append(features, workerws.FeatureFileBrowser)
+	}
+	if h.updates != nil {
+		features = append(features, workerws.FeatureUpdateControl)
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -364,6 +390,16 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.files.ConnGone(goneCtx, out.id)
 	})
 
+	// Update control hears this connection go once, like the file browser.
+	updatesGone := sync.OnceFunc(func() {
+		if h.updates == nil || !out.updates {
+			return
+		}
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.updates.ConnGone(goneCtx, out.id)
+	})
+
 	// A newer connection from the same worker retires this one, and revoking
 	// the worker's credential disconnects it. Close it so the read loop ends;
 	// a superseded session was already ended when the newer one opened.
@@ -375,6 +411,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 			// the close handshake, which waits seconds for a worker that
 			// stopped reading.
 			filesGone()
+			updatesGone()
 			log.Info("worker connection replaced by a newer one; closing")
 			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
 		case <-out.Revoked():
@@ -412,6 +449,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.sessions.WorkerGone(goneCtx, workerID)
 	})
 	filesGone()
+	updatesGone()
 	h.closeSession(log, welcome.SessionID, reason)
 }
 
@@ -494,6 +532,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_UpdateStatus:
+			wd.Kick()
+			if h.updates == nil || !out.updates {
+				log.Debug("ignoring an update status on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.updates.FromWorker(ctx, out.id, workerID, b.UpdateStatus) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

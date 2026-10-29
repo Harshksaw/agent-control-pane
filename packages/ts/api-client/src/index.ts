@@ -36,6 +36,13 @@ export type GitInfo = components["schemas"]["GitInfo"];
 export type FileEntry = components["schemas"]["FileEntry"];
 /** The start of one file, as text (null when binary). */
 export type FileContent = components["schemas"]["FileContent"];
+/**
+ * Where a worker stands on updating (D-056), as the worker reported it.
+ * state is unknown for a worker that has not reported or predates update
+ * control (supported false).
+ */
+export type UpdateInfo = components["schemas"]["UpdateInfo"];
+export type UpdateState = UpdateInfo["state"];
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
 /** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */
@@ -130,6 +137,21 @@ export interface ApiClient {
     options?: { allowSensitive?: boolean },
     init?: RequestInit,
   ): Promise<FileContent>;
+  /**
+   * Asks the worker to look for an update now and resolves with its own
+   * answer (D-056). It installs only if its auto-update is on. ApiError
+   * carries problem.code: not_found, worker_offline, not_supported (a worker
+   * older than update control), busy (a request is already waiting),
+   * worker_busy (503), worker_timeout (504).
+   */
+  checkWorkerUpdate(workerId: string, init?: RequestInit): Promise<UpdateInfo>;
+  /**
+   * As checkWorkerUpdate, and the worker installs a newer offered release
+   * even with auto-update off: the owner's consent for this one update. A
+   * run in progress, a downgrade, a development build and a release that
+   * failed there before still hold it back; the answer's state says which.
+   */
+  installWorkerUpdate(workerId: string, init?: RequestInit): Promise<UpdateInfo>;
 }
 
 export function createApiClient({
@@ -257,5 +279,17 @@ export function createApiClient({
         init,
       );
     },
+    checkWorkerUpdate: (workerId, init) =>
+      post<UpdateInfo>(
+        `/api/v1/workers/${encodeURIComponent(workerId)}/update/check`,
+        undefined,
+        init,
+      ),
+    installWorkerUpdate: (workerId, init) =>
+      post<UpdateInfo>(
+        `/api/v1/workers/${encodeURIComponent(workerId)}/update/install`,
+        undefined,
+        init,
+      ),
   };
 }

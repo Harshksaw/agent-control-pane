@@ -27,3 +27,11 @@ func NewTestFilesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessag
 	o.files = true
 	return o, o.ch
 }
+
+// NewTestUpdatesOutbound is NewTestOutbound for a connection that negotiated
+// update control (D-056).
+func NewTestUpdatesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o := newOutbound(n)
+	o.updates = true
+	return o, o.ch
+}

@@ -38,6 +38,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
@@ -61,7 +62,9 @@ type Deps struct {
 	// Terminals serves the terminal-session routes. Nil leaves them out.
 	Terminals *terminals.Endpoints
 	// Files serves the file browser's routes (D-047). Nil leaves them out.
-	Files    *files.Endpoints
+	Files *files.Endpoints
+	// Updates serves update control's routes (D-056). Nil leaves them out.
+	Updates  *updates.Endpoints
 	Accounts *accounts.Service
 	// WebOrigins are the dashboard origins allowed to send state-changing
 	// requests besides the control plane's own host (RO_WEB_ORIGINS).
@@ -117,6 +120,10 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/terminals", need(d.Terminals.StartAgent))
 		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
 		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
+	}
+	if d.Updates != nil {
+		a.Handle("POST /api/v1/workers/{id}/update/check", need(d.Updates.Check))
+		a.Handle("POST /api/v1/workers/{id}/update/install", need(d.Updates.Install))
 	}
 	if d.Files != nil {
 		a.Handle("GET /api/v1/workers/{id}/files", need(d.Files.ListDirectory))
@@ -235,6 +242,14 @@ type workerJSON struct {
 	*terminals.WorkerTerminals
 	// Only on GET /api/v1/workers/{id}, when file browser routes are served.
 	*FileBrowserState
+	// Only on GET /api/v1/workers/{id}, when update control is served.
+	*UpdateState
+}
+
+// UpdateState is the worker's update status (D-056): null while the worker
+// is offline.
+type UpdateState struct {
+	Update *updates.InfoJSON `json:"update"`
 }
 
 // FileBrowserState says whether the worker's connection serves the file
@@ -325,6 +340,9 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Files != nil {
 		out.FileBrowserState = &FileBrowserState{FileBrowser: h.Files.Supported(v.Worker.ID)}
+	}
+	if h.Updates != nil {
+		out.UpdateState = &UpdateState{Update: h.Updates.Info(v.Worker.ID)}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
