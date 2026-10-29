@@ -1366,3 +1366,24 @@ tagged release the control plane offers (D-033, D-040).
 **Why:** the notice tells the owner what to do ("update") but the only action
 is a tag, which the dashboard cannot take. **Rules out:** an update button;
 the control plane pushing a binary to a worker.
+
+## D-056 · 2026-10-29 · The dashboard can ask a worker to check for an update, and to update
+
+Amends D-055 and D-033. Asked for by the owner on 29 Oct: "check for update
+so we can control and update … yes full", with a panel in the workspace
+sidebar. Design: `docs/superpowers/specs/2026-10-29-worker-control-panel-design.md`.
+
+- **Two owner-only actions:** *Check for update* and *Update now*, relayed
+  to the worker as a new additive protocol message. The worker reports its
+  update state (up to date, pending, waiting for a run, auto-update off,
+  not writable, failed here, and so on) so the panel can show the reason.
+- **The trust model is D-033's, unchanged.** The command carries no
+  binary, URL or version. The worker updates only to the release the
+  control plane offers, verifies the signature, refuses a downgrade or a
+  dev build, and waits during a supervised run.
+- **Who builds it is the owner's choice;** the spec lists D-017 defaults.
+
+**Why:** the owner has no access to the machines and could not see why a
+worker stayed on an old version. **Rules out:** the dashboard sending a
+binary or a version to install; forcing an update during a run; "Update
+now" overriding the downgrade or failed-version rules.
