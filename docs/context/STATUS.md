@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-28 (**production** runs `43df7b4`. **`main` at `887f295`** + docs. **Waiting on the owner to merge** (Claude Code's merge is refused by the permission check): **#106** (D-051, challenge PASS), **#107** (CodeBurn, D-052; then run its installer), **#108** (#105 follow-ups, tests only), **#109** (F5 Explorer UI, challenge PASS, fixes at `702cdc3`). **Owner's next:** those merges, the fine-grained token for `/etc/ro-ci/github-token`, then the VPS CI install (C5). **Claude's next:** F6 (docs), then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-28 (**production** runs `43df7b4`. **`main` at `887f295`** + docs. **Waiting on the owner to merge** (Claude Code's merge is refused by the permission check): **#106** (D-051, challenge PASS), **#107** (CodeBurn, D-052; then run its installer), **#108** (#105 follow-ups, tests only), **#109** (F5 Explorer UI, challenge PASS, fixes at `702cdc3`). **Owner's next:** those merges, then the VPS CI install (C5) with the fine-grained token (owner has it, 28 Oct; pasted into `infra/ci/install.sh`, never into chat) and the signing key's public half sent to Claude for `keys.go`. **Claude's next:** F6 (docs); **per-worker AI usage U1–U6** (D-053, spec `2026-10-28-worker-usage-design.md`, owner chose optional CodeBurn, latest only, per worker and agent); then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
