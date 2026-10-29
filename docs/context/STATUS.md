@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-28 (**production** runs `43df7b4` (deployed 28 Oct 02:21Z: #100–#104). **`main` at `887f295`: #105 (F4) merged by the owner.** File browser F1–F4 and P8 (#101) are on `main`; **D-051 builder running** on `controlplane/start-request-id`. **Owner's next:** the token in `/etc/ro-ci/github-token`, then the VPS CI install (C5). Before: see the log)
+Last updated: 2026-10-28 (**production** runs `43df7b4` (deployed 28 Oct 02:21Z: #100–#104). **`main` at `887f295`: #105 (F4) merged by the owner.** File browser F1–F4 and P8 (#101) are on `main`; **D-051 in #106: challenge PASS at `b7bcecc`, the owner merges it.** CodeBurn usage monitoring in **#107** (D-052; the owner runs its installer). **Owner's next:** the token in `/etc/ro-ci/github-token`, then the VPS CI install (C5). Before: see the log)
 
 ## Where we are
 
@@ -145,7 +145,7 @@ Home agent's delegation tools wait for them. The owner's worker runs as
 `RO_PROJECTS_DIR` readable by that user.
 Production runs `main` at `43df7b4` (deployed 27 Oct, 19:21 PDT); workers are offered v0.3.0.
 
-**P8 follow-up (Claude Code, API contract; designed 27 Oct as D-051; builder started 28 Oct on `controlplane/start-request-id`):** expose the wire's
+**P8 follow-up (Claude Code, API contract; designed 27 Oct as D-051; **#106**, challenge PASS at `b7bcecc`, owner merges):** expose the wire's
 `SessionAnnounce.start_request_id` as an additive `start_request_id` on
 `TerminalSession` in the public OpenAPI, so the web matches a start to its
 session exactly instead of by agent and folder (a folder reached through a
