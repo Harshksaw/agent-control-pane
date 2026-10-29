@@ -41,31 +41,41 @@ const smallButton =
  * stays mounted and connected. Esc or the close button closes it.
  */
 export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewProps) {
-  // Mounted again for each file (the caller keys it), so state starts afresh.
-  const [load, setLoad] = useState<Load>({ status: "loading" });
-  const [allowSensitive, setAllowSensitive] = useState(false);
-  const [attempt, setAttempt] = useState(0);
-  const panel = useRef<HTMLDivElement>(null);
   const path = entry.path;
+  // Everything here belongs to one path. The caller keys this component by
+  // path too, but it does not rely on that: a confirmation for one sensitive
+  // file never carries over to another (§4.4), and neither does its state.
+  const [confirmedPath, setConfirmedPath] = useState<string | null>(null);
+  const allowSensitive = confirmedPath === path;
+  const [state, setState] = useState<{ path: string; load: Load }>({
+    path,
+    load: { status: "loading" },
+  });
+  const load: Load = state.path === path ? state.load : { status: "loading" };
+  const setLoad = (next: Load) => setState({ path, load: next });
+  const [attempt, setAttempt] = useState<{ path: string; n: number }>({ path, n: 0 });
+  const tries = attempt.path === path ? attempt.n : 0;
+  const panel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let live = true;
+    const answer = (next: Load) => live && setState({ path, load: next });
     withBusyRetry(() => api.readFile(workerId, path, { allowSensitive }))
-      .then((content) => live && setLoad({ status: "loaded", content }))
+      .then((content) => answer({ status: "loaded", content }))
       .catch((err: unknown) => {
         if (!live) return;
         const problem = filesProblem(err);
         if (problem.code === "confirm_sensitive") {
-          setLoad({ status: "confirm" });
+          answer({ status: "confirm" });
           return;
         }
         if (problem.code === "not_found") onGone(path);
-        setLoad({ status: "error", problem });
+        answer({ status: "error", problem });
       });
     return () => {
       live = false;
     };
-  }, [workerId, path, allowSensitive, attempt, onGone]);
+  }, [workerId, path, allowSensitive, tries, onGone]);
 
   // The preview takes the keyboard, so Esc closes it rather than reaching the agent.
   useEffect(() => {
@@ -169,7 +179,7 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
               data-testid="preview-sensitive-show"
               onClick={() => {
                 setLoad({ status: "loading" });
-                setAllowSensitive(true);
+                setConfirmedPath(path);
               }}
             >
               Show it
@@ -191,7 +201,7 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
           <p data-testid="preview-error-text">{load.problem.text}</p>
           {load.problem.detail && (
             <p className="mt-1 break-words font-mono text-[11px] opacity-80">
-              <bdi>{load.problem.detail}</bdi>
+              <bdi data-testid="preview-error-detail">{load.problem.detail}</bdi>
             </p>
           )}
           {load.problem.code !== "not_supported" && load.problem.code !== "not_found" && (
@@ -201,7 +211,7 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
               className="mt-1.5 font-semibold underline hover:no-underline"
               onClick={() => {
                 setLoad({ status: "loading" });
-                setAttempt((n) => n + 1);
+                setAttempt({ path, n: tries + 1 });
               }}
             >
               Try again

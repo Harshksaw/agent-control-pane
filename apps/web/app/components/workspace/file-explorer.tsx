@@ -299,7 +299,8 @@ function Notice({
   compact?: boolean;
   onRetry?: () => void;
 }) {
-  const retry = onRetry && code !== "not_supported" && code !== "worker_offline";
+  const retry =
+    onRetry && code !== "not_supported" && code !== "worker_offline" && code !== "files_stuck";
   return (
     <div
       data-testid={testId}

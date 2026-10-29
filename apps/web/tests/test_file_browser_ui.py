@@ -44,6 +44,7 @@ STUCK_TEXT = (
 )
 INVALID_NAME_TEXT = "This name has characters that cannot be shown, so it cannot be opened here"
 RTL_NAME = "invoice‮txt.exe"
+RTL_DETAIL = "report‮fdp.exe"
 
 lock = threading.Lock()
 
@@ -110,6 +111,7 @@ SHOP_ENTRIES = [
     entry("node_modules", SHOP, "directory", ignored=True),
     entry("docs", SHOP, "directory"),
     entry("tmp", SHOP, "directory"),
+    entry("locked", SHOP, "directory"),
     entry(".env", SHOP, sensitive=True),
     entry("README.md", SHOP, git="modified"),
     entry("new.txt", SHOP, git="untracked"),
@@ -117,6 +119,8 @@ SHOP_ENTRIES = [
     entry("moved.ts", SHOP, git="renamed"),
     entry("conflict.txt", SHOP, git="conflicted"),
     entry("logo.png", SHOP),
+    entry("id_rsa", SHOP, sensitive=True),
+    entry("broken.txt", SHOP),
     entry("big.log", SHOP, size=600_000),
     entry("outside-link", SHOP, "symlink", outside_root=True, size=None),
     entry("caf�", SHOP, invalid_name=True, path=None),
@@ -191,6 +195,10 @@ def seed():
     ]
     # Busy every time: asked twice, then the page says so.
     L[("wrk_files", f"{SHOP}/tmp")] = [mock.files_problem(409, "busy")]
+    # Details name files, so they are shown isolated: a right-to-left override in one moves nothing.
+    L[("wrk_files", f"{SHOP}/locked")] = [
+        mock.files_problem(403, "permission_denied", f'open "{SHOP}/locked/{RTL_DETAIL}": permission denied')
+    ]
     L[("wrk_files", ROOT)] = listing(
         ROOT, [entry("blog", ROOT, "directory"), entry("shop-api", ROOT, "directory")]
     )
@@ -205,6 +213,10 @@ def seed():
         f"{SHOP}/big.log", "line\n" * 200, truncated=True, size=600_000
     )
     C[("wrk_files", f"{SHOP}/.env")] = content(f"{SHOP}/.env", "SECRET=1\n", sensitive=True)
+    C[("wrk_files", f"{SHOP}/id_rsa")] = content(f"{SHOP}/id_rsa", "PRIVATE KEY\n", sensitive=True)
+    C[("wrk_files", f"{SHOP}/broken.txt")] = [
+        mock.files_problem(502, "worker_error", f'read "{SHOP}/{RTL_DETAIL}": input/output error')
+    ]
     C[("wrk_files", f"{SHOP}/{RTL_NAME}")] = content(f"{SHOP}/{RTL_NAME}", "x\n")
 
 
@@ -278,6 +290,19 @@ def focused_name(page):
 def no_sideways_scroll(page, what):
     overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
     assert overflow <= 0, f"{what}: {overflow}px of horizontal scroll"
+
+
+def settle(page, quiet_ms=400):
+    """Waits until every file request the page sent was answered, and none followed for quiet_ms."""
+    deadline = time.time() + 10
+    while True:
+        sent, answered = len(mock.files_requests), len(mock.files_answered)
+        if sent == answered:
+            page.wait_for_timeout(quiet_ms)
+            if len(mock.files_requests) == sent and len(mock.files_answered) == sent:
+                return
+        assert time.time() < deadline, f"file requests still in flight: {sent} sent, {answered} answered"
+        time.sleep(0.05)
 
 
 def wait_until(check, what, timeout=10):
@@ -472,8 +497,35 @@ def check_desktop(browser):
     assert page.text_content("[data-testid=preview-code]") == "SECRET=1\n"
     reads = requests_for("wrk_files", "read", f"{SHOP}/.env")
     assert len(reads) == 2 and reads[1].get("allow_sensitive") == "1", reads
+    # Confirming one sensitive file confirms nothing else: with .env still
+    # shown, a second one asks again, and is first read without allow_sensitive.
+    row(page, "id_rsa").click()
+    page.wait_for_selector("[data-testid=preview-name]:has-text('id_rsa')")
+    page.wait_for_selector("[data-testid=preview-sensitive]")
+    assert page.locator("[data-testid=preview-code]").count() == 0, "id_rsa shown without asking"
+    reads = requests_for("wrk_files", "read", f"{SHOP}/id_rsa")
+    assert len(reads) == 1 and "allow_sensitive" not in reads[0], reads
+    page.click("[data-testid=preview-sensitive-show]")
+    page.wait_for_selector("[data-testid=preview-code]")
+    assert page.text_content("[data-testid=preview-code]") == "PRIVATE KEY\n"
     page.keyboard.press("Escape")
-    print("  ✓ Asked, then read again with allow_sensitive=1")
+    print("  ✓ Asked, then read again with allow_sensitive=1; a second sensitive file asks again")
+
+    print("  9b. Error details are isolated")
+    row(page, "locked").click()
+    page.wait_for_selector("[data-testid=folder-error-detail]")
+    el = page.locator("[data-testid=folder-error-detail]")
+    assert el.evaluate("e => e.tagName") == "BDI"
+    assert RTL_DETAIL in el.text_content()
+    row(page, "locked").click()
+    row(page, "broken.txt").click()
+    page.wait_for_selector("[data-testid=preview-error-detail]")
+    el = page.locator("[data-testid=preview-error-detail]")
+    assert el.evaluate("e => e.tagName") == "BDI"
+    assert RTL_DETAIL in el.text_content()
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=file-preview]", state="detached")
+    print("  ✓ A folder's and a preview's error detail render inside <bdi>")
 
     print("  10. Busy: asked again after a second, then the page says so")
     t0 = time.time()
@@ -535,6 +587,9 @@ def check_desktop(browser):
     page.click("[data-testid=explorer-refresh]")
     wait_until(lambda: len(requests_for("wrk_files", "list", f"{SHOP}/src")) == n_src + 1, "refresh lists open folders")
     assert len(requests_for("wrk_files", "list", SHOP)) == n_top + 1
+    # A focus during a refresh adds nothing (one refresh of a top at a
+    # time), so wait for that refresh to end before focusing.
+    settle(page)
     page.evaluate("window.dispatchEvent(new Event('focus'))")
     wait_until(lambda: len(requests_for("wrk_files", "list", SHOP)) == n_top + 2, "window focus refreshes")
     # src vanishes from the disk.
@@ -585,7 +640,10 @@ def check_states(browser):
     page.wait_for_selector("[data-testid=explorer-error]")
     assert page.inner_text("[data-testid=explorer-error-text]") == STUCK_TEXT
     assert page.get_attribute("[data-testid=explorer-error]", "data-code") == "files_stuck"
-    print("  ✓ files_stuck in the spec's words")
+    # Retrying cannot help until the blocked reads end.
+    assert page.locator("[data-testid=explorer-error-retry]").count() == 0
+    assert page.locator("[data-testid=explorer-error] button:has-text('Try again')").count() == 0
+    print("  ✓ files_stuck in the spec's words, with no Try again")
 
     print("  16. Offline")
     page.goto(f"{BASE}/workers/wrk_offline02")

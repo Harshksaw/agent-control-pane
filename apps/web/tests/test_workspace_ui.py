@@ -131,6 +131,7 @@ files_listings = {
 }
 files_contents = {}
 files_requests = []  # (worker id, "list" or "read", query dict), as the page sent them
+files_answered = []  # one worker id per answer sent, so a test can wait for none in flight
 
 
 def files_problem(status, code, detail=None):
@@ -191,11 +192,13 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
                 if answer["detail"]:
                     body["detail"] = answer["detail"]
                 self.wfile.write(json.dumps(body).encode())
+                files_answered.append(worker_id)
                 return
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({k: v for k, v in answer.items() if not k.startswith("_")}).encode())
+            files_answered.append(worker_id)
             return
 
         if parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/sessions"):
