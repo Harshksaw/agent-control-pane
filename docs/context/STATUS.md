@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-29 (**production** runs `888c4d2` (#106, deployed automatically by the VPS pipeline, 10:40 PDT, migration 00007). **VPS CI is live** (C5 part 1, 28 Oct). **C5 part 2 in #110** (VPS release key in `keys.go`, two install fixes); **no tag until #110 merges.** **Waiting on the owner:** merge #110, #107, #108, #109; switch branch protection's five checks to any source (Claude Code's change was refused by the permission check); replace the classic CI token with the fine-grained one; then re-run `infra/ci/install.sh` from `main`. **Claude's next:** v0.4.0 once those land; F6 (docs); per-worker AI usage U1–U6 (D-053); then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-29 (**production** runs `78dd1b8` (deployed automatically 11:37 PDT; #106–#112 merged). **C5 part 2 done:** VPS key in `keys.go` (#110), branch protection takes the VPS's statuses, `install.sh` re-run from `main` (11:35). **Owner's next:** push the `v0.4.0` tag (Claude Code's push was refused by the permission check), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** watch v0.4.0 go out, then F6 (docs), per-worker AI usage U1–U6 (D-053), then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
@@ -167,13 +167,14 @@ that unnecessary.
    up-to-date `main`, with the first-install checklist in
    `infra/ci/README.md`. **Done 27 Oct:** the stale D-033 `ro-deploy` user and the container on :5434 are removed (commands
    in #91). #91 is merged, so this can go ahead.
-3. **C5 part 2:** **#110** (Claude Code) puts the VPS key in `keys.go` and
-   fixes the two install bugs from 28 Oct. **Owner:** merge it; switch
-   protection's checks to any source (`app_id: -1`; Claude Code's PATCH was
-   refused); replace the classic token; re-run `install.sh` from `main`.
-4. **Automatic deploys and the first release since v0.3.0:** green `main`
-   deploys (D-040/D-041); a `v*` tag cuts a release, so workers get
-   parallel terminals (D-035) and self-update.
+3. **C5 part 2: done 29 Oct.** #110 (the VPS key, two install fixes);
+   protection's checks come from any source. `install.sh` re-run from
+   `main@78dd1b8`. Left for the owner: replace the classic token; delete
+   the GitHub secrets, variables and `downloads` environment.
+4. **Automatic deploys work** (`888c4d2` at 10:40 and `78dd1b8` at 11:37 on
+   29 Oct). **v0.4.0 is next:** `git tag -a v0.4.0 78dd1b8 && git push
+   origin v0.4.0` (the owner; Claude Code's push was refused). Workers then
+   get parallel terminals (D-035) and self-update.
 5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` merged 24 Oct** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
    `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
    executions (A5-4). Then the credential-boundary design (#41-2: files

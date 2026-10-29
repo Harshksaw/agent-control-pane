@@ -1315,3 +1315,31 @@ files; most workers have Node for their agents anyway.
 database before state-model.md approves it; sending CodeBurn's per-project
 data; usage of supervised runs (D-052's rule for Run Control stands).
 Narrows D-052's "per-worker usage needs its own spec": this is that spec.
+
+## D-054 · 2026-10-29 · Development Postgres is its own compose project; production's container is never recreated
+
+Asked for by the owner on 29 Oct: "properly group [the] containers … of
+that project to keep record of it". Closes the development half of review
+F-20.
+
+- **`compose.yaml` is project `ro-dev`** on 127.0.0.1:**5440**, with its own
+  volume `ro-dev_postgres-data` (#111). Before this, it shared the project
+  name `remote-orchestrator` and port 5432 with the container that holds
+  `ro_prod`, which is how `task infra:up` recreated production's container
+  on 17 Oct.
+- **This project's containers carry `org.remote-orchestrator.role`**
+  (`dev-postgres`, `ci-postgres`; `prod-postgres` once production has its
+  own container). `infra/deploy/containers.md` records every container on
+  the VPS. Update it whenever one is added, recreated or removed.
+- **`remote-orchestrator-postgres-1` is never stopped, recreated or brought
+  `down`.** Moving `ro_prod` into a container of its own (the proposed
+  runbook is in `containers.md`) waits for the owner to be present.
+- **CI scripts are installed before merging changes that depend on them.**
+  #111 changed `.env.example` and `ro-ci-check` together. `main` went red
+  until `install.sh` was re-run, because the installed `ro-ci-check` still
+  rewrote only `:5432`.
+
+**Rules out:** dev and production sharing a compose project, port or
+volume; removing a container on this host (including stale ones) without
+the owner's go-ahead.
+
