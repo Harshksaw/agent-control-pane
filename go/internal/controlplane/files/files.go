@@ -83,7 +83,8 @@ const (
 	// bytes split anywhere, so every part but the first and the last carries
 	// more than half of MaxFilesPartBytes of what the cap counts. An answer
 	// within its cap therefore has at most cap / (MaxFilesPartBytes/2) + 2
-	// parts: 172 for a listing, 23 for a read (a full preview takes about 12).
+	// parts: 172 for a listing, 23 for a read (a full preview arrives in 11,
+	// whole FilesReply bytes: 49070, then 49074 nine times, then 34225).
 	MaxListingParts = MaxListingBytes/(workerws.MaxFilesPartBytes/2) + 2
 	MaxReadParts    = MaxPreviewBytes/(workerws.MaxFilesPartBytes/2) + 2
 

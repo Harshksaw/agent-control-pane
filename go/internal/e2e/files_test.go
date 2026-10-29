@@ -449,12 +449,19 @@ func collectOutput(tb *tab) *syncBuffer {
 }
 
 // D-047 F4, spec §4.7: full-size previews while the agent prints a lot.
-// Each crosses in many parts on the data queue, beside terminal output, and
-// the worker's connection stays healthy throughout: heartbeats are recorded
-// and acknowledged while a reply is open, keystrokes and output still cross,
-// and the worker never reconnects. The proxy holds the first preview's last
-// part back until a heartbeat has gone through and its ack come back, so a
-// heartbeat lands inside the reply every time, not by luck.
+// Each crosses in many parts, beside terminal output, and the worker's
+// connection stays healthy throughout: keystrokes and output still cross, a
+// heartbeat is recorded and its ack comes back while a reply is open, and the
+// worker never reconnects. The proxy holds the first preview's last part
+// back until a heartbeat has gone through and its ack come back, so a
+// heartbeat and its ack land inside the reply every time, not by luck.
+//
+// It cannot say which queue the worker sent the parts on: the proxy holds the
+// last part only after the worker wrote it, so a heartbeat that overtook
+// nothing still crosses here. That file replies wait on the data queue with
+// terminal output, and heartbeats stay ahead of both, is proved by
+// TestFileRepliesGoOnTheDataQueue and TestHeartbeatsSurviveAnOutputFlood in
+// go/internal/worker/connection.
 func TestAFullPreviewCrossesWhileHeartbeatsKeepFlowing(t *testing.T) {
 	cp := startControlPlane(t)
 	owner := cp.setUp(t, ownerEmail)
@@ -501,11 +508,11 @@ func TestAFullPreviewCrossesWhileHeartbeatsKeepFlowing(t *testing.T) {
 	proxy.onControlPlane(func(m *workerv1.ControlPlaneMessage) verdict {
 		a := m.GetHeartbeatAck()
 		mu.Lock()
-		release := a != nil && beatSeen && !acked && a.GetSequence() == beat
-		acked = acked || release
+		saw := a != nil && beatSeen && !acked && a.GetSequence() == beat
+		acked = acked || saw
 		mu.Unlock()
-		if release {
-			proxy.Release()
+		if saw {
+			// The test releases the held part, once its checks are done too.
 			close(ackedBack)
 		}
 		return pass
@@ -530,8 +537,10 @@ func TestAFullPreviewCrossesWhileHeartbeatsKeepFlowing(t *testing.T) {
 		t.Fatal("the preview's last part never reached the proxy")
 	}
 
-	// The reply is open: every part but the last is on the control plane.
-	// A keystroke crosses, and the agent's output reaches the tab.
+	// The reply is open: every part but the last is on the control plane, and
+	// the last waits at the proxy until the checks below and the heartbeat's
+	// ack are both in. A keystroke crosses, and the agent's output reaches
+	// the tab.
 	tb.Type("still here\r")
 	if in, ok := w.backend.ReadInput(5 * time.Second); !ok || string(in) != "still here\r" {
 		t.Fatalf("terminal got %q, %v during the preview", in, ok)
@@ -547,7 +556,14 @@ func TestAFullPreviewCrossesWhileHeartbeatsKeepFlowing(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no heartbeat crossed and was acknowledged while the preview was open")
 	}
-	r := <-preview
+	// Both the ack and the checks above are in: the reply may now end.
+	proxy.Release()
+	var r result
+	select {
+	case r = <-preview:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the preview never came back after the proxy released its last part")
+	}
 	if r.err != nil || r.status != http.StatusOK {
 		t.Fatalf("preview = %d %s %v, want 200", r.status, r.code, r.err)
 	}
