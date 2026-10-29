@@ -87,6 +87,7 @@ function session(id: string, status: "running" | "exited", startedAt: string): T
     agent_type: "claude-code",
     workspace_dir: "/home/u/project",
     status,
+    start_request_id: "",
     started_at: startedAt,
     ended_at: status === "exited" ? startedAt : null,
   };

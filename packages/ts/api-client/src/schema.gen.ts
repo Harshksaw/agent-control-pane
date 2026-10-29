@@ -745,6 +745,13 @@ export interface components {
             /** @description The folder the agent runs in, as the worker resolved it. */
             workspace_dir: string;
             status: components["schemas"]["TerminalSessionStatus"];
+            /**
+             * @description The start or restart request (TerminalRequest.id) whose announce
+             *     created this session, fixed when it is created (D-051). Empty for
+             *     a main session the worker started by itself, a session found when
+             *     a worker reconnects, and sessions older than D-051.
+             */
+            start_request_id: string;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */

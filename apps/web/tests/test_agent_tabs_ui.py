@@ -86,7 +86,7 @@ def worker(wid, name, status="online", parallel=True, agents=("claude-code", "co
     }
 
 
-def session(tmux, slot, agent, folder, started=None):
+def session(tmux, slot, agent, folder, started=None, request_id=""):
     return {
         "id": new_id("tsess_"),
         "tmux_name": tmux,
@@ -94,6 +94,7 @@ def session(tmux, slot, agent, folder, started=None):
         "agent_type": agent,
         "workspace_dir": folder,
         "status": "running",
+        "start_request_id": request_id,
         "started_at": started or now(),
         "ended_at": None,
     }
@@ -226,7 +227,7 @@ def complete(request_id, started_ago=0):
                 list_.remove(r)
                 if r["kind"] == "start":
                     tmux = "ro-" + "".join(random.choices("abcdefghijklmnopqrstuvwxyz234567", k=4))
-                    s = session(tmux, "extra", r["agent_type"], expand(r["directory"]), now(started_ago))
+                    s = session(tmux, "extra", r["agent_type"], expand(r["directory"]), now(started_ago), r["id"])
                     sessions[wid].insert(0, s)
                     return s
                 _, old = owner_of(r["session_id"])
@@ -235,7 +236,8 @@ def complete(request_id, started_ago=0):
                 if r["kind"] == "end":
                     return old
                 s = session(old["tmux_name"], old["slot"], r["agent_type"],
-                            expand(r["directory"]) if r["directory"] else old["workspace_dir"])
+                            expand(r["directory"]) if r["directory"] else old["workspace_dir"],
+                            request_id=r["id"])
                 sessions[wid].insert(0, s)
                 return s
     raise AssertionError(f"no request {request_id}")

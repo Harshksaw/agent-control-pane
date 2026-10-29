@@ -23,14 +23,15 @@ const (
 // sessionJSON is the public shape of a terminal session
 // (protocol/openapi/public/v1/openapi.yaml, TerminalSession).
 type sessionJSON struct {
-	ID           string     `json:"id"`
-	TmuxName     string     `json:"tmux_name"`
-	Slot         string     `json:"slot"`
-	AgentType    string     `json:"agent_type"`
-	WorkspaceDir string     `json:"workspace_dir"`
-	Status       string     `json:"status"`
-	StartedAt    time.Time  `json:"started_at"`
-	EndedAt      *time.Time `json:"ended_at"`
+	ID             string     `json:"id"`
+	TmuxName       string     `json:"tmux_name"`
+	Slot           string     `json:"slot"`
+	AgentType      string     `json:"agent_type"`
+	WorkspaceDir   string     `json:"workspace_dir"`
+	Status         string     `json:"status"`
+	StartRequestID string     `json:"start_request_id"`
+	StartedAt      time.Time  `json:"started_at"`
+	EndedAt        *time.Time `json:"ended_at"`
 }
 
 type listSessionsResponse struct {
@@ -44,7 +45,7 @@ func toSessionJSON(r store.TerminalSessionRecord) sessionJSON {
 	}
 	return sessionJSON{
 		ID: r.ID, TmuxName: r.TmuxName, Slot: slotOf(r.TmuxName), AgentType: r.AgentType,
-		WorkspaceDir: r.WorkspaceDir, Status: status,
+		WorkspaceDir: r.WorkspaceDir, Status: status, StartRequestID: r.StartRequestID,
 		StartedAt: r.StartedAt, EndedAt: r.EndedAt,
 	}
 }

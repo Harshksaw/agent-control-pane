@@ -173,8 +173,12 @@ type TerminalSessionRecord struct {
 	AgentType    string // adapter name, the same value as RO_AGENT, e.g. "claude-code"
 	WorkspaceDir string
 	Status       string
-	StartedAt    time.Time
-	EndedAt      *time.Time
+	// StartRequestID is the start or restart request (treq_...) whose
+	// announce created the row, or "" for a main session, one found on
+	// reconnect, or a row older than D-051. Fixed when the row is created.
+	StartRequestID string
+	StartedAt      time.Time
+	EndedAt        *time.Time
 }
 
 // Live reports whether the session has not ended.
@@ -237,9 +241,10 @@ type Tx interface {
 
 	// EnsureTerminalSession returns the live session for cs.WorkerID and
 	// cs.TmuxName if one exists, otherwise inserts cs. It reports whether a
-	// row was created. The worker must exist. Implementations must serialise
-	// concurrent calls for the same (worker, tmux name) until the transaction
-	// ends.
+	// row was created. A live row is returned as stored and cs never changes
+	// it, so its StartRequestID stays the one that created it (D-051). The
+	// worker must exist. Implementations must serialise concurrent calls for
+	// the same (worker, tmux name) until the transaction ends.
 	EnsureTerminalSession(ctx context.Context, cs TerminalSessionRecord) (TerminalSessionRecord, bool, error)
 	// EndTerminalSession marks a live terminal session ended. Ending an ended
 	// or unknown session is an error wrapping ErrNotFound.

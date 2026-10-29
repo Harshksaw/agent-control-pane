@@ -62,7 +62,9 @@ type Announced struct {
 	// that creates the new one, so the order in which the worker's exit
 	// report arrives does not matter.
 	ReplacesSessionID string
-	// StartRequestID is the SessionStart that started it, if any.
+	// StartRequestID is the SessionStart that started it, if any. A new row
+	// records it (D-051) when it is a well-formed treq_ id; an existing row
+	// keeps the one it was created with.
 	StartRequestID string
 }
 
@@ -75,7 +77,8 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 	now := s.clock.Now()
 	candidate := store.TerminalSessionRecord{
 		ID: ids.NewAt(ids.TerminalSession, now), WorkerID: workerID, TmuxName: tmuxName,
-		AgentType: agentType, WorkspaceDir: workspaceDir, Status: statusRunning, StartedAt: now,
+		AgentType: agentType, WorkspaceDir: workspaceDir, Status: statusRunning,
+		StartRequestID: storedRequestID(a.StartRequestID), StartedAt: now,
 	}
 	var (
 		got     store.TerminalSessionRecord
@@ -126,6 +129,17 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 			slog.String("tmux_name", tmuxName), slog.String("agent_type", agentType))
 	}
 	return got, ended, nil
+}
+
+// storedRequestID is the start request id a new row records: id if it is
+// a well-formed treq_ id, else "". The control plane names every request
+// itself, so anything else is not one of its requests, and the API promises
+// an empty or well-formed value.
+func storedRequestID(id string) string {
+	if ids.Valid(ids.TerminalRequest, id) {
+		return id
+	}
+	return ""
 }
 
 // replaceable returns a.ReplacesSessionID if it names a live session of
