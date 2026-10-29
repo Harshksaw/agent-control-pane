@@ -19,7 +19,7 @@ Working name, early, not yet open sourced. The repository is
            authoritative state             advisory, no database access
                      |
                      v
-               PostgreSQL (5432)
+               PostgreSQL (5440 in development)
                      ^
                      | outbound WebSocket + protobuf
                      |

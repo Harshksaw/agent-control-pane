@@ -1,19 +1,27 @@
 # Shared local infrastructure only. Application processes (control-plane,
 # context-engine, web, ro-worker) run on the host via `task dev` for fast
 # iteration. Add services here only when a feature actually needs them.
-name: remote-orchestrator
+#
+# Development only. The project name, port and volume are its own, never
+# the ones production's database container uses (remote-orchestrator-*,
+# 5432): `task infra:up` must not be able to recreate production's
+# container, as it did on 17 Oct (review F-20). infra/deploy/containers.md
+# lists every container on the VPS.
+name: ro-dev
 
 services:
   postgres:
     # Plain PostgreSQL. Switch to pgvector/pgvector:pg17 when semantic search
     # is introduced; the schema does not need it yet.
     image: postgres:17-alpine
+    labels:
+      org.remote-orchestrator.role: dev-postgres
     environment:
       POSTGRES_USER: ${RO_POSTGRES_USER:-ro}
       POSTGRES_PASSWORD: ${RO_POSTGRES_PASSWORD:-ro_dev_password}
       POSTGRES_DB: ${RO_POSTGRES_DB:-remote_orchestrator}
     ports:
-      - "127.0.0.1:${RO_POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${RO_POSTGRES_PORT:-5440}:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./infra/environments/local/postgres/init:/docker-entrypoint-initdb.d:ro

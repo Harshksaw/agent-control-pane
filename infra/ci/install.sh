@@ -206,7 +206,7 @@ say "CI Postgres: $PG on 127.0.0.1:$PG_PORT, data on tmpfs (never the ro_prod co
 install -d -m 0755 "$OPT/postgres-init"
 install -m 0644 "$REPO/infra/environments/local/postgres/init/01-test-database.sql" "$OPT/postgres-init/"
 if ! docker inspect "$PG" >/dev/null 2>&1; then
-	docker run -d --name "$PG" --restart unless-stopped \
+	docker run -d --name "$PG" --restart unless-stopped --label org.remote-orchestrator.role=ci-postgres \
 		-p "127.0.0.1:$PG_PORT:5432" --tmpfs /var/lib/postgresql/data \
 		-e POSTGRES_USER=ro -e POSTGRES_PASSWORD=ro_dev_password -e POSTGRES_DB=remote_orchestrator \
 		-v "$OPT/postgres-init:/docker-entrypoint-initdb.d:ro" \
