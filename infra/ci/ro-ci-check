@@ -63,8 +63,10 @@ trap 'exit 143' TERM INT
 say() { printf '\n== %s\n' "$*"; }
 
 say "$check on $sha ($kind)"
-# The mirror belongs to ro-ci; reading it is all this user may do.
-git -c safe.directory="$mirror" clone -q --no-checkout "$mirror" "$work/src"
+# The mirror belongs to ro-ci; reading it is all this user may do. git
+# trusts it through safe.directory in $HOME/.gitconfig, which install.sh
+# writes: `git -c` would not reach upload-pack on a local clone.
+git clone -q --no-checkout "$mirror" "$work/src"
 cd "$work/src"
 git -c advice.detachedHead=false checkout -q --detach "$sha"
 # buf breaking compares with the local branch main: make it the mirror's,

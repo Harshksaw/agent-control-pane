@@ -27,7 +27,8 @@ file and run the installer again.
 
 The first run makes the release signing key, `/etc/ro-release/signing.key`
 (`root:ro-release`, 0640), and prints its public half, which must be in
-`go/internal/worker/update/keys.go` before a release is cut. **Copy the key
+`go/internal/worker/update/keys.go` before a release is cut (this host's
+key, made 28 Oct, is there). **Copy the key
 off this host once**: if it is lost, a new key means every worker needs one
 manual re-run of the installer.
 

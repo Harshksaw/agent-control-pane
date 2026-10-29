@@ -143,6 +143,14 @@ usermod -a -G ro-gh,ro-ci-run ro-ci
 install -d -m 2750 -o ro-ci -g ro-ci-run "$STATE"
 install -d -m 0750 -o ro-ci -g ro-ci "$STATE/logs"
 install -d -m 0750 -o ro-ci-run -g ro-ci-run "$RUN_HOME"
+# ro-ci-check clones ro-ci's mirror as ro-ci-run, and git refuses a
+# repository someone else owns. For a local clone git drops `git -c`
+# settings before it starts upload-pack, so the mirror is trusted in
+# ro-ci-run's own git config instead. Added once; other settings are kept.
+gitconfig=$RUN_HOME/.gitconfig
+trusted=$(git config --file "$gitconfig" --get-all safe.directory 2>/dev/null || true)
+grep -qxF "$STATE/repo.git" <<<"$trusted" || git config --file "$gitconfig" --add safe.directory "$STATE/repo.git"
+chown ro-ci-run:ro-ci-run "$gitconfig"
 
 for tool in $TOOLS; do
 	case $tool in
@@ -166,9 +174,13 @@ install -d -m 0755 "$OPT/bin"
 build=$(mktemp -d)
 trap 'rm -rf "$build"' EXIT
 # Built with the pinned Go, as root, from this checkout; nothing is cached.
+# go build stamps the commit by running git, and root's git refuses a
+# checkout someone else owns. sudo's SUDO_UID would vouch for it, but env -i
+# drops that, so the checkout is trusted here, for this build only.
 for cmd in ro-ci ro-release-sign; do
 	(cd "$REPO/go" && env -i PATH="$TOOLCHAIN/bin:/usr/bin:/bin" HOME="$build" GOCACHE="$build/cache" \
 		GOPATH="$build/gopath" GOTOOLCHAIN=local CGO_ENABLED=0 \
+		GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$REPO" \
 		"$TOOLCHAIN/bin/go" build -trimpath -o "$build/$cmd" "./cmd/$cmd")
 done
 install -m 0755 -o root -g root "$build/ro-ci" "$OPT/bin/ro-ci"

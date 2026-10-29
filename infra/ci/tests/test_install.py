@@ -71,7 +71,9 @@ if name == "go":
         out.write_text("#!/bin/sh\necho 'private (secret RELEASE_SIGNING_KEY): PRIVKEY'\n"
                        "echo 'public  (go/internal/worker/update/keys.go): PUBKEY'\n")
     else:
-        out.write_text("#!/bin/sh\n")
+        # Records what git would trust, for the test to read back.
+        trusted = [os.environ.get(f"GIT_CONFIG_{k}_0") for k in ("KEY", "VALUE")]
+        out.write_text("#!/bin/sh\n# " + json.dumps([os.environ.get("GIT_CONFIG_COUNT"), *trusted]) + "\n")
     out.chmod(0o755)
 '''
 
@@ -141,6 +143,11 @@ class InstallTests(unittest.TestCase):
     def commands(self):
         return [json.loads(line) for line in self.calls.read_text().splitlines()] if self.calls.exists() else []
 
+    def git_config(self, path):
+        result = subprocess.run(["git", "config", "--file", str(path), "--get-all", "safe.directory"],
+                                capture_output=True, text=True, check=True)
+        return result.stdout.splitlines()
+
     def test_fresh_install(self):
         result = self.run_install()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -157,6 +164,13 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(task.resolve(), (self.opt / "toolchain/task-3.54.0/bin/task").resolve())
         self.assertTrue((self.opt / "bin/ro-ci").exists())
         self.assertEqual((self.opt / "bin/ro-ci-check").read_text(), (INSTALL.parent / "ro-ci-check").read_text())
+        # The build trusts the checkout: env -i dropped sudo's SUDO_UID.
+        self.assertEqual((self.opt / "bin/ro-ci").read_text().splitlines()[1],
+                         "# " + json.dumps(["1", "safe.directory", str(INSTALL.parents[2])]))
+        # ro-ci-run trusts ro-ci's mirror; `git -c` would not reach upload-pack.
+        gitconfig = self.root / "var/ro-ci-run/.gitconfig"
+        self.assertEqual(self.git_config(gitconfig), [str(self.root / "var/ro-ci/repo.git")])
+        self.assertIn(["chown", "ro-ci-run:ro-ci-run", str(gitconfig)], calls)
 
         token = self.root / "etc/ro-ci/github-token"
         self.assertEqual(token.read_text(), "ghp_test\n")
@@ -204,6 +218,15 @@ class InstallTests(unittest.TestCase):
         self.assertEqual((self.root / "etc/ro-ci/github-token").read_text(), "ghp_test\n")
         self.assertEqual((self.root / "etc/ro-release/signing.key").read_text(), "PRIVKEY\n")
         self.assertFalse(any(c[0] == "curl" for c in self.commands()), "the toolchain was downloaded again")
+
+    def test_the_mirror_is_trusted_once_and_other_git_settings_are_kept(self):
+        gitconfig = self.root / "var/ro-ci-run/.gitconfig"
+        gitconfig.parent.mkdir(parents=True)
+        gitconfig.write_text("[user]\n\tname = kept\n")
+        self.assertEqual(self.run_install().returncode, 0)
+        self.assertEqual(self.run_install(stdin="").returncode, 0)
+        self.assertEqual(self.git_config(gitconfig), [str(self.root / "var/ro-ci/repo.git")])
+        self.assertIn("name = kept", gitconfig.read_text())
 
     def test_no_token_fails(self):
         result = self.run_install(stdin="\n")

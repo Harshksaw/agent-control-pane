@@ -7,11 +7,12 @@ import (
 )
 
 // releaseKeys are the base64 ed25519 public keys whose signatures ro-worker
-// accepts on a release (D-033). The private half is the RELEASE_SIGNING_KEY
-// secret in the repository's "downloads" environment. To rotate, add the
-// new key here one release before CI signs with it, then drop the old one.
+// accepts on a release (D-033). The private half is /etc/ro-release/signing.key
+// on the VPS, made by infra/ci/install.sh (D-036 §2.3); it replaced the
+// GitHub key before any release shipped that key. To rotate, add the new key
+// here one release before the VPS signs with it, then drop the old one.
 var releaseKeys = []string{
-	"H1tA2t9IgEBgwhYRVCv1k/j2F7BhH3MF8WT4PZ4AgH0=", // 2026-10-18
+	"RTcvpj1c1pKuFi6EanZ4y1cbpRrYYjmCkUBvy7WM6ws=", // 2026-10-28, the VPS
 }
 
 // ReleaseKeys returns the built-in keys. With none, self-update is off.
