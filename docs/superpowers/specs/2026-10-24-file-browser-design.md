@@ -691,7 +691,7 @@ One PR each, in this order:
 - [x] F4 End-to-end (`go/internal/e2e`): list, open a folder, read a file
       through a real worker; a 512 KiB preview while heartbeats keep flowing;
       a disconnect mid-reply.
-- [ ] F5 Browser: the Explorer panel, preview, badges, folder menu, the
+- [x] F5 Browser: the Explorer panel, preview, badges, folder menu, the
       drawer below 1024 px and the states in §4.6. Playwright with a mocked
       API, including 390 px with no horizontal scroll and the sensitive-name
       confirmation.

@@ -2,7 +2,17 @@
 
 import Link from "next/link";
 import type { TerminalSessionStatus, Worker } from "@ro/api-client";
-import { Badge, Focus, PanelRightClose, PanelRightOpen, Pencil, cn } from "@ro/ui";
+import {
+  Badge,
+  Focus,
+  FolderTree,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  Pencil,
+  cn,
+} from "@ro/ui";
 
 import { iconOf } from "@/lib/worker-appearance";
 import { ActivityDot } from "../activity-dot";
@@ -28,6 +38,11 @@ interface WorkspaceHeaderProps {
   onRename: () => void;
   /** Null when the rail does not apply (another tab is open). */
   rail: { open: boolean; onToggle: () => void } | null;
+  /**
+   * The Explorer's controls, null on other tabs: from 1024 px a toggle for
+   * the panel, below it a Files button that opens the drawer (spec §4.6).
+   */
+  explorer: { open: boolean; onToggle: () => void; onOpenDrawer: () => void } | null;
   /** Null when there is no live terminal to focus on. */
   onEnterFocus: (() => void) | null;
 }
@@ -48,6 +63,7 @@ export function WorkspaceHeader({
   onTabChange,
   onRename,
   rail,
+  explorer,
   onEnterFocus,
 }: WorkspaceHeaderProps) {
   const isOnline = worker.status === "online";
@@ -161,6 +177,37 @@ export function WorkspaceHeader({
         </nav>
 
         <div className="flex shrink-0 items-center gap-1.5">
+          {explorer && (
+            <>
+              <button
+                type="button"
+                data-testid="files-button"
+                onClick={explorer.onOpenDrawer}
+                aria-haspopup="dialog"
+                title="Files"
+                className={cn(iconButton, "w-auto gap-1.5 px-2.5 text-xs font-semibold lg:hidden")}
+              >
+                <FolderTree aria-hidden="true" className="h-4 w-4" />
+                Files
+              </button>
+              <button
+                type="button"
+                data-testid="explorer-toggle"
+                onClick={explorer.onToggle}
+                aria-pressed={explorer.open}
+                aria-label={explorer.open ? "Hide files" : "Show files"}
+                title={explorer.open ? "Hide files" : "Show files"}
+                // Below 1024 px the Files button opens a drawer instead.
+                className={cn(iconButton, "hidden lg:inline-flex")}
+              >
+                {explorer.open ? (
+                  <PanelLeftClose className="h-4 w-4" />
+                ) : (
+                  <PanelLeftOpen className="h-4 w-4" />
+                )}
+              </button>
+            </>
+          )}
           {onEnterFocus && (
             <button
               type="button"
