@@ -95,6 +95,7 @@ const session = (over: Partial<TerminalSession>): TerminalSession => ({
   agent_type: "claude-code",
   workspace_dir: SHOP,
   status: "running",
+  start_request_id: "",
   started_at: "2026-10-24T10:00:00Z",
   ended_at: null,
   ...over,

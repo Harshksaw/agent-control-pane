@@ -66,13 +66,22 @@ func TestUpdateSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T) {
 	id := f.join(t)
 	before := len(f.eventTypes(t, id))
 
+	// The join picked a random icon (D-032). Set one it didn't pick, or this
+	// first update changes nothing and records no icon event.
 	icon := worker.Icon{Glyph: "rocket", Color: "violet"}
+	joined, err := f.svc.Get(ctx, id, testAccount)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if joined.Worker.Icon == icon.String() {
+		icon.Color = "teal"
+	}
 	v, err := f.svc.Update(ctx, id, testAccount, workers.Update{Name: ptr("  build-box  "), Icon: &icon})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Worker.Name != "build-box" || v.Worker.Icon != "rocket:violet" {
-		t.Errorf("after set: name %q icon %q, want the trimmed name and rocket:violet", v.Worker.Name, v.Worker.Icon)
+	if v.Worker.Name != "build-box" || v.Worker.Icon != icon.String() {
+		t.Errorf("after set: name %q icon %q, want the trimmed name and %s", v.Worker.Name, v.Worker.Icon, icon)
 	}
 
 	// The same values again change nothing and record nothing.
@@ -88,7 +97,7 @@ func TestUpdateSetsAndClearsEachFieldWithAnEventPerChange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Worker.Name != "" || v.Worker.ShownName() != "build box" || v.Worker.Icon != "rocket:violet" {
+	if v.Worker.Name != "" || v.Worker.ShownName() != "build box" || v.Worker.Icon != icon.String() {
 		t.Errorf("after clearing the name: name %q shown %q icon %q", v.Worker.Name, v.Worker.ShownName(), v.Worker.Icon)
 	}
 	if _, err := f.svc.Update(ctx, id, testAccount, workers.Update{Icon: &worker.Icon{}}); err != nil {
