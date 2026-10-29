@@ -97,6 +97,7 @@ const session = (over: Partial<TerminalSession>): TerminalSession => ({
   status: "running",
   start_request_id: "",
   started_at: "2026-10-24T10:00:00Z",
+  start_request_id: "",
   ended_at: null,
   ...over,
 });
