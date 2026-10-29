@@ -191,6 +191,9 @@ function completion(
       // time, and that session is not this one. Such a guess misses a
       // folder the worker resolved through a symlink or from ~/; the
       // request then shows as unanswered, and its agent as a tab of its own.
+      // A session that names this request wins over any guess.
+      const named = fresh.find((s) => s.slot === "extra" && s.start_request_id === r.id);
+      if (named) return named;
       const started = fresh
         .filter(
           (s) =>

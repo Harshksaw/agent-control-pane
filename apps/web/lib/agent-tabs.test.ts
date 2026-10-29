@@ -436,6 +436,21 @@ describe("the request a session names (D-051)", () => {
     expect(buildAgentTabs(state, sessions, [req()]).selected?.key).toBe("new:treq_1");
   });
 
+  it("prefers the session that names it over an older one that only matches agent and folder", () => {
+    // One found on reconnect (no request named), in the folder asked for and
+    // started first; the one the worker started, through a symlink.
+    const unnamed = extra({ id: "tsess_old", tmux_name: "ro-old", started_at: iso(101) });
+    const mine = extra({
+      workspace_dir: "/srv/data/website",
+      start_request_id: "treq_1",
+      started_at: iso(102),
+    });
+    const sessions = [main(), unnamed, mine];
+    const state = run([sent(req(), [main()]), polled(sessions, [req()])]);
+    expect(state.tracked).toEqual([]);
+    expect(buildAgentTabs(state, sessions, [req()]).selected?.key).toBe("ro-k3f9");
+  });
+
   it("matches agent and folder only for a session that names no request", () => {
     const unnamed = extra({ start_request_id: "", started_at: iso(101) });
     const sessions = [main(), unnamed];
