@@ -13,6 +13,7 @@ const s = (over: Partial<TerminalSession>): TerminalSession => ({
   agent_type: "codex",
   workspace_dir: "/home/me/projects/website",
   status: "running",
+  start_request_id: "",
   started_at: iso(0),
   ended_at: null,
   ...over,

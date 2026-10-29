@@ -161,6 +161,20 @@ export function latestInSlot(
   return latest;
 }
 
+/**
+ * Whether session s is the one request r started. A session records the
+ * start or restart request that created it (D-051), and then that decides.
+ * One that records none (a main session, one found on reconnect, or one
+ * from before D-051) is r's only if `guess` says so.
+ */
+export function startedBy(
+  r: TerminalRequest,
+  s: TerminalSession,
+  guess: (s: TerminalSession) => boolean,
+): boolean {
+  return s.start_request_id ? s.start_request_id === r.id : guess(s);
+}
+
 /** What a tracked request became, if the sessions show it is done. */
 function completion(
   t: TrackedRequest,
@@ -170,26 +184,34 @@ function completion(
   const fresh = sessions.filter((s) => !t.knownSessions.includes(s.id));
   switch (r.kind) {
     case "start": {
-      // A new extra slot: a session the page had not seen, in a slot that
+      // A new extra slot: the session that names this request. For one
+      // that names none, a session the page had not seen, in a slot that
       // had no live agent, running the agent asked for, in the folder asked
-      // for. The API does not say which request started a session, so the
-      // folder is what ties them: another browser may start the same agent
-      // elsewhere at the same time, and that session is not this one. A
-      // folder the worker resolved through a symlink does not match; the
+      // for: another browser may start the same agent elsewhere at the same
+      // time, and that session is not this one. Such a guess misses a
+      // folder the worker resolved through a symlink or from ~/; the
       // request then shows as unanswered, and its agent as a tab of its own.
+      // A session that names this request wins over any guess.
+      const named = fresh.find((s) => s.slot === "extra" && s.start_request_id === r.id);
+      if (named) return named;
       const started = fresh
         .filter(
           (s) =>
             s.slot === "extra" &&
-            !t.liveSlots.includes(s.tmux_name) &&
-            s.agent_type === r.agent_type &&
-            sameFolder(r.directory, s.workspace_dir),
+            startedBy(
+              r,
+              s,
+              (s) =>
+                !t.liveSlots.includes(s.tmux_name) &&
+                s.agent_type === r.agent_type &&
+                sameFolder(r.directory, s.workspace_dir),
+            ),
         )
         .sort((a, b) => time(a.started_at) - time(b.started_at));
       return started[0] ?? null;
     }
     case "restart": {
-      const next = fresh.find((s) => s.tmux_name === r.tmux_name);
+      const next = fresh.find((s) => startedBy(r, s, (s) => s.tmux_name === r.tmux_name));
       return next ?? null;
     }
     case "end": {
@@ -320,8 +342,8 @@ interface ShownRequest {
 /**
  * A start from another browser whose agent already runs: the control plane
  * stops listing it once the worker announces the session, which a poll can
- * see before the session list does, or after. Matched on the folder, as
- * nothing else ties them together.
+ * see before the session list does, or after. Matched on the request the
+ * session names, or for one that names none, on the agent and folder.
  */
 function startedAlready(r: TerminalRequest, sessions: TerminalSession[]): boolean {
   return (
@@ -330,9 +352,14 @@ function startedAlready(r: TerminalRequest, sessions: TerminalSession[]): boolea
     sessions.some(
       (s) =>
         s.slot === "extra" &&
-        s.agent_type === r.agent_type &&
-        time(s.started_at) >= time(r.at) &&
-        sameFolder(r.directory, s.workspace_dir),
+        startedBy(
+          r,
+          s,
+          (s) =>
+            s.agent_type === r.agent_type &&
+            time(s.started_at) >= time(r.at) &&
+            sameFolder(r.directory, s.workspace_dir),
+        ),
     )
   );
 }

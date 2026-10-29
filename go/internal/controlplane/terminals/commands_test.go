@@ -421,3 +421,84 @@ func TestRefusalWhileSendReturnsIsRaceFree(t *testing.T) {
 		}
 	}
 }
+
+// A session records the request whose announce created it (D-051), so the
+// browser can find it without matching agent and folder. A main session
+// names none, and announcing a live session again, as a worker does on
+// reconnect, never changes what it records.
+func TestSessionRecordsTheRequestThatStartedIt(t *testing.T) {
+	ctx := context.Background()
+	f := newParallelFixture(t, 4, true)
+
+	if main, err := f.svc.Get(ctx, f.mainID); err != nil || main.StartRequestID != "" {
+		t.Fatalf("main session = %+v, %v; want no start request", main, err)
+	}
+
+	r, err := f.cmd.StartNew(ctx, pOwner, f.workerID, "codex", "~/website")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sent(t)
+	// The worker resolves ~/website; the row records the request either way.
+	id := f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-abcd", AgentType: "codex",
+		WorkspaceDir: "/srv/real/website", StartRequestId: r.ID})
+	if got, err := f.svc.Get(ctx, id); err != nil || got.StartRequestID != r.ID {
+		t.Fatalf("started session = %+v, %v; want start request %s", got, err, r.ID)
+	}
+
+	// Announced again with another request's id, or with none: unchanged.
+	for _, later := range []string{"treq_01j00000000000000000000000", ""} {
+		if again := f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-abcd", AgentType: "codex",
+			WorkspaceDir: "/srv/real/website", StartRequestId: later}); again != id {
+			t.Fatalf("announce again with %q = %s, want %s", later, again, id)
+		}
+	}
+	list, err := f.svc.ListOwned(ctx, f.workerID, pOwner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, s := range list {
+		switch s.ID {
+		case id:
+			found = true
+			if s.StartRequestID != r.ID {
+				t.Errorf("listed session %s names %q, want %s", id, s.StartRequestID, r.ID)
+			}
+		case f.mainID:
+			if s.StartRequestID != "" {
+				t.Errorf("listed main session names %q, want none", s.StartRequestID)
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("list = %+v, want %s in it", list, id)
+	}
+
+	// A restart's new row records the restart request.
+	rr, err := f.cmd.Restart(ctx, pOwner, f.mainID, "codex", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sent(t)
+	newMain := f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: "codex",
+		WorkspaceDir: "/home/u/main", ReplacesSessionId: f.mainID, StartRequestId: rr.ID})
+	if got, err := f.svc.Get(ctx, newMain); err != nil || got.StartRequestID != rr.ID {
+		t.Fatalf("restarted session = %+v, %v; want start request %s", got, err, rr.ID)
+	}
+}
+
+// An announce naming something that is not a request id creates the
+// session with none: the API promises an empty or well-formed value.
+func TestAnnounceDropsAMalformedStartRequest(t *testing.T) {
+	ctx := context.Background()
+	f := newParallelFixture(t, 4, true)
+	for i, bad := range []string{"treq_3", "tsess_01j00000000000000000000000", "TREQ_01J00000000000000000000000"} {
+		suffix := string(rune('a' + i))
+		id := f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-bad" + suffix, AgentType: "codex",
+			WorkspaceDir: "/home/u/x" + suffix, StartRequestId: bad})
+		if got, err := f.svc.Get(ctx, id); err != nil || got.StartRequestID != "" {
+			t.Fatalf("announce with %q: session = %+v, %v; want no start request", bad, got, err)
+		}
+	}
+}

@@ -41,6 +41,7 @@ describe("api client", () => {
       agent_type: "claude-code",
       workspace_dir: "/home/u/project",
       status: "running",
+      start_request_id: "",
       started_at: "2026-10-11T12:00:00Z",
       ended_at: null,
     };

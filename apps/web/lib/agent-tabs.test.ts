@@ -28,6 +28,7 @@ const main = (over: Partial<TerminalSession> = {}): TerminalSession => ({
   agent_type: "claude-code",
   workspace_dir: "/home/me/projects/shop-api",
   status: "running",
+  start_request_id: "",
   started_at: iso(0),
   ended_at: null,
   ...over,
@@ -40,6 +41,7 @@ const extra = (over: Partial<TerminalSession> = {}): TerminalSession => ({
   agent_type: "codex",
   workspace_dir: "/home/me/projects/website",
   status: "running",
+  start_request_id: "",
   started_at: iso(60),
   ended_at: null,
   ...over,
@@ -400,6 +402,111 @@ describe("which session a request became", () => {
       "ro-k3f9:live",
       "new:treq_theirs:pending",
     ]);
+  });
+});
+
+describe("the request a session names (D-051)", () => {
+  const sent = (request: TerminalRequest, sessions: TerminalSession[], nowMs = T0 + 100_000) =>
+    ({ type: "sent", request, sessions, nowMs, select: true }) as AgentTabsAction;
+
+  it("finds the session its request started, though the folder reads differently", () => {
+    // Asked for with ~/, resolved by the worker through a symlink: no folder
+    // match could tie them, the id does.
+    const home = req({ directory: "~/blog" });
+    const mine = extra({
+      workspace_dir: "/srv/data/blog",
+      start_request_id: "treq_1",
+      started_at: iso(101),
+    });
+    const sessions = [main(), mine];
+    const state = run([sent(home, [main()]), polled(sessions, [home])]);
+    expect(state.tracked).toEqual([]);
+    expect(state.completed).toEqual(["treq_1"]);
+    const { tabs, selected } = buildAgentTabs(state, sessions, [home]);
+    expect(selected?.key).toBe("ro-k3f9");
+    expect(tabs.map((t) => `${t.key}:${t.state}`)).toEqual(["ro-main:live", "ro-k3f9:live"]);
+  });
+
+  it("is not a session another request started, though agent and folder match", () => {
+    const theirs = extra({ start_request_id: "treq_theirs", started_at: iso(101) });
+    const sessions = [main(), theirs];
+    const state = run([sent(req(), [main()]), polled(sessions, [req()])]);
+    expect(state.tracked.map((t) => t.request.id)).toEqual(["treq_1"]);
+    expect(state.completed).toEqual([]);
+    expect(buildAgentTabs(state, sessions, [req()]).selected?.key).toBe("new:treq_1");
+  });
+
+  it("prefers the session that names it over an older one that only matches agent and folder", () => {
+    // One found on reconnect (no request named), in the folder asked for and
+    // started first; the one the worker started, through a symlink.
+    const unnamed = extra({ id: "tsess_old", tmux_name: "ro-old", started_at: iso(101) });
+    const mine = extra({
+      workspace_dir: "/srv/data/website",
+      start_request_id: "treq_1",
+      started_at: iso(102),
+    });
+    const sessions = [main(), unnamed, mine];
+    const state = run([sent(req(), [main()]), polled(sessions, [req()])]);
+    expect(state.tracked).toEqual([]);
+    expect(buildAgentTabs(state, sessions, [req()]).selected?.key).toBe("ro-k3f9");
+  });
+
+  it("matches agent and folder only for a session that names no request", () => {
+    const unnamed = extra({ start_request_id: "", started_at: iso(101) });
+    const sessions = [main(), unnamed];
+    const state = run([sent(req(), [main()]), polled(sessions, [req()])]);
+    expect(state.tracked).toEqual([]);
+    expect(buildAgentTabs(state, sessions, [req()]).selected?.key).toBe("ro-k3f9");
+    // In another folder, it is not this request's, as before.
+    const elsewhere = [
+      main(),
+      extra({ workspace_dir: "/home/me/projects/blog", started_at: iso(101) }),
+    ];
+    const waiting = run([sent(req(), [main()]), polled(elsewhere, [req()])]);
+    expect(waiting.tracked.map((t) => t.request.id)).toEqual(["treq_1"]);
+  });
+
+  it("hides another browser's start once a session names it, whatever its folder", () => {
+    const theirs = req({ id: "treq_theirs", directory: "~/blog" });
+    const started = [
+      main(),
+      extra({
+        workspace_dir: "/srv/data/blog",
+        start_request_id: "treq_theirs",
+        started_at: iso(101),
+      }),
+    ];
+    expect(keys(initialAgentTabs, started, [theirs])).toEqual(["ro-main:live", "ro-k3f9:live"]);
+    // A session that names another request does not hide it.
+    const other = [main(), extra({ start_request_id: "treq_else", started_at: iso(101) })];
+    expect(keys(initialAgentTabs, other, [req({ id: "treq_theirs" })])).toEqual([
+      "ro-main:live",
+      "ro-k3f9:live",
+      "new:treq_theirs:pending",
+    ]);
+  });
+
+  it("completes a restart with the session that names it, not another browser's", () => {
+    const both = [main(), extra()];
+    const restart = req({
+      id: "treq_r",
+      kind: "restart",
+      directory: "",
+      session_id: "tsess_k3f9",
+      tmux_name: "ro-k3f9",
+    });
+    const theirs = [
+      main(),
+      extra({ status: "exited", ended_at: iso(102) }),
+      extra({ id: "tsess_theirs", start_request_id: "treq_other", started_at: iso(102) }),
+    ];
+    const waiting = run([polled(both), sent(restart, both), polled(theirs)]);
+    expect(waiting.tracked.map((t) => t.request.id)).toEqual(["treq_r"]);
+    const mine = [
+      ...theirs,
+      extra({ id: "tsess_mine", start_request_id: "treq_r", started_at: iso(103) }),
+    ];
+    expect(agentTabsReducer(waiting, polled(mine)).tracked).toEqual([]);
   });
 });
 

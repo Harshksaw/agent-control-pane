@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
@@ -108,7 +109,7 @@ func TestListForWorkerShape(t *testing.T) {
 	if first["id"] != newer.ID || second["id"] != older.ID {
 		t.Fatalf("order = %v, %v; want newest first", first["id"], second["id"])
 	}
-	wantKeys := []string{"id", "tmux_name", "slot", "agent_type", "workspace_dir", "status", "started_at", "ended_at"}
+	wantKeys := []string{"id", "tmux_name", "slot", "agent_type", "workspace_dir", "status", "start_request_id", "started_at", "ended_at"}
 	for _, k := range wantKeys {
 		if _, ok := first[k]; !ok {
 			t.Fatalf("session %v has no %q", first, k)
@@ -118,7 +119,8 @@ func TestListForWorkerShape(t *testing.T) {
 		t.Fatalf("session %v has keys beyond %v; update the OpenAPI schema first", first, wantKeys)
 	}
 	if first["tmux_name"] != "ro-main" || first["slot"] != "main" || first["agent_type"] != "claude-code" ||
-		first["workspace_dir"] != "/srv/b" || first["status"] != "running" || first["ended_at"] != nil {
+		first["workspace_dir"] != "/srv/b" || first["status"] != "running" || first["ended_at"] != nil ||
+		first["start_request_id"] != "" {
 		t.Fatalf("live session = %v", first)
 	}
 	if second["status"] != "exited" || second["ended_at"] == nil {
@@ -126,6 +128,31 @@ func TestListForWorkerShape(t *testing.T) {
 	}
 	if _, err := time.Parse(time.RFC3339Nano, first["started_at"].(string)); err != nil {
 		t.Fatalf("started_at %v is not RFC 3339: %v", first["started_at"], err)
+	}
+}
+
+// A session started by a request lists that request's id (D-051).
+func TestListForWorkerNamesTheStartRequest(t *testing.T) {
+	ctx := context.Background()
+	st := memory.New()
+	seedWorker(t, st, "worker_x")
+	claim(t, st, "worker_x", owner)
+	svc := newService(st)
+	const req = "treq_01j00000000000000000000000"
+	reply := svc.Announce(ctx, "worker_x", &workerv1.SessionAnnounce{
+		TmuxName: "ro-abcd", AgentType: "codex", WorkspaceDir: "/srv/c", StartRequestId: req})
+	if reply.GetSessionId() == "" {
+		t.Fatalf("announce = %v", reply)
+	}
+	hub := terminals.NewHub()
+	e := terminals.NewEndpoints(svc, hub, terminals.NewBridge(svc, hub, gateway.NewRegistry(), quiet), nil, quiet)
+	_, _, body := getJSON(t, serveRoutes(t, e, owner)+"/api/v1/workers/worker_x/sessions")
+	list, ok := body["sessions"].([]any)
+	if !ok || len(list) != 1 {
+		t.Fatalf("body = %v, want one session", body)
+	}
+	if got := list[0].(map[string]any); got["id"] != reply.GetSessionId() || got["start_request_id"] != req {
+		t.Fatalf("session = %v, want start_request_id %s", got, req)
 	}
 }
 

@@ -1087,7 +1087,7 @@ components:
         idle right now comes from the stream's status frames, not from here.
     TerminalSession:
       type: object
-      required: [id, tmux_name, slot, agent_type, workspace_dir, status, started_at, ended_at]
+      required: [id, tmux_name, slot, agent_type, workspace_dir, status, start_request_id, started_at, ended_at]
       properties:
         id: { type: string, pattern: "^tsess_[0-9a-z]{26}$" }
         tmux_name: { type: string, description: "The tmux session on the worker: the tab it runs in." }
@@ -1104,6 +1104,14 @@ components:
           type: string
           description: "The folder the agent runs in, as the worker resolved it."
         status: { $ref: "#/components/schemas/TerminalSessionStatus" }
+        start_request_id:
+          type: string
+          pattern: "^(treq_[0-9a-z]{26})?$"
+          description: |
+            The start or restart request (TerminalRequest.id) whose announce
+            created this session, fixed when it is created (D-051). Empty for
+            a main session the worker started by itself, a session found when
+            a worker reconnects, and sessions older than D-051.
         started_at: { type: string, format: date-time }
         ended_at: { type: [string, "null"], format: date-time }
     TerminalStart:
