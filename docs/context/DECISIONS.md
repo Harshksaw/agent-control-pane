@@ -1261,3 +1261,57 @@ worker's home folder unnecessary in the API.
 control-plane restart, and requests are dropped once announced); matching
 by resolved folder in the browser; putting the worker's home folder in the
 API for this.
+
+## D-052 · 2026-10-28 · AI usage is watched with CodeBurn, on localhost, fed into Netdata
+
+Asked for by the owner on 28 Oct: "use codeburn and that monitor we show it
+on as stats engine".
+
+- **CodeBurn 0.9.27** (MIT, npm, pinned) runs as `ubuntu` under user units,
+  no root: `codeburn web` on `127.0.0.1:4747` (reached through the D-048
+  SSH tunnel), and a five-minute timer (`codeburn-statsd`) that sends
+  gauges to Netdata's statsd on `127.0.0.1:8125`: today's tokens, calls,
+  sessions, cache hit and API-equivalent cost per provider (Claude Code,
+  Codex, OpenCode), and each plan window's used percent from
+  `codeburn quota`. Files in `infra/monitoring/codeburn/`.
+- **Numbers only leave CodeBurn:** no prompt, path, project or session
+  name goes into Netdata. `codeburn share`, `devices` and `sync` stay off.
+- **Scope:** it counts the operator's own sessions on this host (`ubuntu`).
+  It is not a product feature and doesn't see agents that workers run as
+  `ro-agent`.
+
+**Why:** the owner wants to see Claude and Codex usage and plan limits
+next to the machine's health, and it saves building a usage reader of our
+own. CodeBurn only reads files the tools already write.
+**Rules out:** exposing the dashboard publicly or through nginx; CodeBurn's
+cross-device sharing or OTLP sync; reading agent usage inside Run Control
+from these files. Per-worker usage in the product would need its own spec,
+and nothing may parse agent terminal output (AGENTS.md).
+
+## D-053 · 2026-10-28 · Every worker reports its AI usage, read by CodeBurn when installed
+
+Asked for by the owner on 28 Oct: "for every ro worker we can integrate
+codeburn that monitor things". Spec:
+`docs/superpowers/specs/2026-10-28-worker-usage-design.md`.
+
+- **CodeBurn is optional and detected** (owner's choice): `ro-worker` runs
+  `codeburn report` and `codeburn quota` (0.9.x) every five minutes when
+  it's on the worker user's PATH, else reports `not_installed`. The
+  installer menu offers to install it with npm; `install.sh` never
+  installs Node.
+- **Latest numbers only** (owner's choice): the control plane keeps each
+  worker's last `UsageReport` in memory and serves it as `Worker.usage`.
+  No table, no history.
+- **Per worker and agent** (owner's choice): today's tokens, calls,
+  sessions, cache hit and API-equivalent cost, and plan-window percentages,
+  keyed by `agent_type`. Not per terminal session.
+- **Numbers only leave the machine:** an allow-list of fields; no project,
+  path, session or model names.
+
+**Why:** the owner wants to see, before starting another agent, which
+machine and which plan has room. CodeBurn already reads every agent's own
+files; most workers have Node for their agents anyway.
+**Rules out:** parsing terminal output for usage; storing usage in the
+database before state-model.md approves it; sending CodeBurn's per-project
+data; usage of supervised runs (D-052's rule for Run Control stands).
+Narrows D-052's "per-worker usage needs its own spec": this is that spec.
