@@ -35,7 +35,9 @@ const (
 //
 // It reads RFC 6455 frames: the worker's are masked, and neither side
 // compresses or fragments (coder/websocket's Conn.Write sends a message as
-// one frame). A fragmented frame fails the link and the test.
+// one frame). Any other frame fails the test: a fragmented or text one, one
+// with an RSV bit set (permessage-deflate having been negotiated), or a
+// binary frame that does not decode as its message.
 type frameProxy struct {
 	URL string
 
@@ -194,7 +196,7 @@ func (p *frameProxy) workerToCP(l *link) {
 		raw, payload, err := readFrame(r)
 		if err != nil {
 			if errors.Is(err, errUnexpectedFrame) {
-				p.fail(err)
+				p.fail(fmt.Errorf("worker to control plane: %w", err))
 			}
 			return
 		}
@@ -203,8 +205,12 @@ func (p *frameProxy) workerToCP(l *link) {
 		hook := p.fromWorker
 		p.mu.Unlock()
 		var msg workerv1.WorkerMessage
-		if hook != nil && payload != nil && proto.Unmarshal(payload, &msg) == nil {
-			v = hook(&msg)
+		if payload != nil {
+			if err := proto.Unmarshal(payload, &msg); err != nil {
+				p.fail(fmt.Errorf("worker to control plane: a binary frame that is not a WorkerMessage: %w", err))
+			} else if hook != nil {
+				v = hook(&msg)
+			}
 		}
 		switch v {
 		case hold:
@@ -248,7 +254,7 @@ func (p *frameProxy) cpToWorker(l *link) {
 		raw, payload, err := readFrame(r)
 		if err != nil {
 			if errors.Is(err, errUnexpectedFrame) {
-				p.fail(err)
+				p.fail(fmt.Errorf("control plane to worker: %w", err))
 			}
 			return
 		}
@@ -257,8 +263,12 @@ func (p *frameProxy) cpToWorker(l *link) {
 		hook := p.fromCP
 		p.mu.Unlock()
 		var msg workerv1.ControlPlaneMessage
-		if hook != nil && payload != nil && proto.Unmarshal(payload, &msg) == nil {
-			v = hook(&msg)
+		if payload != nil {
+			if err := proto.Unmarshal(payload, &msg); err != nil {
+				p.fail(fmt.Errorf("control plane to worker: a binary frame that is not a ControlPlaneMessage: %w", err))
+			} else if hook != nil {
+				v = hook(&msg)
+			}
 		}
 		switch v {
 		case hangUpBefore:
@@ -300,13 +310,18 @@ func readHead(r *bufio.Reader) ([]byte, error) {
 }
 
 // readFrame reads one WebSocket frame: raw as it was sent, and for a binary
-// message its payload, unmasked. payload is nil for a control frame.
+// message its payload, unmasked. payload is nil for a control frame. A frame
+// no one here sends is errUnexpectedFrame: one with an RSV bit set, a text or
+// fragmented message, or one over 1 MiB.
 func readFrame(r *bufio.Reader) (raw, payload []byte, err error) {
 	var h [2]byte
 	if _, err := io.ReadFull(r, h[:]); err != nil {
 		return nil, nil, err
 	}
 	raw = append(raw, h[:]...)
+	if rsv := h[0] & 0x70; rsv != 0 {
+		return nil, nil, fmt.Errorf("%w: RSV bits %#02x set; no extension is negotiated", errUnexpectedFrame, rsv)
+	}
 	fin, op, masked := h[0]&0x80 != 0, h[0]&0x0f, h[1]&0x80 != 0
 	n := uint64(h[1] & 0x7f)
 	switch n {
