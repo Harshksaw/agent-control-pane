@@ -6,7 +6,8 @@ import { CollapsibleSection, cn } from "@ro/ui";
 import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import { formatDuration, formatTimeAgo } from "@/lib/status";
-import { RAIL_ACTIVITY_KEY, RAIL_MACHINE_KEY } from "@/lib/workspace-layout";
+import { RAIL_ACTIVITY_KEY, RAIL_MACHINE_KEY, RAIL_UPDATE_KEY } from "@/lib/workspace-layout";
+import { WorkerUpdatePanel } from "./worker-update-panel";
 
 const RECENT_LIMIT = 5;
 const openByDefault = () => true;
@@ -21,12 +22,20 @@ interface WorkspaceRailProps {
   /** The worker's activity, newest first (lib/agent-activity). */
   activity: ActivityLine[];
   onShowActivity: () => void;
+  /** The worker's update state may have changed: ask for it again soon (D-056). */
+  onUpdateChanged: () => void;
 }
 
 /** The terminal tab's side panel (§5.3, §11.2): Machine and Recent activity. */
-export function WorkspaceRail({ worker, activity, onShowActivity }: WorkspaceRailProps) {
+export function WorkspaceRail({
+  worker,
+  activity,
+  onShowActivity,
+  onUpdateChanged,
+}: WorkspaceRailProps) {
   const [machineOpen, setMachineOpen] = usePersistedToggle(RAIL_MACHINE_KEY, openByDefault);
   const [activityOpen, setActivityOpen] = usePersistedToggle(RAIL_ACTIVITY_KEY, openByDefault);
+  const [updateOpen, setUpdateOpen] = usePersistedToggle(RAIL_UPDATE_KEY, openByDefault);
   const isOnline = worker.status === "online";
   const recent = activity.slice(0, RECENT_LIMIT);
 
@@ -76,6 +85,19 @@ export function WorkspaceRail({ worker, activity, onShowActivity }: WorkspaceRai
           </div>
         </dl>
       </CollapsibleSection>
+
+      {worker.update !== undefined && (
+        <CollapsibleSection
+          data-testid="rail-update"
+          title={<span className={sectionTitle}>Worker update</span>}
+          open={updateOpen ?? true}
+          onOpenChange={setUpdateOpen}
+          className={panel}
+          bodyClassName="mt-3"
+        >
+          <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+        </CollapsibleSection>
+      )}
 
       <CollapsibleSection
         data-testid="rail-activity"

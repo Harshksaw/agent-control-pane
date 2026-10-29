@@ -58,6 +58,7 @@ type Outbound struct {
 	parallel     bool
 	maxTerminals uint32
 	files        bool // both sides listed file_browser (D-047)
+	updates      bool // both sides listed update_control (D-056)
 }
 
 func newOutbound(n int) *Outbound {
@@ -279,6 +280,10 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.files {
 			return 0, ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_UpdateCommand:
+		if !o.updates {
+			return 0, ErrFeatureNotNegotiated
+		}
 	}
 	if !o.enqueue(msg) {
 		return 0, ErrQueueFull
@@ -308,6 +313,18 @@ func (r *Registry) Files(workerID string) (connected, supported bool) {
 		return false, false
 	}
 	return true, o.files
+}
+
+// Updates reports whether the worker is connected and negotiated update
+// control (D-056).
+func (r *Registry) Updates(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.updates
 }
 
 // InstanceConflict describes hellos from a second instance of a worker,

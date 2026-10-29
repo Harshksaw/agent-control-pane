@@ -51,6 +51,13 @@ const FeatureParallelTerminals = "parallel_terminals"
 // connection where both did.
 const FeatureFileBrowser = "file_browser"
 
+// FeatureUpdateControl names update control (D-056): the owner can ask a
+// worker to check for an update or to install one. A worker lists it in
+// WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. UpdateCommand and UpdateStatus flow only on a
+// connection where both did.
+const FeatureUpdateControl = "update_control"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.

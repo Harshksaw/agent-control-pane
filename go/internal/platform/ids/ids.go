@@ -53,6 +53,9 @@ const (
 
 	// A file browser request to a worker (D-047). Held in memory only.
 	FilesRequest Prefix = "freq"
+
+	// An update command to a worker (D-056). Held in memory only.
+	UpdateRequest Prefix = "ureq"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -62,7 +65,7 @@ func Known() []Prefix {
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
 		Account, LoginSession, JoinCode, WorkerCredential, ApprovalRequest,
-		TerminalRequest, FilesRequest,
+		TerminalRequest, FilesRequest, UpdateRequest,
 	}
 }
 

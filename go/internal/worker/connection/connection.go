@@ -75,6 +75,11 @@ type Config struct {
 	// file_browser, and receives FilesRequest frames on them. The hello
 	// should list file_browser exactly when this is set.
 	Files Hooks
+	// Updates, if set, answers the dashboard's update commands and reports
+	// the worker's update status (D-056). Like Files, it follows only the
+	// connections whose welcome lists update_control. The hello should list
+	// update_control exactly when this is set.
+	Updates Hooks
 }
 
 // Hooks lets a long-lived session runtime follow each connection. All
@@ -292,6 +297,15 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		files.Connected(welcome.GetFeatures(), send)
 		defer files.Disconnected()
 	}
+	// Update commands flow only when the control plane listed update_control.
+	updates := cfg.Updates
+	if updates != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureUpdateControl) {
+		updates = nil
+	}
+	if updates != nil {
+		updates.Connected(welcome.GetFeatures(), send)
+		defer updates.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -331,6 +345,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				// body this worker did not negotiate.
 				if files != nil {
 					files.Handle(&msg)
+				}
+			case *workerv1.ControlPlaneMessage_UpdateCommand:
+				// Not an ack either. Unanswered without the feature.
+				if updates != nil {
+					updates.Handle(&msg)
 				}
 			default:
 				// A body this worker does not know: a newer control plane, or a

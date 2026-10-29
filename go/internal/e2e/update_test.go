@@ -145,3 +145,88 @@ func serveRelease(t *testing.T, key ed25519.PrivateKey, v string) string {
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
+
+// updateInfo is UpdateInfo as the API sends it (D-056).
+type updateInfo struct {
+	Supported      bool   `json:"supported"`
+	State          string `json:"state"`
+	CurrentVersion string `json:"current_version"`
+	OfferedVersion string `json:"offered_version"`
+	Auto           bool   `json:"auto_update"`
+}
+
+// TestOwnerChecksAndInstallsAnUpdateFromTheDashboard: a worker that has
+// auto-update off reports that a newer release is offered, a check changes
+// nothing, and Update now (the owner's consent for this one update) makes it
+// fetch the signed release, put it in place and ask to be restarted (D-056).
+func TestOwnerChecksAndInstallsAnUpdateFromTheDashboard(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell-script binaries")
+	}
+	prevVersion, prevRelease := version.Version, version.WorkerRelease
+	version.Version, version.WorkerRelease = "0.0.0-dev+0123456789ab", "v0.0.2"
+	t.Cleanup(func() { version.Version, version.WorkerRelease = prevVersion, prevRelease })
+
+	pub, priv, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	downloads := serveRelease(t, priv, "v0.0.2")
+
+	cp := startControlPlane(t)
+	owner := cp.setUp(t, ownerEmail)
+	cfg := joinWorker(t, cp, owner.joinCode())
+	cfg.Binary = filepath.Join(t.TempDir(), "ro-worker")
+	if err := os.WriteFile(cfg.Binary, scriptBinary("v0.0.1"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Version, cfg.ReleaseKeys = "v0.0.1", []ed25519.PublicKey{pub}
+	cfg.AutoUpdate, cfg.DownloadURL = false, downloads+"/downloads"
+
+	w := startWorker(t, cfg)
+	owner.waitForSession(w.ID)
+
+	// The worker tells the dashboard where it stands without being asked.
+	var worker struct {
+		Update *updateInfo `json:"update"`
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		worker.Update = nil
+		if code := owner.call(http.MethodGet, "/api/v1/workers/"+w.ID, nil, &worker); code != http.StatusOK {
+			t.Fatalf("GET worker = %d", code)
+		}
+		if worker.Update != nil && worker.Update.State == "auto_update_off" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("update = %+v, want auto_update_off", worker.Update)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if u := worker.Update; !u.Supported || u.CurrentVersion != "v0.0.1" || u.OfferedVersion != "v0.0.2" || u.Auto {
+		t.Fatalf("update = %+v", u)
+	}
+
+	// A check asks the worker to look again; with auto-update off it only reports.
+	var checked updateInfo
+	if code := owner.call(http.MethodPost, "/api/v1/workers/"+w.ID+"/update/check", nil, &checked); code != http.StatusOK || checked.State != "auto_update_off" {
+		t.Fatalf("check = %d %+v, want auto_update_off", code, checked)
+	}
+	if out, _ := os.ReadFile(cfg.Binary); !bytes.Contains(out, []byte("v0.0.1")) {
+		t.Fatalf("a check changed the binary: %s", out)
+	}
+
+	// Update now installs it, once.
+	var installing updateInfo
+	if code := owner.call(http.MethodPost, "/api/v1/workers/"+w.ID+"/update/install", nil, &installing); code != http.StatusOK ||
+		(installing.State != "downloading" && installing.State != "restarting") {
+		t.Fatalf("install = %d %+v, want downloading or restarting", code, installing)
+	}
+	if err := w.exit(t); !errors.Is(err, daemon.ErrRestartForUpdate) {
+		t.Fatalf("worker exited with %v, want ErrRestartForUpdate", err)
+	}
+	if out, err := os.ReadFile(cfg.Binary); err != nil || !bytes.Contains(out, []byte("v0.0.2")) {
+		t.Fatalf("binary not replaced: %s %v", out, err)
+	}
+}

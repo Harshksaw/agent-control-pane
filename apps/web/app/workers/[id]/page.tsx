@@ -231,6 +231,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     followUps.current.push(...FOLLOW_UP_MS.map((ms) => setTimeout(loadWorkerData, ms)));
   };
 
+  // An update request was answered (D-056): ask for the worker again at once
+  // and a few times soon, since an install ends with a restart and a reconnect.
+  const updateChanged = () => {
+    void loadWorkerData();
+    refreshSoon();
+  };
+
   // Commands (D-035). Each answers 202, sent but not done; the polls show
   // the result. Errors reach the dialog or button that sent them.
   const startAgent = async (agentType: string, directory: string) => {
@@ -517,6 +524,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                   worker={worker}
                   activity={activity}
                   onShowActivity={() => setTab("activity")}
+                  onUpdateChanged={updateChanged}
                 />
               )
             }
@@ -560,6 +568,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
             worker={worker}
             onRename={() => setShowRenameDialog(true)}
             onRevoke={() => setShowRevokeDialog(true)}
+            onUpdateChanged={updateChanged}
           />
         )}
       </div>

@@ -8,6 +8,7 @@ import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
+import { WorkerUpdatePanel } from "./worker-update-panel";
 
 const panel =
   "rounded-xl border border-zinc-200 bg-white p-4 shadow-sm sm:p-6 dark:border-zinc-800 dark:bg-zinc-900";
@@ -17,13 +18,15 @@ interface DetailsTabProps {
   worker: Worker;
   onRename: () => void;
   onRevoke: () => void;
+  /** The worker's update state may have changed: ask for it again soon (D-056). */
+  onUpdateChanged: () => void;
 }
 
 /**
  * Machine facts, the connection, and revoking (§5.2). Machine facts and the
  * connection start open; the danger zone starts closed (§11.2).
  */
-export function DetailsTab({ worker, onRename, onRevoke }: DetailsTabProps) {
+export function DetailsTab({ worker, onRename, onRevoke, onUpdateChanged }: DetailsTabProps) {
   const [copiedId, setCopiedId] = useState(false);
 
   const copyWorkerId = async () => {
@@ -156,6 +159,18 @@ export function DetailsTab({ worker, onRename, onRevoke }: DetailsTabProps) {
           </div>
         </dl>
       </CollapsibleSection>
+
+      {/* Versions and the update controls (D-056), on every screen size. */}
+      {worker.update !== undefined && (
+        <CollapsibleSection
+          data-testid="details-update"
+          title={<span className={panelTitle}>Worker Update</span>}
+          className={panel}
+          bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
+        >
+          <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+        </CollapsibleSection>
+      )}
 
       {/* Connection History (§5.2 Phase 1) */}
       <CollapsibleSection

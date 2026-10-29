@@ -62,6 +62,12 @@ const (
 	WorkerTagsChanged  Type = "worker.tags_changed"
 	WorkerNotesChanged Type = "worker.notes_changed"
 
+	// The owner asked a worker, from the dashboard, to look for an update
+	// (checked) or to install one (requested) (D-056). payload: account_id,
+	// request_id. Never a binary, a URL or the worker's reply.
+	WorkerUpdateChecked   Type = "worker.update_checked"
+	WorkerUpdateRequested Type = "worker.update_requested"
+
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control
 	// plane records. Tool output bodies and intermediate agent messages are

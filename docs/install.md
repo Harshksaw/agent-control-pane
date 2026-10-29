@@ -173,6 +173,42 @@ unless lingering is on. The installer reminds you when it is off:
 sudo loginctl enable-linger $USER
 ```
 
+## Updating a worker
+
+A worker keeps itself up to date. When it connects, the control plane tells it
+which release it offers (the version it runs). A newer, signed release is
+downloaded, checked, put in place and the worker restarts; tmux and the
+agents keep running. It never goes back to an older version, never updates a
+development build, and waits while a supervised run is active.
+
+**From the dashboard**, the workspace's side panel (and the **Details** tab on
+small screens) has **Worker update**. It shows the worker's version and the
+one on offer, and what it is doing:
+
+| State | Meaning | What you can do |
+|---|---|---|
+| Up to date | Running the offered release or newer | Nothing |
+| Update pending | A newer release will install on its own | Wait, or **Update now** |
+| Update available | Auto-update is off (`RO_AUTO_UPDATE=off`) | **Update now** installs it, once |
+| Waiting for a run | A supervised run is active | It installs when the run ends |
+| Updating… / Restarting… | In progress | Wait; the worker reconnects on the new version |
+| Cannot self-update | The worker cannot replace its own program (a root install) | Run the install command again on the machine |
+| Failed here before | That release started badly on this machine and was rolled back | Run the install command again on the machine |
+| Development build, No release key | This build never updates | Install a release build |
+| Update failed | The last attempt did not work; the reason says how | **Update now** tries again |
+| Update on the machine | The worker is older than this feature | Run the install command once; after that it can be updated from the dashboard |
+
+**Check for update** asks the worker to look at the offered release now.
+**Update now** is the same, and installs a newer release even when
+auto-update is off. Neither sends anything but the request: the worker
+downloads the release itself and verifies its signature, so the dashboard
+cannot make it run anything else. Each request is recorded in the ledger
+(`worker.update_checked`, `worker.update_requested`).
+
+A new release reaches workers only after it is published: push a tag
+`vX.Y.Z` on a green `main` (see "For operators"). Until then the offered
+release is the one already published.
+
 ## Running several agents
 
 A worker can run several agents at once, each in its own folder and its own

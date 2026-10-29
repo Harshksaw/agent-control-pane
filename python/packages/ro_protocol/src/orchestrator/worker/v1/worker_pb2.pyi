@@ -25,6 +25,7 @@ class WorkerMessage(_message.Message):
     SESSION_COMMAND_REFUSED_FIELD_NUMBER: _ClassVar[int]
     PROJECTS_REPORT_FIELD_NUMBER: _ClassVar[int]
     FILES_REPLY_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_STATUS_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -40,7 +41,8 @@ class WorkerMessage(_message.Message):
     session_command_refused: SessionCommandRefused
     projects_report: ProjectsReport
     files_reply: FilesReply
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ...) -> None: ...
+    update_status: UpdateStatus
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -59,6 +61,7 @@ class ControlPlaneMessage(_message.Message):
     SESSION_START_FIELD_NUMBER: _ClassVar[int]
     SESSION_END_FIELD_NUMBER: _ClassVar[int]
     FILES_REQUEST_FIELD_NUMBER: _ClassVar[int]
+    UPDATE_COMMAND_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -74,7 +77,8 @@ class ControlPlaneMessage(_message.Message):
     session_start: SessionStart
     session_end: SessionEnd
     files_request: FilesRequest
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ...) -> None: ...
+    update_command: UpdateCommand
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -513,3 +517,61 @@ class FilesError(_message.Message):
     code: FilesError.Code
     detail: str
     def __init__(self, code: _Optional[_Union[FilesError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class UpdateCommand(_message.Message):
+    __slots__ = ()
+    class Mode(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        MODE_UNSPECIFIED: _ClassVar[UpdateCommand.Mode]
+        MODE_CHECK: _ClassVar[UpdateCommand.Mode]
+        MODE_INSTALL: _ClassVar[UpdateCommand.Mode]
+    MODE_UNSPECIFIED: UpdateCommand.Mode
+    MODE_CHECK: UpdateCommand.Mode
+    MODE_INSTALL: UpdateCommand.Mode
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    MODE_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    mode: UpdateCommand.Mode
+    def __init__(self, request_id: _Optional[str] = ..., mode: _Optional[_Union[UpdateCommand.Mode, str]] = ...) -> None: ...
+
+class UpdateStatus(_message.Message):
+    __slots__ = ()
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[UpdateStatus.State]
+        STATE_UP_TO_DATE: _ClassVar[UpdateStatus.State]
+        STATE_PENDING: _ClassVar[UpdateStatus.State]
+        STATE_WAITING_FOR_RUN: _ClassVar[UpdateStatus.State]
+        STATE_AUTO_UPDATE_OFF: _ClassVar[UpdateStatus.State]
+        STATE_NOT_WRITABLE: _ClassVar[UpdateStatus.State]
+        STATE_FAILED_HERE: _ClassVar[UpdateStatus.State]
+        STATE_DOWNLOADING: _ClassVar[UpdateStatus.State]
+        STATE_RESTARTING: _ClassVar[UpdateStatus.State]
+        STATE_DEV_BUILD: _ClassVar[UpdateStatus.State]
+        STATE_NO_RELEASE_KEY: _ClassVar[UpdateStatus.State]
+        STATE_ERROR: _ClassVar[UpdateStatus.State]
+    STATE_UNSPECIFIED: UpdateStatus.State
+    STATE_UP_TO_DATE: UpdateStatus.State
+    STATE_PENDING: UpdateStatus.State
+    STATE_WAITING_FOR_RUN: UpdateStatus.State
+    STATE_AUTO_UPDATE_OFF: UpdateStatus.State
+    STATE_NOT_WRITABLE: UpdateStatus.State
+    STATE_FAILED_HERE: UpdateStatus.State
+    STATE_DOWNLOADING: UpdateStatus.State
+    STATE_RESTARTING: UpdateStatus.State
+    STATE_DEV_BUILD: UpdateStatus.State
+    STATE_NO_RELEASE_KEY: UpdateStatus.State
+    STATE_ERROR: UpdateStatus.State
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    CURRENT_VERSION_FIELD_NUMBER: _ClassVar[int]
+    OFFERED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    AUTO_UPDATE_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    state: UpdateStatus.State
+    current_version: str
+    offered_version: str
+    reason: str
+    auto_update: bool
+    def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[UpdateStatus.State, str]] = ..., current_version: _Optional[str] = ..., offered_version: _Optional[str] = ..., reason: _Optional[str] = ..., auto_update: _Optional[bool] = ...) -> None: ...
