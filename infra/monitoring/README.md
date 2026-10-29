@@ -4,11 +4,11 @@ Two free, self-hosted tools, both reachable only from the server itself
 (D-048). Open them through an SSH tunnel:
 
 ```text
-ssh -L 3001:localhost:3001 -L 19999:localhost:19999 ubuntu@cockpit.harshsaw.ca
+ssh -L 3001:localhost:3001 -L 19999:localhost:19999 -L 4747:localhost:4747 ubuntu@cockpit.harshsaw.ca
 ```
 
 then browse to `http://localhost:3001` (Uptime Kuma) or
-`http://localhost:19999` (Netdata).
+`http://localhost:19999` (Netdata) or `http://localhost:4747` (CodeBurn).
 
 ## Uptime Kuma: is it up, and did the jobs run?
 
@@ -67,6 +67,40 @@ docker run -d --name uptime-kuma --restart unless-stopped --network host \
 The first visit asks for the database (SQLite) and an admin account; then
 add the monitors above. Host networking is needed because the control
 plane listens on `127.0.0.1` only.
+
+## CodeBurn: what are the AI agents spending? (D-052)
+
+[CodeBurn](https://github.com/agentseal/codeburn) 0.9.27 (MIT) reads the
+session files Claude Code, Codex and OpenCode already write (`~/.claude`,
+`~/.codex/sessions`, OpenCode's data folder) and shows tokens, estimated cost
+and plan limits. It counts only the user it runs as: `ubuntu` here. Agents a
+worker runs as `ro-agent` are not counted unless it is installed for that
+user too. The cost is the API-price equivalent; on a subscription plan the
+plan's windows (`quota_*_used_pct`) are what matter.
+
+- **Install (once, as `ubuntu`, no root):**
+  `bash infra/monitoring/codeburn/install.sh`. It installs the pinned npm
+  package and three user units: `codeburn-web.service` and
+  `codeburn-statsd.timer` with its service. Lingering must be on
+  (`loginctl show-user ubuntu -p Linger`, it is).
+- **Dashboard:** `codeburn web` on `127.0.0.1:4747` only. Add
+  `-L 4747:localhost:4747` to the tunnel above and browse to
+  `http://localhost:4747`.
+- **Netdata:** every five minutes `codeburn-statsd` sends gauges to
+  Netdata's statsd (`127.0.0.1:8125`, UDP): per provider
+  `codeburn.<provider>.today_{cost_usd,calls,sessions,cache_hit_pct}`,
+  `today_tokens_{input,output,cacheread,cachewrite}`, and
+  `quota_{5_hour,weekly}_used_pct`. Charts are under **statsd** in Netdata.
+  Numbers only: no prompt, path, project or session name is sent.
+- **Network:** CodeBurn fetches model prices from LiteLLM (cached 24 h), and
+  `quota` asks each provider with the sign-in that tool already stores.
+  Don't use `codeburn share`, `devices` or `sync`: they send usage off the
+  machine.
+- **Check:** `systemctl --user status codeburn-web codeburn-statsd.timer`,
+  `journalctl --user -u codeburn-statsd -n 5`.
+- **Remove:** `systemctl --user disable --now codeburn-web codeburn-statsd.timer`,
+  then delete the three units in `~/.config/systemd/user/` and
+  `~/.local/bin/codeburn-statsd`.
 
 ## Netdata: how is the machine doing?
 

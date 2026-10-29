@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Send CodeBurn's AI usage numbers to Netdata's statsd as gauges (D-052).
+
+Run by codeburn-statsd.timer every five minutes, as the user whose agent
+sessions it counts. Reads `codeburn report --format json` (today, per
+provider) and `codeburn quota --format json` (plan windows), and sends one
+UDP datagram per metric to 127.0.0.1:8125. Netdata draws a chart per metric.
+
+It sends numbers only: no prompt, path, project or session name leaves
+CodeBurn. A provider CodeBurn can't read is skipped, not reported as zero.
+"""
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+
+CODEBURN = os.environ.get("CODEBURN", "codeburn")
+STATSD = (os.environ.get("STATSD_HOST", "127.0.0.1"), int(os.environ.get("STATSD_PORT", "8125")))
+PROVIDERS = os.environ.get("CODEBURN_PROVIDERS", "claude codex opencode").split()
+TIMEOUT = 120
+
+
+def codeburn(*args):
+    out = subprocess.run(
+        [CODEBURN, *args, "--format", "json"],
+        capture_output=True, text=True, timeout=TIMEOUT, check=True,
+    ).stdout
+    return json.loads(out)
+
+
+def name(s):
+    return re.sub(r"[^a-z0-9]+", "_", s.lower()).strip("_")
+
+
+def metrics():
+    for provider in PROVIDERS:
+        try:
+            o = codeburn("report", "-p", "today", "--provider", provider)["overview"]
+        except (subprocess.SubprocessError, ValueError, KeyError) as e:
+            print(f"skip report {provider}: {e}", file=sys.stderr)
+            continue
+        t = o.get("tokens", {})
+        p = f"codeburn.{provider}"
+        yield f"{p}.today_cost_usd", o.get("cost", 0)
+        yield f"{p}.today_calls", o.get("calls", 0)
+        yield f"{p}.today_sessions", o.get("sessions", 0)
+        yield f"{p}.today_cache_hit_pct", o.get("cacheHitPercent", 0)
+        for k in ("input", "output", "cacheRead", "cacheWrite"):
+            yield f"{p}.today_tokens_{name(k)}", t.get(k, 0)
+    try:
+        q = codeburn("quota")
+    except (subprocess.SubprocessError, ValueError) as e:
+        print(f"skip quota: {e}", file=sys.stderr)
+        return
+    for prov in q.get("providers", []):
+        if not prov.get("available"):
+            continue
+        for w in prov.get("windows", []):
+            if "usedPct" in w:
+                yield f"codeburn.{name(prov['id'])}.quota_{name(w['label'])}_used_pct", w["usedPct"]
+
+
+def main():
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    n = 0
+    for key, value in metrics():
+        sock.sendto(f"{key}:{float(value):g}|g".encode(), STATSD)
+        n += 1
+    print(f"sent {n} gauges to {STATSD[0]}:{STATSD[1]}")
+    return 0 if n else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
