@@ -110,6 +110,23 @@ class RoCiCheckTests(unittest.TestCase):
         work = self.home / "work"
         self.assertEqual(list(work.iterdir()) if work.exists() else [], [], "work directory left behind")
 
+    def test_any_database_port_moves_to_the_ci_one(self):
+        # Since F-20 the development port is 5440; older branches say 5432.
+        src = self.root / "src"
+        (src / ".env.example").write_text(
+            ENV_EXAMPLE.replace("5432", "5440") + "RO_CONTROL_PLANE_URL=http://127.0.0.1:8080\n")
+        git(src, "commit", "-q", "-am", "dev port 5440")
+        sha = git(src, "rev-parse", "HEAD")
+        git(self.mirror, "fetch", "-q", str(src), "+refs/heads/*:refs/heads/*")
+        result = self.run_check("go", sha, "main")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for c in self.calls():
+            self.assertIn("@127.0.0.1:5434/remote_orchestrator?", c["env"])
+            self.assertIn("@127.0.0.1:5434/remote_orchestrator_test?", c["env"])
+            self.assertNotIn(":5440", c["env"])
+            self.assertIn("RO_POSTGRES_PORT=5434", c["env"])
+            self.assertIn("RO_CONTROL_PLANE_URL=http://127.0.0.1:8080", c["env"], "a non-database URL moved")
+
     def test_refuses_bad_arguments(self):
         for args in (
             (), ("go", self.sha), ("rust", self.sha, "pr"), ("go", "abc", "pr"),

@@ -179,6 +179,7 @@ class InstallTests(unittest.TestCase):
 
         run = next(c for c in calls if c[:2] == ["docker", "run"])
         for want in ("--tmpfs", "/var/lib/postgresql/data", "127.0.0.1:5434:5432", "postgres:17-alpine",
+                     "org.remote-orchestrator.role=ci-postgres",
                      f"{self.opt}/postgres-init:/docker-entrypoint-initdb.d:ro"):
             self.assertIn(want, run)
         self.assertTrue((self.opt / "postgres-init/01-test-database.sql").exists())
