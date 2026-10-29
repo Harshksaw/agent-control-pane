@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-29 (**production** runs `78dd1b8` (deployed automatically 11:37 PDT; #106–#112 merged). **C5 part 2 done:** VPS key in `keys.go` (#110), branch protection takes the VPS's statuses, `install.sh` re-run from `main` (11:35). **Owner's next:** push the `v0.4.0` tag (Claude Code's push was refused by the permission check), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** watch v0.4.0 go out, then F6 (docs), per-worker AI usage U1–U6 (D-053), then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-29 (**production** runs `3373252` (deployed automatically 11:58 PDT; #106–#114 merged; `main` green). **C5 part 2 done:** VPS key in `keys.go` (#110), branch protection takes the VPS's statuses, `install.sh` re-run from `main` (11:35). **Owner's next:** push the `v0.4.0` tag (Claude Code's push was refused by the permission check), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** watch v0.4.0 go out, then F6 (docs), per-worker AI usage U1–U6 (D-053), then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
@@ -172,7 +172,7 @@ that unnecessary.
    `main@78dd1b8`. Left for the owner: replace the classic token; delete
    the GitHub secrets, variables and `downloads` environment.
 4. **Automatic deploys work** (`888c4d2` at 10:40 and `78dd1b8` at 11:37 on
-   29 Oct). **v0.4.0 is next:** `git tag -a v0.4.0 78dd1b8 && git push
+   29 Oct). **v0.4.0 is next:** `git tag -a v0.4.0 3373252 && git push
    origin v0.4.0` (the owner; Claude Code's push was refused). Workers then
    get parallel terminals (D-035) and self-update.
 5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` merged 24 Oct** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
