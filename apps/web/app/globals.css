@@ -13,3 +13,113 @@
     display: none;
   }
 }
+
+/* The file tree (spec §4.6): the focused row shows a ring, and its menu button. */
+.tree-item:focus-visible > .tree-row {
+  outline: 2px solid rgb(59 130 246 / 0.7);
+  outline-offset: -2px;
+}
+.tree-item:focus > .tree-row .folder-actions {
+  opacity: 1;
+}
+
+/* Syntax colours for the file preview; highlight.js adds the classes. */
+.hljs-comment,
+.hljs-quote {
+  color: #71717a;
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-section {
+  color: #7c3aed;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: #047857;
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet {
+  color: #b45309;
+}
+.hljs-title {
+  color: #1d4ed8;
+}
+.hljs-built_in,
+.hljs-type,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: #0e7490;
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-property {
+  color: #be123c;
+}
+.hljs-tag,
+.hljs-name,
+.hljs-meta {
+  color: #475569;
+}
+.hljs-deletion {
+  color: #b91c1c;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+@media (prefers-color-scheme: dark) {
+  .hljs-comment,
+  .hljs-quote {
+    color: #a1a1aa;
+  }
+  .hljs-keyword,
+  .hljs-selector-tag,
+  .hljs-doctag,
+  .hljs-section {
+    color: #c4b5fd;
+  }
+  .hljs-string,
+  .hljs-regexp,
+  .hljs-addition {
+    color: #6ee7b7;
+  }
+  .hljs-number,
+  .hljs-literal,
+  .hljs-symbol,
+  .hljs-bullet {
+    color: #fcd34d;
+  }
+  .hljs-title {
+    color: #93c5fd;
+  }
+  .hljs-built_in,
+  .hljs-type,
+  .hljs-selector-class,
+  .hljs-selector-id {
+    color: #67e8f9;
+  }
+  .hljs-attr,
+  .hljs-attribute,
+  .hljs-variable,
+  .hljs-template-variable,
+  .hljs-property {
+    color: #fda4af;
+  }
+  .hljs-tag,
+  .hljs-name,
+  .hljs-meta {
+    color: #cbd5e1;
+  }
+  .hljs-deletion {
+    color: #fca5a5;
+  }
+}

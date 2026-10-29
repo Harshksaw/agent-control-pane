@@ -299,6 +299,13 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             parts = path.split("/")
             if path.startswith("/api/v1/workers/") and len(parts) >= 5 and parts[4] in workers:
                 wid = parts[4]
+                if path.endswith("/files") or path.endswith("/files/content"):
+                    # The file browser is test_file_browser_ui's; these workers predate it.
+                    self.send_response(409)
+                    self.send_header("Content-Type", "application/problem+json")
+                    self.end_headers()
+                    self.wfile.write(json.dumps({"type": "about:blank", "title": "Conflict", "status": 409, "code": "not_supported"}).encode())
+                    return
                 if path.endswith("/sessions"):
                     ordered = sorted(sessions[wid], key=lambda s: s["started_at"], reverse=True)
                     return self.json(200, {"sessions": ordered})

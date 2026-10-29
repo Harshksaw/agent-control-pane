@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import type { TerminalSession } from "@ro/api-client";
 
 import { api } from "@/lib/api";
+import { writeClipboard } from "@/lib/clipboard";
 import { activity } from "@/lib/status";
 import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
 import {
@@ -231,31 +232,6 @@ function helperKeyClass(key: HelperKey): string {
     return "rounded bg-zinc-800 px-2 py-1.5 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
   }
   return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
-}
-
-/**
- * Puts text on the clipboard. Plain http has no clipboard API, so there it
- * fills the copy event itself, which works only during a click or key. Focus
- * stays put: moving it would send the agent focus-out and focus-in when it
- * has asked for focus reports.
- */
-async function writeClipboard(text: string): Promise<void> {
-  if (navigator.clipboard && window.isSecureContext) {
-    await navigator.clipboard.writeText(text);
-    return;
-  }
-  const fill = (ev: ClipboardEvent) => {
-    ev.clipboardData?.setData("text/plain", text);
-    ev.preventDefault();
-    // xterm.js would fill it again from its own selection.
-    ev.stopImmediatePropagation();
-  };
-  document.addEventListener("copy", fill, { capture: true });
-  try {
-    if (!document.execCommand("copy")) throw new Error("copy refused");
-  } finally {
-    document.removeEventListener("copy", fill, { capture: true });
-  }
 }
 
 export function TerminalView({

@@ -1,17 +1,30 @@
 "use client";
 
-import { type ReactNode, useId, useState } from "react";
-import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
-import { cn } from "@ro/ui";
+import { type ReactNode, useCallback, useId, useState } from "react";
+import type { FileEntry, TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
+import { Dialog, DialogTitle, DrawerContent, cn } from "@ro/ui";
 
 import { type AgentTab, addAgentBlock, commandsBlock, startAgainBlock } from "@/lib/agent-tabs";
+import type { FileTree } from "@/lib/hooks/use-file-tree";
 import { commandErrorText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import { AgentTabMenu } from "./agent-menu";
 import { AgentPanel } from "./agent-panel";
 import { AgentTabStrip } from "./agent-tab-strip";
 import { type AgentChange, ConfirmAgentDialog } from "./confirm-agent-dialog";
+import { FileExplorer } from "./file-explorer";
+import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
+
+/** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
+export interface ExplorerView {
+  mode: "panel" | "drawer" | null;
+  tree: FileTree;
+  /** The selected agent's last output: the Explorer refreshes when it goes idle. */
+  lastOutputUnixMs: number | undefined;
+  /** Collapses the panel or closes the drawer. */
+  onClose: () => void;
+}
 
 interface TerminalTabProps {
   worker: Worker;
@@ -25,6 +38,7 @@ interface TerminalTabProps {
   inFocus: boolean;
   /** The right rail, when it is open. */
   rail: ReactNode;
+  explorer: ExplorerView;
   onSelect: (key: string) => void;
   onStart: (agentType: string, directory: string) => Promise<void>;
   onRestart: (session: TerminalSession, agentType: string, directory?: string) => Promise<void>;
@@ -48,6 +62,7 @@ export function TerminalTab({
   frames,
   inFocus,
   rail,
+  explorer,
   onSelect,
   onStart,
   onRestart,
@@ -60,6 +75,44 @@ export function TerminalTab({
   const [dialog, setDialog] = useState<StartDialogMode | null>(null);
   const [change, setChange] = useState<AgentChange | null>(null);
   const [actionError, setActionError] = useState<{ key: string; text: string } | null>(null);
+  // The file previewed over the terminal; the terminal stays mounted under it.
+  const [preview, setPreview] = useState<{
+    entry: FileEntry & { path: string };
+    folder: string;
+  } | null>(null);
+  const { reload } = explorer.tree;
+  const previewFolder = preview?.folder ?? null;
+  const closePreview = useCallback(() => setPreview(null), []);
+  // A file found gone: its folder is listed again, so the tree drops it.
+  const onGone = useCallback(() => {
+    if (previewFolder !== null) reload(previewFolder);
+  }, [reload, previewFolder]);
+
+  const folder = selected ? selected.session?.workspace_dir || selected.directory || "" : "";
+  const openFile = (entry: FileEntry, inFolder: string) => {
+    if (!entry.path) return;
+    setPreview({ entry: { ...entry, path: entry.path }, folder: inFolder });
+    if (explorer.mode === "drawer") explorer.onClose();
+  };
+  const startHere = (path: string) => {
+    if (explorer.mode === "drawer") explorer.onClose();
+    setDialog({ kind: "new", directory: path });
+  };
+  const explorerPanel = (variant: "panel" | "drawer") => (
+    <FileExplorer
+      worker={worker}
+      tree={explorer.tree}
+      folder={folder}
+      sessions={sessions}
+      requests={requests}
+      previewing={preview?.entry.path ?? null}
+      lastOutputUnixMs={explorer.lastOutputUnixMs}
+      variant={variant}
+      onOpenFile={openFile}
+      onStartHere={startHere}
+      onClose={explorer.onClose}
+    />
+  );
 
   const blocked = commandsBlock(worker)?.text ?? null;
   const session = selected?.session ?? null;
@@ -122,7 +175,15 @@ export function TerminalTab({
   return (
     <>
       <div className={cn("flex min-h-0 flex-1 gap-4", !inFocus && "min-h-[360px]")}>
-        {/* A file tree for the selected agent's folder will sit here, on the left. */}
+        {/* The Explorer (spec §4.6): the selected agent's folder, on the left. */}
+        {explorer.mode === "panel" && !inFocus && (
+          <div
+            data-testid="explorer-panel"
+            className="hidden w-[clamp(220px,18vw,320px)] shrink-0 flex-col lg:flex"
+          >
+            {explorerPanel("panel")}
+          </div>
+        )}
         <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", !inFocus && "gap-2")}>
           {!inFocus && (
             <AgentTabStrip
@@ -141,34 +202,64 @@ export function TerminalTab({
               menu={menu}
             />
           )}
-          <AgentPanel
-            worker={worker}
-            tab={selected}
-            panelId={panelId}
-            inFocus={inFocus}
-            blocked={blocked}
-            startAgainBlocked={startAgainBlocked}
-            actionError={actionError && actionError.key === selected?.key ? actionError.text : null}
-            onStatus={onStatus}
-            onAdd={() => setDialog({ kind: "new" })}
-            onStartAgain={() => selected && session && startAgain(session, selected.key)}
-            onChoose={() => session && setDialog({ kind: "slot", session })}
-            onRetry={() => {
-              if (!selected) return;
-              onClose(selected);
-              setDialog({
-                kind: "new",
-                agentType: selected.agentType,
-                directory: selected.directory,
-              });
-            }}
-            onDismiss={onDismiss}
-            onClose={() => selected && onClose(selected)}
-            onDismissError={() => setActionError(null)}
-          />
+          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+            <AgentPanel
+              worker={worker}
+              tab={selected}
+              panelId={panelId}
+              inFocus={inFocus}
+              blocked={blocked}
+              startAgainBlocked={startAgainBlocked}
+              actionError={
+                actionError && actionError.key === selected?.key ? actionError.text : null
+              }
+              onStatus={onStatus}
+              onAdd={() => setDialog({ kind: "new" })}
+              onStartAgain={() => selected && session && startAgain(session, selected.key)}
+              onChoose={() => session && setDialog({ kind: "slot", session })}
+              onRetry={() => {
+                if (!selected) return;
+                onClose(selected);
+                setDialog({
+                  kind: "new",
+                  agentType: selected.agentType,
+                  directory: selected.directory,
+                });
+              }}
+              onDismiss={onDismiss}
+              onClose={() => selected && onClose(selected)}
+              onDismissError={() => setActionError(null)}
+            />
+            {preview && !inFocus && (
+              <FilePreview
+                key={preview.entry.path}
+                workerId={worker.id}
+                entry={preview.entry}
+                onClose={closePreview}
+                onGone={onGone}
+              />
+            )}
+          </div>
         </div>
         {rail}
       </div>
+
+      <Dialog
+        open={explorer.mode === "drawer" && !inFocus}
+        onOpenChange={(open) => !open && explorer.onClose()}
+      >
+        <DrawerContent
+          data-testid="explorer-drawer"
+          aria-describedby={undefined}
+          // Esc in a folder's menu closes the menu, not the drawer.
+          onEscapeKeyDown={(e) => {
+            if ((e.target as Element | null)?.closest?.("[role=menu]")) e.preventDefault();
+          }}
+        >
+          <DialogTitle className="sr-only">Files</DialogTitle>
+          {explorerPanel("drawer")}
+        </DrawerContent>
+      </Dialog>
 
       <StartAgentDialog
         mode={dialog}

@@ -10,7 +10,7 @@ import sys
 import threading
 import time
 import urllib.request
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -104,6 +104,50 @@ sessions_db = {
 revoked_workers = set()
 patches = []  # PATCH bodies, in order, as the UI sent them
 
+# The file browser (D-047, spec §4.5). Answers by (worker id, path): a body
+# for 200, files_problem(...) for an error, or a list of those, used one
+# per request with the last one kept. A path with no answer is 404 not_found.
+files_listings = {
+    ("wrk_online01", "/home/ro-agent/ro-workspace"): {
+        "path": "/home/ro-agent/ro-workspace",
+        "root": "/home/ro-agent/projects",
+        "parent": None,
+        "git": None,
+        "entries": [
+            {
+                "name": "notes.md",
+                "path": "/home/ro-agent/ro-workspace/notes.md",
+                "kind": "file",
+                "size": 12,
+                "modified_at": "2026-10-18T10:00:00Z",
+                "git": None,
+                "ignored": False,
+                "sensitive": False,
+                "outside_root": False,
+                "changed_inside": False,
+                "invalid_name": False,
+            }
+        ],
+        "truncated": False,
+    },
+}
+files_contents = {}
+files_requests = []  # (worker id, "list" or "read", query dict), as the page sent them
+files_answered = []  # one worker id per answer sent, so a test can wait for none in flight
+
+
+def files_problem(status, code, detail=None):
+    return {"_problem": True, "status": status, "code": code, "detail": detail}
+
+
+def files_answer(table, key):
+    answer = table.get(key)
+    if isinstance(answer, list):
+        answer = answer.pop(0) if len(answer) > 1 else answer[0]
+    if answer is None:
+        return files_problem(404, "not_found", "no such file or directory")
+    return answer
+
 
 class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
     def log_message(self, format, *args):
@@ -125,6 +169,38 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             active = [w for w in workers_db if w["id"] not in revoked_workers]
             self.wfile.write(json.dumps({"workers": active}).encode())
+            return
+
+        if parsed.path.startswith("/api/v1/workers/") and (
+            parsed.path.endswith("/files") or parsed.path.endswith("/files/content")
+        ):
+            worker_id = parsed.path.split("/")[4]
+            query = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+            reading = parsed.path.endswith("/content")
+            files_requests.append((worker_id, "read" if reading else "list", query))
+            path = query.get("path", "")
+            if reading:
+                answer = files_answer(files_contents, (worker_id, path))
+                # A body marked _sensitive needs allow_sensitive=1, as the worker's does.
+                if answer.get("_sensitive") and query.get("allow_sensitive") != "1":
+                    answer = files_problem(409, "confirm_sensitive", "a sensitive name")
+            else:
+                answer = files_answer(files_listings, (worker_id, path))
+            if answer.get("_problem"):
+                self.send_response(answer["status"])
+                self.send_header("Content-Type", "application/problem+json")
+                self.end_headers()
+                body = {"type": "about:blank", "title": answer["code"], "status": answer["status"], "code": answer["code"]}
+                if answer["detail"]:
+                    body["detail"] = answer["detail"]
+                self.wfile.write(json.dumps(body).encode())
+                files_answered.append(worker_id)
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(json.dumps({k: v for k, v in answer.items() if not k.startswith("_")}).encode())
+            files_answered.append(worker_id)
             return
 
         if parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/sessions"):

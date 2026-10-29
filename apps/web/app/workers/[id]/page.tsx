@@ -29,6 +29,9 @@ import {
 } from "@/lib/agent-tabs";
 import { formatAgentLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
+import { EXPLORER_KEY, EXPLORER_PANEL_MIN_WIDTH_PX } from "@/lib/file-browser";
+import { useFileTree } from "@/lib/hooks/use-file-tree";
+import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import {
@@ -53,6 +56,8 @@ import {
 import { WorkspaceRail } from "../../components/workspace/workspace-rail";
 
 const railDefault = () => railOpenByDefault(window.innerWidth);
+const explorerDefault = () => true;
+const WIDE_QUERY = `(min-width: ${EXPLORER_PANEL_MIN_WIDTH_PX}px)`;
 
 /** localStorage, or null on the server and where the browser blocks it. */
 function localStore(): Storage | null {
@@ -106,6 +111,14 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   // Layout (§11.2): the rail is kept per browser; focus mode lasts the visit.
   const [railOpen, setRailOpen] = usePersistedToggle(RAIL_KEY, railDefault);
   const [focusMode, setFocusMode] = useState(false);
+  // The Explorer (spec §4.6): a panel from 1024 px, kept per browser like the
+  // rail; below that a drawer the Files button opens. Listings last the visit.
+  const [explorerOpen, setExplorerOpen] = usePersistedToggle(EXPLORER_KEY, explorerDefault);
+  const wide = useMediaQuery(WIDE_QUERY);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const fileTree = useFileTree(workerId);
+  // The drawer belongs to narrow screens; widening the window ends it.
+  if (wide && drawerOpen) setDrawerOpen(false);
 
   // Active tab from query param (?tab=)
   const activeTab: WorkspaceTab = useMemo(() => {
@@ -427,6 +440,16 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     worker,
   );
   const showRail = activeTab === "terminal" && !inFocus && railOpen === true;
+  const explorerMode =
+    activeTab !== "terminal" || inFocus || wide === null
+      ? null
+      : wide
+        ? explorerOpen === true
+          ? "panel"
+          : null
+        : drawerOpen
+          ? "drawer"
+          : null;
 
   // Shows a session's tab, from the Sessions tab.
   const openSession = (s: TerminalSession) => {
@@ -465,6 +488,15 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 ? { open: railOpen === true, onToggle: () => setRailOpen(railOpen !== true) }
                 : null
             }
+            explorer={
+              activeTab === "terminal"
+                ? {
+                    open: explorerOpen === true,
+                    onToggle: () => setExplorerOpen(explorerOpen !== true),
+                    onOpenDrawer: () => setDrawerOpen(true),
+                  }
+                : null
+            }
             onEnterFocus={canFocus ? toggleFocus : null}
           />
         )}
@@ -488,6 +520,13 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                 />
               )
             }
+            explorer={{
+              mode: explorerMode,
+              tree: fileTree,
+              lastOutputUnixMs: liveFrame?.lastOutputUnixMs,
+              onClose: () =>
+                explorerMode === "drawer" ? setDrawerOpen(false) : setExplorerOpen(false),
+            }}
             onSelect={selectTab}
             onStart={startAgent}
             onRestart={restartAgent}
