@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-28 (**production** runs `43df7b4`, deployed 28 Oct 02:21Z by the owner: all of #100–#104, three workers back within a second. **#105 (F4) passed its challenge: owner merges it** (my admin merge was refused); then D-051. **Owner's next:** the token in `/etc/ro-ci/github-token` on this host, then the VPS CI install (C5). Before: see the log)
+Last updated: 2026-10-28, evening (**production** runs `43df7b4`; `main` at `887f295` has #105 (F4 e2e tests). **#105 merged.** D-051 (`start_request_id`) builder running on `controlplane/start-request-id`. **Claude's next:** F5 Explorer UI, F6 docs. **Owner's next:** VPS CI token + install (C5). Before: see the log)
 
 ## Where we are
 
