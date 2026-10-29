@@ -75,8 +75,9 @@ git branch -q -f main origin/main
 git log -1 --format='%h %s'
 
 # Task loads .env. .env.example holds no secrets; its database URLs point
-# at the development Postgres, so they move to the CI one.
-sed "s/127\.0\.0\.1:5432/127.0.0.1:$pg_port/g; s/^RO_POSTGRES_PORT=.*/RO_POSTGRES_PORT=$pg_port/" \
+# at the development Postgres, so they move to the CI one, whatever port a
+# branch's .env.example names (older branches still say 5432).
+sed -E "s#@127\.0\.0\.1:[0-9]+/#@127.0.0.1:$pg_port/#g; s/^RO_POSTGRES_PORT=.*/RO_POSTGRES_PORT=$pg_port/" \
 	.env.example >.env
 
 case $check in

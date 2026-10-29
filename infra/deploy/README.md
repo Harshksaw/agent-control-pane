@@ -6,6 +6,8 @@ nginx in front of the control plane and the dashboard on one host name,
 systemd units for all three processes, and a nightly database backup.
 The plan's choices P1–P6 are the owner's; these files assume the proposed
 answers and use `ro.example.com` where the host name goes.
+[`containers.md`](containers.md) records every Docker container on the
+VPS, including production's database.
 
 ```text
 browser ─https─▶ nginx :443 ─┬─ /api/     ─▶ control plane 127.0.0.1:8180  (REST + terminal WebSocket)
@@ -146,7 +148,8 @@ version.
 1. DNS A record for the host name to the VPS.
 2. Database: make the PostgreSQL container come back after a reboot
    (`docker update --restart unless-stopped remote-orchestrator-postgres-1`;
-   the dev `compose.yaml` sets no restart policy), create the role and
+   it predates the dev `compose.yaml`'s own project, `ro-dev`, and must never
+   be recreated: see [`containers.md`](containers.md)), create the role and
    database, then `RO_DATABASE_URL=… /opt/remote-orchestrator/bin/control-plane migrate up`.
 3. Build: `go build -o /opt/remote-orchestrator/bin/ ./cmd/...` from `go/`; check out
    the repository at `/opt/remote-orchestrator/src` and run
