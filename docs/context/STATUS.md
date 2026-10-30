@@ -124,8 +124,7 @@ and merged; challenge reports for #106 and #109 copied to the untracked
   `deploy/auto-main`, `fix/executor-recovery-release`,
   `fix/executor-stop-lifecycle`, `fix/runs-a3-tenancy`,
   `fix/terminals-command-race`, `ui/mobile-responsive`,
-  `ui/terminal-copy-links`, `worker/controls-w8-lows` (#122),
-  `ci/deploy-test-fake-root-race` (#123).
+  `ui/terminal-copy-links`. (#122's and #123's branches deleted 30 Oct.)
 
 ## Next steps, in order
 
