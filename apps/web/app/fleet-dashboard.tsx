@@ -5,8 +5,10 @@ import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { fleetCost } from "@/lib/usage";
 import { useAddWorker } from "./components/app-shell";
 import { RenameWorkerDialog } from "./components/rename-worker-dialog";
+import { FleetCostLine } from "./components/usage";
 import { WorkerCard } from "./components/worker-card";
 
 interface FleetDashboardProps {
@@ -232,6 +234,12 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
             )}
             {workingCount} {workingCount === 1 ? "agent working" : "agents working"}
           </span>
+          {fleetCost(workers) && (
+            <>
+              <span className="text-zinc-300 dark:text-zinc-700">·</span>
+              <FleetCostLine workers={workers} />
+            </>
+          )}
         </div>
 
         {/* Filter controls and Add Worker action */}

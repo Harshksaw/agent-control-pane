@@ -134,6 +134,14 @@ type UpdatesHandler interface {
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
+// UsageHandler receives a worker's AI usage reports (D-053). The gateway
+// calls it only for the worker's current connection, and only when that
+// connection negotiated usage, with the agent_type values the worker listed in
+// its hello. Called from the connection's read loop; it must not block.
+type UsageHandler interface {
+	FromWorker(ctx context.Context, workerID string, agents []string, rep *workerv1.UsageReport)
+}
+
 // Handler accepts worker connections.
 type Handler struct {
 	// mu orders conns.Add before Drain's conns.Wait: once draining is set,
@@ -147,6 +155,7 @@ type Handler struct {
 	executions     ExecutionHandler
 	files          FilesHandler
 	updates        UpdatesHandler
+	usage          UsageHandler
 	sessionTimeout time.Duration
 	log            *slog.Logger
 }
@@ -172,6 +181,14 @@ func (h *Handler) WithFiles(f FilesHandler) *Handler {
 // u. Call it before h serves any connection.
 func (h *Handler) WithUpdates(u UpdatesHandler) *Handler {
 	h.updates = u
+	return h
+}
+
+// WithUsage makes h serve AI usage reports: its welcome lists usage, and
+// reports from a worker that listed it too go to u. Call it before h serves
+// any connection.
+func (h *Handler) WithUsage(u UsageHandler) *Handler {
+	h.usage = u
 	return h
 }
 
@@ -304,6 +321,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
 	out.updates = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUpdateControl)
+	out.usage = h.usage != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsage)
+	out.agents = slices.Clone(hello.GetCapabilities().GetAgents())
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
 	go func() {
@@ -340,6 +359,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.updates != nil {
 		features = append(features, workerws.FeatureUpdateControl)
+	}
+	if h.usage != nil {
+		features = append(features, workerws.FeatureUsage)
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -532,6 +554,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_UsageReport:
+			wd.Kick()
+			if h.usage == nil || !out.usage {
+				log.Debug("ignoring a usage report on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.usage.FromWorker(ctx, workerID, out.agents, b.UsageReport) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_UpdateStatus:

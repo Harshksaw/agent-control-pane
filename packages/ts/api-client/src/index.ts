@@ -43,6 +43,12 @@ export type FileContent = components["schemas"]["FileContent"];
  */
 export type UpdateInfo = components["schemas"]["UpdateInfo"];
 export type UpdateState = UpdateInfo["state"];
+/**
+ * A worker's latest AI usage report (D-053): numbers only, read by CodeBurn
+ * where it is installed. null on Worker.usage until the worker reports.
+ */
+export type WorkerUsage = components["schemas"]["WorkerUsage"];
+export type AgentUsageToday = components["schemas"]["AgentUsageToday"];
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
 /** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */

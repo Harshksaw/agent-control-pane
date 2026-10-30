@@ -459,6 +459,29 @@ else
 	fi
 fi
 
+# ---- AI usage (D-053) ----------------------------------------------------------
+
+# CodeBurn reads the files the agents write on this machine and gives the
+# dashboard each agent's usage today and its plan limits, as numbers only.
+# It is optional, and installing software nobody asked for needs a yes: only a
+# terminal answer installs it (not --yes), and only where npm already is.
+# install.sh never installs Node.
+codeburn_version=0.9.27
+if has codeburn; then
+	ok "AI usage: codeburn is installed; the dashboard shows this machine's usage"
+elif [ -n "$tty" ] && [ -z "$yes" ] && has npm &&
+	ask "Show AI usage (cost and plan limits) in the dashboard? This installs CodeBurn $codeburn_version with npm" n; then
+	log=$tmp/codeburn-install.log
+	# Into ~/.local, which needs no sudo.
+	if npm install -g --prefix "$HOME/.local" "codeburn@$codeburn_version" >"$log" 2>&1; then
+		add_agent_paths
+		ok "CodeBurn $codeburn_version installed"
+	else
+		warn "installing CodeBurn failed (usage stays off):"
+		tail -n 5 "$log" 2>/dev/null | sed 's/^/       /'
+	fi
+fi
+
 # ---- 3. join -------------------------------------------------------------------
 
 step "Joining $server"
@@ -495,6 +518,10 @@ umask 077
 	# this root, one agent per folder (D-035).
 	echo "# RO_PROJECTS_DIR=$HOME"
 	echo "# RO_MAX_TERMINALS=4"
+	# AI usage in the dashboard needs CodeBurn (npm install -g codeburn@0.9.27);
+	# RO_USAGE=off stops reading it, RO_USAGE_QUOTA=off skips the plan limits.
+	echo "# RO_USAGE=off"
+	echo "# RO_USAGE_QUOTA=off"
 	[ -n "$name" ] && echo "RO_WORKER_DISPLAY_NAME=$name"
 	case ":$PATH:" in *":$dir:"*) echo "PATH=$PATH" ;; *) echo "PATH=$dir:$PATH" ;; esac
 } >"$env_file"

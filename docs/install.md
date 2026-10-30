@@ -256,6 +256,42 @@ another name is shown without asking, and the list lives in
 `go/internal/worker/files`, so a change to it is a code change. Treat what is
 on the screen as readable by anyone who can see it.
 
+## AI usage in the dashboard
+
+The fleet cards, the header and the worker's **AI Usage** section show each
+agent's cost and tokens today, and how much of its plan's windows (5-hour,
+weekly) is used. This needs [CodeBurn](https://www.npmjs.com/package/codeburn)
+on the worker, which the worker reads; it is optional, and without it the
+dashboard says "Usage needs CodeBurn on this machine".
+
+- **Install.** On a terminal, the installer asks (default no) when `npm` is
+  already there; or run this as the user that runs the worker's agents, with no
+  restart needed. The worker looks again within five minutes:
+
+  ```sh
+  npm install -g codeburn@0.9.27
+  ```
+
+  `install.sh --yes` does not install it, and the installer never installs
+  Node. The worker reads CodeBurn 0.9.x only; another version shows as
+  "not one this worker reads".
+- **What it sends.** Numbers only: today's cost (what the same calls would
+  cost at the API's prices, not a bill), calls, sessions, tokens, cache hit
+  rate, each plan window's percent used and when it resets, and the plan's
+  name. No project, path, session or model name ever leaves the machine. The
+  control plane keeps the latest report in memory (never in the database), so
+  a restart clears it until the next report.
+- **What CodeBurn does on that machine.** It reads the agents' own session
+  files and, for the plan windows, the agent's own sign-in to ask its
+  provider how much of the plan is used. `codeburn report` may fetch model
+  prices. All of it runs as the user that already holds those sign-ins.
+- **Turning it off.** `RO_USAGE=off` in `~/.config/remote-orchestrator/worker.env`
+  (the worker runs nothing and the dashboard says "Usage off");
+  `RO_USAGE_QUOTA=off` keeps today's figures and skips the plan windows. Restart
+  the worker after changing either.
+- **Not covered.** History over days, usage per terminal session, and runs
+  Run Control starts (D-053).
+
 ## Running several agents
 
 A worker can run several agents at once, each in its own folder and its own

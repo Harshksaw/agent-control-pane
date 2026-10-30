@@ -8,6 +8,7 @@ import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
+import { UsageDetails } from "../usage";
 import { WorkerUpdatePanel } from "./worker-update-panel";
 
 const panel =
@@ -169,6 +170,18 @@ export function DetailsTab({ worker, onRename, onRevoke, onUpdateChanged }: Deta
           bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
         >
           <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+        </CollapsibleSection>
+      )}
+
+      {/* AI usage (D-053): every figure, or why there are none. */}
+      {worker.usage !== undefined && (
+        <CollapsibleSection
+          data-testid="details-usage"
+          title={<span className={panelTitle}>AI Usage</span>}
+          className={panel}
+          bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
+        >
+          <UsageDetails worker={worker} />
         </CollapsibleSection>
       )}
 

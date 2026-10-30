@@ -39,6 +39,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/usage"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/version"
@@ -64,7 +65,10 @@ type Deps struct {
 	// Files serves the file browser's routes (D-047). Nil leaves them out.
 	Files *files.Endpoints
 	// Updates serves update control's routes (D-056). Nil leaves them out.
-	Updates  *updates.Endpoints
+	Updates *updates.Endpoints
+	// Usage holds the workers' AI usage reports (D-053). Nil leaves usage
+	// out of the worker read model.
+	Usage    *usage.Store
 	Accounts *accounts.Service
 	// WebOrigins are the dashboard origins allowed to send state-changing
 	// requests besides the control plane's own host (RO_WEB_ORIGINS).
@@ -244,6 +248,14 @@ type workerJSON struct {
 	*FileBrowserState
 	// Only on GET /api/v1/workers/{id}, when update control is served.
 	*UpdateState
+	// On the list and on GET /api/v1/workers/{id}, when usage is served.
+	*UsageState
+}
+
+// UsageState is the worker's latest AI usage report (D-053): null until the
+// worker has sent one since the control plane started.
+type UsageState struct {
+	Usage *usage.JSON `json:"usage"`
 }
 
 // UpdateState is the worker's update status (D-056): null while the worker
@@ -319,6 +331,9 @@ func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
 	resp := listWorkersResponse{Workers: make([]workerJSON, len(views))}
 	for i, v := range views {
 		resp.Workers[i] = toJSON(v)
+		if h.Usage != nil {
+			resp.Workers[i].UsageState = &UsageState{Usage: h.Usage.View(v.Worker.ID)}
+		}
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -343,6 +358,9 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Updates != nil {
 		out.UpdateState = &UpdateState{Update: h.Updates.Info(v.Worker.ID)}
+	}
+	if h.Usage != nil {
+		out.UsageState = &UsageState{Usage: h.Usage.View(v.Worker.ID)}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

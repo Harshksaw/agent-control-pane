@@ -8,6 +8,7 @@ import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatTimeAgo } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { ActivityDot } from "./activity-dot";
+import { UsageSummary } from "./usage";
 import { WorkerAvatar } from "./worker-avatar";
 
 interface WorkerCardProps {
@@ -110,6 +111,9 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
             )}
           </div>
         </div>
+
+        {/* AI usage (D-053): today's cost and plan windows per agent. */}
+        <UsageSummary worker={worker} />
       </div>
 
       {/* Footer Action */}

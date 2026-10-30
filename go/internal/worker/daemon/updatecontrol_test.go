@@ -102,3 +102,15 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 		t.Fatal("update_control must be listed exactly when the worker has a binary to replace")
 	}
 }
+
+func TestHelloAlwaysListsUsage(t *testing.T) {
+	for _, f := range [][]string{helloFeatures(false, false, false), helloFeatures(true, true, true)} {
+		found := false
+		for _, x := range f {
+			found = found || x == "usage"
+		}
+		if !found {
+			t.Errorf("features %v lack usage", f)
+		}
+	}
+}
