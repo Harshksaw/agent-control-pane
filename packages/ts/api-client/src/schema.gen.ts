@@ -850,7 +850,7 @@ export interface components {
              * @enum {string}
              */
             status: "ok" | "not_installed" | "failed" | "unsupported" | "off";
-            /** @description The program that read the usage; codeburn in v1. */
+            /** @description What read the usage: codeburn, or native for the reader inside ro-worker (D-058). */
             reader: string;
             reader_version?: string | null;
             /**
@@ -877,6 +877,13 @@ export interface components {
                 }[];
                 /** @description The reader could not read this agent's plan windows (logged out, the provider refused, RO_USAGE_QUOTA=off). Today's figures still count. */
                 quota_unavailable: boolean;
+                /**
+                 * Format: date-time
+                 * @description When the plan windows were last reported by their source, for windows read from
+                 *     the agent's own file (Codex without CodeBurn, D-058); they may be older than the
+                 *     account's. Null when they were read live. Absent from control planes before D-058.
+                 */
+                quota_as_of?: string | null;
             }[];
         };
         AgentUsageToday: {
@@ -889,6 +896,11 @@ export interface components {
             cache_read_tokens: number;
             cache_write_tokens: number;
             cache_hit_pct: number;
+            /**
+             * @description Some of the day's calls used a model with no known price: their tokens count, their
+             *     cost does not, so cost_usd is low (D-058). Absent from control planes before D-058.
+             */
+            cost_incomplete?: boolean;
         };
         UpdateInfo: {
             /** @description False for a worker that predates update control; it cannot be updated from the dashboard. */

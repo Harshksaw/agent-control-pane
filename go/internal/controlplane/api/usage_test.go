@@ -55,6 +55,14 @@ func TestWorkerShowsItsUsage(t *testing.T) {
 			today["cache_hit_pct"] != float64(99) || quota["label"] != "5-hour" || quota["used_pct"] != float64(40) || quota["resets_at"] != nil {
 			t.Fatalf("agent = %v", a)
 		}
+		// D-058's fields are always sent: a CodeBurn report is complete and
+		// its windows are live.
+		if v, ok := today["cost_incomplete"]; !ok || v != false {
+			t.Fatalf("cost_incomplete = %v (present %v), want false", v, ok)
+		}
+		if v, ok := a["quota_as_of"]; !ok || v != nil {
+			t.Fatalf("quota_as_of = %v (present %v), want null", v, ok)
+		}
 	}
 	var one map[string]any
 	e.get(t, token, "/api/v1/workers/"+id, &one)
