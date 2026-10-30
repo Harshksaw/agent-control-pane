@@ -1392,17 +1392,17 @@ now" overriding the downgrade or failed-version rules.
 
 ## D-057 · 2026-10-30 · W-8 is three worker controls: auto-update on/off, restart worker, end all agents
 
-The owner chose the scope on 30 Oct, out of four options. Design (a
-proposal until the owner answers its §8):
+The owner chose the scope on 30 Oct, out of four options. Design, approved
+the same day with all three proposals accepted:
 `docs/superpowers/specs/2026-10-30-worker-controls-design.md`.
 
 - **Auto-update on/off** from the panel. The setting lives in the worker's
-  own state directory, so there is no new table. Proposed: the machine's
+  own state directory, so there is no new table. The machine's
   `RO_AUTO_UPDATE=off` locks it off.
 - **Restart worker:** the worker re-execs its own binary, and agents survive
-  in tmux. Proposed: refused during a supervised run; at most once a minute.
+  in tmux. Refused during a supervised run; at most once a minute.
 - **End all agents:** the control plane calls the existing per-session end
-  for each live session. There is no protocol change.
+  for each live session, the main slot included. There is no protocol change.
 - **Not part of W-8:** changing or restarting one agent. Each tab's menu
   already does that (P8).
 - **Built by Claude Code, UI included (D-037).**

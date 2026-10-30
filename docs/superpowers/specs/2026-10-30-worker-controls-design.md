@@ -1,7 +1,7 @@
 # Worker controls: auto-update on/off, restart worker, end all agents — Design
 
-Date: 2026-10-30. Decision: D-057 (scope). Status: **proposal**, waiting for
-the owner's answers to §8. This is W-8 of
+Date: 2026-10-30. Decision: D-057. Status: **approved 30 Oct**; the owner
+accepted all three proposals in §8. This is W-8 of
 `2026-10-29-worker-control-panel-design.md`.
 
 On 30 Oct the owner chose three controls for the worker panel: an auto-update
@@ -45,7 +45,7 @@ directory (`RO_WORKER_STATE_DIR`), holding `on` or `off`. The worker owns it.
 The control plane keeps nothing, so **no new table**. It survives restarts and
 updates, and it goes away when the state directory does.
 
-**Precedence (proposed):**
+**Precedence:**
 
 1. `RO_AUTO_UPDATE=off` on the machine always wins. It locks auto-update off,
    and the switch shows *Off — set on the machine* and is disabled. The
@@ -123,7 +123,7 @@ being offline is `409` with nothing sent. A new ledger event
 `terminal_session.end_requested` events per session that each `End` already
 writes.
 
-**The main slot is ended too (proposed)**, exactly as ending its tab does
+**The main slot is ended too**, exactly as ending its tab does
 today. It starts again on Start again or after a worker restart (§4.4 of the
 parallel-agents spec).
 
@@ -161,11 +161,8 @@ Claude Code builds all of W-8, the UI included (D-037).
 
 W-8a to W-8e first in one PR, then W-8f and W-8g in a second.
 
-## 8. Open questions for the owner
+## 8. Questions the owner answered (30 Oct)
 
-1. **Precedence:** should `RO_AUTO_UPDATE=off` on the machine lock the switch
-   (proposed), or should the dashboard be able to override it?
-2. **Restart during a supervised run:** refuse (proposed), or allow with a
-   second confirmation?
-3. **End all and the main slot:** end it too (proposed), or leave the main
-   agent running?
+1. **Precedence:** `RO_AUTO_UPDATE=off` on the machine locks the switch. **Chosen.**
+2. **Restart during a supervised run:** refused. **Chosen.**
+3. **End all and the main slot:** ended too. **Chosen.**
