@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#120 merged; `main@11dc3da` green and deployed). **v0.4.0 released** (tag on `d05bba4`; `ro-ci` released it 29 Oct 14:12 PDT); production deployed `11dc3da` at 18:12 PDT. **#118 (worker control panel, D-056) and #120 (per-worker AI usage, D-053, U1–U6) are merged:** workers need a release that contains them. **Owner's next:** tag `v0.5.0` on `11dc3da` (`git tag -a v0.5.0 11dc3da -m v0.5.0 && git push origin v0.5.0`; Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** W-8 (D-057: auto-update on/off, restart worker, end all agents; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`), approved; W-8a–W-8e building (builder, then challenger, D-037); then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#120 merged; `main@11dc3da` green and deployed). **v0.4.0 released** (tag on `d05bba4`; `ro-ci` released it 29 Oct 14:12 PDT); production deployed `11dc3da` at 18:12 PDT. **#118 (worker control panel, D-056) and #120 (per-worker AI usage, D-053, U1–U6) are merged:** workers need a release that contains them. **Owner's next:** tag `v0.5.0` on `11dc3da` (`git tag -a v0.5.0 11dc3da -m v0.5.0 && git push origin v0.5.0`; Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** W-8 (D-057: auto-update on/off, restart worker, end all agents; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`), approved; W-8a–W-8e in **#121** `worker/controls-w8` (head `56161a4`; builder's five checks pass; challenger running), then W-8f (panel) and W-8g (docs) in a second PR; then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
@@ -112,7 +112,7 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 and merged; challenge reports for #106 and #109 copied to the untracked
 `backups/challenge-reports/`) and 34 merged local branches deleted with
 `git branch -d`. The superseded branches listed on 23 Oct are gone locally.
-- Open PRs: none.
+- Open PRs: #121 (W-8a–W-8e).
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Unique commits, owner to decide: `fix/real-test-inconclusive` (3-line
   ACP experiment test fix), `ci/cd-hardening-design` (plan doc, likely
