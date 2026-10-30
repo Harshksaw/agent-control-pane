@@ -114,11 +114,14 @@ and merged; challenge reports for #106 and #109 copied to the untracked
 `git branch -d`. The superseded branches listed on 23 Oct are gone locally.
 - Open PRs: none (#121, #122 and #123 merged 30 Oct).
 - Kept: `runs/a8-service` (WIP, see Open work).
-- Unique commits, owner to decide: `fix/real-test-inconclusive` (3-line
-  ACP experiment test fix), `ci/cd-hardening-design` (plan doc, likely
-  superseded by D-040/D-041), `release/github-publish-design` (Codex's
-  dual-destination release design; D-020 rules out GitHub Releases for
-  now), `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
+- Deleted 30 Oct at the owner's word, each bundled first in
+  `~/worktree-archive/2026-10-30/` (they were local branches in
+  `~/agentic-control-plane`, one commit each, none on `main`):
+  `fix/real-test-inconclusive` (3-line ACP experiment test fix),
+  `ci/cd-hardening-design` (plan doc, superseded by D-040/D-041),
+  `release/github-publish-design` (Codex's dual-destination release design;
+  D-020 rules out GitHub Releases for now).
+- Unique work, owner to decide: `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
 - Merged heads on GitHub: none left. Deleted 30 Oct at the owner's
   go-ahead, each checked to be in `main` with its PR merged into `main`: 31
   branches (#85–#123's heads). Also deleted at the owner's word:
