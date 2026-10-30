@@ -209,6 +209,53 @@ A new release reaches workers only after it is published: push a tag
 `vX.Y.Z` on a green `main` (see "For operators"). Until then the offered
 release is the one already published.
 
+## Browsing files
+
+The workspace has an **Explorer** beside the terminal: a read-only view of
+the worker's project folders, so you can look at what an agent changed
+without typing `ls` and `cat`. Below 1024 px, the **Files** button opens it as
+a drawer. It needs a worker on a release with the file browser; an older one
+shows "Update this worker to browse files" (see "Updating a worker").
+
+- **What it shows.** Folders and files under the worker's projects folder
+  (`RO_PROJECTS_DIR`, the home directory by default) and its workspace
+  (`RO_WORKSPACE_DIR`), starting at the selected agent's folder. The path bar
+  goes up to the projects root, never above it. In a git repository you see
+  the branch, ahead and behind when there is an upstream, and a badge per
+  file (M modified, A added, U untracked, R renamed, ! conflicted); folders
+  with changes inside get a dot. Ignored files are dimmed. `.git` is never
+  listed.
+- **Preview.** Choose a file to see its first 512 KiB as text, with line
+  numbers and colours for common languages. A larger file says "Truncated at
+  512 KiB"; one with a NUL byte near the start says "Binary file, not
+  shown". The terminal stays connected underneath, and Esc closes the
+  preview. **Copy path** and **Copy contents** are there too.
+- **Start agent here.** A folder's menu starts a new agent in it, or says why
+  it cannot (the machine is full, or an agent already has that folder, one
+  inside it, or one containing it).
+- **Refresh.** The button, returning to the browser tab, and an agent going
+  idle refresh it. Nothing polls.
+- **Symlinks.** One whose target is inside the projects folder or the
+  workspace is shown as what it points to. Others are shown with a link icon
+  and cannot be opened.
+- **Limits.** 2,000 entries per folder ("Showing the first 2,000 entries"),
+  and the worker gives up on a read after 8 seconds. A folder on a hung
+  network mount shows a "stuck" notice; browsing resumes when the reads end,
+  or after restarting the worker.
+- **Privacy.** Names and contents travel through the control plane to your
+  browser and are never stored, never logged and never cached.
+
+**What the sensitive-name check does not do.** Files named `.env`, `.env.*`,
+`*.pem`, `*.key`, `*.p12`, `*.pfx`, `id_rsa*`, `id_ecdsa*`, `id_ed25519*`,
+`.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`, `credentials`,
+`credentials.json` and `hosts.yml` ask "This file may hold passwords or
+keys. Show it anyway?" before the preview. That stops you showing a secret
+by accident, for example while sharing your screen. It is **not protection**:
+the agent and the terminal can read the same file, a secret in a file with
+another name is shown without asking, and the list lives in
+`go/internal/worker/files`, so a change to it is a code change. Treat what is
+on the screen as readable by anyone who can see it.
+
 ## Running several agents
 
 A worker can run several agents at once, each in its own folder and its own
