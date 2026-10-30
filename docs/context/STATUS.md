@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#123 merged; `main@53edd84` (#122) deployed 30 Oct 13:49 PDT, `f1263fc` (#123, test only) follows by itself). **v0.5.0 is tagged** on `11dc3da` and is the worker release production offers; it predates W-8 (#121, #122), so **workers have none of the worker controls yet**. **Owner's next:** tag the next release on `main` once W-8f/W-8g land, so workers get W-8 and #122's worker fixes (Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** W-8 (D-057; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`): W-8a–W-8e merged in #121 (`140d42a`); #121's four LOWs closed in **#122** (`53edd84`: LOW-1 to LOW-3 fixed, LOW-4 decided by the owner as (a), stop nothing already downloading, recorded under D-057); **W-8f (panel) and W-8g (docs) next**, builder on `worker/controls-w8-panel` (show `downloading` next to the switch, and the status `reason` whenever `auto_update` is false: an unreadable setting file now reads as off and says why, #122); then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#125 merged; `main@30b708c` (#125) deployed 30 Oct 15:11 PDT). **v0.5.0 is tagged** on `11dc3da` and is the worker release production offers; it predates W-8 (#121, #122), so **workers have none of the worker controls yet**. **Owner's next:** tag the next release on `main` once W-8f/W-8g land, so workers get W-8 and #122's worker fixes (Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** the native usage reader (D-058, amends D-053; spec `docs/superpowers/specs/2026-10-30-native-usage-reader-design.md`, #124): N0 merged in **#125** (real formats and scrubbed fixtures; Claude Code matches CodeBurn exactly; Codex's plan windows are read natively; OpenCode's cost is its own); **N1 (Claude Code parser) next**. W-8 (D-057; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`): W-8a–W-8e merged in #121 (`140d42a`); #121's four LOWs closed in **#122** (`53edd84`: LOW-1 to LOW-3 fixed, LOW-4 decided by the owner as (a), stop nothing already downloading, recorded under D-057); **W-8f (panel) and W-8g (docs) next**, builder on `worker/controls-w8-panel` (show `downloading` next to the switch, and the status `reason` whenever `auto_update` is false: an unreadable setting file now reads as off and says why, #122); then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
@@ -112,7 +112,7 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 and merged; challenge reports for #106 and #109 copied to the untracked
 `backups/challenge-reports/`) and 34 merged local branches deleted with
 `git branch -d`. The superseded branches listed on 23 Oct are gone locally.
-- Open PRs: none (#121, #122 and #123 merged 30 Oct).
+- Open PRs: none (#121–#125 merged 30 Oct).
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Deleted 30 Oct at the owner's word, each bundled first in
   `~/worktree-archive/2026-10-30/` (they were local branches in
@@ -123,8 +123,8 @@ and merged; challenge reports for #106 and #109 copied to the untracked
   D-020 rules out GitHub Releases for now).
 - Unique work, owner to decide: `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
 - Merged heads on GitHub: none left. Deleted 30 Oct at the owner's
-  go-ahead, each checked to be in `main` with its PR merged into `main`: 31
-  branches (#85–#123's heads). Also deleted at the owner's word:
+  go-ahead, each checked to be in `main` with its PR merged into `main`: 33
+  branches (#85–#125's heads). Also deleted at the owner's word:
   `ui/dashboard-visibility-blue-accents`, whose one unmerged commit
   (`55f6805`) was the first draft of the Run Control brand spec that `main`
   holds in a later form (`2519118`); bundled first in
