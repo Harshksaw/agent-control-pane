@@ -1,7 +1,7 @@
 # AI usage on every worker — Design
 
 Date: 2026-10-28. Decision: D-053. Backend and UI by Claude Code (D-037).
-Status: proposal. The owner chose, on 28 Oct: CodeBurn optional and
+Status: U1–U3 and U6 built; U4 (web) and U5 (installer step) next. The owner chose, on 28 Oct: CodeBurn optional and
 detected, the latest numbers only (no history), per worker and agent.
 
 ## 1. Goal
@@ -57,7 +57,7 @@ Feature `usage`, in the hello and the welcome. A worker sends
 
 ```proto
 // WorkerMessage
-UsageReport usage_report = 16;
+UsageReport usage_report = 17;  // 16 is UpdateStatus (D-056)
 
 // The worker's latest AI usage, read by `reader` (D-053). Sent after each
 // welcome that lists "usage" and then every five minutes.
@@ -285,9 +285,9 @@ installs Node or CodeBurn.
 
 One PR each, in this order:
 
-- [ ] U1 Protocol: §4.1's messages, field 16, the `usage` feature;
+- [x] U1 Protocol: §4.1's messages, field 17 (16 went to `UpdateStatus`), the `usage` feature;
       `task generate`; `buf breaking` clean.
-- [ ] U2 Worker: `internal/worker/usage` (detection, schedule, the three
+- [x] U2 Worker: `internal/worker/usage` (detection, schedule, the three
       commands, limits, allow-list decoding, switches, cache across
       reconnects); the hello lists `usage`. Tests, under race, with a fake
       `codeburn` script on `PATH` that prints recorded 0.9.27 JSON
@@ -297,7 +297,7 @@ One PR each, in this order:
       process), oversized output, NaN and negative numbers, a long label
       with control characters, `RO_USAGE=off`, `RO_USAGE_QUOTA=off`, a tick
       during a running read.
-- [ ] U3 Control plane and API: the gateway route, `controlplane/usage`,
+- [x] U3 Control plane and API: the gateway route, `controlplane/usage`,
       validation, `Worker.usage` in OpenAPI on list and get,
       `@ro/api-client` regenerated. Tests: an unknown agent dropped, caps,
       kept after disconnect, removed with the worker, another owner can't
@@ -305,5 +305,5 @@ One PR each, in this order:
 - [ ] U4 Web: §4.5, with its vitest and Playwright suite.
 - [ ] U5 Installer menu step (§4.6) and the install guide's note on what
       CodeBurn reads.
-- [ ] U6 E2E (`go/internal/e2e`): a real worker with the fake `codeburn`
+- [x] U6 E2E (`go/internal/e2e`): a real worker with the fake `codeburn`
       reaches `GET /api/v1/workers` with `status: ok` and the figures.
