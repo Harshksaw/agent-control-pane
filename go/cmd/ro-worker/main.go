@@ -96,7 +96,9 @@ func run(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	err = daemon.Run(ctx, cfg, log)
-	if errors.Is(err, daemon.ErrRestartForUpdate) {
+	// An update and the owner's Restart worker (D-057) both run the binary
+	// on disk again, in this process.
+	if errors.Is(err, daemon.ErrRestartForUpdate) || errors.Is(err, daemon.ErrRestart) {
 		stop()
 		return reexec(cfg.Binary)
 	}

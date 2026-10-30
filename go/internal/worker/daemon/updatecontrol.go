@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"errors"
+	"log/slog"
 	"sync"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -10,18 +12,20 @@ import (
 // maxReasonBytes caps the words an UpdateStatus carries.
 const maxReasonBytes = 512
 
-// updateControl answers the dashboard's Check for update and Update now
-// (D-056) and reports the updater's status on the connection. It follows
-// only connections whose welcome lists update_control.
+// updateControl answers the dashboard's Check for update, Update now (D-056)
+// and auto-update switch (D-057), and reports the updater's status on the
+// connection. It follows only connections whose welcome lists
+// update_control.
 type updateControl struct {
-	u *update.Updater
+	u   *update.Updater
+	log *slog.Logger
 
 	mu   sync.Mutex
 	send func(*workerv1.WorkerMessage) bool
 }
 
-func newUpdateControl(u *update.Updater) *updateControl {
-	c := &updateControl{u: u}
+func newUpdateControl(u *update.Updater, log *slog.Logger) *updateControl {
+	c := &updateControl{u: u, log: log}
 	u.Watch(func(s update.Status) { c.push("", s) })
 	return c
 }
@@ -43,13 +47,23 @@ func (c *updateControl) Disconnected() {
 
 // Handle runs an UpdateCommand and answers it with the status that follows.
 // It returns at once: an install runs in the background and reports its
-// progress through the watcher.
+// progress through the watcher. The auto-update switch (D-057) answers with
+// the setting unchanged when RO_AUTO_UPDATE=off locks it, or when it cannot
+// be saved; the status says which.
 func (c *updateControl) Handle(msg *workerv1.ControlPlaneMessage) {
 	cmd := msg.GetUpdateCommand()
 	if cmd == nil {
 		return
 	}
-	c.u.Recheck(cmd.GetMode() == workerv1.UpdateCommand_MODE_INSTALL)
+	switch mode := cmd.GetMode(); mode {
+	case workerv1.UpdateCommand_MODE_AUTO_UPDATE_ON, workerv1.UpdateCommand_MODE_AUTO_UPDATE_OFF:
+		err := c.u.SetAutoUpdate(mode == workerv1.UpdateCommand_MODE_AUTO_UPDATE_ON)
+		if err != nil && !errors.Is(err, update.ErrAutoUpdateLocked) {
+			c.log.Error("auto-update setting not changed", slog.Any("error", err))
+		}
+	default:
+		c.u.Recheck(mode == workerv1.UpdateCommand_MODE_INSTALL)
+	}
 	c.push(cmd.GetRequestId(), c.u.Status())
 }
 
@@ -73,7 +87,7 @@ func statusProto(requestID string, s update.Status) *workerv1.UpdateStatus {
 	return &workerv1.UpdateStatus{
 		RequestId: requestID, State: stateProto(s.Phase),
 		CurrentVersion: s.Current, OfferedVersion: s.Offered,
-		Reason: reason, AutoUpdate: s.AutoUpdate,
+		Reason: reason, AutoUpdate: s.AutoUpdate, AutoUpdateLocked: s.AutoUpdateLocked,
 	}
 }
 

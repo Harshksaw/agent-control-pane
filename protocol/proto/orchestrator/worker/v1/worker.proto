@@ -44,6 +44,9 @@ message WorkerMessage {
     // AI usage (D-053). Sent only on a connection where the hello and the
     // welcome both listed "usage".
     UsageReport usage_report = 17;
+    // Worker restart (D-057). Sent only on a connection where the hello and
+    // the welcome both listed "worker_restart".
+    WorkerRestartReply worker_restart_reply = 18;
   }
 }
 
@@ -74,6 +77,9 @@ message ControlPlaneMessage {
     // Update control (D-056). Sent only on a connection where the hello and
     // the welcome both listed "update_control".
     UpdateCommand update_command = 16;
+    // Worker restart (D-057). Sent only on a connection where the hello and
+    // the welcome both listed "worker_restart".
+    WorkerRestart worker_restart = 17;
   }
 }
 
@@ -554,6 +560,15 @@ message UpdateCommand {
     // As MODE_CHECK, and install a newer offered release even when
     // auto-update is off. The owner's consent for this one update.
     MODE_INSTALL = 2;
+    // Turn the worker's own auto-update setting on or off (D-057). The
+    // worker keeps it in its state directory and answers with the status
+    // that follows; turning it on also looks at the offered release, as a
+    // welcome would. Sent only on a connection where the hello and the
+    // welcome both listed "auto_update_setting". RO_AUTO_UPDATE=off on the
+    // machine locks auto-update off: the worker then changes nothing and
+    // answers with auto_update_locked set.
+    MODE_AUTO_UPDATE_ON = 3;
+    MODE_AUTO_UPDATE_OFF = 4;
   }
 }
 
@@ -572,8 +587,12 @@ message UpdateStatus {
   // Why, in words for the owner: for WAITING_FOR_RUN, NOT_WRITABLE,
   // FAILED_HERE and ERROR. May name a directory; never a secret.
   string reason = 5;
-  // Whether the worker updates by itself (RO_AUTO_UPDATE is not "off").
+  // Whether the worker updates by itself: RO_AUTO_UPDATE is not "off", and
+  // the owner has not turned auto-update off from the dashboard (D-057).
   bool auto_update = 6;
+  // RO_AUTO_UPDATE=off is set on the machine. Auto-update is then off, and
+  // the dashboard cannot turn it on (D-057).
+  bool auto_update_locked = 7;
 
   enum State {
     STATE_UNSPECIFIED = 0;
@@ -602,6 +621,28 @@ message UpdateStatus {
     // The last attempt failed; the reason says how.
     STATE_ERROR = 11;
   }
+}
+
+// Worker restart (D-057): the owner asks a worker, from the dashboard, to
+// restart. The worker re-executes the binary already on disk; its tmux
+// sessions, and the agents in them, are not touched, and the new process
+// announces them again. The command carries no path, binary or version.
+// Listed as the feature "worker_restart" in the hello (only where the worker
+// can re-execute itself) and the welcome.
+message WorkerRestart {
+  // Made by the control plane. The WorkerRestartReply that answers carries it.
+  string request_id = 1;
+}
+
+// The worker's answer to a WorkerRestart. An accepted restart begins once
+// this reply is on the wire: the connection then closes, and the new process
+// connects with a new instance_id.
+message WorkerRestartReply {
+  string request_id = 1;
+  bool accepted = 2;
+  // Why not, in words for the owner, when accepted is false, such as "a run
+  // is active".
+  string reason = 3;
 }
 
 // The worker's latest AI usage, read by `reader` (D-053). Sent after each

@@ -56,10 +56,14 @@ type Config struct {
 	DownloadBase string
 	// Current is the running version.
 	Current string
-	// AutoUpdateOff is RO_AUTO_UPDATE=off: a welcome only reports, and only
-	// Recheck(true) installs (D-056).
+	// AutoUpdateOff is the setting the Updater starts with: when set, a
+	// welcome only reports, and only Recheck(true) installs (D-056).
+	// SetAutoUpdate changes it (D-057).
 	AutoUpdateOff bool
-	GOOS, GOARCH  string
+	// AutoUpdateLocked is RO_AUTO_UPDATE=off on the machine: auto-update is
+	// off whatever AutoUpdateOff says, and SetAutoUpdate refuses (D-057).
+	AutoUpdateLocked bool
+	GOOS, GOARCH     string
 	// Keys are the trusted release keys; with none, nothing is installed.
 	Keys []ed25519.PublicKey
 	// Busy reports whether a supervised execution is running. Optional.
@@ -74,7 +78,11 @@ type Updater struct {
 	ctx   context.Context
 	ready func(version string)
 
+	// setMu keeps SetAutoUpdate's file and memory in step.
+	setMu sync.Mutex
+
 	mu       sync.Mutex
+	autoOff  bool // auto-update is off: the setting, or the machine's lock
 	running  bool // a download or swap is in progress
 	applied  bool // swapped in; waiting for the restart
 	timer    *time.Timer
@@ -91,7 +99,7 @@ func New(ctx context.Context, cfg Config, ready func(version string)) *Updater {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 10 * time.Minute}
 	}
-	u := &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}}
+	u := &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}, autoOff: cfg.AutoUpdateOff || cfg.AutoUpdateLocked}
 	u.set(PhaseUpToDate, "")
 	return u
 }
@@ -134,8 +142,12 @@ type Status struct {
 	Current, Offered string
 	// Reason is words for the owner, for the phases that need them.
 	Reason string
-	// AutoUpdate is false when the owner turned auto-update off.
+	// AutoUpdate is false when auto-update is off, on the machine or from
+	// the dashboard.
 	AutoUpdate bool
+	// AutoUpdateLocked is true when RO_AUTO_UPDATE=off is set on the
+	// machine, which the dashboard cannot override.
+	AutoUpdateLocked bool
 }
 
 // Status returns where the Updater stands now.
@@ -165,12 +177,36 @@ func (u *Updater) notify() {
 
 // set records the status; the caller holds u.mu.
 func (u *Updater) set(p Phase, reason string) {
-	u.status = Status{Phase: p, Current: u.cfg.Current, Offered: u.offered, Reason: reason, AutoUpdate: !u.cfg.AutoUpdateOff}
+	u.status = Status{Phase: p, Current: u.cfg.Current, Offered: u.offered, Reason: reason,
+		AutoUpdate: !u.autoOff, AutoUpdateLocked: u.cfg.AutoUpdateLocked}
+}
+
+// SetAutoUpdate turns auto-update on or off from the dashboard (D-057). It
+// records the setting in the state directory first, so it survives restarts
+// and updates, then changes it at once. Turning it on looks at the offered
+// release again, as a welcome would, so a newer release starts to install;
+// turning it off stops nothing already downloading. With RO_AUTO_UPDATE=off
+// it changes nothing and returns ErrAutoUpdateLocked.
+func (u *Updater) SetAutoUpdate(on bool) error {
+	if u.cfg.AutoUpdateLocked {
+		return ErrAutoUpdateLocked
+	}
+	u.setMu.Lock()
+	defer u.setMu.Unlock()
+	if err := SaveAutoUpdate(u.cfg.StateDir, on); err != nil {
+		return fmt.Errorf("save the auto-update setting: %w", err)
+	}
+	u.mu.Lock()
+	u.autoOff = !on
+	u.mu.Unlock()
+	u.cfg.Log.Info("auto-update changed from the dashboard", slog.Bool("enabled", on))
+	u.Recheck(false)
+	return nil
 }
 
 // Offer is called with the release the control plane offers on every welcome. It
 // returns at once; the update, if any, runs in the background. With
-// Config.AutoUpdateOff it only reports.
+// auto-update off it only reports.
 func (u *Updater) Offer(serverVersion string) { u.request(serverVersion, false) }
 
 // Recheck looks at the release last offered again, as a welcome would. With
@@ -188,7 +224,7 @@ func (u *Updater) request(serverVersion string, install bool) {
 	u.offered = serverVersion
 	if u.running || u.applied || u.ctx.Err() != nil {
 		// Downloading or restarting is already the status.
-		u.status.Offered = serverVersion
+		u.status.Offered, u.status.AutoUpdate = serverVersion, !u.autoOff
 		u.mu.Unlock()
 		u.notify()
 		return
@@ -199,7 +235,7 @@ func (u *Updater) request(serverVersion string, install bool) {
 		u.notify()
 		return
 	}
-	if u.cfg.AutoUpdateOff && !install {
+	if u.autoOff && !install {
 		u.set(PhaseAutoUpdateOff, "")
 		u.once(slog.LevelInfo, "auto-update is off; waiting for the owner", "", serverVersion)
 		u.mu.Unlock()
