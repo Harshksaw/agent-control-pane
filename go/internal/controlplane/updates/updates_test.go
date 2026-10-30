@@ -16,6 +16,7 @@ import (
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
@@ -72,14 +73,24 @@ func (f *fakeConns) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gatew
 
 type recorded struct {
 	workerID, accountID, requestID string
-	mode                           updates.Mode
+	typ                            events.Type
+	extra                          map[string]any
 }
 
 type rig struct {
 	svc      *updates.Service
 	conns    *fakeConns
 	recorded []recorded
+	// failType makes recording that event fail.
+	failType events.Type
 	mu       sync.Mutex
+}
+
+// events returns what was recorded so far.
+func (r *rig) events() []recorded {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]recorded(nil), r.recorded...)
 }
 
 func newRig(t *testing.T, timeout time.Duration) *rig {
@@ -91,10 +102,13 @@ func newRig(t *testing.T, timeout time.Duration) *rig {
 		}
 		return nil
 	}
-	record := func(_ context.Context, workerID, accountID, requestID string, mode updates.Mode) error {
+	record := func(_ context.Context, workerID, accountID, requestID string, typ events.Type, extra map[string]any) error {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		r.recorded = append(r.recorded, recorded{workerID, accountID, requestID, mode})
+		if typ == r.failType {
+			return errors.New("the ledger is down")
+		}
+		r.recorded = append(r.recorded, recorded{workerID, accountID, requestID, typ, extra})
 		return nil
 	}
 	r.svc = updates.New(owner, record, r.conns, timeout, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -118,11 +132,12 @@ var pending = &workerv1.UpdateStatus{
 
 func TestCommandSendsRecordsAndReturnsTheWorkersAnswer(t *testing.T) {
 	for _, tc := range []struct {
-		mode updates.Mode
-		want workerv1.UpdateCommand_Mode
+		mode  updates.Mode
+		want  workerv1.UpdateCommand_Mode
+		event events.Type
 	}{
-		{updates.Check, workerv1.UpdateCommand_MODE_CHECK},
-		{updates.Install, workerv1.UpdateCommand_MODE_INSTALL},
+		{updates.Check, workerv1.UpdateCommand_MODE_CHECK, events.WorkerUpdateChecked},
+		{updates.Install, workerv1.UpdateCommand_MODE_INSTALL, events.WorkerUpdateRequested},
 	} {
 		r := newRig(t, 0)
 		r.answerWith(pending)
@@ -136,7 +151,7 @@ func TestCommandSendsRecordsAndReturnsTheWorkersAnswer(t *testing.T) {
 		if len(r.conns.sent) != 1 || r.conns.sent[0].GetMode() != tc.want || r.conns.sent[0].GetRequestId() == "" {
 			t.Errorf("sent %v, want mode %v", r.conns.sent, tc.want)
 		}
-		if len(r.recorded) != 1 || r.recorded[0].mode != tc.mode || r.recorded[0].requestID != r.conns.sent[0].GetRequestId() {
+		if len(r.recorded) != 1 || r.recorded[0].typ != tc.event || r.recorded[0].extra != nil || r.recorded[0].requestID != r.conns.sent[0].GetRequestId() {
 			t.Errorf("recorded %+v", r.recorded)
 		}
 	}
@@ -297,7 +312,7 @@ func TestRoutes(t *testing.T) {
 		body["offered_version"] != "v0.4.0" || body["supported"] != true || body["reported_at"] == nil {
 		t.Fatalf("check: %d %v", code, body)
 	}
-	if code, body := post(t, r, "install", "acct_1", "worker_1"); code != http.StatusOK || r.recorded[len(r.recorded)-1].mode != updates.Install {
+	if code, body := post(t, r, "install", "acct_1", "worker_1"); code != http.StatusOK || r.recorded[len(r.recorded)-1].typ != events.WorkerUpdateRequested {
 		t.Fatalf("install: %d %v", code, body)
 	}
 	for name, tc := range map[string]struct {

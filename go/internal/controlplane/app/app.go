@@ -289,10 +289,7 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 	updateControl := updates.New(func(ctx context.Context, workerID, accountID string) error {
 		_, err := svc.Get(ctx, workerID, accountID)
 		return err
-	}, func(ctx context.Context, workerID, accountID, requestID string, mode updates.Mode) error {
-		typ, extra := updates.EventFor(mode)
-		return svc.RecordWorkerControl(ctx, workerID, accountID, requestID, typ, extra)
-	}, reg, 0, log)
+	}, svc.RecordWorkerControl, reg, 0, log)
 
 	// AI usage (D-053): each worker's latest report, in memory.
 	usageStore := usage.New(log)

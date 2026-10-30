@@ -97,11 +97,24 @@ func TestAutoUpdateSwitchReachesTheWorkerAndIsRecorded(t *testing.T) {
 		info["auto_update"] != false || info["auto_update_locked"] != false {
 		t.Fatalf("off = %d %v", code, info)
 	}
-	evts, _ := e.st.ListEventsUnscoped(context.Background(), events.SubjectWorker, id)
-	last := evts[len(evts)-1]
-	if last.Type != events.WorkerAutoUpdateChanged || last.Payload["enabled"] != false || last.Payload["account_id"] != e.ownerID ||
-		last.Payload["request_id"] == "" || len(last.Payload) != 3 {
-		t.Fatalf("event = %+v", last)
+	// The request before it was sent, then the worker's answer (#121 LOW-3).
+	lastTwo := func() (events.Event, events.Event) {
+		t.Helper()
+		evts, err := e.st.ListEventsUnscoped(context.Background(), events.SubjectWorker, id)
+		if err != nil || len(evts) < 2 {
+			t.Fatalf("events = %v, %v", evts, err)
+		}
+		return evts[len(evts)-2], evts[len(evts)-1]
+	}
+	req, ans := lastTwo()
+	if req.Type != events.WorkerAutoUpdateRequested || req.Payload["requested"] != false || req.Payload["account_id"] != e.ownerID ||
+		req.Payload["request_id"] == "" || len(req.Payload) != 3 {
+		t.Fatalf("request event = %+v", req)
+	}
+	if ans.Type != events.WorkerAutoUpdateChanged || ans.Payload["enabled"] != false || ans.Payload["requested"] != false ||
+		ans.Payload["locked"] != false || ans.Payload["account_id"] != e.ownerID || ans.Payload["request_id"] != req.Payload["request_id"] ||
+		len(ans.Payload) != 5 {
+		t.Fatalf("answer event = %+v", ans)
 	}
 
 	locked = true
@@ -109,6 +122,12 @@ func TestAutoUpdateSwitchReachesTheWorkerAndIsRecorded(t *testing.T) {
 	var p map[string]any
 	if code := e.control(t, token, http.MethodPut, "/api/v1/workers/"+id+"/update/auto", map[string]bool{"enabled": true}, &p); code != http.StatusConflict || p["code"] != "locked" {
 		t.Fatalf("locked = %d %v, want 409 locked", code, p)
+	}
+	// Asked on, held off by the machine: the ledger says off.
+	req, ans = lastTwo()
+	if req.Type != events.WorkerAutoUpdateRequested || req.Payload["requested"] != true ||
+		ans.Type != events.WorkerAutoUpdateChanged || ans.Payload["enabled"] != false || ans.Payload["requested"] != true || ans.Payload["locked"] != true {
+		t.Fatalf("locked events = %+v, %+v", req, ans)
 	}
 }
 

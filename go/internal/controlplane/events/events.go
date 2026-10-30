@@ -68,14 +68,20 @@ const (
 	WorkerUpdateChecked   Type = "worker.update_checked"
 	WorkerUpdateRequested Type = "worker.update_requested"
 
-	// Worker controls from the dashboard (D-057), recorded when the owner
-	// asks, before the worker answers. payload: account_id, request_id, and
-	// enabled (auto_update_changed). end_all_requested's payload is
+	// Worker controls from the dashboard (D-057). auto_update_requested and
+	// restart_requested are recorded when the owner asks, before the worker
+	// answers; payload: account_id, request_id, and requested (the setting
+	// asked for) for auto_update_requested. auto_update_changed is recorded
+	// once the worker has answered the switch, and says what is so, not what
+	// was asked: payload account_id, request_id, enabled (the worker's
+	// setting afterwards), requested, and locked (RO_AUTO_UPDATE=off held
+	// it). With no answer it is not recorded. end_all_requested's payload is
 	// account_id, ended and skipped (counts); each session it ends also
 	// records its own terminal_session.end_requested.
-	WorkerAutoUpdateChanged Type = "worker.auto_update_changed"
-	WorkerRestartRequested  Type = "worker.restart_requested"
-	WorkerEndAllRequested   Type = "worker.end_all_requested"
+	WorkerAutoUpdateRequested Type = "worker.auto_update_requested"
+	WorkerAutoUpdateChanged   Type = "worker.auto_update_changed"
+	WorkerRestartRequested    Type = "worker.restart_requested"
+	WorkerEndAllRequested     Type = "worker.end_all_requested"
 
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control

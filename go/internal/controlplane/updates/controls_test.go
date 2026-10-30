@@ -14,6 +14,7 @@ import (
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
@@ -77,10 +78,80 @@ func TestAutoUpdateSwitch(t *testing.T) {
 			if len(r.conns.sent) != 1 || r.conns.sent[0].GetMode() != want {
 				t.Errorf("sent %v, want %v", r.conns.sent, want)
 			}
-			if len(r.recorded) != 1 || r.recorded[0].mode != tc.mode {
-				t.Errorf("recorded %+v", r.recorded)
+		})
+	}
+}
+
+// The ledger records the owner's request before it is sent, and the worker's
+// answer once it comes: enabled is the worker's setting afterwards, not what
+// was asked (#121 LOW-3). No path, URL or version goes into either.
+func TestAutoUpdateSwitchRecordsTheWorkersAnswer(t *testing.T) {
+	for name, tc := range map[string]struct {
+		mode            updates.Mode
+		locked, unsaved bool
+		enabled         bool
+	}{
+		"on":                {mode: updates.AutoUpdateOn, enabled: true},
+		"off":               {mode: updates.AutoUpdateOff, enabled: false},
+		"locked machine":    {mode: updates.AutoUpdateOn, locked: true, enabled: false},
+		"failed write, off": {mode: updates.AutoUpdateOff, unsaved: true, enabled: true},
+		"failed write, on":  {mode: updates.AutoUpdateOn, unsaved: true, enabled: false},
+		"locked, asked off": {mode: updates.AutoUpdateOff, locked: true, enabled: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, time.Second)
+			r.answerSetting(tc.locked, tc.unsaved)
+			_, _ = r.svc.Command(context.Background(), "acct_1", "worker_1", tc.mode)
+			requested := tc.mode == updates.AutoUpdateOn
+			got := r.events()
+			if len(got) != 2 {
+				t.Fatalf("recorded %+v, want the request and the answer", got)
+			}
+			id := r.conns.sent[0].GetRequestId()
+			req, ans := got[0], got[1]
+			if req.typ != events.WorkerAutoUpdateRequested || req.requestID != id || len(req.extra) != 1 || req.extra["requested"] != requested {
+				t.Errorf("request event = %+v", req)
+			}
+			if ans.typ != events.WorkerAutoUpdateChanged || ans.requestID != id || ans.workerID != "worker_1" || ans.accountID != "acct_1" ||
+				len(ans.extra) != 3 || ans.extra["enabled"] != tc.enabled || ans.extra["requested"] != requested || ans.extra["locked"] != tc.locked {
+				t.Errorf("answer event = %+v", ans)
 			}
 		})
+	}
+}
+
+// With no answer, only the request is recorded: nothing is known to have
+// changed.
+func TestAutoUpdateSwitchWithoutAnAnswerRecordsOnlyTheRequest(t *testing.T) {
+	for name, setup := range map[string]func(*rig){
+		"timeout": func(*rig) {},
+		"connection gone": func(r *rig) {
+			r.conns.onSend = func(*workerv1.UpdateCommand) { go r.svc.ConnGone(context.Background(), 7) }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, 50*time.Millisecond)
+			setup(r)
+			if _, err := r.svc.Command(context.Background(), "acct_1", "worker_1", updates.AutoUpdateOff); err == nil {
+				t.Fatal("no answer, yet no error")
+			}
+			got := r.events()
+			if len(got) != 1 || got[0].typ != events.WorkerAutoUpdateRequested {
+				t.Fatalf("recorded %+v, want only the request", got)
+			}
+		})
+	}
+}
+
+// The worker has changed its setting whether or not the ledger takes the
+// answer, so the owner is told what the worker said.
+func TestAutoUpdateSwitchAnswerStandsWhenItCannotBeRecorded(t *testing.T) {
+	r := newRig(t, time.Second)
+	r.failType = events.WorkerAutoUpdateChanged
+	r.answerSetting(false, false)
+	info, err := r.svc.Command(context.Background(), "acct_1", "worker_1", updates.AutoUpdateOff)
+	if err != nil || info.AutoUpdate {
+		t.Fatalf("Command = %+v, %v; want the worker's answer", info, err)
 	}
 }
 
@@ -109,7 +180,7 @@ func TestRestartIsAcceptedAndRecorded(t *testing.T) {
 	if id == "" || len(r.conns.restarts) != 1 || r.conns.restarts[0].GetRequestId() != id {
 		t.Fatalf("id %q, sent %v", id, r.conns.restarts)
 	}
-	if len(r.recorded) != 1 || r.recorded[0].mode != updates.Restart || r.recorded[0].requestID != id {
+	if len(r.recorded) != 1 || r.recorded[0].typ != events.WorkerRestartRequested || r.recorded[0].extra != nil || r.recorded[0].requestID != id {
 		t.Fatalf("recorded %+v", r.recorded)
 	}
 }
