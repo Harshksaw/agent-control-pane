@@ -237,8 +237,8 @@ func TestSetAutoUpdateIsRaceFree(t *testing.T) {
 	}
 }
 
-// Documents today's behaviour, held for the owner's decision (#121 LOW-4):
-// turning auto-update off while a release is downloading does not stop it.
+// Turning auto-update off while a release is downloading does not stop it
+// (D-057; the owner chose this for #121 LOW-4).
 // The download finishes, the new binary goes in and the worker restarts,
 // whether auto-update or the owner's Update now started it. Meanwhile the
 // status says downloading, with auto-update off.
