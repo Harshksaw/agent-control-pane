@@ -144,8 +144,7 @@ func (s *Service) FromWorker(_ context.Context, conn gateway.ConnID, workerID st
 	s.latest[workerID] = reported{conn: conn, st: info}
 	w := s.waiting[st.GetRequestId()]
 	// The gateway routes only the worker's current connection, so a worker
-	// match is enough; w.conn is not set yet if the answer beat the send's
-	// return.
+	// match is enough.
 	if st.GetRequestId() != "" && w != nil && w.workerID == workerID {
 		delete(s.waiting, st.GetRequestId())
 	} else {
@@ -225,22 +224,26 @@ func (s *Service) Command(ctx context.Context, accountID, workerID string, mode 
 	if err := s.record(ctx, workerID, accountID, id, mode); err != nil {
 		return Info{}, err
 	}
+	// The command is sent and its waiter registered in one step under the
+	// lock FromWorker and ConnGone take, so an answer cannot beat the waiter
+	// and a connection that ends right after the send still ends the wait.
+	// Sending only queues the frame; it does not wait on the network.
 	w := &waiter{workerID: workerID, answer: make(chan *workerv1.UpdateStatus, 1)}
-	// The waiter is registered before the send, under the connection the
-	// send reports, so an answer can never beat it.
 	s.mu.Lock()
-	s.waiting[id] = w
+	conn, err := s.conns.SendConn(workerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_UpdateCommand{
+		UpdateCommand: &workerv1.UpdateCommand{RequestId: id, Mode: modeProto(mode)},
+	}})
+	if err == nil {
+		w.conn = conn
+		s.waiting[id] = w
+	}
 	s.mu.Unlock()
 	drop := func() {
 		s.mu.Lock()
 		delete(s.waiting, id)
 		s.mu.Unlock()
 	}
-	conn, err := s.conns.SendConn(workerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_UpdateCommand{
-		UpdateCommand: &workerv1.UpdateCommand{RequestId: id, Mode: modeProto(mode)},
-	}})
 	if err != nil {
-		drop()
 		switch {
 		case errors.Is(err, gateway.ErrWorkerOffline):
 			return Info{}, ErrWorkerOffline
@@ -251,9 +254,6 @@ func (s *Service) Command(ctx context.Context, accountID, workerID string, mode 
 		}
 		return Info{}, err
 	}
-	s.mu.Lock()
-	w.conn = conn
-	s.mu.Unlock()
 
 	timer := time.NewTimer(s.timeout)
 	defer timer.Stop()
