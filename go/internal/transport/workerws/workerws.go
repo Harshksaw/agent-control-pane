@@ -58,6 +58,20 @@ const FeatureFileBrowser = "file_browser"
 // connection where both did.
 const FeatureUpdateControl = "update_control"
 
+// FeatureAutoUpdateSetting names the dashboard's auto-update switch (D-057):
+// UpdateCommand's MODE_AUTO_UPDATE_ON and MODE_AUTO_UPDATE_OFF, and
+// UpdateStatus.auto_update_locked. A worker lists it with update_control; a
+// control plane lists it in WorkerWelcome.features. The two modes are sent
+// only on a connection where both did.
+const FeatureAutoUpdateSetting = "auto_update_setting"
+
+// FeatureWorkerRestart names the dashboard's Restart worker (D-057). A worker
+// lists it in WorkerCapabilities.features only where it can re-execute
+// itself (unix, with its binary's path); a control plane lists it in
+// WorkerWelcome.features. WorkerRestart and WorkerRestartReply flow only on a
+// connection where both did.
+const FeatureWorkerRestart = "worker_restart"
+
 // FeatureUsage names AI usage reports (D-053). A worker lists it in
 // WorkerCapabilities.features; a control plane lists it in
 // WorkerWelcome.features. UsageReport flows only on a connection where both

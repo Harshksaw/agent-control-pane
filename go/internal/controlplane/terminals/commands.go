@@ -204,6 +204,75 @@ func (c *Commands) End(ctx context.Context, accountID, sessionID string) (Reques
 	return c.send(ctx, accountID, r, "", nil)
 }
 
+// Why End all skipped a live session (D-057).
+const (
+	// SkipBusy: a request for its slot is already pending.
+	SkipBusy = "busy"
+	// SkipNotLive: it ended while End all was running.
+	SkipNotLive = "not_live"
+	// SkipWorkerOffline: the worker went offline while End all was running.
+	SkipWorkerOffline = "worker_offline"
+	// SkipFailed: the end request could not be sent; the log says why.
+	SkipFailed = "failed"
+)
+
+// Skipped is a live session End all did not end, and why.
+type Skipped struct {
+	SessionID string
+	Reason    string
+}
+
+// EndAll ends every live session on the account's worker, the main one
+// included, each exactly as End does (D-057). A slot with a request already
+// pending is skipped as busy, not failed. A worker that is offline, or
+// without parallel terminals, gets nothing. The ledger records the counts
+// in worker.end_all_requested, on top of each End's own event.
+func (c *Commands) EndAll(ctx context.Context, accountID, workerID string) (ended []Request, skipped []Skipped, err error) {
+	if err := c.svc.checkOwner(ctx, workerID, accountID); err != nil {
+		return nil, nil, err
+	}
+	if err := c.online(workerID); err != nil {
+		return nil, nil, err
+	}
+	all, err := c.svc.List(ctx, workerID)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, s := range all {
+		if !s.Live() {
+			continue
+		}
+		r, err := c.End(ctx, accountID, s.ID)
+		switch {
+		case err == nil:
+			ended = append(ended, r)
+			continue
+		case errors.Is(err, ErrBusy):
+			skipped = append(skipped, Skipped{SessionID: s.ID, Reason: SkipBusy})
+		case errors.Is(err, ErrNotLive):
+			skipped = append(skipped, Skipped{SessionID: s.ID, Reason: SkipNotLive})
+		case errors.Is(err, ErrWorkerOffline), errors.Is(err, ErrNotSupported):
+			skipped = append(skipped, Skipped{SessionID: s.ID, Reason: SkipWorkerOffline})
+		case ctx.Err() != nil:
+			return ended, skipped, ctx.Err()
+		default:
+			c.log.Error("end all: a session's end request was not sent", slog.String(logging.WorkerID, workerID),
+				slog.String("session_id", s.ID), slog.Any("error", err))
+			skipped = append(skipped, Skipped{SessionID: s.ID, Reason: SkipFailed})
+		}
+	}
+	ev := events.New(events.WorkerEndAllRequested, events.SubjectWorker, workerID, c.svc.clock.Now(), map[string]any{
+		"account_id": accountID, "ended": len(ended), "skipped": len(skipped),
+	})
+	// The ends are on their way already, each on the record: a failure here
+	// loses only the summary, so the owner still hears what was sent.
+	if err := c.svc.store.InTx(ctx, func(tx store.Tx) error { return tx.AppendEvents(ctx, ev) }); err != nil {
+		c.log.Error("end all: recording the summary", slog.String(logging.WorkerID, workerID), slog.Any("error", err))
+	}
+	c.log.Info("end all agents", slog.String(logging.WorkerID, workerID), slog.Int("ended", len(ended)), slog.Int("skipped", len(skipped)))
+	return ended, skipped, nil
+}
+
 // Requests returns the worker's pending requests and recent refusals,
 // oldest first.
 func (c *Commands) Requests(workerID string) []Request {

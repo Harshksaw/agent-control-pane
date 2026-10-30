@@ -5,6 +5,7 @@ import (
 	"crypto/ed25519"
 	"io"
 	"log/slog"
+	"os"
 	"testing"
 	"time"
 
@@ -36,7 +37,7 @@ func nextStatus(t *testing.T, ch <-chan *workerv1.WorkerMessage) *workerv1.Updat
 func TestUpdateControlReportsOnConnectAndAnswersCommands(t *testing.T) {
 	u := devUpdater(t, true)
 	u.Offer("v0.4.0")
-	c := newUpdateControl(u)
+	c := newUpdateControl(u, discardLog())
 	sent := make(chan *workerv1.WorkerMessage, 8)
 	c.Connected(nil, func(m *workerv1.WorkerMessage) bool { sent <- m; return true })
 
@@ -61,7 +62,7 @@ func TestUpdateControlReportsOnConnectAndAnswersCommands(t *testing.T) {
 }
 
 func TestUpdateControlSendsNothingWhenDisconnected(t *testing.T) {
-	c := newUpdateControl(devUpdater(t, false))
+	c := newUpdateControl(devUpdater(t, false), discardLog())
 	sent := make(chan *workerv1.WorkerMessage, 8)
 	c.Connected(nil, func(m *workerv1.WorkerMessage) bool { sent <- m; return true })
 	<-sent
@@ -98,13 +99,13 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 		}
 		return false
 	}
-	if has(helloFeatures(false, false, false)) || !has(helloFeatures(false, false, true)) {
+	if has(helloFeatures(false, false, false, false)) || !has(helloFeatures(false, false, true, false)) {
 		t.Fatal("update_control must be listed exactly when the worker has a binary to replace")
 	}
 }
 
 func TestHelloAlwaysListsUsage(t *testing.T) {
-	for _, f := range [][]string{helloFeatures(false, false, false), helloFeatures(true, true, true)} {
+	for _, f := range [][]string{helloFeatures(false, false, false, false), helloFeatures(true, true, true, true)} {
 		found := false
 		for _, x := range f {
 			found = found || x == "usage"
@@ -112,5 +113,76 @@ func TestHelloAlwaysListsUsage(t *testing.T) {
 		if !found {
 			t.Errorf("features %v lack usage", f)
 		}
+	}
+}
+
+func autoCommand(id string, on bool) *workerv1.ControlPlaneMessage {
+	mode := workerv1.UpdateCommand_MODE_AUTO_UPDATE_OFF
+	if on {
+		mode = workerv1.UpdateCommand_MODE_AUTO_UPDATE_ON
+	}
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_UpdateCommand{
+		UpdateCommand: &workerv1.UpdateCommand{RequestId: id, Mode: mode},
+	}}
+}
+
+// answer waits for the status that answers request id.
+func answer(t *testing.T, ch <-chan *workerv1.WorkerMessage, id string) *workerv1.UpdateStatus {
+	t.Helper()
+	for {
+		if st := nextStatus(t, ch); st.GetRequestId() == id {
+			return st
+		}
+	}
+}
+
+func connectedUpdateControl(t *testing.T, cfg update.Config) (*updateControl, chan *workerv1.WorkerMessage) {
+	t.Helper()
+	cfg.Binary, cfg.DownloadBase, cfg.Current = t.TempDir()+"/ro-worker", "https://example.invalid/downloads", "0.0.0-dev"
+	cfg.Keys, cfg.Log = []ed25519.PublicKey{nil}, discardLog()
+	c := newUpdateControl(update.New(context.Background(), cfg, func(string) {}), discardLog())
+	sent := make(chan *workerv1.WorkerMessage, 16)
+	c.Connected(nil, func(m *workerv1.WorkerMessage) bool { sent <- m; return true })
+	return c, sent
+}
+
+// The switch writes the worker's own setting and answers with the new state.
+func TestUpdateControlTurnsAutoUpdateOffAndOn(t *testing.T) {
+	state := t.TempDir()
+	c, sent := connectedUpdateControl(t, update.Config{StateDir: state})
+	if st := nextStatus(t, sent); !st.GetAutoUpdate() || st.GetAutoUpdateLocked() {
+		t.Fatalf("on connect: %v", st)
+	}
+
+	c.Handle(autoCommand("ureq_off", false))
+	if st := answer(t, sent, "ureq_off"); st.GetAutoUpdate() || st.GetAutoUpdateLocked() {
+		t.Fatalf("after off: %v", st)
+	}
+	if on, err := update.LoadAutoUpdate(state); err != nil || on {
+		t.Fatalf("setting = %v, %v; want off", on, err)
+	}
+	c.Handle(autoCommand("ureq_on", true))
+	if st := answer(t, sent, "ureq_on"); !st.GetAutoUpdate() {
+		t.Fatalf("after on: %v", st)
+	}
+	if on, err := update.LoadAutoUpdate(state); err != nil || !on {
+		t.Fatalf("setting = %v, %v; want on", on, err)
+	}
+}
+
+// RO_AUTO_UPDATE=off: the switch changes nothing, and the answer says the
+// machine holds it.
+func TestUpdateControlAnswersLockedWhenTheMachineTurnedItOff(t *testing.T) {
+	state := t.TempDir()
+	c, sent := connectedUpdateControl(t, update.Config{StateDir: state, AutoUpdateLocked: true})
+	if st := nextStatus(t, sent); st.GetAutoUpdate() || !st.GetAutoUpdateLocked() {
+		t.Fatalf("on connect: %v", st)
+	}
+	c.Handle(autoCommand("ureq_on", true))
+	if st := answer(t, sent, "ureq_on"); st.GetAutoUpdate() || !st.GetAutoUpdateLocked() {
+		t.Fatalf("answer: %v", st)
+	}
+	if entries, _ := os.ReadDir(state); len(entries) != 0 {
+		t.Fatalf("a locked worker wrote into its state directory: %v", entries)
 	}
 }

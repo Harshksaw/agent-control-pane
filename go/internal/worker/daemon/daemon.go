@@ -76,7 +76,10 @@ type Config struct {
 	// lists managed_runs in its hello. Nil until the executor exists
 	// (supervised-runs plan, A6), so no worker advertises managed runs yet.
 	Executions connection.Hooks
-	// AutoUpdate turns self-update on (RO_AUTO_UPDATE, default on; D-033).
+	// AutoUpdate is false when RO_AUTO_UPDATE=off is set (D-033), which
+	// turns self-update off and locks it off: the dashboard's switch cannot
+	// turn it on (D-057). When true, the owner's setting in the state
+	// directory's auto-update file decides, and with none it is on.
 	AutoUpdate bool
 	// UsageOff turns AI usage reporting off (RO_USAGE=off, D-053): nothing
 	// is run and the report says so. UsageQuotaOff skips the plan windows
@@ -106,6 +109,11 @@ const MaxTerminalsLimit = 12
 // ErrRestartForUpdate is returned by Run when a new binary has been put in
 // place (or the previous one restored): the caller re-execs Config.Binary.
 var ErrRestartForUpdate = errors.New("restart into the updated ro-worker")
+
+// ErrRestart is returned by Run when the owner asked for a restart from the
+// dashboard (D-057): the caller re-execs Config.Binary, as for an update.
+// The agents keep running in tmux, and the new process announces them.
+var ErrRestart = errors.New("restart at the owner's request")
 
 // LoadConfig reads configuration from env.
 func LoadConfig(e *config.Env) (Config, error) {
@@ -277,7 +285,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
-			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil, cfg.Binary != ""),
+			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil, cfg.Binary != "", canRestart(cfg)),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
 			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
@@ -298,7 +306,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 
 	ctx, restart := context.WithCancelCause(ctx)
 	defer restart(nil)
-	onWelcome, updates := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
+	onWelcome, updates, updating := selfUpdate(ctx, cfg, serverURL, log, func() { restart(ErrRestartForUpdate) })
 
 	connCfg := connection.Config{
 		ControlPlaneURL: serverURL, Secret: cred.Secret, Hello: hello, Log: log,
@@ -311,6 +319,14 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	if updates != nil {
 		connCfg.Updates = updates
 	}
+	if canRestart(cfg) {
+		// Restart worker (D-057): refused during a supervised run, as an
+		// update waits for one.
+		connCfg.Restart = &restartControl{
+			busy: executionsBusy(cfg), updating: updating, log: log,
+			restart: func() { restart(ErrRestart) },
+		}
+	}
 	// AI usage (D-053): every worker can say what it knows, even that CodeBurn
 	// is not installed. The agents are read on every read, so an agent
 	// installed later counts at once.
@@ -321,8 +337,11 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		Log:      log,
 	}), cfg.UsageFirstRead, cfg.UsageInterval)
 	err = connection.Run(ctx, connCfg)
-	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
+	switch cause := context.Cause(ctx); {
+	case errors.Is(cause, ErrRestartForUpdate):
 		return ErrRestartForUpdate
+	case errors.Is(cause, ErrRestart):
+		return ErrRestart
 	}
 	switch {
 	case err == nil:
@@ -336,10 +355,12 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 // selfUpdate returns the welcome hook that records a finished update and
 // offers the release the control plane offers to the updater (D-033, D-040),
 // and the hook that lets the owner ask for a check or an install from the
-// dashboard (D-056). Both are nil without a binary path to replace.
-func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) (func(*workerv1.WorkerWelcome), connection.Hooks) {
+// dashboard (D-056) or turn auto-update on and off (D-057), and whether an
+// update is being downloaded or put in place. All are nil without a binary
+// path to replace.
+func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Logger, restart func()) (func(*workerv1.WorkerWelcome), connection.Hooks, func() bool) {
 	if cfg.Binary == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	keys := cfg.ReleaseKeys
 	if keys == nil {
@@ -349,20 +370,14 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 	if base == "" {
 		base = strings.TrimRight(serverURL, "/") + "/downloads"
 	}
-	var busy func() bool
-	if b, ok := cfg.Executions.(interface{ Busy() bool }); ok {
-		busy = b.Busy
-	}
 	u := update.New(ctx, update.Config{
 		Binary: cfg.Binary, StateDir: cfg.StateDir, DownloadBase: base,
 		Current: cfg.Version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		AutoUpdateOff: !cfg.AutoUpdate,
-		Keys:          keys, Busy: busy, Log: log,
+		AutoUpdateOff: autoUpdateOff(cfg, log), AutoUpdateLocked: !cfg.AutoUpdate,
+		Keys: keys, Busy: executionsBusy(cfg), Log: log,
 	}, func(string) { restart() })
-	if !cfg.AutoUpdate {
-		log.Info("auto-update is off (RO_AUTO_UPDATE=off); the dashboard's Update now still works")
-	}
-	control := newUpdateControl(u)
+	control := newUpdateControl(u, log)
+	updating := func() bool { return u.Status().Phase == update.PhaseDownloading }
 	return func(w *workerv1.WorkerWelcome) {
 		if from, err := update.Registered(cfg.StateDir, cfg.Version); err != nil {
 			log.Warn("recording the update", slog.Any("error", err))
@@ -370,8 +385,41 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 			log.Info("updated", slog.String("from", from), slog.String("to", cfg.Version))
 		}
 		u.Offer(offeredRelease(w))
-	}, control
+	}, control, updating
 }
+
+// autoUpdateOff settles whether auto-update starts off (D-057):
+// RO_AUTO_UPDATE=off always wins and locks it; otherwise the owner's setting
+// in the state directory; with none, it is on (D-033). A setting that cannot
+// be read is reported and treated as none.
+func autoUpdateOff(cfg Config, log *slog.Logger) bool {
+	if !cfg.AutoUpdate {
+		log.Info("auto-update is off (RO_AUTO_UPDATE=off) and the dashboard cannot turn it on; the dashboard's Update now still works")
+		return true
+	}
+	on, err := update.LoadAutoUpdate(cfg.StateDir)
+	if err != nil {
+		log.Warn("the auto-update setting cannot be read; auto-update stays on until the dashboard sets it again",
+			slog.String("file", filepath.Join(cfg.StateDir, update.AutoUpdateFile)), slog.Any("error", err))
+	}
+	if !on {
+		log.Info("auto-update is off (turned off from the dashboard); the dashboard's Update now still works")
+	}
+	return !on
+}
+
+// executionsBusy reports a running supervised execution, or is nil without
+// an executor that can tell.
+func executionsBusy(cfg Config) func() bool {
+	if b, ok := cfg.Executions.(interface{ Busy() bool }); ok {
+		return b.Busy
+	}
+	return nil
+}
+
+// canRestart reports whether the dashboard's Restart worker is offered
+// (D-057): main must be able to re-exec the binary at Config.Binary.
+func canRestart(cfg Config) bool { return canReexec && cfg.Binary != "" }
 
 // offeredRelease is the release the control plane offers: worker_release
 // when it lists the feature (D-040), otherwise its own version, as a control
@@ -386,9 +434,10 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
 // cannot run them, file_browser only with the folders it may show,
-// update_control only with a binary it can replace (D-056), and usage always:
-// even a worker without CodeBurn says so (D-053).
-func helloFeatures(managedRuns, fileBrowser, updateControl bool) []string {
+// update_control and auto_update_setting only with a binary it can replace
+// (D-056, D-057), worker_restart only where main can re-exec it (D-057),
+// and usage always: even a worker without CodeBurn says so (D-053).
+func helloFeatures(managedRuns, fileBrowser, updateControl, restart bool) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
@@ -397,7 +446,10 @@ func helloFeatures(managedRuns, fileBrowser, updateControl bool) []string {
 		features = append(features, workerws.FeatureFileBrowser)
 	}
 	if updateControl {
-		features = append(features, workerws.FeatureUpdateControl)
+		features = append(features, workerws.FeatureUpdateControl, workerws.FeatureAutoUpdateSetting)
+	}
+	if restart {
+		features = append(features, workerws.FeatureWorkerRestart)
 	}
 	return features
 }

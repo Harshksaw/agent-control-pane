@@ -283,13 +283,15 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 		return err
 	}, reg, 0, log)
 
-	// Update control (D-056): the owner's check and install commands, relayed
-	// to workers; their reports are kept in memory.
+	// Update control (D-056) and worker controls (D-057): the owner's check,
+	// install, auto-update and restart commands, relayed to workers; their
+	// reports are kept in memory.
 	updateControl := updates.New(func(ctx context.Context, workerID, accountID string) error {
 		_, err := svc.Get(ctx, workerID, accountID)
 		return err
 	}, func(ctx context.Context, workerID, accountID, requestID string, mode updates.Mode) error {
-		return svc.RecordUpdateCommand(ctx, workerID, accountID, requestID, mode == updates.Install)
+		typ, extra := updates.EventFor(mode)
+		return svc.RecordWorkerControl(ctx, workerID, accountID, requestID, typ, extra)
 	}, reg, 0, log)
 
 	// AI usage (D-053): each worker's latest report, in memory.

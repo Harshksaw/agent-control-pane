@@ -59,7 +59,11 @@ type Outbound struct {
 	maxTerminals uint32
 	files        bool // both sides listed file_browser (D-047)
 	updates      bool // both sides listed update_control (D-056)
-	usage        bool // both sides listed usage (D-053)
+	// autoUpdateSetting: both sides listed update_control and
+	// auto_update_setting; restart: both listed worker_restart (D-057).
+	autoUpdateSetting bool
+	restart           bool
+	usage             bool // both sides listed usage (D-053)
 	// agents are the agent_type values the hello listed, which a usage
 	// report may be about.
 	agents []string
@@ -288,6 +292,17 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.updates {
 			return 0, ErrFeatureNotNegotiated
 		}
+		switch msg.GetUpdateCommand().GetMode() {
+		case workerv1.UpdateCommand_MODE_AUTO_UPDATE_ON, workerv1.UpdateCommand_MODE_AUTO_UPDATE_OFF:
+			// An older worker would read an unknown mode as a check.
+			if !o.autoUpdateSetting {
+				return 0, ErrFeatureNotNegotiated
+			}
+		}
+	case *workerv1.ControlPlaneMessage_WorkerRestart:
+		if !o.restart {
+			return 0, ErrFeatureNotNegotiated
+		}
 	}
 	if !o.enqueue(msg) {
 		return 0, ErrQueueFull
@@ -329,6 +344,29 @@ func (r *Registry) Updates(workerID string) (connected, supported bool) {
 		return false, false
 	}
 	return true, o.updates
+}
+
+// Controls is what a connected worker lets the owner do from the dashboard
+// (D-056, D-057).
+type Controls struct {
+	// Updates: Check for update and Update now (update_control).
+	Updates bool
+	// AutoUpdateSetting: the auto-update switch (auto_update_setting).
+	AutoUpdateSetting bool
+	// Restart: Restart worker (worker_restart).
+	Restart bool
+}
+
+// Controls reports whether the worker is connected and what its connection
+// negotiated of the dashboard's worker controls.
+func (r *Registry) Controls(workerID string) (connected bool, c Controls) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, Controls{}
+	}
+	return true, Controls{Updates: o.updates, AutoUpdateSetting: o.autoUpdateSetting, Restart: o.restart}
 }
 
 // InstanceConflict describes hellos from a second instance of a worker,

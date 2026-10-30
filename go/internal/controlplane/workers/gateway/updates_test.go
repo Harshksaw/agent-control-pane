@@ -24,6 +24,7 @@ import (
 type fakeUpdates struct {
 	statuses chan updatesFrom
 	gone     chan gateway.ConnID
+	restarts chan *workerv1.WorkerRestartReply
 }
 
 type updatesFrom struct {
@@ -33,7 +34,7 @@ type updatesFrom struct {
 }
 
 func newFakeUpdates() *fakeUpdates {
-	return &fakeUpdates{statuses: make(chan updatesFrom, 8), gone: make(chan gateway.ConnID, 8)}
+	return &fakeUpdates{statuses: make(chan updatesFrom, 8), gone: make(chan gateway.ConnID, 8), restarts: make(chan *workerv1.WorkerRestartReply, 8)}
 }
 
 func (f *fakeUpdates) FromWorker(_ context.Context, conn gateway.ConnID, workerID string, st *workerv1.UpdateStatus) {
@@ -41,6 +42,10 @@ func (f *fakeUpdates) FromWorker(_ context.Context, conn gateway.ConnID, workerI
 }
 
 func (f *fakeUpdates) ConnGone(_ context.Context, conn gateway.ConnID) { f.gone <- conn }
+
+func (f *fakeUpdates) RestartReply(_ context.Context, _ gateway.ConnID, _ string, r *workerv1.WorkerRestartReply) {
+	f.restarts <- r
+}
 
 // startGatewayUpdates is a gateway with an updates handler (nil: no update
 // control) and no session handler.

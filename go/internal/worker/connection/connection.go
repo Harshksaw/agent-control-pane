@@ -84,6 +84,21 @@ type Config struct {
 	// it follows only the connections whose welcome lists usage. The hello
 	// should list usage exactly when this is set.
 	Usage Hooks
+	// Restart, if set, answers the dashboard's Restart worker (D-057). Like
+	// Files, it follows only the connections whose welcome lists
+	// worker_restart. The hello should list worker_restart exactly when
+	// this is set.
+	Restart RestartHooks
+}
+
+// RestartHooks are Hooks that also hear when a WorkerRestartReply has been
+// written to the connection, so an accepted restart can wait until the
+// control plane is sure to read the acceptance.
+type RestartHooks interface {
+	Hooks
+	// Written runs on the writer goroutine after reply is on the wire. It
+	// must not block.
+	Written(reply *workerv1.WorkerRestartReply)
 }
 
 // Hooks lets a long-lived session runtime follow each connection. All
@@ -236,6 +251,14 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		}
 	}
 
+	// Restart requests flow only when the control plane listed
+	// worker_restart. Decided before the writer starts, which tells the
+	// hook when its reply is written.
+	restart := cfg.Restart
+	if restart != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureWorkerRestart) {
+		restart = nil
+	}
+
 	g, gctx := errgroup.WithContext(connCtx)
 	g.Go(func() error {
 		for {
@@ -259,6 +282,9 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 					continue
 				}
 				return err
+			}
+			if r := msg.GetWorkerRestartReply(); r != nil && restart != nil {
+				restart.Written(r)
 			}
 		}
 	})
@@ -319,6 +345,10 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		usage.Connected(welcome.GetFeatures(), send)
 		defer usage.Disconnected()
 	}
+	if restart != nil {
+		restart.Connected(welcome.GetFeatures(), send)
+		defer restart.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -364,6 +394,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				if updates != nil {
 					updates.Handle(&msg)
 				}
+			case *workerv1.ControlPlaneMessage_WorkerRestart:
+				// Not an ack either. Unanswered without the feature.
+				if restart != nil {
+					restart.Handle(&msg)
+				}
 			default:
 				// A body this worker does not know: a newer control plane, or a
 				// nil body from an unknown oneof field. Never a reason to drop
@@ -382,12 +417,13 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 }
 
 // controlFrame reports whether msg goes on the control queue, which the
-// writer drains first: heartbeats and session announces only. Everything
-// else waits on the data queue, terminal output and file browser replies
+// writer drains first: heartbeats, session announces and restart replies
+// (D-057, which the control plane waits 10 s for) only. Everything else
+// waits on the data queue, terminal output and file browser replies
 // included, so a 512 KiB preview cannot delay a heartbeat (D-047).
 func controlFrame(msg *workerv1.WorkerMessage) bool {
 	switch msg.GetBody().(type) {
-	case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce:
+	case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce, *workerv1.WorkerMessage_WorkerRestartReply:
 		return true
 	}
 	return false

@@ -36,6 +36,14 @@ func NewTestUpdatesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMess
 	return o, o.ch
 }
 
+// NewTestControlsOutbound is NewTestOutbound for a connection that
+// negotiated the worker controls c (D-056, D-057).
+func NewTestControlsOutbound(n int, c Controls) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o := newOutbound(n)
+	o.updates, o.autoUpdateSetting, o.restart = c.Updates, c.AutoUpdateSetting, c.Restart
+	return o, o.ch
+}
+
 // NewTestUsageOutbound is NewTestOutbound for a connection that negotiated
 // usage reports (D-053), from a worker with the given agents.
 func NewTestUsageOutbound(n int, agents ...string) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {

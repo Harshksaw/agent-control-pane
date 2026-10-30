@@ -38,7 +38,17 @@ type parallelWorker struct {
 
 func startParallelWorker(t *testing.T, cp *controlPlane, code string) *parallelWorker {
 	t.Helper()
+	return startParallelWorkerVia(t, cp, code, "")
+}
+
+// startParallelWorkerVia is startParallelWorker reaching the control plane
+// through via, a proxy's URL, when it is not empty.
+func startParallelWorkerVia(t *testing.T, cp *controlPlane, code, via string) *parallelWorker {
+	t.Helper()
 	cfg := joinWorker(t, cp, code)
+	if via != "" {
+		cfg.ControlPlaneURL = via // joined directly; runs through the proxy
+	}
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

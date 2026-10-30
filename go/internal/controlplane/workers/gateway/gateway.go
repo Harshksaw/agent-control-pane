@@ -121,16 +121,20 @@ type FilesHandler interface {
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
-// UpdatesHandler receives a worker's update status (D-056). The gateway calls
-// it only for the worker's current connection, and only when that connection
-// negotiated update_control. Called from the connection's read loop; it must
-// not block.
+// UpdatesHandler receives a worker's update status (D-056) and its answers
+// to Restart worker (D-057). The gateway calls it only for the worker's
+// current connection, and only when that connection negotiated
+// update_control, or worker_restart for RestartReply. Called from the
+// connection's read loop; it must not block.
 type UpdatesHandler interface {
 	// FromWorker takes a status that arrived on connection conn.
 	FromWorker(ctx context.Context, conn ConnID, workerID string, status *workerv1.UpdateStatus)
-	// ConnGone runs once for a connection that negotiated update_control,
-	// when a newer connection retires it or, failing that, when it ends: a
-	// command sent on it can no longer be answered, and its status is stale.
+	// RestartReply takes a restart answer that arrived on connection conn.
+	RestartReply(ctx context.Context, conn ConnID, workerID string, reply *workerv1.WorkerRestartReply)
+	// ConnGone runs once for a connection that negotiated update_control or
+	// worker_restart, when a newer connection retires it or, failing that,
+	// when it ends: a command sent on it can no longer be answered, and its
+	// status is stale.
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
@@ -177,8 +181,9 @@ func (h *Handler) WithFiles(f FilesHandler) *Handler {
 }
 
 // WithUpdates makes h serve update control: its welcome lists
-// update_control, and update statuses from a worker that listed it too go to
-// u. Call it before h serves any connection.
+// update_control, auto_update_setting and worker_restart (D-057), and update
+// statuses and restart answers from a worker that listed them too go to u.
+// Call it before h serves any connection.
 func (h *Handler) WithUpdates(u UpdatesHandler) *Handler {
 	h.updates = u
 	return h
@@ -321,6 +326,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
 	out.updates = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUpdateControl)
+	// The auto-update switch rides on update control (D-057).
+	out.autoUpdateSetting = out.updates && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureAutoUpdateSetting)
+	out.restart = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureWorkerRestart)
 	out.usage = h.usage != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsage)
 	out.agents = slices.Clone(hello.GetCapabilities().GetAgents())
 	writerCtx, stopWriter := context.WithCancel(ctx)
@@ -358,7 +366,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		features = append(features, workerws.FeatureFileBrowser)
 	}
 	if h.updates != nil {
-		features = append(features, workerws.FeatureUpdateControl)
+		features = append(features, workerws.FeatureUpdateControl, workerws.FeatureAutoUpdateSetting, workerws.FeatureWorkerRestart)
 	}
 	if h.usage != nil {
 		features = append(features, workerws.FeatureUsage)
@@ -414,7 +422,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 
 	// Update control hears this connection go once, like the file browser.
 	updatesGone := sync.OnceFunc(func() {
-		if h.updates == nil || !out.updates {
+		if h.updates == nil || (!out.updates && !out.restart) {
 			return
 		}
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -572,6 +580,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.updates.FromWorker(ctx, out.id, workerID, b.UpdateStatus) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_WorkerRestartReply:
+			wd.Kick()
+			if h.updates == nil || !out.restart {
+				log.Debug("ignoring a restart reply on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.updates.RestartReply(ctx, out.id, workerID, b.WorkerRestartReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

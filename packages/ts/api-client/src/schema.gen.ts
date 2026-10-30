@@ -351,6 +351,89 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/update/auto": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Turn the worker's auto-update on or off (D-057).
+         * @description The setting lives on the worker, in its state directory, and survives
+         *     restarts and updates; the control plane keeps nothing. Turning it on
+         *     also makes the worker look at the offered release, as when it
+         *     connects, so a newer one starts to install. Turning it off stops
+         *     nothing already downloading, and installWorkerUpdate still works.
+         *     RO_AUTO_UPDATE=off on the machine locks auto-update off: 409 locked.
+         *     Same relay and one-request-per-worker rule as checkWorkerUpdate.
+         *     Recorded in the ledger (worker.auto_update_changed, with enabled).
+         *     Never cached.
+         */
+        put: operations["setWorkerAutoUpdate"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/{id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to restart (D-057).
+         * @description The worker re-executes the ro-worker binary already on its disk. Its
+         *     agents keep running in tmux; the new process attaches to each and
+         *     announces it again, so sessions keep their ids. Browser terminals
+         *     see their stream close and reconnect, as after an update. The worker
+         *     refuses while a supervised run is active (409 busy, with its reason).
+         *     202 once the worker has accepted: it is restarting, and its
+         *     last_connected_at moves on once the new process is back. At most one
+         *     restart per worker per 60 seconds (429); a refusal does not count.
+         *     The command carries no path, binary or version. Recorded in the
+         *     ledger (worker.restart_requested).
+         */
+        post: operations["restartWorker"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workers/{id}/terminals/end-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * End every agent on the worker, the main one included (D-057). Their folders are not touched.
+         * @description Ends each live session on the worker exactly as endTerminal does,
+         *     each recorded as terminal_session.end_requested, and answers 202 at
+         *     once with the requests sent. A tab with a request still pending is
+         *     skipped (reason busy), not failed. The main tab starts again on
+         *     Start again or after a worker restart. A worker that is offline gets
+         *     nothing (409 worker_offline). Recorded in the ledger
+         *     (worker.end_all_requested, with the counts).
+         */
+        post: operations["endAllTerminals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{id}/restart": {
         parameters: {
             query?: never;
@@ -828,13 +911,39 @@ export interface components {
             offered_version: string;
             /** @description The worker's own words for the owner, at most 300 characters; empty when there is none. May name a directory. */
             reason: string;
-            /** @description False when the worker's auto-update is off (RO_AUTO_UPDATE=off). */
+            /** @description False when the worker's auto-update is off, on the machine (RO_AUTO_UPDATE=off) or from the dashboard (setWorkerAutoUpdate). */
             auto_update: boolean;
+            /** @description True when RO_AUTO_UPDATE=off is set on the machine (D-057). Auto-update is then off, and setWorkerAutoUpdate answers 409 locked. */
+            auto_update_locked: boolean;
+            /** @description Whether the worker's connection lets the dashboard turn auto-update on and off (D-057). False for an older worker; update it first. */
+            can_set_auto_update: boolean;
+            /** @description Whether the worker's connection lets the dashboard restart it (D-057). False for an older worker, and where the worker cannot re-execute itself (Windows), which its service manager restarts. */
+            can_restart: boolean;
             /**
              * Format: date-time
              * @description When the worker last reported; null if it has not.
              */
             reported_at: string | null;
+        };
+        AutoUpdateSetting: {
+            enabled: boolean;
+        };
+        RestartAccepted: {
+            request_id: string;
+        };
+        EndAllResult: {
+            /** @description The id of each end request sent, one per live tab. */
+            ended: string[];
+            skipped: {
+                session_id: string;
+                /**
+                 * @description busy (a request for that tab is still pending), not_live (it
+                 *     ended meanwhile), worker_offline (the worker went away
+                 *     meanwhile), failed (the request could not be sent).
+                 * @enum {string}
+                 */
+                reason: "busy" | "not_live" | "worker_offline" | "failed";
+            }[];
         };
         /**
          * @description A Lucide glyph. The Go list in domain/worker is checked against this enum.
@@ -1144,6 +1253,43 @@ export interface components {
         /** @description The worker did not answer within 10 seconds (code worker_timeout) */
         UpdateTimeout: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection), not_supported (the worker predates update control or the auto-update switch; update this worker first), busy (an update request to this worker is already waiting for its answer), locked (RO_AUTO_UPDATE=off is set on the machine, which the dashboard cannot change; nothing was changed). */
+        AutoUpdateConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker answered with its setting unchanged because it could not save it in its state directory (code not_saved); its log says why */
+        AutoUpdateNotSaved: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Restart worker, or cannot re-execute itself; restart it on its machine), busy (the worker refused; detail is its reason, such as "a run is active"). */
+        RestartConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description This worker was asked to restart less than 60 seconds ago (code too_soon) */
+        RestartTooSoon: {
+            headers: {
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -1807,6 +1953,111 @@ export interface operations {
             409: components["responses"]["UpdateConflict"];
             503: components["responses"]["UpdateWorkerBusy"];
             504: components["responses"]["UpdateTimeout"];
+        };
+    };
+    setWorkerAutoUpdate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutoUpdateSetting"];
+            };
+        };
+        responses: {
+            /** @description The worker's update status, with the new setting */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInfo"];
+                };
+            };
+            /** @description The body is not {"enabled":true} or {"enabled":false} (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["UpdateNotFound"];
+            409: components["responses"]["AutoUpdateConflict"];
+            502: components["responses"]["AutoUpdateNotSaved"];
+            503: components["responses"]["UpdateWorkerBusy"];
+            504: components["responses"]["UpdateTimeout"];
+        };
+    };
+    restartWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker accepted and is restarting */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartAccepted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["UpdateNotFound"];
+            409: components["responses"]["RestartConflict"];
+            429: components["responses"]["RestartTooSoon"];
+            503: components["responses"]["UpdateWorkerBusy"];
+            504: components["responses"]["UpdateTimeout"];
+        };
+    };
+    endAllTerminals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The end requests sent, and the tabs skipped */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EndAllResult"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
         };
     };
     restartTerminal: {
