@@ -90,6 +90,7 @@ func TestAWorkerReportsItsAIUsageToTheDashboard(t *testing.T) {
 	owner := cp.setUp(t, ownerEmail)
 	cfg := joinWorker(t, cp, owner.joinCode())
 	cfg.UsageFirstRead, cfg.UsageInterval = 20*time.Millisecond, time.Hour
+	cfg.UsageReader = "codeburn" // D-053's reader; the native one is N6's e2e
 	w := startWorker(t, cfg)
 
 	u, _ := waitForUsage(t, owner, w.ID, "ok")
@@ -131,6 +132,7 @@ func TestAWorkerWithoutCodeBurnSaysSo(t *testing.T) {
 	owner := cp.setUp(t, ownerEmail)
 	cfg := joinWorker(t, cp, owner.joinCode())
 	cfg.UsageFirstRead, cfg.UsageInterval = 20*time.Millisecond, time.Hour
+	cfg.UsageReader = "codeburn" // D-053's reader; the native one is N6's e2e
 	w := startWorker(t, cfg)
 	u, _ := waitForUsage(t, owner, w.ID, "not_installed")
 	if len(u.Agents) != 0 || u.Detail == nil || *u.Detail == "" {

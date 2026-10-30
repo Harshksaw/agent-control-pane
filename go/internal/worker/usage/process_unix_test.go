@@ -31,7 +31,7 @@ func fakeCodeburn(t *testing.T, body string) string {
 
 func realReader(t *testing.T, path string, timeout time.Duration) *Reader {
 	t.Helper()
-	return NewReader(Config{
+	return NewReader(Config{Mode: ModeCodeBurn,
 		Agents:   func() []string { return []string{"claude-code"} },
 		LookPath: func(string) (string, error) { return path, nil },
 		Timeout:  timeout,
