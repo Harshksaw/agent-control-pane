@@ -7,6 +7,7 @@ import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import { formatDuration, formatTimeAgo } from "@/lib/status";
 import { RAIL_ACTIVITY_KEY, RAIL_MACHINE_KEY, RAIL_UPDATE_KEY } from "@/lib/workspace-layout";
+import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
 
 const RECENT_LIMIT = 5;
@@ -24,6 +25,8 @@ interface WorkspaceRailProps {
   onShowActivity: () => void;
   /** The worker's update state may have changed: ask for it again soon (D-056). */
   onUpdateChanged: () => void;
+  /** Restart worker and End all agents (D-057). */
+  controls: WorkerControlsState;
 }
 
 /** The terminal tab's side panel (§5.3, §11.2): Machine and Recent activity. */
@@ -32,6 +35,7 @@ export function WorkspaceRail({
   activity,
   onShowActivity,
   onUpdateChanged,
+  controls,
 }: WorkspaceRailProps) {
   const [machineOpen, setMachineOpen] = usePersistedToggle(RAIL_MACHINE_KEY, openByDefault);
   const [activityOpen, setActivityOpen] = usePersistedToggle(RAIL_ACTIVITY_KEY, openByDefault);
@@ -89,13 +93,16 @@ export function WorkspaceRail({
       {worker.update !== undefined && (
         <CollapsibleSection
           data-testid="rail-update"
-          title={<span className={sectionTitle}>Worker update</span>}
+          title={<span className={sectionTitle}>Worker control</span>}
           open={updateOpen ?? true}
           onOpenChange={setUpdateOpen}
           className={panel}
           bodyClassName="mt-3"
         >
-          <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+          <div className="space-y-3">
+            <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+            <WorkerControls worker={worker} onChanged={onUpdateChanged} {...controls} />
+          </div>
         </CollapsibleSection>
       )}
 

@@ -34,6 +34,7 @@ import { useFileTree } from "@/lib/hooks/use-file-tree";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import type { SessionStatus } from "@/lib/terminal-wire";
+import type { RestartTrack } from "@/lib/worker-controls";
 import {
   RAIL_KEY,
   RAIL_MIN_WIDTH_PX,
@@ -102,6 +103,10 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   // The last status frame of each session the terminal has shown, by id, so
   // a frame from an ended session never describes the next one.
   const [frames, setFrames] = useState<Record<string, SessionStatus>>({});
+
+  // A restart the worker panel follows (D-057), kept here so it survives
+  // the panel moving between the rail and the Details tab.
+  const [restartTrack, setRestartTrack] = useState<RestartTrack | null>(null);
 
   // Revoke dialog state
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
@@ -237,6 +242,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     void loadWorkerData();
     refreshSoon();
   };
+  const controls = { sessions, restart: restartTrack, onRestartTrack: setRestartTrack };
 
   // Commands (D-035). Each answers 202, sent but not done; the polls show
   // the result. Errors reach the dialog or button that sent them.
@@ -525,6 +531,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
                   activity={activity}
                   onShowActivity={() => setTab("activity")}
                   onUpdateChanged={updateChanged}
+                  controls={controls}
                 />
               )
             }
@@ -569,6 +576,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
             onRename={() => setShowRenameDialog(true)}
             onRevoke={() => setShowRevokeDialog(true)}
             onUpdateChanged={updateChanged}
+            controls={controls}
           />
         )}
       </div>

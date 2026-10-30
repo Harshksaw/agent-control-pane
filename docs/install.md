@@ -182,14 +182,14 @@ agents keep running. It never goes back to an older version, never updates a
 development build, and waits while a supervised run is active.
 
 **From the dashboard**, the workspace's side panel (and the **Details** tab on
-small screens) has **Worker update**. It shows the worker's version and the
+small screens) has **Worker control**. It shows the worker's version and the
 one on offer, and what it is doing:
 
 | State | Meaning | What you can do |
 |---|---|---|
 | Up to date | Running the offered release or newer | Nothing |
 | Update pending | A newer release will install on its own | Wait, or **Update now** |
-| Update available | Auto-update is off (`RO_AUTO_UPDATE=off`) | **Update now** installs it, once |
+| Update available | Auto-update is off (the switch, or `RO_AUTO_UPDATE=off` on the machine) | **Update now** installs it, once |
 | Waiting for a run | A supervised run is active | It installs when the run ends |
 | Updating… / Restarting… | In progress | Wait; the worker reconnects on the new version |
 | Cannot self-update | The worker cannot replace its own program (a root install) | Run the install command again on the machine |
@@ -205,9 +205,75 @@ downloads the release itself and verifies its signature, so the dashboard
 cannot make it run anything else. Each request is recorded in the ledger
 (`worker.update_checked`, `worker.update_requested`).
 
+**Auto-update on or off.** The **Auto-update** switch in the same panel
+turns the worker's own automatic updates on or off, for example to hold one
+worker on its version while you try a release on another. The setting is kept
+on the worker (a file `auto-update` in its state directory), so it survives
+restarts and updates; the control plane stores nothing. Turning it on also
+makes the worker look at the offered release at once, so a newer one starts
+to install. With it off, **Update now** still installs the offered release
+when you choose it. The switch reads:
+
+| The switch says | Meaning |
+|---|---|
+| On / Off | The worker's setting; flip it to change it |
+| Saving… | The worker is writing the new setting; other update requests wait |
+| Off — set on the machine | `RO_AUTO_UPDATE=off` is set in the worker's environment (usually `~/.config/remote-orchestrator/worker.env`). That always wins, so the switch is locked; remove the line and restart the worker to use the switch again |
+| Disabled, "update this worker first" | The worker is older than the switch; update it once (Update now or the install command) |
+| downloading, beside it | A release is downloading. Turning auto-update off does not stop a download already running: it installs and the worker restarts |
+
+If the worker cannot write the file, the panel says "could not save the
+setting" and nothing changes; the worker's log says why. Each change is
+recorded in the ledger (`worker.auto_update_changed`).
+
 A new release reaches workers only after it is published: push a tag
 `vX.Y.Z` on a green `main` (see "For operators"). Until then the offered
 release is the one already published.
+
+## Controlling a worker
+
+The **Worker control** panel also has two buttons for the whole worker. Both
+ask first, both are for the worker's owner only, and neither sends anything
+to the machine but the request.
+
+**Restart worker** restarts the `ro-worker` program, for example when it
+seems stuck reporting a state. It runs its own binary again, the one already
+on disk; nothing is downloaded. The panel says *Restarting…* until the
+worker reconnects, then *Restarted*, usually within a few seconds. If it is
+not back after 60 seconds the panel says so: a worker that does not come back
+needs a look on the machine (`journalctl --user -u ro-worker -n 50`).
+
+- **What survives.** Every agent runs in its own tmux session, which a
+  restart does not touch: the new process finds each `ro-*` session again,
+  and open terminals in the browser reconnect, as after an update. Folders
+  and files are not touched.
+- **When it says no.** The worker refuses while a supervised run is active
+  ("a run is active") or while it installs an update ("an update is being
+  installed"); try again when that is done. A worker restarts at most once a
+  minute; the panel says how long to wait.
+- **Where it works.** Linux and macOS workers on a release with the button.
+  An older worker shows "update this worker first". A Windows worker is
+  restarted by its service manager, so restart it on the machine.
+- **What it cannot do.** It cannot restart a worker that does not answer;
+  that is the machine's job (for example `systemctl --user restart
+  ro-worker`).
+
+**End all agents (N)** ends every agent running on the worker, N of them,
+the main tab included, as ending each tab from its menu would. It asks
+"End N agents on *worker*? Their terminals close; the folders are not
+touched." Each agent's conversation and terminal history end; its folder,
+uncommitted changes included, stays as it is. The main tab starts again with
+**Start again** or after the worker restarts.
+
+- The button is disabled while the worker is offline or no agent runs.
+- A tab with a request still waiting (one being restarted or ended from its
+  menu) is skipped, not failed; the panel lists each skipped tab and why ("a request
+  for it is still waiting", "it had already ended", "the worker went away").
+- Each end is recorded in the ledger (`terminal_session.end_requested`),
+  and the whole request too (`worker.end_all_requested`).
+
+To change or restart one agent, use its tab's menu (see "Running several
+agents").
 
 ## Browsing files
 
@@ -313,8 +379,8 @@ that project's `AGENTS.md` or `CLAUDE.md`, files and git history.
   conversation and terminal history end; the files stay, uncommitted
   changes too. To carry context over, ask the agent to write a handoff note
   first. **End** stops it and leaves its folder as it was.
-- **Restarts.** Restarting `ro-worker` (or an automatic update) reconnects
-  to every running agent. After a reboot only the main tab starts again,
+- **Restarts.** Restarting `ro-worker` (from the dashboard, on the machine,
+  or by an automatic update) reconnects to every running agent. After a reboot only the main tab starts again,
   with the agent and folder last chosen for it in the dashboard.
 - **Changing `RO_AGENT` by hand** applies to the next start of the main tab;
   the agent running now keeps running. Re-running the installer with

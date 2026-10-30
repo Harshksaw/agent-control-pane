@@ -9,6 +9,7 @@ import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status"
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
 import { UsageDetails } from "../usage";
+import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
 
 const panel =
@@ -21,13 +22,21 @@ interface DetailsTabProps {
   onRevoke: () => void;
   /** The worker's update state may have changed: ask for it again soon (D-056). */
   onUpdateChanged: () => void;
+  /** Restart worker and End all agents (D-057). */
+  controls: WorkerControlsState;
 }
 
 /**
  * Machine facts, the connection, and revoking (§5.2). Machine facts and the
  * connection start open; the danger zone starts closed (§11.2).
  */
-export function DetailsTab({ worker, onRename, onRevoke, onUpdateChanged }: DetailsTabProps) {
+export function DetailsTab({
+  worker,
+  onRename,
+  onRevoke,
+  onUpdateChanged,
+  controls,
+}: DetailsTabProps) {
   const [copiedId, setCopiedId] = useState(false);
 
   const copyWorkerId = async () => {
@@ -161,15 +170,18 @@ export function DetailsTab({ worker, onRename, onRevoke, onUpdateChanged }: Deta
         </dl>
       </CollapsibleSection>
 
-      {/* Versions and the update controls (D-056), on every screen size. */}
+      {/* Versions, the update controls (D-056), restart and end all (D-057), on every screen size. */}
       {worker.update !== undefined && (
         <CollapsibleSection
           data-testid="details-update"
-          title={<span className={panelTitle}>Worker Update</span>}
+          title={<span className={panelTitle}>Worker Control</span>}
           className={panel}
           bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
         >
-          <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+          <div className="space-y-4">
+            <WorkerUpdatePanel worker={worker} onChanged={onUpdateChanged} />
+            <WorkerControls worker={worker} onChanged={onUpdateChanged} {...controls} />
+          </div>
         </CollapsibleSection>
       )}
 

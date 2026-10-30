@@ -1,8 +1,8 @@
 # Worker controls: auto-update on/off, restart worker, end all agents — Design
 
 Date: 2026-10-30. Decision: D-057. Status: **approved 30 Oct**; the owner
-accepted all three proposals in §8. W-8a to W-8e built (backend and e2e);
-W-8f and W-8g next. This is W-8 of
+accepted all three proposals in §8. W-8a to W-8e built (backend and e2e, #121);
+W-8f and W-8g built (panel and docs). This is W-8 of
 `2026-10-29-worker-control-panel-design.md`.
 
 On 30 Oct the owner chose three controls for the worker panel: an auto-update
@@ -157,8 +157,8 @@ Claude Code builds all of W-8, the UI included (D-037).
 | W-8c | Worker: `WorkerRestart`, busy refusal, `ErrRestart` to `reexec`; test that tmux sessions are re-announced | [x] |
 | W-8d | Control plane: the three routes, `update.auto_update_locked`, rate limit, ledger events, OpenAPI, `@ro/api-client` | [x] |
 | W-8e | e2e: toggle (including locked), restart with a session that survives, end all with one slot busy | [x] |
-| W-8f | Panel: the switch, Restart worker, End all agents, every state in words; vitest and Playwright | [ ] |
-| W-8g | Docs: the guide's updating page and a new "Controlling a worker" section | [ ] |
+| W-8f | Panel: the switch, Restart worker, End all agents, every state in words; vitest and Playwright | [x] |
+| W-8g | Docs: the guide's updating page and a new "Controlling a worker" section | [x] |
 
 As built (W-8a to W-8e), beyond the text above:
 
@@ -175,6 +175,23 @@ As built (W-8a to W-8e), beyond the text above:
   did not answer in time, but not a refusal or one that never reached it.
 - End all also skips, without failing, a tab that ended meanwhile
   (`not_live`) or whose worker went away meanwhile (`worker_offline`).
+
+As built (W-8f, W-8g):
+
+- The three controls sit in the worker panel of #118, now titled *Worker
+  control*, in the rail and in the Details tab. A followed restart is kept by
+  the page, so it survives the panel moving between the two.
+- *Restarted* shows once the worker is online with a `last_connected_at`
+  later than the one the panel saw before it sent the restart: the server's
+  times are compared with each other, not with the browser's clock, which
+  may be off.
+- `ApiError` in `@ro/api-client` carries `retryAfterSeconds`, so a `429`
+  says how long to wait; the panel also keeps Restart worker disabled for the
+  minute after a restart it saw accepted.
+- The switch shows *downloading* beside it while a release downloads, and
+  says that turning it off does not stop it (#121's LOW-4).
+- The guide is `docs/install.md`: "Updating a worker" gains the switch, and a
+  new "Controlling a worker" section covers restart and end all.
 
 W-8a to W-8e first in one PR, then W-8f and W-8g in a second.
 

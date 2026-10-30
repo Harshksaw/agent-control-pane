@@ -70,10 +70,18 @@ export class ApiError extends Error {
     readonly status: number,
     readonly problem: Problem | undefined,
     message: string,
+    /** The Retry-After header in seconds, when the answer carries one as a number (429s). */
+    readonly retryAfterSeconds: number | undefined = undefined,
   ) {
     super(message);
     this.name = "ApiError";
   }
+}
+
+/** Retry-After as seconds; undefined when absent or an HTTP date. */
+function retryAfter(res: Response): number | undefined {
+  const v = res.headers.get("retry-after")?.trim();
+  return v && /^\d{1,9}$/.test(v) ? Number(v) : undefined;
 }
 
 export interface ClientOptions {
@@ -179,7 +187,8 @@ export interface ApiClient {
    * accepted (D-057). Its agents keep running; it is back when its
    * last_connected_at moves on. ApiError carries problem.code: busy (409:
    * the worker refused; problem.detail is its reason, such as "a run is
-   * active"), too_soon (429: restarted less than a minute ago),
+   * active"), too_soon (429: restarted less than a minute ago;
+   * ApiError.retryAfterSeconds says how long to wait),
    * worker_offline, not_supported (see UpdateInfo.can_restart),
    * worker_timeout (504).
    */
@@ -220,7 +229,12 @@ export function createApiClient({
       if (res.headers.get("content-type")?.includes("application/problem+json")) {
         problem = (await res.json()) as Problem;
       }
-      throw new ApiError(res.status, problem, `${method} ${path}: HTTP ${res.status}`);
+      throw new ApiError(
+        res.status,
+        problem,
+        `${method} ${path}: HTTP ${res.status}`,
+        retryAfter(res),
+      );
     }
     return res;
   }

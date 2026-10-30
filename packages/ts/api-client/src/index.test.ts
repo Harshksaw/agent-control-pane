@@ -488,5 +488,33 @@ describe("worker controls (D-057)", () => {
     expect(err).toBeInstanceOf(ApiError);
     expect((err as ApiError).problem?.code).toBe("busy");
     expect((err as ApiError).problem?.detail).toBe("a run is active");
+    expect((err as ApiError).retryAfterSeconds).toBeUndefined();
+  });
+
+  it("carries a 429's Retry-After in seconds, and ignores one it cannot read", async () => {
+    const tooSoon = (retryAfter: string) => {
+      const f: typeof fetch = async () =>
+        new Response(
+          JSON.stringify({ type: "about:blank", title: "x", status: 429, code: "too_soon" }),
+          {
+            status: 429,
+            headers: { "content-type": "application/problem+json", "retry-after": retryAfter },
+          },
+        );
+      return createApiClient({ baseUrl: "", fetch: f })
+        .restartWorker("worker_x")
+        .then(
+          (): ApiError => {
+            throw new Error("a 429 resolved");
+          },
+          (e: unknown) => e as ApiError,
+        );
+    };
+    const err = await tooSoon(" 42 ");
+    expect(err.status).toBe(429);
+    expect(err.problem?.code).toBe("too_soon");
+    expect(err.retryAfterSeconds).toBe(42);
+    expect((await tooSoon("Wed, 21 Oct 2026 07:28:00 GMT")).retryAfterSeconds).toBeUndefined();
+    expect((await tooSoon("-5")).retryAfterSeconds).toBeUndefined();
   });
 });
