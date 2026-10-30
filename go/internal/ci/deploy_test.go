@@ -47,11 +47,13 @@ func (r *fakeRoot) loop() {
 		if err != nil || !fi.ModTime().After(seen) {
 			continue
 		}
-		seen = fi.ModTime()
 		b, err := os.ReadFile(r.request)
-		if err != nil {
+		if err != nil || !strings.HasSuffix(string(b), "\n") {
+			// Not written yet, or only truncated: the deployer's write
+			// ends with a newline. Look again at the next poll.
 			continue
 		}
+		seen = fi.ModTime()
 		ref := strings.TrimSpace(string(b))
 		appendLine(r.calls, "deploy "+ref)
 		// The kernel's file clock is coarse: answer visibly later.
@@ -59,6 +61,43 @@ func (r *fakeRoot) loop() {
 		if a := r.answer(ref); a != "" {
 			_ = os.WriteFile(r.result, []byte(a+"\n"), 0o644)
 		}
+	}
+}
+
+// The deployer's write truncates the request file before it fills it, and
+// the truncation alone moves the file's time; root's real path unit fires
+// only once the file is closed. The fake must not take the empty file in
+// between for a request, or it counts an ask that was never made.
+func TestFakeRootIgnoresAHalfWrittenRequest(t *testing.T) {
+	dir := t.TempDir()
+	request, result, calls := filepath.Join(dir, "request"), filepath.Join(dir, "result"), filepath.Join(dir, "calls")
+	startFakeRoot(t, request, result, calls, func(ref string) string { return "ok " + ref })
+
+	f, err := os.OpenFile(request, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Several of the fake's polls see the empty file.
+	time.Sleep(50 * time.Millisecond)
+	if _, err := f.WriteString("abc123\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.After(5 * time.Second)
+	for {
+		if b, _ := os.ReadFile(result); string(b) == "ok abc123\n" {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("no answer; asked %q", readLines(t, calls))
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	if got := readLines(t, calls); len(got) != 1 || got[0] != "deploy abc123" {
+		t.Fatalf("root was asked %q, want one deploy of abc123", got)
 	}
 }
 

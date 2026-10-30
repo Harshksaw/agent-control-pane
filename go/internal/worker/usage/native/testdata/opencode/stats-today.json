@@ -1,0 +1,80 @@
+{
+  "range": {
+    "from": 1793343600000,
+    "to": 1793397111802
+  },
+  "sessions": 1,
+  "subagents": 0,
+  "prompts": 8,
+  "steps": 28,
+  "tokens": {
+    "input": 156638,
+    "output": 7078,
+    "reasoning": 7009,
+    "cache": {
+      "read": 1075328,
+      "write": 0
+    }
+  },
+  "cost": 0,
+  "tools": {
+    "mode": "x",
+    "totals": {
+      "calls": 32,
+      "succeeded": 32,
+      "failed": 0,
+      "unfinished": 0
+    },
+    "usage": [
+      {
+        "calls": 23,
+        "succeeded": 23,
+        "failed": 0,
+        "unfinished": 0,
+        "durationP50": 50
+      },
+      {
+        "calls": 5,
+        "succeeded": 5,
+        "failed": 0,
+        "unfinished": 0,
+        "durationP50": 41
+      },
+      {
+        "calls": 4,
+        "succeeded": 4,
+        "failed": 0,
+        "unfinished": 0,
+        "durationP50": 21
+      }
+    ]
+  },
+  "activeDays": 1,
+  "streak": 1,
+  "activity": [
+    {
+      "date": "2026-01-15",
+      "steps": 28
+    }
+  ],
+  "models": [
+    {
+      "model": {
+        "id": "nemotron-3.5-super-vl-free",
+        "providerID": "opencode",
+        "variant": "x"
+      },
+      "steps": 28,
+      "tokens": {
+        "input": 156638,
+        "output": 7078,
+        "reasoning": 7009,
+        "cache": {
+          "read": 1075328,
+          "write": 0
+        }
+      },
+      "cost": 0
+    }
+  ]
+}

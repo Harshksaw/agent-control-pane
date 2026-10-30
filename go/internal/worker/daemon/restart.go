@@ -54,11 +54,8 @@ func (c *restartControl) Handle(msg *workerv1.ControlPlaneMessage) {
 		return
 	}
 	reply := &workerv1.WorkerRestartReply{RequestId: req.GetRequestId(), Accepted: true}
-	switch {
-	case c.busy != nil && c.busy():
-		reply.Accepted, reply.Reason = false, reasonRunActive
-	case c.updating != nil && c.updating():
-		reply.Accepted, reply.Reason = false, reasonUpdating
+	if reason := c.refusal(); reason != "" {
+		reply.Accepted, reply.Reason = false, reason
 	}
 	c.mu.Lock()
 	send := c.send
@@ -87,7 +84,10 @@ func (c *restartControl) Handle(msg *workerv1.ControlPlaneMessage) {
 }
 
 // Written runs after the connection has written reply. An acceptance it is
-// waiting for starts the restart.
+// waiting for starts the restart, unless a run or an update has started
+// since Handle accepted it: the re-exec would kill it. The owner has already
+// heard "accepted"; nothing more is sent, and the next request is refused
+// with the reason.
 func (c *restartControl) Written(reply *workerv1.WorkerRestartReply) {
 	c.mu.Lock()
 	start := reply.GetAccepted() && c.accepted != "" && reply.GetRequestId() == c.accepted
@@ -95,8 +95,24 @@ func (c *restartControl) Written(reply *workerv1.WorkerRestartReply) {
 		c.accepted = ""
 	}
 	c.mu.Unlock()
-	if start {
-		c.log.Info("restarting at the owner's request; agents keep running in tmux", slog.String("request_id", reply.GetRequestId()))
-		c.restart()
+	if !start {
+		return
 	}
+	if reason := c.refusal(); reason != "" {
+		c.log.Info("accepted restart not started", slog.String("request_id", reply.GetRequestId()), slog.String("reason", reason))
+		return
+	}
+	c.log.Info("restarting at the owner's request; agents keep running in tmux", slog.String("request_id", reply.GetRequestId()))
+	c.restart()
+}
+
+// refusal is why the worker cannot restart now, or "".
+func (c *restartControl) refusal() string {
+	switch {
+	case c.busy != nil && c.busy():
+		return reasonRunActive
+	case c.updating != nil && c.updating():
+		return reasonUpdating
+	}
+	return ""
 }

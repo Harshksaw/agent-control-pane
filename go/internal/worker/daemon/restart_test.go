@@ -83,6 +83,43 @@ func TestRestartIsRefusedDuringARunOrAnUpdate(t *testing.T) {
 	}
 }
 
+// A run or an update that starts between the acceptance and its write holds
+// the restart back: the re-exec would kill it (#121 LOW-1).
+func TestRestartChecksAgainOnceTheAcceptanceIsWritten(t *testing.T) {
+	for name, tc := range map[string]struct{ busy, updating bool }{
+		"nothing started": {},
+		"run started":     {busy: true},
+		"update started":  {updating: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var busy, updating atomic.Bool
+			c, sent, restarts := newRestart(busy.Load, updating.Load, 4)
+			c.Handle(restartCommand("ureq_5"))
+			r := <-sent
+			if !r.GetAccepted() {
+				t.Fatalf("reply = %v, want accepted", r)
+			}
+			busy.Store(tc.busy)
+			updating.Store(tc.updating)
+			c.Written(r)
+			want := int32(1)
+			if tc.busy || tc.updating {
+				want = 0
+			}
+			if got := restarts.Load(); got != want {
+				t.Fatalf("restarts = %d, want %d", got, want)
+			}
+			// Nothing is held over for a later write.
+			busy.Store(false)
+			updating.Store(false)
+			c.Written(r)
+			if got := restarts.Load(); got != want {
+				t.Fatalf("restarts after a second write = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
 // An acceptance the control plane never heard does not restart the worker.
 func TestRestartForgetsAnAcceptanceThatWasNotSent(t *testing.T) {
 	c, sent, restarts := newRestart(nil, nil, 1)
@@ -124,19 +161,21 @@ func TestHelloListsAutoUpdateSettingWithUpdateControl(t *testing.T) {
 	}
 }
 
-// RO_AUTO_UPDATE=off wins; otherwise the file; otherwise on (D-057).
+// RO_AUTO_UPDATE=off wins; otherwise the file; otherwise on (D-057). A file
+// that is there but unreadable is off, and says so (#121 LOW-2).
 func TestAutoUpdatePrecedence(t *testing.T) {
 	for name, tc := range map[string]struct {
-		machineOff bool
-		file       string // "" for none
-		wantOff    bool
+		machineOff     bool
+		file           string // "" for none
+		wantOff        bool
+		wantUnreadable bool
 	}{
 		"locked, file on":    {machineOff: true, file: "on", wantOff: true},
 		"locked, no file":    {machineOff: true, wantOff: true},
 		"file on":            {file: "on", wantOff: false},
 		"file off":           {file: "off", wantOff: true},
 		"file missing":       {wantOff: false},
-		"corrupt file":       {file: "maybe", wantOff: false},
+		"corrupt file":       {file: "maybe", wantOff: true, wantUnreadable: true},
 		"locked, corrupt":    {machineOff: true, file: "maybe", wantOff: true},
 		"off with a newline": {file: "off\n", wantOff: true},
 	} {
@@ -148,8 +187,9 @@ func TestAutoUpdatePrecedence(t *testing.T) {
 				}
 			}
 			cfg := Config{StateDir: dir, AutoUpdate: !tc.machineOff}
-			if got := autoUpdateOff(cfg, discardLog()); got != tc.wantOff {
-				t.Fatalf("autoUpdateOff = %v, want %v", got, tc.wantOff)
+			off, unreadable := autoUpdateOff(cfg, discardLog())
+			if off != tc.wantOff || unreadable != tc.wantUnreadable {
+				t.Fatalf("autoUpdateOff = %v, %v; want %v, %v", off, unreadable, tc.wantOff, tc.wantUnreadable)
 			}
 		})
 	}

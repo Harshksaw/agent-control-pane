@@ -370,10 +370,11 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 	if base == "" {
 		base = strings.TrimRight(serverURL, "/") + "/downloads"
 	}
+	off, unreadable := autoUpdateOff(cfg, log)
 	u := update.New(ctx, update.Config{
 		Binary: cfg.Binary, StateDir: cfg.StateDir, DownloadBase: base,
 		Current: cfg.Version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH,
-		AutoUpdateOff: autoUpdateOff(cfg, log), AutoUpdateLocked: !cfg.AutoUpdate,
+		AutoUpdateOff: off, AutoUpdateLocked: !cfg.AutoUpdate, SettingUnreadable: unreadable,
 		Keys: keys, Busy: executionsBusy(cfg), Log: log,
 	}, func(string) { restart() })
 	control := newUpdateControl(u, log)
@@ -390,22 +391,24 @@ func selfUpdate(ctx context.Context, cfg Config, serverURL string, log *slog.Log
 
 // autoUpdateOff settles whether auto-update starts off (D-057):
 // RO_AUTO_UPDATE=off always wins and locks it; otherwise the owner's setting
-// in the state directory; with none, it is on (D-033). A setting that cannot
-// be read is reported and treated as none.
-func autoUpdateOff(cfg Config, log *slog.Logger) bool {
+// in the state directory; with none, it is on (D-033). A setting that is
+// there but cannot be read is reported, and auto-update is off for this run
+// (unreadable), so an owner's "off" is never lost to a bad file.
+func autoUpdateOff(cfg Config, log *slog.Logger) (off, unreadable bool) {
 	if !cfg.AutoUpdate {
 		log.Info("auto-update is off (RO_AUTO_UPDATE=off) and the dashboard cannot turn it on; the dashboard's Update now still works")
-		return true
+		return true, false
 	}
 	on, err := update.LoadAutoUpdate(cfg.StateDir)
 	if err != nil {
-		log.Warn("the auto-update setting cannot be read; auto-update stays on until the dashboard sets it again",
+		log.Warn("the auto-update setting cannot be read; auto-update is off until the dashboard sets it again",
 			slog.String("file", filepath.Join(cfg.StateDir, update.AutoUpdateFile)), slog.Any("error", err))
+		return true, true
 	}
 	if !on {
 		log.Info("auto-update is off (turned off from the dashboard); the dashboard's Update now still works")
 	}
-	return !on
+	return !on, false
 }
 
 // executionsBusy reports a running supervised execution, or is nil without
