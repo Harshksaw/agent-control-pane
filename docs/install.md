@@ -223,8 +223,12 @@ when you choose it. The switch reads:
 | downloading, beside it | A release is downloading. Turning auto-update off does not stop a download already running: it installs and the worker restarts |
 
 If the worker cannot write the file, the panel says "could not save the
-setting" and nothing changes; the worker's log says why. Each change is
-recorded in the ledger (`worker.auto_update_changed`).
+setting" and nothing changes; the worker's log says why. If the file is there
+but cannot be read, the worker treats auto-update as off, so a choice of
+"off" is never lost, and the panel shows the worker's reason; flip the switch
+to write it again. The ledger records each request
+(`worker.auto_update_requested`) and the worker's answer
+(`worker.auto_update_changed`).
 
 A new release reaches workers only after it is published: push a tag
 `vX.Y.Z` on a green `main` (see "For operators"). Until then the offered
