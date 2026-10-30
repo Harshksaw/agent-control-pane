@@ -8,6 +8,7 @@
   "prompts": 8,
   "steps": 28,
   "tokens": {
+    "input": 156638,
     "output": 7078,
     "reasoning": 7009,
     "cache": {
@@ -65,6 +66,7 @@
       },
       "steps": 28,
       "tokens": {
+        "input": 156638,
         "output": 7078,
         "reasoning": 7009,
         "cache": {
