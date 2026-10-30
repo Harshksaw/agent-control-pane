@@ -22,6 +22,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/usage"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
@@ -291,13 +292,16 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 		return svc.RecordUpdateCommand(ctx, workerID, accountID, requestID, mode == updates.Install)
 	}, reg, 0, log)
 
+	// AI usage (D-053): each worker's latest report, in memory.
+	usageStore := usage.New(log)
+
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
-		Terminals: streams, Files: files.NewEndpoints(fileBrowser, log), Updates: updates.NewEndpoints(updateControl, log), Accounts: accts, Connections: reg,
+		Terminals: streams, Files: files.NewEndpoints(fileBrowser, log), Updates: updates.NewEndpoints(updateControl, log), Usage: usageStore, Accounts: accts, Connections: reg,
 		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, DownloadURL: cfg.DownloadURL, Log: log,
 	})
-	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser).WithUpdates(updateControl)
+	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser).WithUpdates(updateControl).WithUsage(usageStore)
 	mux.Handle("GET "+gateway.Path, gw)
 	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, gateway: gw, streams: streams}, nil
 }

@@ -80,6 +80,10 @@ type Config struct {
 	// connections whose welcome lists update_control. The hello should list
 	// update_control exactly when this is set.
 	Updates Hooks
+	// Usage, if set, sends the worker's AI usage reports (D-053). Like Files,
+	// it follows only the connections whose welcome lists usage. The hello
+	// should list usage exactly when this is set.
+	Usage Hooks
 }
 
 // Hooks lets a long-lived session runtime follow each connection. All
@@ -305,6 +309,15 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	if updates != nil {
 		updates.Connected(welcome.GetFeatures(), send)
 		defer updates.Disconnected()
+	}
+	// Usage reports flow only when the control plane listed usage.
+	usage := cfg.Usage
+	if usage != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureUsage) {
+		usage = nil
+	}
+	if usage != nil {
+		usage.Connected(welcome.GetFeatures(), send)
+		defer usage.Disconnected()
 	}
 	g.Go(func() error {
 		for {

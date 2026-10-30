@@ -58,6 +58,12 @@ const FeatureFileBrowser = "file_browser"
 // connection where both did.
 const FeatureUpdateControl = "update_control"
 
+// FeatureUsage names AI usage reports (D-053). A worker lists it in
+// WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. UsageReport flows only on a connection where both
+// did.
+const FeatureUsage = "usage"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.

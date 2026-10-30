@@ -26,6 +26,7 @@ class WorkerMessage(_message.Message):
     PROJECTS_REPORT_FIELD_NUMBER: _ClassVar[int]
     FILES_REPLY_FIELD_NUMBER: _ClassVar[int]
     UPDATE_STATUS_FIELD_NUMBER: _ClassVar[int]
+    USAGE_REPORT_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -42,7 +43,8 @@ class WorkerMessage(_message.Message):
     projects_report: ProjectsReport
     files_reply: FilesReply
     update_status: UpdateStatus
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ...) -> None: ...
+    usage_report: UsageReport
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -575,3 +577,76 @@ class UpdateStatus(_message.Message):
     reason: str
     auto_update: bool
     def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[UpdateStatus.State, str]] = ..., current_version: _Optional[str] = ..., offered_version: _Optional[str] = ..., reason: _Optional[str] = ..., auto_update: _Optional[bool] = ...) -> None: ...
+
+class UsageReport(_message.Message):
+    __slots__ = ()
+    class Status(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATUS_UNSPECIFIED: _ClassVar[UsageReport.Status]
+        STATUS_OK: _ClassVar[UsageReport.Status]
+        STATUS_NOT_INSTALLED: _ClassVar[UsageReport.Status]
+        STATUS_FAILED: _ClassVar[UsageReport.Status]
+        STATUS_UNSUPPORTED: _ClassVar[UsageReport.Status]
+        STATUS_OFF: _ClassVar[UsageReport.Status]
+    STATUS_UNSPECIFIED: UsageReport.Status
+    STATUS_OK: UsageReport.Status
+    STATUS_NOT_INSTALLED: UsageReport.Status
+    STATUS_FAILED: UsageReport.Status
+    STATUS_UNSUPPORTED: UsageReport.Status
+    STATUS_OFF: UsageReport.Status
+    class AgentUsage(_message.Message):
+        __slots__ = ()
+        AGENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+        TODAY_FIELD_NUMBER: _ClassVar[int]
+        PLAN_FIELD_NUMBER: _ClassVar[int]
+        QUOTA_FIELD_NUMBER: _ClassVar[int]
+        QUOTA_UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
+        agent_type: str
+        today: UsageReport.Today
+        plan: str
+        quota: _containers.RepeatedCompositeFieldContainer[UsageReport.QuotaWindow]
+        quota_unavailable: bool
+        def __init__(self, agent_type: _Optional[str] = ..., today: _Optional[_Union[UsageReport.Today, _Mapping]] = ..., plan: _Optional[str] = ..., quota: _Optional[_Iterable[_Union[UsageReport.QuotaWindow, _Mapping]]] = ..., quota_unavailable: _Optional[bool] = ...) -> None: ...
+    class Today(_message.Message):
+        __slots__ = ()
+        COST_USD_FIELD_NUMBER: _ClassVar[int]
+        CALLS_FIELD_NUMBER: _ClassVar[int]
+        SESSIONS_FIELD_NUMBER: _ClassVar[int]
+        INPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+        OUTPUT_TOKENS_FIELD_NUMBER: _ClassVar[int]
+        CACHE_READ_TOKENS_FIELD_NUMBER: _ClassVar[int]
+        CACHE_WRITE_TOKENS_FIELD_NUMBER: _ClassVar[int]
+        CACHE_HIT_PCT_FIELD_NUMBER: _ClassVar[int]
+        cost_usd: float
+        calls: int
+        sessions: int
+        input_tokens: int
+        output_tokens: int
+        cache_read_tokens: int
+        cache_write_tokens: int
+        cache_hit_pct: float
+        def __init__(self, cost_usd: _Optional[float] = ..., calls: _Optional[int] = ..., sessions: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., cache_hit_pct: _Optional[float] = ...) -> None: ...
+    class QuotaWindow(_message.Message):
+        __slots__ = ()
+        LABEL_FIELD_NUMBER: _ClassVar[int]
+        USED_PCT_FIELD_NUMBER: _ClassVar[int]
+        RESETS_AT_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+        label: str
+        used_pct: float
+        resets_at_unix_ms: int
+        def __init__(self, label: _Optional[str] = ..., used_pct: _Optional[float] = ..., resets_at_unix_ms: _Optional[int] = ...) -> None: ...
+    STATUS_FIELD_NUMBER: _ClassVar[int]
+    READER_FIELD_NUMBER: _ClassVar[int]
+    READER_VERSION_FIELD_NUMBER: _ClassVar[int]
+    COLLECTED_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
+    DAY_FIELD_NUMBER: _ClassVar[int]
+    AGENTS_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    status: UsageReport.Status
+    reader: str
+    reader_version: str
+    collected_unix_ms: int
+    day: str
+    agents: _containers.RepeatedCompositeFieldContainer[UsageReport.AgentUsage]
+    detail: str
+    def __init__(self, status: _Optional[_Union[UsageReport.Status, str]] = ..., reader: _Optional[str] = ..., reader_version: _Optional[str] = ..., collected_unix_ms: _Optional[int] = ..., day: _Optional[str] = ..., agents: _Optional[_Iterable[_Union[UsageReport.AgentUsage, _Mapping]]] = ..., detail: _Optional[str] = ...) -> None: ...

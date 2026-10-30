@@ -38,6 +38,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/slots"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/update"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/usage"
 )
 
 // Config is ro-worker's configuration. See .env.example.
@@ -77,6 +78,13 @@ type Config struct {
 	Executions connection.Hooks
 	// AutoUpdate turns self-update on (RO_AUTO_UPDATE, default on; D-033).
 	AutoUpdate bool
+	// UsageOff turns AI usage reporting off (RO_USAGE=off, D-053): nothing
+	// is run and the report says so. UsageQuotaOff skips the plan windows
+	// (RO_USAGE_QUOTA=off).
+	UsageOff, UsageQuotaOff bool
+	// UsageFirstRead and UsageInterval replace the usage schedule (30 s after
+	// a welcome, then every 5 minutes). For tests.
+	UsageFirstRead, UsageInterval time.Duration
 	// DownloadURL is where releases are fetched from (RO_DOWNLOAD_URL);
 	// empty means the server URL plus /downloads.
 	DownloadURL string
@@ -109,6 +117,8 @@ func LoadConfig(e *config.Env) (Config, error) {
 		StateDir:        e.String("RO_WORKER_STATE_DIR", ""),
 		DisplayName:     e.String("RO_WORKER_DISPLAY_NAME", ""),
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
+		UsageOff:        e.String("RO_USAGE", "on") == "off",
+		UsageQuotaOff:   e.String("RO_USAGE_QUOTA", "on") == "off",
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
 		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
@@ -301,6 +311,15 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	if updates != nil {
 		connCfg.Updates = updates
 	}
+	// AI usage (D-053): every worker can say what it knows, even that CodeBurn
+	// is not installed. The agents are read on every read, so an agent
+	// installed later counts at once.
+	connCfg.Usage = usage.NewHook(usage.NewReader(usage.Config{
+		Agents:   func() []string { return reportedAgents(cfg.lookPath(), mcfg.Main.Agent) },
+		Off:      cfg.UsageOff,
+		QuotaOff: cfg.UsageQuotaOff,
+		Log:      log,
+	}), cfg.UsageFirstRead, cfg.UsageInterval)
 	err = connection.Run(ctx, connCfg)
 	if errors.Is(context.Cause(ctx), ErrRestartForUpdate) {
 		return ErrRestartForUpdate
@@ -366,10 +385,11 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them, file_browser only with the folders it may show, and
-// update_control only with a binary it can replace (D-056).
+// cannot run them, file_browser only with the folders it may show,
+// update_control only with a binary it can replace (D-056), and usage always:
+// even a worker without CodeBurn says so (D-053).
 func helloFeatures(managedRuns, fileBrowser, updateControl bool) []string {
-	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals}
+	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
 	if managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
 	}

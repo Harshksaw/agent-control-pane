@@ -46,6 +46,17 @@ func (f *fakeUpdates) ConnGone(_ context.Context, conn gateway.ConnID) { f.gone 
 // control) and no session handler.
 func startGatewayUpdates(t *testing.T, u gateway.UpdatesHandler) (*target, *gateway.Registry) {
 	t.Helper()
+	return startGatewayConfigured(t, func(gw *gateway.Handler) {
+		if u != nil {
+			gw.WithUpdates(u)
+		}
+	})
+}
+
+// startGatewayConfigured is a gateway with no session handler, configured by
+// configure before it serves any connection.
+func startGatewayConfigured(t *testing.T, configure func(*gateway.Handler)) (*target, *gateway.Registry) {
+	t.Helper()
 	st := memory.New()
 	ctx := context.Background()
 	if err := st.InTx(ctx, func(tx store.Tx) error {
@@ -60,9 +71,7 @@ func startGatewayUpdates(t *testing.T, u gateway.UpdatesHandler) (*target, *gate
 	}
 	reg := gateway.NewRegistry()
 	gw := gateway.New(svc, reg, nil, 3*time.Second, quiet)
-	if u != nil {
-		gw.WithUpdates(u)
-	}
+	configure(gw)
 	mux := http.NewServeMux()
 	mux.Handle("GET "+gateway.Path, gw)
 	srv := httptest.NewServer(mux)

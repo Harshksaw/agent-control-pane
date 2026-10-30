@@ -59,6 +59,10 @@ type Outbound struct {
 	maxTerminals uint32
 	files        bool // both sides listed file_browser (D-047)
 	updates      bool // both sides listed update_control (D-056)
+	usage        bool // both sides listed usage (D-053)
+	// agents are the agent_type values the hello listed, which a usage
+	// report may be about.
+	agents []string
 }
 
 func newOutbound(n int) *Outbound {

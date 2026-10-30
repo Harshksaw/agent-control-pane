@@ -1100,6 +1100,16 @@ components:
             Only on GET /api/v1/workers/{id}. Whether the worker's connection
             serves the file browser (D-047, listFiles and readFile): null while
             the worker is offline, false for a worker that predates it.
+        usage:
+          description: |
+            On GET /api/v1/workers and GET /api/v1/workers/{id}, when usage is
+            served (D-053). The worker's latest AI usage report, read by CodeBurn
+            when it is installed there; null until the worker has sent one since
+            the control plane started. Kept after the worker disconnects, with
+            collected_at saying how old it is. Held in memory, never stored.
+          oneOf:
+            - $ref: "#/components/schemas/WorkerUsage"
+            - type: "null"
         update:
           description: |
             Only on GET /api/v1/workers/{id}. Where the worker stands on
@@ -1109,6 +1119,61 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UpdateInfo"
             - type: "null"
+    WorkerUsage:
+      type: object
+      required: [status, reader, collected_at, agents]
+      properties:
+        status:
+          type: string
+          description: |
+            ok, or why there are no figures: not_installed (CodeBurn is not on
+            the worker's PATH), unsupported (a CodeBurn version this worker
+            cannot read; reader_version says which), failed (the reader failed,
+            timed out or wrote output that could not be used; detail says
+            which) or off (RO_USAGE=off).
+          enum: [ok, not_installed, failed, unsupported, off]
+        reader: { type: string, description: "The program that read the usage; codeburn in v1." }
+        reader_version: { type: [string, "null"] }
+        collected_at: { type: string, format: date-time, description: "When the worker finished reading." }
+        day: { type: [string, "null"], description: "The worker's local date the today figures cover (YYYY-MM-DD)." }
+        detail: { type: [string, "null"], description: "Why status is not ok, in a few words; never a path." }
+        agents:
+          type: array
+          items:
+            type: object
+            required: [agent_type, plan, today, quota, quota_unavailable]
+            properties:
+              agent_type: { type: string, description: "claude-code, codex or opencode." }
+              plan: { type: [string, "null"], description: "The plan's name as the reader gives it, such as Pro or Max 5x." }
+              today:
+                oneOf:
+                  - $ref: "#/components/schemas/AgentUsageToday"
+                  - type: "null"
+              quota:
+                type: array
+                description: The plan's windows (at most 8), such as 5-hour and weekly.
+                items:
+                  type: object
+                  required: [label, used_pct, resets_at]
+                  properties:
+                    label: { type: string }
+                    used_pct: { type: number, minimum: 0, maximum: 100 }
+                    resets_at: { type: [string, "null"], format: date-time }
+              quota_unavailable:
+                type: boolean
+                description: The reader could not read this agent's plan windows (logged out, the provider refused, RO_USAGE_QUOTA=off). Today's figures still count.
+    AgentUsageToday:
+      type: object
+      required: [cost_usd, calls, sessions, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cache_hit_pct]
+      properties:
+        cost_usd: { type: number, minimum: 0, description: "What the same calls would cost at the API's prices; not a bill." }
+        calls: { type: integer, minimum: 0 }
+        sessions: { type: integer, minimum: 0 }
+        input_tokens: { type: integer, minimum: 0 }
+        output_tokens: { type: integer, minimum: 0 }
+        cache_read_tokens: { type: integer, minimum: 0 }
+        cache_write_tokens: { type: integer, minimum: 0 }
+        cache_hit_pct: { type: number, minimum: 0, maximum: 100 }
     UpdateInfo:
       type: object
       required: [supported, state, current_version, offered_version, reason, auto_update, reported_at]

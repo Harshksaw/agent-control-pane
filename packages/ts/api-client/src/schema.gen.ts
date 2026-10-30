@@ -742,12 +742,70 @@ export interface components {
              */
             file_browser?: boolean | null;
             /**
+             * @description On GET /api/v1/workers and GET /api/v1/workers/{id}, when usage is
+             *     served (D-053). The worker's latest AI usage report, read by CodeBurn
+             *     when it is installed there; null until the worker has sent one since
+             *     the control plane started. Kept after the worker disconnects, with
+             *     collected_at saying how old it is. Held in memory, never stored.
+             */
+            usage?: components["schemas"]["WorkerUsage"] | null;
+            /**
              * @description Only on GET /api/v1/workers/{id}. Where the worker stands on
              *     updating (D-056), as the worker reported it: null while the worker
              *     is offline. A connected worker older than update control has
              *     supported false and state unknown.
              */
             update?: components["schemas"]["UpdateInfo"] | null;
+        };
+        WorkerUsage: {
+            /**
+             * @description ok, or why there are no figures: not_installed (CodeBurn is not on
+             *     the worker's PATH), unsupported (a CodeBurn version this worker
+             *     cannot read; reader_version says which), failed (the reader failed,
+             *     timed out or wrote output that could not be used; detail says
+             *     which) or off (RO_USAGE=off).
+             * @enum {string}
+             */
+            status: "ok" | "not_installed" | "failed" | "unsupported" | "off";
+            /** @description The program that read the usage; codeburn in v1. */
+            reader: string;
+            reader_version?: string | null;
+            /**
+             * Format: date-time
+             * @description When the worker finished reading.
+             */
+            collected_at: string;
+            /** @description The worker's local date the today figures cover (YYYY-MM-DD). */
+            day?: string | null;
+            /** @description Why status is not ok, in a few words; never a path. */
+            detail?: string | null;
+            agents: {
+                /** @description claude-code, codex or opencode. */
+                agent_type: string;
+                /** @description The plan's name as the reader gives it, such as Pro or Max 5x. */
+                plan: string | null;
+                today: components["schemas"]["AgentUsageToday"] | null;
+                /** @description The plan's windows (at most 8), such as 5-hour and weekly. */
+                quota: {
+                    label: string;
+                    used_pct: number;
+                    /** Format: date-time */
+                    resets_at: string | null;
+                }[];
+                /** @description The reader could not read this agent's plan windows (logged out, the provider refused, RO_USAGE_QUOTA=off). Today's figures still count. */
+                quota_unavailable: boolean;
+            }[];
+        };
+        AgentUsageToday: {
+            /** @description What the same calls would cost at the API's prices; not a bill. */
+            cost_usd: number;
+            calls: number;
+            sessions: number;
+            input_tokens: number;
+            output_tokens: number;
+            cache_read_tokens: number;
+            cache_write_tokens: number;
+            cache_hit_pct: number;
         };
         UpdateInfo: {
             /** @description False for a worker that predates update control; it cannot be updated from the dashboard. */

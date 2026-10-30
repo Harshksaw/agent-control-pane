@@ -94,6 +94,9 @@ func (h *handlers) revokeWorker(w http.ResponseWriter, r *http.Request) {
 	if h.Connections != nil {
 		h.Connections.Disconnect(id)
 	}
+	if h.Usage != nil {
+		h.Usage.Forget(id)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 

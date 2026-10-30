@@ -41,6 +41,9 @@ message WorkerMessage {
     // Update control (D-056). Sent only on a connection where the hello and
     // the welcome both listed "update_control".
     UpdateStatus update_status = 16;
+    // AI usage (D-053). Sent only on a connection where the hello and the
+    // welcome both listed "usage".
+    UsageReport usage_report = 17;
   }
 }
 
@@ -598,5 +601,70 @@ message UpdateStatus {
     STATE_NO_RELEASE_KEY = 10;
     // The last attempt failed; the reason says how.
     STATE_ERROR = 11;
+  }
+}
+
+// The worker's latest AI usage, read by `reader` (D-053). Sent after each
+// welcome that lists "usage", and then every five minutes. Numbers only: no
+// project, path, session or model name is ever in it.
+message UsageReport {
+  Status status = 1;
+  // "codeburn" in v1.
+  string reader = 2;
+  string reader_version = 3;
+  // When the worker finished reading.
+  int64 collected_unix_ms = 4;
+  // The worker's local date the "today" figures cover, YYYY-MM-DD.
+  string day = 5;
+  // At most 8.
+  repeated AgentUsage agents = 6;
+  // Why status is not OK, for the owner: short, no paths.
+  string detail = 7;
+
+  enum Status {
+    STATUS_UNSPECIFIED = 0;
+    STATUS_OK = 1;
+    // No reader on the worker's PATH.
+    STATUS_NOT_INSTALLED = 2;
+    // The reader ran and failed, timed out or wrote output we cannot use.
+    STATUS_FAILED = 3;
+    // A reader version this worker does not know how to read.
+    STATUS_UNSUPPORTED = 4;
+    // Switched off with RO_USAGE=off.
+    STATUS_OFF = 5;
+  }
+
+  message AgentUsage {
+    // One of the worker's agent_type values: claude-code, codex, opencode.
+    string agent_type = 1;
+    // Absent when the reader had nothing for this agent today.
+    Today today = 2;
+    // The plan's name as the reader gives it ("Pro", "Plus"); may be empty.
+    string plan = 3;
+    // At most 8.
+    repeated QuotaWindow quota = 4;
+    // The reader could not read this agent's limits (logged out, the
+    // provider refused, RO_USAGE_QUOTA=off). Today's figures still count.
+    bool quota_unavailable = 5;
+  }
+
+  message Today {
+    double cost_usd = 1;
+    uint64 calls = 2;
+    uint32 sessions = 3;
+    uint64 input_tokens = 4;
+    uint64 output_tokens = 5;
+    uint64 cache_read_tokens = 6;
+    uint64 cache_write_tokens = 7;
+    double cache_hit_pct = 8;
+  }
+
+  message QuotaWindow {
+    // At most 64 characters, sanitized like file names (D-047).
+    string label = 1;
+    // 0 to 100.
+    double used_pct = 2;
+    // 0 when the reader gives no reset time.
+    int64 resets_at_unix_ms = 3;
   }
 }
