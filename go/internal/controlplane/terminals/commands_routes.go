@@ -1,6 +1,7 @@
 package terminals
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -16,10 +17,12 @@ import (
 //	POST /api/v1/workers/{id}/terminals   a new agent in a new tab
 //	POST /api/v1/sessions/{id}/restart    change, restart or start again
 //	POST /api/v1/sessions/{id}/end        end it
+//	POST /api/v1/workers/{id}/terminals/end-all  end every agent on the worker (D-057)
 //
-// Each answers 202 with the request: sent to the worker, not yet done. The
-// browser sees the result in the sessions list, or the worker's refusal in
-// the worker's terminal_requests.
+// Each answers 202 with the request (end-all: the requests and what it
+// skipped): sent to the worker, not yet done. The browser sees the result
+// in the sessions list, or the worker's refusal in the worker's
+// terminal_requests.
 
 // maxCommandBody bounds a start or restart body.
 const maxCommandBody = 8 << 10
@@ -93,6 +96,40 @@ func (e *Endpoints) RestartSession(w http.ResponseWriter, r *http.Request) {
 func (e *Endpoints) EndSession(w http.ResponseWriter, r *http.Request) {
 	req, err := e.bridge.commands.End(r.Context(), accountID(r), r.PathValue("id"))
 	e.accepted(w, req, err, "no session with that id")
+}
+
+// endAllJSON is EndAllResult in the OpenAPI document.
+type endAllJSON struct {
+	Ended   []string      `json:"ended"`
+	Skipped []skippedJSON `json:"skipped"`
+}
+
+type skippedJSON struct {
+	SessionID string `json:"session_id"`
+	Reason    string `json:"reason"`
+}
+
+// EndAll serves POST /api/v1/workers/{id}/terminals/end-all (D-057): 202
+// with the end requests sent and the sessions skipped.
+func (e *Endpoints) EndAll(w http.ResponseWriter, r *http.Request) {
+	ended, skipped, err := e.bridge.commands.EndAll(r.Context(), accountID(r), r.PathValue("id"))
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return // the browser went away
+		}
+		e.accepted(w, Request{}, err, "no worker with that id")
+		return
+	}
+	out := endAllJSON{Ended: []string{}, Skipped: []skippedJSON{}}
+	for _, req := range ended {
+		out.Ended = append(out.Ended, req.ID)
+	}
+	for _, s := range skipped {
+		out.Skipped = append(out.Skipped, skippedJSON(s))
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // accepted answers a command: 202 with the request, or the error's status

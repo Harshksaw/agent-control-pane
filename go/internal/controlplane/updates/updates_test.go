@@ -22,21 +22,27 @@ import (
 )
 
 // fakeConns stands for the registry: one worker, with a connection that does
-// or does not support update control.
+// or does not support update control. With supported, it negotiated the
+// auto-update switch and restart too, unless noSetting or noRestart.
 type fakeConns struct {
-	mu        sync.Mutex
-	connected bool
-	supported bool
-	sendErr   error
-	conn      gateway.ConnID
-	sent      []*workerv1.UpdateCommand
-	onSend    func(*workerv1.UpdateCommand)
+	mu                   sync.Mutex
+	connected            bool
+	supported            bool
+	noSetting, noRestart bool
+	sendErr              error
+	conn                 gateway.ConnID
+	sent                 []*workerv1.UpdateCommand
+	onSend               func(*workerv1.UpdateCommand)
+	restarts             []*workerv1.WorkerRestart
+	onRestart            func(*workerv1.WorkerRestart)
 }
 
-func (f *fakeConns) Updates(string) (bool, bool) {
+func (f *fakeConns) Controls(string) (bool, gateway.Controls) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.connected, f.supported
+	return f.connected, gateway.Controls{
+		Updates: f.supported, AutoUpdateSetting: f.supported && !f.noSetting, Restart: f.supported && !f.noRestart,
+	}
 }
 
 func (f *fakeConns) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error) {
@@ -44,6 +50,15 @@ func (f *fakeConns) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gatew
 	if f.sendErr != nil {
 		f.mu.Unlock()
 		return 0, f.sendErr
+	}
+	if rs := msg.GetWorkerRestart(); rs != nil {
+		f.restarts = append(f.restarts, rs)
+		on, conn := f.onRestart, f.conn
+		f.mu.Unlock()
+		if on != nil {
+			on(rs)
+		}
+		return conn, nil
 	}
 	cmd := msg.GetUpdateCommand()
 	f.sent = append(f.sent, cmd)

@@ -43,6 +43,12 @@ export type FileContent = components["schemas"]["FileContent"];
  */
 export type UpdateInfo = components["schemas"]["UpdateInfo"];
 export type UpdateState = UpdateInfo["state"];
+/** The auto-update switch's body (D-057). */
+export type AutoUpdateSetting = components["schemas"]["AutoUpdateSetting"];
+/** A restart the worker accepted (D-057). */
+export type RestartAccepted = components["schemas"]["RestartAccepted"];
+/** What End all agents sent, and the tabs it skipped (D-057). */
+export type EndAllResult = components["schemas"]["EndAllResult"];
 /**
  * A worker's latest AI usage report (D-053): numbers only, read by CodeBurn
  * where it is installed. null on Worker.usage until the worker reports.
@@ -158,6 +164,33 @@ export interface ApiClient {
    * failed there before still hold it back; the answer's state says which.
    */
   installWorkerUpdate(workerId: string, init?: RequestInit): Promise<UpdateInfo>;
+  /**
+   * Turns the worker's own auto-update on or off and resolves with its new
+   * update status (D-057). Turning it on also makes the worker look at the
+   * offered release. ApiError carries problem.code as checkWorkerUpdate, and
+   * locked (409: RO_AUTO_UPDATE=off on the machine; nothing changed),
+   * not_supported (an older worker; update it first; see
+   * UpdateInfo.can_set_auto_update), not_saved (502: the worker could not
+   * save the setting).
+   */
+  setWorkerAutoUpdate(workerId: string, enabled: boolean, init?: RequestInit): Promise<UpdateInfo>;
+  /**
+   * Asks the worker to restart and resolves with the request id once it has
+   * accepted (D-057). Its agents keep running; it is back when its
+   * last_connected_at moves on. ApiError carries problem.code: busy (409:
+   * the worker refused; problem.detail is its reason, such as "a run is
+   * active"), too_soon (429: restarted less than a minute ago),
+   * worker_offline, not_supported (see UpdateInfo.can_restart),
+   * worker_timeout (504).
+   */
+  restartWorker(workerId: string, init?: RequestInit): Promise<string>;
+  /**
+   * Ends every agent on the worker, the main one included (D-057). Resolves
+   * once each end is sent, with the requests and the tabs skipped (busy: a
+   * request for the tab is still pending). ApiError 409 worker_offline sends
+   * nothing.
+   */
+  endAllTerminals(workerId: string, init?: RequestInit): Promise<EndAllResult>;
 }
 
 export function createApiClient({
@@ -294,6 +327,29 @@ export function createApiClient({
     installWorkerUpdate: (workerId, init) =>
       post<UpdateInfo>(
         `/api/v1/workers/${encodeURIComponent(workerId)}/update/install`,
+        undefined,
+        init,
+      ),
+    setWorkerAutoUpdate: async (workerId, enabled, init) =>
+      (await (
+        await send(
+          "PUT",
+          `/api/v1/workers/${encodeURIComponent(workerId)}/update/auto`,
+          { enabled } satisfies AutoUpdateSetting,
+          init,
+        )
+      ).json()) as UpdateInfo,
+    restartWorker: async (workerId, init) =>
+      (
+        await post<RestartAccepted>(
+          `/api/v1/workers/${encodeURIComponent(workerId)}/restart`,
+          undefined,
+          init,
+        )
+      ).request_id,
+    endAllTerminals: (workerId, init) =>
+      post<EndAllResult>(
+        `/api/v1/workers/${encodeURIComponent(workerId)}/terminals/end-all`,
         undefined,
         init,
       ),

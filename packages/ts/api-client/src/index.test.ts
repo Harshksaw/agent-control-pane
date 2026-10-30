@@ -425,3 +425,68 @@ describe("update control (D-056)", () => {
     expect((err as ApiError).problem?.code).toBe("not_supported");
   });
 });
+
+describe("worker controls (D-057)", () => {
+  function recording(status: number, body: unknown) {
+    const seen: { url: string; method: string; body: unknown }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET", body: init?.body });
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json" },
+      });
+    };
+    return { seen, client: createApiClient({ baseUrl: "", fetch: f }) };
+  }
+
+  it("puts the auto-update setting and resolves with the worker's status", async () => {
+    const info = { supported: true, state: "up_to_date", auto_update: false };
+    const { seen, client } = recording(200, info);
+    await expect(client.setWorkerAutoUpdate("worker_a/b", false)).resolves.toEqual(info);
+    await client.setWorkerAutoUpdate("worker_x", true);
+    expect(seen.map((s) => [s.method, s.url, s.body])).toEqual([
+      ["PUT", "/api/v1/workers/worker_a%2Fb/update/auto", '{"enabled":false}'],
+      ["PUT", "/api/v1/workers/worker_x/update/auto", '{"enabled":true}'],
+    ]);
+  });
+
+  it("posts a restart and resolves with its request id", async () => {
+    const { seen, client } = recording(202, { request_id: "ureq_1" });
+    await expect(client.restartWorker("worker_x")).resolves.toBe("ureq_1");
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "/api/v1/workers/worker_x/restart"],
+    ]);
+  });
+
+  it("posts end all and resolves with what was sent and skipped", async () => {
+    const result = {
+      ended: ["treq_1"],
+      skipped: [{ session_id: "tsess_2", reason: "busy" }],
+    };
+    const { seen, client } = recording(202, result);
+    await expect(client.endAllTerminals("worker_x")).resolves.toEqual(result);
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "/api/v1/workers/worker_x/terminals/end-all"],
+    ]);
+  });
+
+  it("surfaces a refused restart's reason", async () => {
+    const { f } = fakeFetch(
+      409,
+      {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        code: "busy",
+        detail: "a run is active",
+      },
+      "application/problem+json",
+    );
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .restartWorker("worker_x")
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("busy");
+    expect((err as ApiError).problem?.detail).toBe("a run is active");
+  });
+});

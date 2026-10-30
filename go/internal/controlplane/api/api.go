@@ -124,10 +124,13 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/terminals", need(d.Terminals.StartAgent))
 		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
 		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
+		a.Handle("POST /api/v1/workers/{id}/terminals/end-all", need(d.Terminals.EndAll))
 	}
 	if d.Updates != nil {
 		a.Handle("POST /api/v1/workers/{id}/update/check", need(d.Updates.Check))
 		a.Handle("POST /api/v1/workers/{id}/update/install", need(d.Updates.Install))
+		a.Handle("PUT /api/v1/workers/{id}/update/auto", need(d.Updates.AutoUpdate))
+		a.Handle("POST /api/v1/workers/{id}/restart", need(d.Updates.Restart))
 	}
 	if d.Files != nil {
 		a.Handle("GET /api/v1/workers/{id}/files", need(d.Files.ListDirectory))

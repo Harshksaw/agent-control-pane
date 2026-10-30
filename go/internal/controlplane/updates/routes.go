@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
@@ -16,8 +17,12 @@ import (
 //
 //	POST /api/v1/workers/{id}/update/check    ask the worker to look for an update
 //	POST /api/v1/workers/{id}/update/install  ask it to install a newer offered release
+//	PUT  /api/v1/workers/{id}/update/auto     {"enabled": bool}: turn auto-update on or off (D-057)
+//	POST /api/v1/workers/{id}/restart         ask it to restart (D-057)
 //
-// Both answer with the worker's update status. Nothing is cached.
+// The update routes answer with the worker's update status; the restart
+// answers 202 with its request id once the worker has accepted. Nothing is
+// cached.
 
 // Endpoints serves the routes.
 type Endpoints struct {
@@ -42,13 +47,16 @@ func (e *Endpoints) Info(workerID string) *InfoJSON {
 
 // InfoJSON is UpdateInfo in the OpenAPI document.
 type InfoJSON struct {
-	Supported      bool       `json:"supported"`
-	State          string     `json:"state"`
-	CurrentVersion string     `json:"current_version"`
-	OfferedVersion string     `json:"offered_version"`
-	Reason         string     `json:"reason"`
-	AutoUpdate     bool       `json:"auto_update"`
-	ReportedAt     *time.Time `json:"reported_at"`
+	Supported        bool       `json:"supported"`
+	State            string     `json:"state"`
+	CurrentVersion   string     `json:"current_version"`
+	OfferedVersion   string     `json:"offered_version"`
+	Reason           string     `json:"reason"`
+	AutoUpdate       bool       `json:"auto_update"`
+	AutoUpdateLocked bool       `json:"auto_update_locked"`
+	CanSetAutoUpdate bool       `json:"can_set_auto_update"`
+	CanRestart       bool       `json:"can_restart"`
+	ReportedAt       *time.Time `json:"reported_at"`
 }
 
 // ToJSON is the JSON form of i.
@@ -56,6 +64,7 @@ func ToJSON(i Info) InfoJSON {
 	j := InfoJSON{
 		Supported: i.Supported, State: string(i.State), CurrentVersion: i.CurrentVersion,
 		OfferedVersion: i.OfferedVersion, Reason: i.Reason, AutoUpdate: i.AutoUpdate,
+		AutoUpdateLocked: i.AutoUpdateLocked, CanSetAutoUpdate: i.CanSetAutoUpdate, CanRestart: i.CanRestart,
 	}
 	if !i.ReportedAt.IsZero() {
 		t := i.ReportedAt.UTC()
@@ -79,7 +88,51 @@ func (e *Endpoints) command(w http.ResponseWriter, r *http.Request, mode Mode) {
 	writeJSON(w, http.StatusOK, ToJSON(info))
 }
 
+// maxAutoBody bounds PUT /update/auto's body, {"enabled": true}.
+const maxAutoBody = 1 << 10
+
+// AutoUpdate serves PUT /api/v1/workers/{id}/update/auto.
+func (e *Endpoints) AutoUpdate(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Enabled *bool `json:"enabled"`
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxAutoBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&body); err != nil || body.Enabled == nil {
+		problem(w, http.StatusBadRequest, "Bad Request", "bad_request", `request body must be {"enabled": true} or {"enabled": false}`)
+		return
+	}
+	mode := AutoUpdateOff
+	if *body.Enabled {
+		mode = AutoUpdateOn
+	}
+	e.command(w, r, mode)
+}
+
+type restartJSON struct {
+	RequestID string `json:"request_id"`
+}
+
+// Restart serves POST /api/v1/workers/{id}/restart: 202 once the worker has
+// accepted, 409 busy with its reason when it refuses.
+func (e *Endpoints) Restart(w http.ResponseWriter, r *http.Request) {
+	id, err := e.svc.Restart(r.Context(), accountID(r), r.PathValue("id"))
+	if err != nil {
+		e.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, restartJSON{RequestID: id})
+}
+
 func (e *Endpoints) fail(w http.ResponseWriter, err error) {
+	var refused *RefusedError
+	if errors.As(err, &refused) {
+		problem(w, http.StatusConflict, http.StatusText(http.StatusConflict), "busy", refused.Reason)
+		return
+	}
+	if errors.Is(err, ErrTooSoon) {
+		w.Header().Set("Retry-After", strconv.Itoa(int(RestartEvery/time.Second)))
+	}
 	type mapping struct {
 		err    error
 		status int
@@ -89,7 +142,12 @@ func (e *Endpoints) fail(w http.ResponseWriter, err error) {
 		{store.ErrNotFound, http.StatusNotFound, "not_found"},
 		{ErrWorkerOffline, http.StatusConflict, "worker_offline"},
 		{ErrNotSupported, http.StatusConflict, "not_supported"},
+		{ErrSettingNotSupported, http.StatusConflict, "not_supported"},
+		{ErrRestartNotSupported, http.StatusConflict, "not_supported"},
+		{ErrLocked, http.StatusConflict, "locked"},
 		{ErrBusy, http.StatusConflict, "busy"},
+		{ErrTooSoon, http.StatusTooManyRequests, "too_soon"},
+		{ErrNotSaved, http.StatusBadGateway, "not_saved"},
 		{ErrQueueFull, http.StatusServiceUnavailable, "worker_busy"},
 		{ErrTimeout, http.StatusGatewayTimeout, "worker_timeout"},
 	} {

@@ -10,6 +10,9 @@ const info = (over: Partial<UpdateInfo> = {}): UpdateInfo => ({
   offered_version: "v0.4.0",
   reason: "",
   auto_update: true,
+  auto_update_locked: false,
+  can_set_auto_update: true,
+  can_restart: true,
   reported_at: "2026-10-29T21:00:00Z",
   ...over,
 });

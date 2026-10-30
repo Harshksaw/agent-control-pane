@@ -423,20 +423,18 @@ func (s *Service) Update(ctx context.Context, workerID, accountID string, u Upda
 	return s.Get(ctx, workerID, accountID)
 }
 
-// RecordUpdateCommand appends the ledger event for an update command the owner
-// gave a worker from the dashboard (D-056): worker.update_requested for an
-// install, worker.update_checked for a check. The payload holds the account
-// and the request id, never a binary, a URL or the worker's reply.
-func (s *Service) RecordUpdateCommand(ctx context.Context, workerID, accountID, requestID string, install bool) error {
-	typ := events.WorkerUpdateChecked
-	if install {
-		typ = events.WorkerUpdateRequested
+// RecordWorkerControl appends the ledger event typ for a command the owner
+// gave a worker from the dashboard (D-056, D-057), such as
+// worker.update_requested, with the account, the request id and extra in
+// its payload; never a binary, a URL or the worker's reply.
+func (s *Service) RecordWorkerControl(ctx context.Context, workerID, accountID, requestID string, typ events.Type, extra map[string]any) error {
+	payload := map[string]any{"account_id": accountID, "request_id": requestID}
+	for k, v := range extra {
+		payload[k] = v
 	}
 	now := s.clock.Now()
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
-		return tx.AppendEvents(ctx, events.New(typ, events.SubjectWorker, workerID, now, map[string]any{
-			"account_id": accountID, "request_id": requestID,
-		}))
+		return tx.AppendEvents(ctx, events.New(typ, events.SubjectWorker, workerID, now, payload))
 	})
 	if err != nil {
 		return fmt.Errorf("record %s for worker %s: %w", typ, workerID, err)

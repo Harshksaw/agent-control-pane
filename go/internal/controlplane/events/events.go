@@ -68,6 +68,15 @@ const (
 	WorkerUpdateChecked   Type = "worker.update_checked"
 	WorkerUpdateRequested Type = "worker.update_requested"
 
+	// Worker controls from the dashboard (D-057), recorded when the owner
+	// asks, before the worker answers. payload: account_id, request_id, and
+	// enabled (auto_update_changed). end_all_requested's payload is
+	// account_id, ended and skipped (counts); each session it ends also
+	// records its own terminal_session.end_requested.
+	WorkerAutoUpdateChanged Type = "worker.auto_update_changed"
+	WorkerRestartRequested  Type = "worker.restart_requested"
+	WorkerEndAllRequested   Type = "worker.end_all_requested"
+
 	// Supervised runs (proposed). The timeline of one execution, numbered
 	// by its worker (SubjectSeq), except CancelRequested, which the control
 	// plane records. Tool output bodies and intermediate agent messages are
