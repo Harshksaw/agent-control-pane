@@ -324,12 +324,20 @@ func joinWorker(t *testing.T, cp *controlPlane, code string) daemon.Config {
 // startWorker runs `ro-worker` with cfg until the test ends or stop.
 func startWorker(t *testing.T, cfg daemon.Config) *workerProc {
 	t.Helper()
+	return startWorkerOn(t, cfg, sessiontest.NewBackend([]byte(scrollback)))
+}
+
+// startWorkerOn is startWorker with the terminal on backend, which may be
+// one an earlier worker process left running, as tmux keeps a session
+// across a restart.
+func startWorkerOn(t *testing.T, cfg daemon.Config, backend *sessiontest.Backend) *workerProc {
+	t.Helper()
 	id, err := daemon.ResolveWorkerID(cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	w := &workerProc{ID: id, backend: sessiontest.NewBackend([]byte(scrollback)), done: make(chan error, 1), cancel: cancel}
+	w := &workerProc{ID: id, backend: backend, done: make(chan error, 1), cancel: cancel}
 	go func() { w.done <- daemon.RunWithBackend(ctx, cfg, quiet, w.backend) }()
 	t.Cleanup(func() {
 		cancel()

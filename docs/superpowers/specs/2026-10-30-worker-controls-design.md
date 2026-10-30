@@ -1,7 +1,8 @@
 # Worker controls: auto-update on/off, restart worker, end all agents — Design
 
 Date: 2026-10-30. Decision: D-057. Status: **approved 30 Oct**; the owner
-accepted all three proposals in §8. This is W-8 of
+accepted all three proposals in §8. W-8a to W-8e built (backend and e2e);
+W-8f and W-8g next. This is W-8 of
 `2026-10-29-worker-control-panel-design.md`.
 
 On 30 Oct the owner chose three controls for the worker panel: an auto-update
@@ -149,15 +150,31 @@ is disabled with N = 0 or while the worker is offline.
 
 Claude Code builds all of W-8, the UI included (D-037).
 
-| # | Task |
-|---|---|
-| W-8a | Protocol: the two new modes, `auto_update_locked`, `WorkerRestart`, `WorkerRestartReply`, the two features. `buf breaking` green |
-| W-8b | Worker: the `auto-update` state file and precedence, live change in `Updater`; tests for locked, on, off and file missing |
-| W-8c | Worker: `WorkerRestart`, busy refusal, `ErrRestart` to `reexec`; test that tmux sessions are re-announced |
-| W-8d | Control plane: the three routes, `update.auto_update_locked`, rate limit, ledger events, OpenAPI, `@ro/api-client` |
-| W-8e | e2e: toggle (including locked), restart with a session that survives, end all with one slot busy |
-| W-8f | Panel: the switch, Restart worker, End all agents, every state in words; vitest and Playwright |
-| W-8g | Docs: the guide's updating page and a new "Controlling a worker" section |
+| # | Task | Done |
+|---|---|---|
+| W-8a | Protocol: the two new modes, `auto_update_locked`, `WorkerRestart`, `WorkerRestartReply`, the two features. `buf breaking` green | [x] |
+| W-8b | Worker: the `auto-update` state file and precedence, live change in `Updater`; tests for locked, on, off and file missing | [x] |
+| W-8c | Worker: `WorkerRestart`, busy refusal, `ErrRestart` to `reexec`; test that tmux sessions are re-announced | [x] |
+| W-8d | Control plane: the three routes, `update.auto_update_locked`, rate limit, ledger events, OpenAPI, `@ro/api-client` | [x] |
+| W-8e | e2e: toggle (including locked), restart with a session that survives, end all with one slot busy | [x] |
+| W-8f | Panel: the switch, Restart worker, End all agents, every state in words; vitest and Playwright | [ ] |
+| W-8g | Docs: the guide's updating page and a new "Controlling a worker" section | [ ] |
+
+As built (W-8a to W-8e), beyond the text above:
+
+- `UpdateInfo` also carries `can_set_auto_update` and `can_restart`, from
+  the worker's connection, so the panel can disable each control for an
+  older worker (or a Windows one, for restart) without guessing.
+- The worker also refuses a restart, with "an update is being installed",
+  while it downloads or swaps in a release.
+- The switch answers `502 not_saved` when the worker could not write its
+  setting (it then changes nothing). A setting file holding neither `on`
+  nor `off` is reported in the worker's log and read as no file (on).
+- The restart's request id uses the update requests' `ureq_` prefix; the
+  limit of one a minute counts a restart the worker accepted, or one it
+  did not answer in time, but not a refusal or one that never reached it.
+- End all also skips, without failing, a tab that ended meanwhile
+  (`not_live`) or whose worker went away meanwhile (`worker_offline`).
 
 W-8a to W-8e first in one PR, then W-8f and W-8g in a second.
 
