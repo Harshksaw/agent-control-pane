@@ -101,10 +101,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 		updateControl = updates.New(func(ctx context.Context, workerID, accountID string) error {
 			_, err := svc.Get(ctx, workerID, accountID)
 			return err
-		}, func(ctx context.Context, workerID, accountID, requestID string, mode updates.Mode) error {
-			typ, extra := updates.EventFor(mode)
-			return svc.RecordWorkerControl(ctx, workerID, accountID, requestID, typ, extra)
-		}, reg, 200*time.Millisecond, log)
+		}, svc.RecordWorkerControl, reg, 200*time.Millisecond, log)
 		d.Updates = updates.NewEndpoints(updateControl, log)
 	}
 	var usageStore *usage.Store

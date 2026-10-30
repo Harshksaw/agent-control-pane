@@ -141,9 +141,9 @@ type Conns interface {
 // belongs to the account.
 type OwnerCheck func(ctx context.Context, workerID, accountID string) error
 
-// Recorder appends the ledger event for a command the owner gave, before it
-// is sent. A failure means nothing was sent.
-type Recorder func(ctx context.Context, workerID, accountID, requestID string, mode Mode) error
+// Recorder appends a ledger event about a worker, with the account and the
+// request id and extra in its payload: workers.Service.RecordWorkerControl.
+type Recorder func(ctx context.Context, workerID, accountID, requestID string, typ events.Type, extra map[string]any) error
 
 // Service relays update commands and remembers each connected worker's latest
 // status.
@@ -280,8 +280,9 @@ func withControls(i Info, c gateway.Controls) *Info {
 
 // Command asks the worker to check, install, or turn auto-update on or off,
 // and returns what the worker answers. The owner is checked first, the
-// ledger records the command before it is sent, and one command per worker
-// waits at a time. The switch answers ErrLocked when RO_AUTO_UPDATE=off
+// ledger records the command before it is sent (and, for the switch, the
+// worker's answer once it comes), and one command per worker waits at a
+// time. The switch answers ErrLocked when RO_AUTO_UPDATE=off
 // holds the worker, with the worker's state.
 func (s *Service) Command(ctx context.Context, accountID, workerID string, mode Mode) (Info, error) {
 	if mode == Restart {
@@ -314,7 +315,7 @@ func (s *Service) Command(ctx context.Context, accountID, workerID string, mode 
 	}()
 
 	id := ids.New(ids.UpdateRequest)
-	if err := s.record(ctx, workerID, accountID, id, mode); err != nil {
+	if err := s.recordRequest(ctx, workerID, accountID, id, mode); err != nil {
 		return Info{}, err
 	}
 	// The command is sent and its waiter registered in one step under the
@@ -358,6 +359,9 @@ func (s *Service) Command(ctx context.Context, accountID, workerID string, mode 
 			return Info{}, ErrWorkerOffline // the connection ended first
 		}
 		info := *withControls(infoOf(st, s.now()), c)
+		if setting {
+			s.recordSwitch(ctx, workerID, accountID, id, mode == AutoUpdateOn, st)
+		}
 		switch {
 		case !setting:
 		case st.GetAutoUpdateLocked():
@@ -417,7 +421,7 @@ func (s *Service) Restart(ctx context.Context, accountID, workerID string) (stri
 	}
 
 	id := ids.New(ids.UpdateRequest)
-	if err := s.record(ctx, workerID, accountID, id, Restart); err != nil {
+	if err := s.recordRequest(ctx, workerID, accountID, id, Restart); err != nil {
 		giveBack()
 		return "", err
 	}
@@ -487,16 +491,41 @@ func modeProto(m Mode) workerv1.UpdateCommand_Mode {
 	return workerv1.UpdateCommand_MODE_CHECK
 }
 
-// EventFor is the ledger event a Recorder writes for mode, and what its
-// payload holds beyond the account and the request id: worker.update_checked,
-// worker.update_requested (D-056), worker.auto_update_changed with enabled,
-// or worker.restart_requested (D-057).
+// recordRequest records what the owner asked for, before it is sent. A
+// failure means nothing is sent.
+func (s *Service) recordRequest(ctx context.Context, workerID, accountID, requestID string, mode Mode) error {
+	typ, extra := EventFor(mode)
+	return s.record(ctx, workerID, accountID, requestID, typ, extra)
+}
+
+// recordSwitch records the worker's answer to the auto-update switch:
+// worker.auto_update_changed with the setting the worker reports, what was
+// asked, and whether the machine locked it. The worker has acted whether or
+// not the ledger takes it, so a failure is logged and the answer stands.
+func (s *Service) recordSwitch(ctx context.Context, workerID, accountID, requestID string, requested bool, st *workerv1.UpdateStatus) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.timeout)
+	defer cancel()
+	err := s.record(ctx, workerID, accountID, requestID, events.WorkerAutoUpdateChanged, map[string]any{
+		"enabled": st.GetAutoUpdate(), "requested": requested, "locked": st.GetAutoUpdateLocked(),
+	})
+	if err != nil {
+		s.log.Error("the worker's auto-update answer was not recorded", slog.String(logging.WorkerID, workerID),
+			slog.String("request_id", requestID), slog.Any("error", err))
+	}
+}
+
+// EventFor is the ledger event recorded for mode before the command is sent,
+// and what its payload holds beyond the account and the request id:
+// worker.update_checked, worker.update_requested (D-056),
+// worker.auto_update_requested with requested, or worker.restart_requested
+// (D-057). The switch's answer is recorded apart, as
+// worker.auto_update_changed.
 func EventFor(mode Mode) (events.Type, map[string]any) {
 	switch mode {
 	case Install:
 		return events.WorkerUpdateRequested, nil
 	case AutoUpdateOn, AutoUpdateOff:
-		return events.WorkerAutoUpdateChanged, map[string]any{"enabled": mode == AutoUpdateOn}
+		return events.WorkerAutoUpdateRequested, map[string]any{"requested": mode == AutoUpdateOn}
 	case Restart:
 		return events.WorkerRestartRequested, nil
 	}

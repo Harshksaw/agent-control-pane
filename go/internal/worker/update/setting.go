@@ -22,22 +22,25 @@ const maxSettingBytes = 64
 var ErrAutoUpdateLocked = errors.New("auto-update is turned off on the machine (RO_AUTO_UPDATE=off)")
 
 // LoadAutoUpdate reads the setting in dir. With no file it is on, D-033's
-// default. A file that holds neither "on" nor "off" is an error, and on is
-// returned with it, so the caller can report it and carry on.
+// default. A file that is there but cannot be read (permissions, a
+// directory, an empty file) or holds neither "on" nor "off" is an error,
+// and off is returned with it: the owner may have turned it off, and an
+// unreadable "off" must not install updates again (#121 LOW-2). The caller
+// reports the error and carries on.
 func LoadAutoUpdate(dir string) (on bool, err error) {
 	f, err := os.Open(filepath.Join(dir, AutoUpdateFile))
 	if errors.Is(err, fs.ErrNotExist) {
 		return true, nil
 	}
 	if err != nil {
-		return true, err
+		return false, err
 	}
 	defer f.Close()
 	b := make([]byte, maxSettingBytes+1)
 	n, err := f.Read(b)
 	if err != nil && n == 0 {
 		// An empty file reads as io.EOF: as unreadable as any other.
-		return true, fmt.Errorf("%s is empty or unreadable: %w", AutoUpdateFile, err)
+		return false, fmt.Errorf("%s is empty or unreadable: %w", AutoUpdateFile, err)
 	}
 	switch strings.TrimSpace(string(b[:n])) {
 	case "on":
@@ -45,7 +48,7 @@ func LoadAutoUpdate(dir string) (on bool, err error) {
 	case "off":
 		return false, nil
 	}
-	return true, fmt.Errorf("%s holds neither on nor off", AutoUpdateFile)
+	return false, fmt.Errorf("%s holds neither on nor off", AutoUpdateFile)
 }
 
 // SaveAutoUpdate records the setting in dir through a temporary file and a

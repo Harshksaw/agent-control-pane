@@ -63,7 +63,11 @@ type Config struct {
 	// AutoUpdateLocked is RO_AUTO_UPDATE=off on the machine: auto-update is
 	// off whatever AutoUpdateOff says, and SetAutoUpdate refuses (D-057).
 	AutoUpdateLocked bool
-	GOOS, GOARCH     string
+	// SettingUnreadable means the setting file is there but could not be
+	// read, so AutoUpdateOff is set to be safe; the status gives
+	// ReasonSettingUnreadable until SetAutoUpdate saves a new one.
+	SettingUnreadable bool
+	GOOS, GOARCH      string
 	// Keys are the trusted release keys; with none, nothing is installed.
 	Keys []ed25519.PublicKey
 	// Busy reports whether a supervised execution is running. Optional.
@@ -81,15 +85,17 @@ type Updater struct {
 	// setMu keeps SetAutoUpdate's file and memory in step.
 	setMu sync.Mutex
 
-	mu       sync.Mutex
-	autoOff  bool // auto-update is off: the setting, or the machine's lock
-	running  bool // a download or swap is in progress
-	applied  bool // swapped in; waiting for the restart
-	timer    *time.Timer
-	reported map[string]bool // reasons already logged, so reconnects stay quiet
-	offered  string          // the release the last welcome offered
-	status   Status
-	watch    func(Status)
+	mu      sync.Mutex
+	autoOff bool // auto-update is off: the setting, or the machine's lock
+	// unreadable: autoOff because the setting file could not be read.
+	unreadable bool
+	running    bool // a download or swap is in progress
+	applied    bool // swapped in; waiting for the restart
+	timer      *time.Timer
+	reported   map[string]bool // reasons already logged, so reconnects stay quiet
+	offered    string          // the release the last welcome offered
+	status     Status
+	watch      func(Status)
 }
 
 // New returns an Updater. ready is called once, after a new binary has been
@@ -99,7 +105,8 @@ func New(ctx context.Context, cfg Config, ready func(version string)) *Updater {
 	if cfg.Client == nil {
 		cfg.Client = &http.Client{Timeout: 10 * time.Minute}
 	}
-	u := &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{}, autoOff: cfg.AutoUpdateOff || cfg.AutoUpdateLocked}
+	u := &Updater{cfg: cfg, ctx: ctx, ready: ready, reported: map[string]bool{},
+		autoOff: cfg.AutoUpdateOff || cfg.AutoUpdateLocked, unreadable: cfg.SettingUnreadable && !cfg.AutoUpdateLocked}
 	u.set(PhaseUpToDate, "")
 	return u
 }
@@ -175,8 +182,15 @@ func (u *Updater) notify() {
 	}
 }
 
+// ReasonSettingUnreadable is the status's reason while auto-update is off
+// because its setting file could not be read. It names no path.
+const ReasonSettingUnreadable = "the auto-update setting on this machine could not be read, so auto-update is off; set it again from the dashboard"
+
 // set records the status; the caller holds u.mu.
 func (u *Updater) set(p Phase, reason string) {
+	if reason == "" && u.unreadable && (p == PhaseUpToDate || p == PhaseAutoUpdateOff) {
+		reason = ReasonSettingUnreadable
+	}
 	u.status = Status{Phase: p, Current: u.cfg.Current, Offered: u.offered, Reason: reason,
 		AutoUpdate: !u.autoOff, AutoUpdateLocked: u.cfg.AutoUpdateLocked}
 }
@@ -198,6 +212,14 @@ func (u *Updater) SetAutoUpdate(on bool) error {
 	}
 	u.mu.Lock()
 	u.autoOff = !on
+	if u.unreadable {
+		// The file is good again; Recheck below reports afresh, and a
+		// status it leaves alone (downloading) loses the old reason here.
+		u.unreadable = false
+		if u.status.Reason == ReasonSettingUnreadable {
+			u.status.Reason = ""
+		}
+	}
 	u.mu.Unlock()
 	u.cfg.Log.Info("auto-update changed from the dashboard", slog.Bool("enabled", on))
 	u.Recheck(false)

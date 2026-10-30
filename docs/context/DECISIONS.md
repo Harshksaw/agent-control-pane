@@ -1405,6 +1405,12 @@ the same day with all three proposals accepted:
   for each live session, the main slot included. There is no protocol change.
 - **Not part of W-8:** changing or restarting one agent. Each tab's menu
   already does that (P8).
+- **Turning auto-update off stops nothing already downloading** (owner, 30
+  Oct, #121 LOW-4, option (a) in #122). The download finishes, the verified
+  release goes in and the worker restarts, whether auto-update or Update
+  now started it; the panel shows `downloading` next to the switch. Every
+  later update waits. Rules out cancelling an in-flight install from the
+  switch.
 - **Built by Claude Code, UI included (D-037).**
 
 **Why:** the owner has no access to the machines (D-056), and stopping a

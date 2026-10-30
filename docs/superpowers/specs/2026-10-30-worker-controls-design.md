@@ -71,8 +71,12 @@ updates, and it goes away when the state directory does.
 to the existing `/update/check` and `/update/install`. It returns the new
 update state, or `409 locked` when the machine has `RO_AUTO_UPDATE=off`.
 `Worker.update` gains `auto_update_locked`. It uses the same relay and the
-same one-in-flight rule as the update routes. A new ledger event
-`worker.auto_update_changed` records `enabled`.
+same one-in-flight rule as the update routes. Two new ledger events:
+`worker.auto_update_requested` records `requested` before the command is sent,
+and `worker.auto_update_changed` records the worker's answer once it comes
+(`enabled` as the worker reports it, `requested`, `locked`); with no answer,
+only the request is recorded (#121 LOW-3). A setting file that is there but
+cannot be read counts as off, and the status's reason says so (#121 LOW-2).
 
 **Update now** keeps working while auto-update is off (D-056 unchanged).
 
