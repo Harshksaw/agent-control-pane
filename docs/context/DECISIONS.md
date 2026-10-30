@@ -1421,20 +1421,23 @@ path, binary, URL or version; restarting a worker that does not answer
 ## D-058 · 2026-10-30 · ro-worker reads today's AI usage itself; CodeBurn stays optional, for plan windows
 
 Amends D-053. The owner approved the design on 30 Oct and answered its three
-questions. Spec: `docs/superpowers/specs/2026-10-30-native-usage-reader-design.md`.
+questions, and two more after N0's findings
+(`docs/research/2026-10-30-native-usage-reader-formats.md`). Spec: `docs/superpowers/specs/2026-10-30-native-usage-reader-design.md`.
 
 - **A reader inside `ro-worker`** (`reader = "native"`) reads the agents' own
   files for today's tokens, calls, sessions, cache hit and API-equivalent
   cost: Claude Code's JSONL and Codex's rollouts, and OpenCode through its
   own `opencode stats --json`. It ships in the signed binary, so auto-update
   brings it, and there is nothing to install or consent to.
-- **Plan windows still come from CodeBurn** when it is on PATH
-  (`RO_USAGE_READER=auto`, the default); otherwise they are unavailable. No
-  credentials are read for them.
-- **Cost comes from a price table in the binary,** updated by hand at each
-  release, with a test that every model in the fixtures has a price. An
-  unknown model's tokens count but its cost does not, and the report says so
-  (`cost_incomplete`).
+- **Plan windows:** Codex's are read natively from its rollouts'
+  `rate_limits`. Claude Code's and OpenCode's come from CodeBurn when it is
+  on PATH (`RO_USAGE_READER=auto`, the default), else they are unavailable.
+  No credentials are read for any of them.
+- **Cost:** for Claude Code and Codex, from a price table in the binary,
+  updated by hand at each release, with a test that every model in the
+  fixtures has a price. An unknown model's tokens count but its cost does
+  not, and the report says so (`cost_incomplete`). **OpenCode's cost is
+  OpenCode's own,** which knows its free models.
 - **Unchanged from D-053:** latest only, no table, numbers only leave the
   machine (no paths, project, session or model names).
 - **N0 first:** the formats are undocumented, so real samples and their
@@ -1443,6 +1446,6 @@ questions. Spec: `docs/superpowers/specs/2026-10-30-native-usage-reader-design.m
 **Why:** a worker without Node or the installer's yes never reports usage,
 and updating the worker does not fix it. **Rules out:** a SQLite driver in
 `ro-worker` and reading OpenCode's database; reading credentials or the
-providers' usage endpoints for plan windows; guessing a price; parsing
-terminal output for usage.
+providers' usage endpoints for plan windows; guessing a price, or pricing a
+model OpenCode itself prices; parsing terminal output for usage.
 
