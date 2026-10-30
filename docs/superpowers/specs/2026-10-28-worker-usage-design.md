@@ -1,7 +1,7 @@
 # AI usage on every worker — Design
 
 Date: 2026-10-28. Decision: D-053. Backend and UI by Claude Code (D-037).
-Status: U1–U3 and U6 built; U4 (web) and U5 (installer step) next. The owner chose, on 28 Oct: CodeBurn optional and
+Status: built (U1–U6). The owner chose, on 28 Oct: CodeBurn optional and
 detected, the latest numbers only (no history), per worker and agent.
 
 ## 1. Goal
@@ -302,8 +302,8 @@ One PR each, in this order:
       `@ro/api-client` regenerated. Tests: an unknown agent dropped, caps,
       kept after disconnect, removed with the worker, another owner can't
       see it.
-- [ ] U4 Web: §4.5, with its vitest and Playwright suite.
-- [ ] U5 Installer menu step (§4.6) and the install guide's note on what
+- [x] U4 Web: §4.5, with its vitest and Playwright suite.
+- [x] U5 Installer step (§4.6, in `scripts/install.sh`, which draws the menus through `ro-worker ui confirm`) and the install guide's note on what
       CodeBurn reads.
 - [x] U6 E2E (`go/internal/e2e`): a real worker with the fake `codeburn`
       reaches `GET /api/v1/workers` with `status: ok` and the figures.
