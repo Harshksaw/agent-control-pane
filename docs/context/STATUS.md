@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-29 (**production** runs `3373252` or later (deployed automatically; #106–#118 merged; `main` green when last seen). **v0.4.0 is tagged**; the VPS release of it was not confirmed. **#118 (worker control panel, D-056) is merged:** workers need a release that contains it. **Owner's next:** tag `v0.5.0` on a green `main` (Claude Code's tag push is refused; the GitHub release page works), update each worker once on its machine (run the install command again), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** per-worker AI usage (D-053): U1–U6 are built and in #120 (protocol, worker, control plane, API, dashboard, installer step, e2e); W-8 (agent controls in the panel; needs its own spec), then the Home agent (H0 needs the owner's go-ahead). F6 (file browser docs) is done)
+Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#120 merged; `main@11dc3da` green). **v0.4.0 is tagged** (on `d05bba4`); the VPS release of it was not confirmed. **#118 (worker control panel, D-056) and #120 (per-worker AI usage, D-053, U1–U6) are merged:** workers need a release that contains them. **Owner's next:** tag `v0.5.0` on `11dc3da` (`git tag -a v0.5.0 11dc3da -m v0.5.0 && git push origin v0.5.0`; Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** W-8 (worker panel: auto-update toggle and worker restart; agent change and restart already exist in each tab's menu, P8), waiting on the owner's scope; then the Home agent (H0 needs the owner's go-ahead))
 
 ## Where we are
 
@@ -108,19 +108,18 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 (`ui/mobile-responsive`), and the rest was older than `main` (it lacked
 #92).
 
-**Branches (23 Oct):** 47 merged local branches deleted with `git branch -d`.
-- Open PRs: none. #91, #93, #94, #95, #96 and #97 merged 24 Oct (night).
+**Branches and worktrees (30 Oct):** all 18 extra worktrees removed (each clean
+and merged; challenge reports for #106 and #109 copied to the untracked
+`backups/challenge-reports/`) and 34 merged local branches deleted with
+`git branch -d`. The superseded branches listed on 23 Oct are gone locally.
+- Open PRs: none.
 - Kept: `runs/a8-service` (WIP, see Open work).
-- Superseded, waiting for the owner to force-delete (`git branch -D`; the
-  permission check refuses it): `ui/mobile-responsive` (in `main`; local
-  copy ahead of its GitHub copy), `ci/release-packages` (#58),
-  `ci/harden-workflow` (Actions retired, D-036), `ui/radix-primitives` and
-  `stash@{2}` (#56), `runs/a6-with-a5-fix` (content in `main`).
 - Unique commits, owner to decide: `fix/real-test-inconclusive` (3-line
   ACP experiment test fix), `ci/cd-hardening-design` (plan doc, likely
   superseded by D-040/D-041), `release/github-publish-design` (Codex's
   dual-destination release design; D-020 rules out GitHub Releases for
-  now), `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
+  now), `ui/dashboard-visibility-blue-accents` (one commit after #72
+  merged), `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
 - Merged heads still on GitHub, to delete (`git push origin --delete`):
   `deploy/auto-main`, `fix/executor-recovery-release`,
   `fix/executor-stop-lifecycle`, `fix/runs-a3-tenancy`,
@@ -172,9 +171,9 @@ that unnecessary.
    `main@78dd1b8`. Left for the owner: replace the classic token; delete
    the GitHub secrets, variables and `downloads` environment.
 4. **Automatic deploys work** (`888c4d2` at 10:40 and `78dd1b8` at 11:37 on
-   29 Oct). **v0.4.0 is next:** `git tag -a v0.4.0 3373252 && git push
-   origin v0.4.0` (the owner; Claude Code's push was refused). Workers then
-   get parallel terminals (D-035) and self-update.
+   29 Oct). **v0.4.0 tagged** on `d05bba4`. **v0.5.0 is next**, on
+   `11dc3da` (the owner; Claude Code's push is refused), so workers get the
+   update panel (D-056) and AI usage (D-053).
 5. **The agent's environment (Claude Code): #96 `fix/agent-env-credentials` merged 24 Oct** (head `eaf1520`; D-045 recorded on `main`; first challenge PASS with two MEDIUMs, fixed; second challenge PASS on `129b58c`, every fix killed by a test in CI's clean env; `eaf1520` adds `DOCKER_AUTH_CONFIG` from CodeRabbit): strip
    `SSH_AUTH_SOCK`, forge tokens and the user bus from supervised
    executions (A5-4). Then the credential-boundary design (#41-2: files
