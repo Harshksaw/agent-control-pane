@@ -1429,10 +1429,13 @@ questions, and two more after N0's findings
   cost: Claude Code's JSONL and Codex's rollouts, and OpenCode through its
   own `opencode stats --json`. It ships in the signed binary, so auto-update
   brings it, and there is nothing to install or consent to.
-- **Plan windows:** Codex's are read natively from its rollouts'
-  `rate_limits`. Claude Code's and OpenCode's come from CodeBurn when it is
-  on PATH (`RO_USAGE_READER=auto`, the default), else they are unavailable.
-  No credentials are read for any of them.
+- **Plan windows:** from CodeBurn when it is on PATH
+  (`RO_USAGE_READER=auto`, the default), since they are the account's and it
+  reads them live. Without it, Codex's come from its newest rollout's
+  `rate_limits`, with the time they are as of (`quota_as_of_unix_ms`), and
+  Claude Code's and OpenCode's are unavailable. No credentials are read for
+  any of them. (Owner, 30 Oct, after N2 found a rollout's limits can be
+  older than the account's.)
 - **Cost:** for Claude Code and Codex, from a price table in the binary,
   updated by hand at each release, with a test that every model in the
   fixtures has a price. An unknown model's tokens count but its cost does

@@ -28,13 +28,19 @@ today, with `reader = "native"` and `reader_version` = the `ro-worker`
 version. Per worker and agent, latest only, no history, no table (D-053
 unchanged).
 
-**Plan windows, per agent** (owner, §7.2 and §7.4). No credentials are read
+**Plan windows, per agent** (owner, §7.2, §7.4 and §7.6). No credentials are read
 for any of them:
 
-- **Codex: native.** Every token event in a Codex rollout carries
+- **Codex: from CodeBurn when it is on PATH, otherwise native, with the time
+  they are as of.** Every token event in a Codex rollout carries
   `rate_limits` (N0): `primary` and `secondary`, each with `used_percent`,
-  `window_minutes` and `resets_at`, plus `plan_type`. The reader reports the
-  latest event's as two `QuotaWindow`s and the plan. It takes the newest
+  `window_minutes` and `resets_at`, plus `plan_type`. But plan limits belong
+  to the account, and a rollout knows them only as of Codex's last call on
+  this machine: in N2 the newest rollout said Weekly 1 % while CodeBurn,
+  which reads them live, said 2 % and a fresh 5-hour window at 8 %. So
+  CodeBurn's are used when it is installed. Without it, the reader reports
+  the latest event's as two `QuotaWindow`s and the plan, with
+  `quota_as_of_unix_ms` (§5) set to that event's time. It takes the newest
   rollout even when Codex was not used today, since a weekly window outlasts
   the day, and drops any window whose `resets_at` has passed.
 - **Claude Code: from CodeBurn** in `auto` mode, when it is on PATH. Claude
@@ -111,12 +117,19 @@ names, and the rules that make the totals match CodeBurn's:
 
 ## 5. Protocol (additive only)
 
-No new messages. `UsageReport.reader` gains the value `native`. One field:
-`UsageReport.Today.cost_incomplete` (`bool`, field 9). It is phrased as
-*incomplete* so that its default, false, keeps every CodeBurn report and every
-older worker reading as complete. `buf breaking` must stay green. The control
-plane passes it through, and the dashboard shows "cost incomplete" when it is
-set.
+No new messages. `UsageReport.reader` gains the value `native`. Two fields:
+
+- `UsageReport.Today.cost_incomplete` (`bool`, field 9). It is phrased as
+  *incomplete* so that its default, false, keeps every CodeBurn report and
+  every older worker reading as complete. The dashboard shows "cost
+  incomplete" when it is set.
+- `UsageReport.AgentUsage.quota_as_of_unix_ms` (`int64`, field 6): when the
+  plan windows were last reported by their source, for windows read from an
+  agent's file (Codex without CodeBurn). 0 means read live, so every
+  CodeBurn report and every older worker means "now". The dashboard shows
+  "as of" with the time when it is set.
+
+`buf breaking` must stay green. The control plane passes both through.
 
 ## 6. Tasks
 
@@ -127,10 +140,10 @@ set.
 | N2 | Codex parser and fixtures, and its plan windows from `rate_limits` |
 | N3 | OpenCode through `opencode stats --standalone --json`, with its own cost |
 | N4 | Incremental scan, today filter, dedupe, bounds; race-clean |
-| N5 | Price table (Claude Code, Codex) and `cost_incomplete`; the source interface and `RO_USAGE_READER`; Claude Code's and OpenCode's plan windows from CodeBurn in `auto` |
+| N5 | Price table (Claude Code, Codex) and `cost_incomplete`; the source interface and `RO_USAGE_READER`; plan windows from CodeBurn in `auto`, Codex's native ones with `quota_as_of_unix_ms` when CodeBurn is absent |
 | N6 | e2e with fixture homes; the installer stops presenting CodeBurn as needed (still optional, for plan windows); docs |
 
-## 7. Decisions (answered by the owner, 30 Oct; 4 and 5 after N0)
+## 7. Decisions (answered by the owner, 30 Oct; 4 and 5 after N0, 6 after N2)
 
 1. **OpenCode:** through `opencode stats --days 0 --json --cost`, not a
    SQLite driver. Rules out adding a SQLite dependency to `ro-worker` and
@@ -144,6 +157,10 @@ set.
    Claude Code's and OpenCode's still come from CodeBurn when it is
    installed.
 5. **OpenCode's cost is OpenCode's own** `cost`, not the price table.
+6. **Codex's plan windows prefer CodeBurn** when it is installed, since they
+   are the account's and CodeBurn reads them live. Without it they come
+   from the newest rollout, with the time they are as of
+   (`quota_as_of_unix_ms`), so the panel can say how old they are. Narrows 4.
 
 ## 8. Risks
 
