@@ -120,11 +120,12 @@ and merged; challenge reports for #106 and #109 copied to the untracked
   dual-destination release design; D-020 rules out GitHub Releases for
   now), `ui/dashboard-visibility-blue-accents` (one commit after #72
   merged), `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
-- Merged heads still on GitHub, to delete (`git push origin --delete`):
-  `deploy/auto-main`, `fix/executor-recovery-release`,
-  `fix/executor-stop-lifecycle`, `fix/runs-a3-tenancy`,
-  `fix/terminals-command-race`, `ui/mobile-responsive`,
-  `ui/terminal-copy-links`. (#122's and #123's branches deleted 30 Oct.)
+- Merged heads on GitHub: none left. Deleted 30 Oct at the owner's
+  go-ahead, each checked to be in `main` with its PR merged into `main`:
+  `deploy/auto-main` (#89), `fix/executor-recovery-release` (#90),
+  `fix/executor-stop-lifecycle` (#87), `fix/runs-a3-tenancy` (#85),
+  `fix/terminals-command-race` (#86), `ui/mobile-responsive` (#88),
+  `ui/terminal-copy-links` (#92), and #122's and #123's branches.
 
 ## Next steps, in order
 
