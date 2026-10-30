@@ -3649,7 +3649,7 @@ func (x *WorkerRestartReply) GetReason() string {
 type UsageReport struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Status UsageReport_Status     `protobuf:"varint,1,opt,name=status,proto3,enum=orchestrator.worker.v1.UsageReport_Status" json:"status,omitempty"`
-	// "codeburn" in v1.
+	// "codeburn", or "native" for the reader inside ro-worker (D-058).
 	Reader        string `protobuf:"bytes,2,opt,name=reader,proto3" json:"reader,omitempty"`
 	ReaderVersion string `protobuf:"bytes,3,opt,name=reader_version,json=readerVersion,proto3" json:"reader_version,omitempty"`
 	// When the worker finished reading.
@@ -3935,8 +3935,12 @@ type UsageReport_AgentUsage struct {
 	// The reader could not read this agent's limits (logged out, the
 	// provider refused, RO_USAGE_QUOTA=off). Today's figures still count.
 	QuotaUnavailable bool `protobuf:"varint,5,opt,name=quota_unavailable,json=quotaUnavailable,proto3" json:"quota_unavailable,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// When the plan windows were last reported by their source, for windows
+	// read from the agent's own file (Codex without CodeBurn, D-058). 0 means
+	// they were read live, as CodeBurn reads them.
+	QuotaAsOfUnixMs int64 `protobuf:"varint,6,opt,name=quota_as_of_unix_ms,json=quotaAsOfUnixMs,proto3" json:"quota_as_of_unix_ms,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UsageReport_AgentUsage) Reset() {
@@ -4004,6 +4008,13 @@ func (x *UsageReport_AgentUsage) GetQuotaUnavailable() bool {
 	return false
 }
 
+func (x *UsageReport_AgentUsage) GetQuotaAsOfUnixMs() int64 {
+	if x != nil {
+		return x.QuotaAsOfUnixMs
+	}
+	return 0
+}
+
 type UsageReport_Today struct {
 	state            protoimpl.MessageState `protogen:"open.v1"`
 	CostUsd          float64                `protobuf:"fixed64,1,opt,name=cost_usd,json=costUsd,proto3" json:"cost_usd,omitempty"`
@@ -4014,8 +4025,12 @@ type UsageReport_Today struct {
 	CacheReadTokens  uint64                 `protobuf:"varint,6,opt,name=cache_read_tokens,json=cacheReadTokens,proto3" json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens uint64                 `protobuf:"varint,7,opt,name=cache_write_tokens,json=cacheWriteTokens,proto3" json:"cache_write_tokens,omitempty"`
 	CacheHitPct      float64                `protobuf:"fixed64,8,opt,name=cache_hit_pct,json=cacheHitPct,proto3" json:"cache_hit_pct,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// Some of the day's calls used a model with no known price: their tokens
+	// count, their cost does not (D-058). Phrased as incomplete so that the
+	// default, false, keeps every older report complete.
+	CostIncomplete bool `protobuf:"varint,9,opt,name=cost_incomplete,json=costIncomplete,proto3" json:"cost_incomplete,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *UsageReport_Today) Reset() {
@@ -4102,6 +4117,13 @@ func (x *UsageReport_Today) GetCacheHitPct() float64 {
 		return x.CacheHitPct
 	}
 	return 0
+}
+
+func (x *UsageReport_Today) GetCostIncomplete() bool {
+	if x != nil {
+		return x.CostIncomplete
+	}
+	return false
 }
 
 type UsageReport_QuotaWindow struct {
@@ -4473,7 +4495,7 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x1a\n" +
 	"\baccepted\x18\x02 \x01(\bR\baccepted\x12\x16\n" +
-	"\x06reason\x18\x03 \x01(\tR\x06reason\"\xb4\b\n" +
+	"\x06reason\x18\x03 \x01(\tR\x06reason\"\x8b\t\n" +
 	"\vUsageReport\x12B\n" +
 	"\x06status\x18\x01 \x01(\x0e2*.orchestrator.worker.v1.UsageReport.StatusR\x06status\x12\x16\n" +
 	"\x06reader\x18\x02 \x01(\tR\x06reader\x12%\n" +
@@ -4481,7 +4503,7 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x11collected_unix_ms\x18\x04 \x01(\x03R\x0fcollectedUnixMs\x12\x10\n" +
 	"\x03day\x18\x05 \x01(\tR\x03day\x12F\n" +
 	"\x06agents\x18\x06 \x03(\v2..orchestrator.worker.v1.UsageReport.AgentUsageR\x06agents\x12\x16\n" +
-	"\x06detail\x18\a \x01(\tR\x06detail\x1a\xf4\x01\n" +
+	"\x06detail\x18\a \x01(\tR\x06detail\x1a\xa2\x02\n" +
 	"\n" +
 	"AgentUsage\x12\x1d\n" +
 	"\n" +
@@ -4489,7 +4511,8 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\x05today\x18\x02 \x01(\v2).orchestrator.worker.v1.UsageReport.TodayR\x05today\x12\x12\n" +
 	"\x04plan\x18\x03 \x01(\tR\x04plan\x12E\n" +
 	"\x05quota\x18\x04 \x03(\v2/.orchestrator.worker.v1.UsageReport.QuotaWindowR\x05quota\x12+\n" +
-	"\x11quota_unavailable\x18\x05 \x01(\bR\x10quotaUnavailable\x1a\x9a\x02\n" +
+	"\x11quota_unavailable\x18\x05 \x01(\bR\x10quotaUnavailable\x12,\n" +
+	"\x13quota_as_of_unix_ms\x18\x06 \x01(\x03R\x0fquotaAsOfUnixMs\x1a\xc3\x02\n" +
 	"\x05Today\x12\x19\n" +
 	"\bcost_usd\x18\x01 \x01(\x01R\acostUsd\x12\x14\n" +
 	"\x05calls\x18\x02 \x01(\x04R\x05calls\x12\x1a\n" +
@@ -4498,7 +4521,8 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\routput_tokens\x18\x05 \x01(\x04R\foutputTokens\x12*\n" +
 	"\x11cache_read_tokens\x18\x06 \x01(\x04R\x0fcacheReadTokens\x12,\n" +
 	"\x12cache_write_tokens\x18\a \x01(\x04R\x10cacheWriteTokens\x12\"\n" +
-	"\rcache_hit_pct\x18\b \x01(\x01R\vcacheHitPct\x1ai\n" +
+	"\rcache_hit_pct\x18\b \x01(\x01R\vcacheHitPct\x12'\n" +
+	"\x0fcost_incomplete\x18\t \x01(\bR\x0ecostIncomplete\x1ai\n" +
 	"\vQuotaWindow\x12\x14\n" +
 	"\x05label\x18\x01 \x01(\tR\x05label\x12\x19\n" +
 	"\bused_pct\x18\x02 \x01(\x01R\ausedPct\x12)\n" +

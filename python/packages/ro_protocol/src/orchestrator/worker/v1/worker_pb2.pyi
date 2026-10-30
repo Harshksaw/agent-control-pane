@@ -627,12 +627,14 @@ class UsageReport(_message.Message):
         PLAN_FIELD_NUMBER: _ClassVar[int]
         QUOTA_FIELD_NUMBER: _ClassVar[int]
         QUOTA_UNAVAILABLE_FIELD_NUMBER: _ClassVar[int]
+        QUOTA_AS_OF_UNIX_MS_FIELD_NUMBER: _ClassVar[int]
         agent_type: str
         today: UsageReport.Today
         plan: str
         quota: _containers.RepeatedCompositeFieldContainer[UsageReport.QuotaWindow]
         quota_unavailable: bool
-        def __init__(self, agent_type: _Optional[str] = ..., today: _Optional[_Union[UsageReport.Today, _Mapping]] = ..., plan: _Optional[str] = ..., quota: _Optional[_Iterable[_Union[UsageReport.QuotaWindow, _Mapping]]] = ..., quota_unavailable: _Optional[bool] = ...) -> None: ...
+        quota_as_of_unix_ms: int
+        def __init__(self, agent_type: _Optional[str] = ..., today: _Optional[_Union[UsageReport.Today, _Mapping]] = ..., plan: _Optional[str] = ..., quota: _Optional[_Iterable[_Union[UsageReport.QuotaWindow, _Mapping]]] = ..., quota_unavailable: _Optional[bool] = ..., quota_as_of_unix_ms: _Optional[int] = ...) -> None: ...
     class Today(_message.Message):
         __slots__ = ()
         COST_USD_FIELD_NUMBER: _ClassVar[int]
@@ -643,6 +645,7 @@ class UsageReport(_message.Message):
         CACHE_READ_TOKENS_FIELD_NUMBER: _ClassVar[int]
         CACHE_WRITE_TOKENS_FIELD_NUMBER: _ClassVar[int]
         CACHE_HIT_PCT_FIELD_NUMBER: _ClassVar[int]
+        COST_INCOMPLETE_FIELD_NUMBER: _ClassVar[int]
         cost_usd: float
         calls: int
         sessions: int
@@ -651,7 +654,8 @@ class UsageReport(_message.Message):
         cache_read_tokens: int
         cache_write_tokens: int
         cache_hit_pct: float
-        def __init__(self, cost_usd: _Optional[float] = ..., calls: _Optional[int] = ..., sessions: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., cache_hit_pct: _Optional[float] = ...) -> None: ...
+        cost_incomplete: bool
+        def __init__(self, cost_usd: _Optional[float] = ..., calls: _Optional[int] = ..., sessions: _Optional[int] = ..., input_tokens: _Optional[int] = ..., output_tokens: _Optional[int] = ..., cache_read_tokens: _Optional[int] = ..., cache_write_tokens: _Optional[int] = ..., cache_hit_pct: _Optional[float] = ..., cost_incomplete: _Optional[bool] = ...) -> None: ...
     class QuotaWindow(_message.Message):
         __slots__ = ()
         LABEL_FIELD_NUMBER: _ClassVar[int]

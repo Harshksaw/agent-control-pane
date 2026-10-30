@@ -20,6 +20,8 @@ type AgentJSON struct {
 	Today            *TodayJSON   `json:"today"`
 	Quota            []WindowJSON `json:"quota"`
 	QuotaUnavailable bool         `json:"quota_unavailable"`
+	// QuotaAsOf is null when the windows were read live.
+	QuotaAsOf *time.Time `json:"quota_as_of"`
 }
 
 // TodayJSON is AgentUsageToday.
@@ -32,6 +34,7 @@ type TodayJSON struct {
 	CacheReadTokens  uint64  `json:"cache_read_tokens"`
 	CacheWriteTokens uint64  `json:"cache_write_tokens"`
 	CacheHitPct      float64 `json:"cache_hit_pct"`
+	CostIncomplete   bool    `json:"cost_incomplete"`
 }
 
 // WindowJSON is one plan window.
@@ -55,6 +58,10 @@ func (s *Store) View(workerID string) *JSON {
 	}
 	for _, a := range r.Agents {
 		aj := AgentJSON{AgentType: a.AgentType, Plan: nilIfEmpty(a.Plan), QuotaUnavailable: a.QuotaUnavailable, Quota: make([]WindowJSON, 0, len(a.Quota))}
+		if !a.QuotaAsOf.IsZero() {
+			at := a.QuotaAsOf
+			aj.QuotaAsOf = &at
+		}
 		if t := a.Today; t != nil {
 			tj := TodayJSON(*t)
 			aj.Today = &tj

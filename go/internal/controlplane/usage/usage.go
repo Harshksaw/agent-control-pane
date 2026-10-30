@@ -68,6 +68,9 @@ type Agent struct {
 	Plan             string
 	Quota            []Window
 	QuotaUnavailable bool
+	// QuotaAsOf is when the plan windows were last reported by their source;
+	// zero when they were read live (D-058).
+	QuotaAsOf time.Time
 }
 
 // Today is the day's figures.
@@ -80,6 +83,8 @@ type Today struct {
 	CacheReadTokens  uint64
 	CacheWriteTokens uint64
 	CacheHitPct      float64
+	// CostIncomplete: some calls used a model with no known price (D-058).
+	CostIncomplete bool
 }
 
 // Window is one plan window.
@@ -181,9 +186,10 @@ func (s *Store) validate(rep *workerv1.UsageReport, listed []string) (Report, st
 				CostUSD: money(t.GetCostUsd()), Calls: min(t.GetCalls(), maxCount), Sessions: t.GetSessions(),
 				InputTokens: min(t.GetInputTokens(), maxCount), OutputTokens: min(t.GetOutputTokens(), maxCount),
 				CacheReadTokens: min(t.GetCacheReadTokens(), maxCount), CacheWriteTokens: min(t.GetCacheWriteTokens(), maxCount),
-				CacheHitPct: percent(t.GetCacheHitPct()),
+				CacheHitPct: percent(t.GetCacheHitPct()), CostIncomplete: t.GetCostIncomplete(),
 			}
 		}
+		ag.QuotaAsOf = asOf(a.GetQuotaAsOfUnixMs(), collected, now)
 		for _, w := range a.GetQuota() {
 			win := Window{Label: clean(w.GetLabel(), maxLabelRunes), UsedPct: percent(w.GetUsedPct())}
 			if ms := w.GetResetsAtUnixMs(); ms > 0 && ms < 1e15 {
@@ -195,6 +201,23 @@ func (s *Store) validate(rep *workerv1.UsageReport, listed []string) (Report, st
 	}
 	slices.SortFunc(out.Agents, func(a, b Agent) int { return strings.Compare(a.AgentType, b.AgentType) })
 	return out, ""
+}
+
+// asOf reads a quota_as_of_unix_ms: 0 or less is "read live"; a time that
+// cannot be right (ahead of the control plane's clock) is the report's own
+// time, so the windows never pass for live.
+func asOf(ms int64, collected, now time.Time) time.Time {
+	if ms <= 0 {
+		return time.Time{}
+	}
+	if ms >= 1e15 {
+		return collected.UTC()
+	}
+	t := time.UnixMilli(ms)
+	if t.After(now.Add(maxFuture)) {
+		return collected.UTC()
+	}
+	return t.UTC()
 }
 
 func finite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
