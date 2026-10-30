@@ -2,7 +2,7 @@
 
 Date: 2026-10-29. Decision: D-056 (amends D-055). Status: W-1 to W-7 built
 (the owner asked for the whole feature in one go, so Claude Code built the
-UI too, instead of the D-017 default); W-8 not started.
+UI too, instead of the D-017 default); W-8 specified in `2026-10-30-worker-controls-design.md` (D-057).
 The owner asked on 29 Oct for a panel in the workspace sidebar that shows
 versions and lets them control the worker: check for an update, update,
 and later change or restart the agent. "Full" was chosen over the
@@ -102,7 +102,7 @@ again, and has no access to the machines to read its log.
 | W-5 | Sidebar panel: versions, chip, capabilities, the two buttons, states | Gemini or Codex |
 | W-6 | Replace "Update this worker…" with the panel's reason | Gemini or Codex |
 | W-7 | Docs: how updating works and what each state means | Claude Code |
-| W-8 | Later: agent change and restart, auto-update toggle (own specs) | undecided |
+| W-8 | Auto-update on/off, restart worker, end all agents: `2026-10-30-worker-controls-design.md` (D-057). Agent change and restart were already in each tab's menu (P8) | Claude Code (D-037) |
 
 W-5 and W-6 build against W-3's contract and need nothing from the worker.
 
