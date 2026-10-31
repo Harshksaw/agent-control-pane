@@ -407,6 +407,27 @@ func TestAnEndWaitingForTheOwnerIsDoneIfTheAgentEnds(t *testing.T) {
 	}
 }
 
+// So it is if the owner restarts the agent meanwhile, which replaces it.
+func TestAnEndWaitingForTheOwnerIsDoneIfTheAgentIsReplaced(t *testing.T) {
+	ctx := context.Background()
+	f := newHomeFixture(t, 8)
+	cmd := end(f.mainID, "idle")
+	f.ask(t, cmd)
+	r, err := f.cmd.Restart(ctx, pOwner, f.mainID, "codex", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sent(t)
+	f.announce(t, &workerv1.SessionAnnounce{TmuxName: "ro-main", AgentType: "codex", WorkspaceDir: "/home/u/main",
+		ReplacesSessionId: f.mainID, StartRequestId: r.ID})
+	if res := f.status(t, cmd.GetRequestId()); res.GetState() != workerv1.HomeCommandResult_STATE_DONE || res.GetSessionId() != f.mainID {
+		t.Fatalf("status = %v", res)
+	}
+	if reqs := f.cmd.Requests(f.workerID); len(reqs) != 0 {
+		t.Fatalf("requests = %+v", reqs)
+	}
+}
+
 // An end needs a live agent of this worker and a reason, which is cut to
 // 200 characters.
 func TestTheHomeAgentsEndIsChecked(t *testing.T) {

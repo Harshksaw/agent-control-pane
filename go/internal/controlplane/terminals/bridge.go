@@ -98,6 +98,9 @@ func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.Sess
 	if reply.GetSessionId() != "" {
 		b.commands.announced(workerID, a.GetStartRequestId(), reply.GetSessionId())
 	}
+	if replaced != "" {
+		b.commands.exited(workerID, replaced)
+	}
 
 	b.mu.Lock()
 	if id := reply.GetSessionId(); id != "" {
