@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -91,7 +92,14 @@ func tree(t *testing.T) (root string, tools *Tools, slots *fakeSlots, cp *contro
 	if err != nil {
 		t.Fatal(err)
 	}
-	fs := files.New(files.Config{Roots: roots}, quietLog())
+	// The test's user with a private group, as the file browser's tests
+	// have it: a CI user whose group has other members, under umask 0002,
+	// would otherwise find its own test repositories refused (D-050).
+	accounts := t.TempDir()
+	passwd, group := filepath.Join(accounts, "passwd"), filepath.Join(accounts, "group")
+	writeFile(t, passwd, fmt.Sprintf("worker:x:%d:%d::/home/worker:/bin/sh\n", os.Getuid(), os.Getgid()))
+	writeFile(t, group, fmt.Sprintf("worker:x:%d:\n", os.Getgid()))
+	fs := files.New(files.Config{Roots: roots, PasswdFile: passwd, GroupFile: group}, quietLog())
 	t.Cleanup(func() { _ = fs.Close() })
 	slots = &fakeSlots{fakeHome: fakeHome{id: "tsess_home", pid: os.Getpid()}, agents: []session.Agent{
 		{SessionID: "tsess_main", Agent: "claude-code", Dir: shop, Slot: "main", State: workerv1.SessionStatus_STATE_RUNNING,
