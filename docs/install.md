@@ -260,35 +260,51 @@ on the screen as readable by anyone who can see it.
 
 The fleet cards, the header and the worker's **AI Usage** section show each
 agent's cost and tokens today, and how much of its plan's windows (5-hour,
-weekly) is used. This needs [CodeBurn](https://www.npmjs.com/package/codeburn)
-on the worker, which the worker reads; it is optional, and without it the
-dashboard says "Usage needs CodeBurn on this machine".
+weekly) is used. The worker reads these itself (D-058): nothing to install.
 
-- **Install.** On a terminal, the installer asks (default no) when `npm` is
-  already there; or run this as the user that runs the worker's agents, with no
-  restart needed. The worker looks again within five minutes:
+- **Where the figures come from.** Claude Code's and Codex's from the session
+  files they write (`~/.claude/projects`, `~/.codex/sessions`, and
+  `CLAUDE_CONFIG_DIR` or `CODEX_HOME` when set); OpenCode's from
+  `opencode stats`, with OpenCode's own cost. Today means today on the
+  worker's clock, from local midnight.
+- **The cost** is what the same calls would cost at the API's prices, not a
+  bill. Claude Code and Codex are priced from a table in the worker, updated
+  at each release. A model the table does not know still counts its calls and
+  tokens, but not its cost, and the figures say "cost incomplete".
+- **Plan windows.** Codex's come from its own session files, so they are as
+  of Codex's last call, and the dashboard says when that was. Claude Code's
+  need [CodeBurn](https://www.npmjs.com/package/codeburn), which is optional;
+  when it is installed the worker asks it for every agent's windows, read
+  live. On a terminal, the installer offers to install it (default no) when
+  `npm` is already there; or run this as the user that runs the worker's
+  agents, with no restart needed. The worker looks again within five minutes:
 
   ```sh
   npm install -g codeburn@0.9.27
   ```
 
   `install.sh --yes` does not install it, and the installer never installs
-  Node. The worker reads CodeBurn 0.9.x only; another version shows as
-  "not one this worker reads".
-- **What it sends.** Numbers only: today's cost (what the same calls would
-  cost at the API's prices, not a bill), calls, sessions, tokens, cache hit
-  rate, each plan window's percent used and when it resets, and the plan's
-  name. No project, path, session or model name ever leaves the machine. The
+  Node. The worker uses CodeBurn 0.9.x only; with another version it reads
+  the windows as if CodeBurn were not there.
+- **What it sends.** Numbers only: today's cost, calls, sessions, tokens,
+  cache hit rate, each plan window's percent used and when it resets, and the
+  plan's name. No project, path, session or model name, and no message, ever
+  leaves the machine; the worker never opens the agents' sign-in files. The
   control plane keeps the latest report in memory (never in the database), so
   a restart clears it until the next report.
-- **What CodeBurn does on that machine.** It reads the agents' own session
-  files and, for the plan windows, the agent's own sign-in to ask its
-  provider how much of the plan is used. `codeburn report` may fetch model
-  prices. All of it runs as the user that already holds those sign-ins.
-- **Turning it off.** `RO_USAGE=off` in `~/.config/remote-orchestrator/worker.env`
-  (the worker runs nothing and the dashboard says "Usage off");
-  `RO_USAGE_QUOTA=off` keeps today's figures and skips the plan windows. Restart
-  the worker after changing either.
+- **What CodeBurn does on that machine.** Only `codeburn --version` and
+  `codeburn quota` run. CodeBurn uses the agent's own sign-in to ask its
+  provider how much of the plan is used, as the user that already holds
+  those sign-ins.
+- **Settings**, in `~/.config/remote-orchestrator/worker.env`; restart the
+  worker after changing one:
+  - `RO_USAGE=off`: the worker reads nothing and the dashboard says "Usage
+    off".
+  - `RO_USAGE_QUOTA=off`: today's figures, without the plan windows.
+  - `RO_USAGE_READER`: `auto` (the default, as above); `native`, which never
+    runs CodeBurn, so Claude Code has no plan windows; or `codeburn`, which
+    reads everything with CodeBurn as workers before D-058 did (without it the
+    dashboard says "Usage needs CodeBurn on this machine").
 - **Not covered.** History over days, usage per terminal session, and runs
   Run Control starts (D-053).
 
