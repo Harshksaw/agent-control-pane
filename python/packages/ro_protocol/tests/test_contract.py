@@ -263,3 +263,41 @@ def test_decodes_every_remaining_file_browser_field() -> None:
     assert (binary.binary, binary.truncated, binary.size, binary.data) == (True, True, 3000000, b"")
     error = _worker("worker_message_files_reply_error_invalid_name.binpb").files_reply.error
     assert error.code == worker_pb2.FilesError.CODE_INVALID_NAME
+
+
+def test_decodes_home_agent_messages() -> None:
+    hello = _worker("worker_message_hello_home_agent.binpb").hello
+    assert "home_agent" in hello.capabilities.features
+    start = _control_plane("control_plane_message_session_start_home.binpb").session_start
+    assert (start.agent_type, start.role) == ("claude-code", worker_pb2.SESSION_ROLE_HOME)
+    assert start.directory == ""
+    announce = _worker("worker_message_session_announce_home.binpb").session_announce
+    assert (announce.tmux_name, announce.workspace_dir) == ("ro-home", "/home/ro-agent/projects")
+    assert announce.role == worker_pb2.SESSION_ROLE_HOME
+    assert announce.start_request_id == "treq_01j00000000000000000000010"
+
+    open_ = _worker("worker_message_home_command_open.binpb").home_command
+    assert open_.WhichOneof("kind") == "open"
+    assert open_.home_session_id == "tsess_01j0000000000000000000home"
+    assert (open_.open.agent_type, open_.open.directory) == ("codex", "~/projects/website")
+    end = _worker("worker_message_home_command_end.binpb").home_command
+    assert end.WhichOneof("kind") == "end"
+    assert end.end.session_id == "tsess_01j00000000000000000000000"
+    assert end.end.reason == "its task is done and its branch is pushed"
+    status = _worker("worker_message_home_command_status.binpb").home_command
+    assert status.WhichOneof("kind") == "status_of"
+    assert status.status_of == "hreq_01j00000000000000000000001"
+
+    result = worker_pb2.HomeCommandResult
+    done = _control_plane("control_plane_message_home_command_result_done.binpb")
+    done_result = done.home_command_result
+    assert done_result.request_id == "hreq_01j00000000000000000000000"
+    assert done_result.state == result.STATE_DONE
+    assert done_result.session_id == "tsess_01j00000000000000000000001"
+    waiting = _control_plane("control_plane_message_home_command_result_awaiting_owner.binpb")
+    assert waiting.home_command_result.state == result.STATE_AWAITING_OWNER
+    refused = _control_plane(
+        "control_plane_message_home_command_result_refused.binpb"
+    ).home_command_result
+    assert (refused.state, refused.reason) == (result.STATE_REFUSED, "folder_in_use")
+    assert refused.detail == "codex is already running in /home/ro-agent/projects/website"

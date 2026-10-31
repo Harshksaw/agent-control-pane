@@ -197,9 +197,9 @@ enum SessionRole {
 }
 
 // WorkerMessage
-HomeCommand home_command = 16;
+HomeCommand home_command = 19;
 // ControlPlaneMessage
-HomeCommandResult home_command_result = 16;
+HomeCommandResult home_command_result = 18;
 
 message HomeCommand {
   string request_id = 1;     // made by the worker
@@ -218,7 +218,7 @@ message OpenAgent {
 
 message EndAgent {
   string session_id = 1;
-  string reason = 2;         // shown to the owner
+  string reason = 2;         // shown to the owner; at most 200 characters
 }
 
 message HomeCommandResult {
@@ -239,7 +239,9 @@ message HomeCommandResult {
 }
 ```
 
-(Field 15 in both envelopes is the file browser's, D-047.)
+(Written 24 Oct with 16 in both envelopes. By H1, 30 Oct, 15–18 were taken:
+the file browser's, D-047; update control's, D-056; usage's, D-053; and
+worker restart's, D-057. H1 took the next free numbers.)
 
 - **open:** handled exactly as the owner's `POST /workers/{id}/terminals`
   (`Commands`: limit, busy, installed agent, one agent per folder), then
@@ -320,8 +322,9 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       - which Codex key carries the brief.
 
       Look for a per-launch OpenCode config.
-- [ ] **H1 Protocol:** §4.6's messages and fields, the `home_agent`
-      feature; `task generate`; `buf breaking` clean.
+- [x] **H1 Protocol:** §4.6's messages and fields, the `home_agent`
+      feature; `task generate`; `buf breaking` clean. Done 30 Oct, with golden
+      fixtures that Go writes and Python and TypeScript decode.
 - [ ] **H2 Worker:**
       - the Home slot (role, `@ro_role`, a fixed folder, the exemption);
       - `HomeLauncher` for Claude Code, Codex and OpenCode (H0);
