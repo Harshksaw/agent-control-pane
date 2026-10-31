@@ -142,7 +142,7 @@ No new messages. `UsageReport.reader` gains the value `native`. Two fields:
 | N4 | Incremental scan, today filter, dedupe, bounds; race-clean |
 | N5 | Price table (Claude Code, Codex) and `cost_incomplete`; the source interface and `RO_USAGE_READER`; plan windows from CodeBurn in `auto`, Codex's native ones with `quota_as_of_unix_ms` when CodeBurn is absent |
 | N6 | e2e with fixture homes; the installer stops presenting CodeBurn as needed (still optional, for plan windows); docs |
-| N7 | UI (Gemini or Codex, D-017), in `apps/web`: the caption says the worker read the figures when `reader` is `native` (it says "by CodeBurn" today); "cost incomplete" when `today.cost_incomplete`; "as of" with the time when `quota_as_of` is set; the "Usage needs CodeBurn" notice stays, for `RO_USAGE_READER=codeburn` only |
+| N7 | UI, in `apps/web` (built by Claude Code, D-037): the caption says the worker read the figures when `reader` is `native` (it says "by CodeBurn" today); "cost incomplete" when `today.cost_incomplete`; "as of" with the time when `quota_as_of` is set; the "Usage needs CodeBurn" notice stays, for `RO_USAGE_READER=codeburn` only. As built: an incomplete cost reads `$1.00+` on cards and the fleet header (the reason on hover) and in words on the worker page; Codex's file-read windows say "limits as of 2h ago"; a native report's missing Claude Code windows say CodeBurn gives them, with its command; the CodeBurn notice also says an older worker only needs updating |
 
 ## 7. Decisions (answered by the owner, 30 Oct; 4 and 5 after N0, 6 after N2)
 

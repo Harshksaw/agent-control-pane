@@ -1,4 +1,5 @@
-"""AI usage on the fleet cards, the fleet header and the worker page (D-053, U4).
+"""AI usage on the fleet cards, the fleet header and the worker page (D-053, U4;
+the native reader's caption, "cost incomplete" and "as of", D-058 N7).
 
 The control plane is the workspace test's mock, with workers carrying `usage`
 in every state the API can send. Build first (`pnpm build` in apps/web), then
@@ -88,6 +89,14 @@ def seed():
         worker("wrk_stale_offline", "india", usage(collected_at=iso(125), agents=[
             {"agent_type": "claude-code", "plan": None, "today": figures(3), "quota": [window("5-hour", 40)], "quota_unavailable": False},
         ]), status="offline"),
+        # The worker's own reader (D-058): Claude Code with an unpriced model and
+        # no CodeBurn for its windows; Codex's windows from its files, 2 h old.
+        worker("wrk_native", "juliet", usage(reader="native", reader_version="0.6.0", agents=[
+            {"agent_type": "claude-code", "plan": None, "today": figures(1.0, cost_incomplete=True),
+             "quota": [], "quota_unavailable": True, "quota_as_of": None},
+            {"agent_type": "codex", "plan": "plus", "today": figures(0.5, cost_incomplete=False),
+             "quota": [window("5-hour", 8)], "quota_unavailable": False, "quota_as_of": iso(120)},
+        ])),
     ]
     for w in mock.workers_db:
         mock.sessions_db.setdefault(w["id"], [])
@@ -109,15 +118,28 @@ def check_fleet(browser):
     # The header sums today's cost over workers that report ok for the latest day.
     page.wait_for_selector("[data-testid=usage-fleet-cost]")
     header = text(page, "usage-fleet-cost")
-    assert header.startswith("$16.43"), header  # 9.683 + 2.5 + 1.25 + 3; charlie is on another day
+    # 9.683 + 2.5 + 1.25 + 3 + 1 + 0.5; charlie is on another day; juliet's is incomplete.
+    assert header.startswith("$17.93+"), header
     assert "API-equivalent cost today" in header
-    print(f"  ✓ fleet header: {header}")
+    assert page.locator("[data-testid=usage-fleet-cost]").get_attribute("data-incomplete") == "true"
+    print(f"  ✓ fleet header: {header}, marked incomplete")
 
     ok = "usage-wrk_ok"
     assert text(page, f"{ok}-claude-code-cost") == "$9.68"
     assert "61M tokens" in text(page, f"{ok}-claude-code"), text(page, f"{ok}-claude-code")
     assert text(page, f"{ok}-codex-cost") == "$2.50"
+    assert page.locator(f"[data-testid={ok}-claude-code-cost]").get_attribute("data-incomplete") is None
     print("  ✓ a card shows each agent's cost and tokens")
+
+    nat = "usage-wrk_native"
+    cost = page.locator(f"[data-testid={nat}-claude-code-cost]")
+    assert cost.inner_text().startswith("$1.00+") and cost.get_attribute("data-incomplete") == "true"
+    assert page.locator(f"[data-testid={nat}-claude-code-cost] .sr-only").inner_text().strip() == "(cost incomplete)"
+    assert "Cost incomplete" in cost.get_attribute("title")
+    assert text(page, f"{nat}-codex-cost") == "$0.50"
+    assert text(page, f"{nat}-codex-as-of") == "limits as of 2h ago", text(page, f"{nat}-codex-as-of")
+    assert page.locator(f"[data-testid={ok}-claude-code-as-of], [data-testid={ok}-codex-as-of]").count() == 0
+    print("  ✓ an incomplete cost is marked +, and Codex's windows from its files say how old they are")
 
     five = page.locator(f"[data-testid={ok}-claude-code-window-5h]")
     week = page.locator(f"[data-testid={ok}-claude-code-window-week]")
@@ -170,14 +192,29 @@ def check_details(browser):
         assert part in body, (part, body)
     assert "Plus" in text(page, f"{d}-codex")
     assert "not a bill" in text(page, f"{d}-age")
+    assert "by CodeBurn 0.9.27" in text(page, f"{d}-age")
+    assert page.locator(f"[data-testid$=-cost-incomplete], [data-testid$=-as-of]").count() == 0
     print("  ✓ the full figures per agent, the plan, and the note that the cost is not a bill")
 
+    open_details("wrk_native")
+    assert "by the worker itself (ro-worker 0.6.0)" in text(page, f"{d}-age"), text(page, f"{d}-age")
+    assert "$1.00+" in text(page, f"{d}-claude-code")
+    assert "Cost incomplete" in text(page, f"{d}-claude-code-cost-incomplete")
+    assert page.locator(f"[data-testid={d}-codex-cost-incomplete]").count() == 0
+    no_quota = text(page, f"{d}-claude-code-no-quota")
+    assert "only from CodeBurn" in no_quota and "could not be read" not in no_quota, no_quota
+    assert text(page, f"{d}-claude-code-no-quota-command") == "npm install -g codeburn@0.9.27"
+    assert "Plan limits as of 2h ago" in text(page, f"{d}-codex-as-of"), text(page, f"{d}-codex-as-of")
+    print("  ✓ the native reader: its caption, cost incomplete, why Claude Code has no limits, Codex's 'as of'")
+
     open_details("wrk_second")
-    assert page.locator(f"[data-testid={d}-claude-code-no-quota]").count() == 1
-    print("  ✓ 'plan limits could not be read' when the reader had none")
+    assert "could not be read" in text(page, f"{d}-claude-code-no-quota")
+    assert page.locator(f"[data-testid={d}-claude-code-no-quota-command]").count() == 0
+    print("  ✓ 'plan limits could not be read' when CodeBurn had none")
 
     open_details("wrk_none")
     assert "Usage needs CodeBurn" in text(page, f"{d}-notice")
+    assert "RO_USAGE_READER=codeburn" in text(page, f"{d}-notice")
     assert text(page, f"{d}-notice-command") == "npm install -g codeburn@0.9.27"
     open_details("wrk_old")
     assert "0.10.0" in text(page, f"{d}-notice")
@@ -203,6 +240,10 @@ def check_narrow(browser):
     page.wait_for_selector("[data-testid=usage-details]")
     scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert scroll <= 0, f"details: horizontal scroll {scroll}px"
+    page.goto(f"{BASE}/workers/wrk_native?tab=details")
+    page.wait_for_selector("[data-testid=usage-details-claude-code-no-quota]")
+    scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert scroll <= 0, f"native details: horizontal scroll {scroll}px"
     print("  ✓ no sideways scroll on the fleet page or the usage section")
     ctx.close()
 
