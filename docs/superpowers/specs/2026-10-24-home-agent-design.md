@@ -38,6 +38,11 @@ supervised, each on its own worktree and branch.
   `--append-system-prompt`. Codex 0.163.0 takes `-c key=value` overrides,
   including `mcp_servers.<name>.*`. OpenCode 2.0.32 shows no per-launch
   config flag.
+- **H0, 30 Oct** (`docs/research/2026-10-30-home-agent-h0-spike.md`; Claude
+  Code 2.1.314, codex-cli 0.165.0, OpenCode 2.0.32): all three load the Home
+  tools and brief per launch, keep the owner's MCP servers, and start the
+  server as a descendant of the pane process. OpenCode's way is
+  `--standalone` with `OPENCODE_CONFIG_CONTENT`.
 
 ## 3. Rules this design keeps
 
@@ -64,8 +69,8 @@ supervised, each on its own worktree and branch.
   and `@ro_role home`. It is started from the dashboard ("Start Home"),
   never by itself. Like an extra slot, it survives a worker restart, not a
   reboot.
-- **Agent:** Claude Code or Codex, whichever the H0 spike confirms loads the
-  Home tools (§4.2). OpenCode only if H0 finds a per-launch config.
+- **Agent:** Claude Code, Codex or OpenCode: H0 confirmed all three load
+  the Home tools per launch (§4.2).
 - **Folder:** always the resolved projects root. The tab menu offers "Change
   agent", "Restart" and "End", not "Change folder".
 - **Counts towards `RO_MAX_TERMINALS`:** it costs memory and quota like any
@@ -99,12 +104,25 @@ type HomeLaunch struct {
 - **Claude Code:** `claude --mcp-config '{"mcpServers":{"run-control":
   {"command":"<Worker>","args":["mcp"]}}}' --append-system-prompt '<Brief>'`.
 - **Codex:** `codex -c 'mcp_servers.run_control.command="<Worker>"' -c
-  'mcp_servers.run_control.args=["mcp"]'`, with the brief through the
-  config key H0 confirms (`developer_instructions` or its successor).
+  'mcp_servers.run_control.args=["mcp"]' -c 'developer_instructions="<Brief>"'`
+  (H0; not `base_instructions`, which replaces Codex's own prompt). Values
+  are TOML, so the brief is a TOML basic string with escapes. Overrides put
+  Codex in embedded mode: the tab runs its own Codex process, not the shared
+  background server.
+- **OpenCode:** `opencode --standalone`, with
+  `OPENCODE_CONFIG_CONTENT='{"mcp":{"run_control":{"type":"local","command":["<Worker>","mcp"],"enabled":true}},"instructions":["<brief file>"]}'`
+  in the slot's environment (H0). Without `--standalone` the shared
+  background service ignores the variable. `instructions` takes file paths,
+  so the worker writes the brief 0600 as `<state dir>/home-brief.md`. The
+  variable's config is merged with the owner's, not swapped for it.
 - **The owner's own MCP servers and settings stay loaded**
-  (no `--strict-mcp-config`): it is the owner's agent.
+  (no `--strict-mcp-config`): it is the owner's agent. H0 saw them load
+  beside the Home server in all three.
 - **The brief** (`internal/worker/home/brief.md`, embedded) says it is the
-  Home agent of this machine; names the projects root and its tools; and
+  Home agent of this machine; names the projects root, the `run-control`
+  server and each of its tools (H0: Claude Code defers MCP tools behind a
+  search when many servers load, and OpenCode reaches them through its
+  `execute` tool); and
   tells it to:
   - work across projects by reading;
   - hand edits out (open an agent there, later start a run) rather than
@@ -112,8 +130,9 @@ type HomeLaunch struct {
   - give the owner a reason when it asks to end an agent.
 
   The MCP server's `instructions` repeat a short version.
-- No token or path travels in arguments or the environment: the server finds
-  the Home socket in the worker's state directory (§4.4).
+- No token or socket path travels in arguments or the environment: the
+  server finds the Home socket in the worker's state directory (§4.4). The
+  worker binary's path and the brief file's path are not secrets.
 
 ### 4.3 `ro-worker mcp`
 
@@ -289,7 +308,9 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
 
 ## 7. Tasks
 
-- [ ] **H0 Spike** (needs the owner's go-ahead: it spends model quota).
+- [x] **H0 Spike** (needs the owner's go-ahead: it spends model quota).
+      Done 30 Oct at the owner's go-ahead:
+      `docs/research/2026-10-30-home-agent-h0-spike.md`.
       Launch Claude Code and Codex in a tmux slot with §4.2's arguments.
       Record the versions, and confirm:
       - the tools appear and the brief is honoured;
@@ -303,13 +324,15 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       feature; `task generate`; `buf breaking` clean.
 - [ ] **H2 Worker:**
       - the Home slot (role, `@ro_role`, a fixed folder, the exemption);
-      - `HomeLauncher` for the adapters H0 confirms;
+      - `HomeLauncher` for Claude Code, Codex and OpenCode (H0);
       - the socket with its three checks;
       - `ro-worker mcp` with the five tools.
 
       Tests, under race: a non-descendant peer, a wrong or stale token,
-      the exemption in both directions, adapter arguments, `list_projects`
-      on temp git repositories.
+      the exemption in both directions, adapter arguments (a brief holding
+      `"`, `'`, `\` and newlines survives TOML and shell quoting),
+      `server/discover` before `initialize` (Claude Code sends it),
+      `list_projects` on temp git repositories.
 - [ ] **H3 Control plane:** Home commands through `Commands`, owner
       confirmations in memory with expiry, the ledger fields, `role` in
       `Ensure` (`slot: home`), one Home per worker.
@@ -322,4 +345,5 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
 - [ ] **H6 End-to-end:** a scripted MCP client plays the Home agent with no
       model: list, open, end with allow, end with deny, end expired.
 - [ ] **H7 Docs:** "The Home agent" in `docs/install.md`: what it can do,
-      `RO_PROJECTS_DIR` advice, and §4.4's limits.
+      `RO_PROJECTS_DIR` advice, §4.4's limits, and that Codex's Home tab
+      runs in embedded mode and OpenCode's on a private server (H0).
