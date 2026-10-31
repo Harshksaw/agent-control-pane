@@ -24,6 +24,15 @@ import (
 const (
 	OptionAgent = "@ro_agent"
 	OptionDir   = "@ro_dir"
+	// OptionRole is RoleHome on the Home slot's session (D-046), and unset
+	// on the others.
+	OptionRole = "@ro_role"
+)
+
+// The Home slot (D-046): one per worker, in the projects root.
+const (
+	RoleHome    = "home"
+	HomeSession = "ro-home"
 )
 
 // ChoiceFile, in the worker's state directory, holds the browser's last

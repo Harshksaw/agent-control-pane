@@ -75,6 +75,10 @@ supervised, each on its own worktree and branch.
   agent", "Restart" and "End", not "Change folder".
 - **Counts towards `RO_MAX_TERMINALS`:** it costs memory and quota like any
   agent.
+- **Its tmux name, `ro-home`, also fits the extra slots' pattern** (`ro-` and
+  four letters). So a new extra slot is never given it. A `ro-home` session
+  without `@ro_role home`, which an older worker could have named by chance,
+  stays an extra slot, and Home is refused while it runs (H2a).
 - **Exempt from one agent per folder.** The root contains every project, so
   the overlap check skips any pair that includes the Home slot, in both
   directions: on the worker (`manager.go`) and on the control plane
@@ -91,21 +95,31 @@ Adapters gain an optional interface:
 ```go
 // HomeLauncher is implemented by adapters that can run as the Home agent.
 type HomeLauncher interface {
-	// HomeCommand is AgentCommand plus what loads the Home tools and brief.
-	HomeCommand(h HomeLaunch) (prog string, args []string)
+	// HomeCommand is AgentCommand plus what loads the Home tools and brief:
+	// the program, its arguments, and NAME=value environment variables.
+	HomeCommand(h HomeLaunch) (prog string, args, env []string, err error)
 }
 
 type HomeLaunch struct {
-	Worker string // absolute path of the running ro-worker binary
-	Brief  string // the Home brief (embedded, about 2 KiB)
+	Worker    string // absolute path of the running ro-worker binary
+	Brief     string // the Home brief (embedded, about 1.5 KiB)
+	BriefFile string // <state dir>/home-brief.md, for OpenCode
 }
 ```
 
-- **Claude Code:** `claude --mcp-config '{"mcpServers":{"run-control":
+The server is named `run_control` in all three agents (`agents.HomeServer`),
+so the brief names one server. tmux runs the program with its arguments as
+given, with no shell, so only Codex's TOML values need quoting. No argument may
+end in `;`: tmux would end the command there (H2a checks every Home argument).
+
+- **Claude Code:** `claude --mcp-config '{"mcpServers":{"run_control":
   {"command":"<Worker>","args":["mcp"]}}}' --append-system-prompt '<Brief>'`.
-- **Codex:** `codex -c 'mcp_servers.run_control.command="<Worker>"' -c
+- **Codex:** `codex -c check_for_update_on_startup=false -c
+  'mcp_servers.run_control.command="<Worker>"' -c
   'mcp_servers.run_control.args=["mcp"]' -c 'developer_instructions="<Brief>"'`
-  (H0; not `base_instructions`, which replaces Codex's own prompt). Values
+  (H0; not `base_instructions`, which replaces Codex's own prompt). Without the
+  update check off, Codex's "Update available" prompt holds the MCP server back
+  until someone answers it (H0 addendum; checked off in H2a, 30 Oct). Values
   are TOML, so the brief is a TOML basic string with escapes. Overrides put
   Codex in embedded mode: the tab runs its own Codex process, not the shared
   background server.
@@ -119,7 +133,7 @@ type HomeLaunch struct {
   (no `--strict-mcp-config`): it is the owner's agent. H0 saw them load
   beside the Home server in all three.
 - **The brief** (`internal/worker/home/brief.md`, embedded) says it is the
-  Home agent of this machine; names the projects root, the `run-control`
+  Home agent of this machine; names the projects root, the `run_control`
   server and each of its tools (H0: Claude Code defers MCP tools behind a
   search when many servers load, and OpenCode reaches them through its
   `execute` tool); and
@@ -325,11 +339,16 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
 - [x] **H1 Protocol:** §4.6's messages and fields, the `home_agent`
       feature; `task generate`; `buf breaking` clean. Done 30 Oct, with golden
       fixtures that Go writes and Python and TypeScript decode.
-- [ ] **H2 Worker:**
-      - the Home slot (role, `@ro_role`, a fixed folder, the exemption);
-      - `HomeLauncher` for Claude Code, Codex and OpenCode (H0);
-      - the socket with its three checks;
-      - `ro-worker mcp` with the five tools.
+- [ ] **H2 Worker,** in two parts:
+      - [x] **H2a,** the Home slot: the role and `@ro_role`; a fixed folder;
+            the exemption; adoption after a restart; announced and started
+            only where the welcome lists `home_agent`; and `HomeLauncher` for
+            Claude Code, Codex and OpenCode (H0), with the embedded brief.
+      - [ ] **H2b,** the tools:
+            - the socket with its three checks;
+            - `ro-worker mcp` with the five tools;
+            - Home commands over the connection;
+            - `home_agent` in the hello.
 
       Tests, under race: a non-descendant peer, a wrong or stale token,
       the exemption in both directions, adapter arguments (a brief holding

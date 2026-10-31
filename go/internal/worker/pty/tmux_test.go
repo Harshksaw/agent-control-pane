@@ -532,3 +532,41 @@ func TestViewerFeaturesLeaveTheServerAlone(t *testing.T) {
 		t.Fatalf("server terminal-features = %q, want them untouched", out)
 	}
 }
+
+// Env reaches the program in a session the command creates, as a JSON value
+// with quotes and spaces, unchanged (the Home slot's OpenCode, D-046).
+func TestNewSessionArgsPassesEnvToTheProgram(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	tm.Env = []string{`RO_TEST_CONFIG={"mcp": {"a b": ["x", "y"]}}`}
+	_, args := tm.NewSessionArgs("/w", "claude", nil)
+	if i := slices.Index(args, "-e"); i < 0 || args[i+1] != tm.Env[0] || slices.Index(args, "claude") < i {
+		t.Fatalf("args = %q", args)
+	}
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", `printf 'env=%s\n' "$RO_TEST_CONFIG"; sleep 30`})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 200, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	readUntil(t, s, `env={"mcp": {"a b": ["x", "y"]}}`)
+}
+
+func TestCommandSafe(t *testing.T) {
+	for args, want := range map[string]bool{
+		"":           true,
+		"a b":        true,
+		"a;b":        true,
+		";":          false,
+		"brief;":     false,
+		"x\nbrief ;": false,
+	} {
+		list := strings.Split(args, "\n")
+		if args == "" {
+			list = nil
+		}
+		if got := pty.CommandSafe(list); got != want {
+			t.Errorf("CommandSafe(%q) = %v, want %v", list, got, want)
+		}
+	}
+}

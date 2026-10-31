@@ -233,8 +233,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			return err
 		}
 		mcfg.List = func(ctx context.Context) ([]pty.SessionInfo, error) {
-			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir)
+			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir, slots.OptionRole)
 		}
+		mcfg.HomeWorker = homeWorker(log)
 	} else {
 		mcfg.NewBackend = newBackend
 		if fi, err := os.Stat(cfg.Session.WorkspaceDir); err == nil && fi.IsDir() {
@@ -538,4 +539,19 @@ func (c Config) lookPath() func(string) (string, error) {
 		return c.LookPath
 	}
 	return exec.LookPath
+}
+
+// homeWorker is this binary's resolved path, which the Home agent runs as
+// `ro-worker mcp` (D-046), or "" when it cannot be found: then the worker
+// runs no Home slot.
+func homeWorker(log *slog.Logger) string {
+	path, err := os.Executable()
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		log.Warn("this worker cannot find its own path, so it runs no Home tab", slog.Any("error", err))
+		return ""
+	}
+	return path
 }
