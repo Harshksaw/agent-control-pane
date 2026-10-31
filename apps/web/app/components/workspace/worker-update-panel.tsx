@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { Worker } from "@ro/api-client";
-import { Badge, Button } from "@ro/ui";
+import { Badge, Button, cn } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import {
+  autoUpdateProblemText,
+  autoUpdateSavedText,
+  autoUpdateSwitch,
+} from "@/lib/worker-controls";
 import { outcomeText, updateProblemText, updateView, type UpdateTone } from "@/lib/worker-update";
 
 const BADGE: Record<UpdateTone, "success" | "info" | "warning" | "destructive" | "secondary"> = {
@@ -24,39 +29,77 @@ interface WorkerUpdatePanelProps {
   onChanged: () => void;
 }
 
+type Asking = "check" | "install" | "auto";
+
 /**
  * The worker's versions and what the owner can do about them (D-056):
- * Check for update and Update now. The worker decides: it installs only a
- * signed release the server offers, never during a run, never a downgrade.
+ * Check for update and Update now, and the auto-update switch (D-057). The
+ * worker decides: it installs only a signed release the server offers,
+ * never during a run, never a downgrade. One request at a time: the control
+ * plane relays one update request per worker.
  */
 export function WorkerUpdatePanel({ worker, onChanged }: WorkerUpdatePanelProps) {
   const view = updateView(worker);
-  const [asking, setAsking] = useState<"check" | "install" | null>(null);
+  const [asking, setAsking] = useState<Asking | null>(null);
   const [outcome, setOutcome] = useState<{ text: string; failed: boolean } | null>(null);
+  // The setting the worker answered with, until a poll shows the same.
+  const [pending, setPending] = useState<boolean | null>(null);
   const clearTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => void (clearTimer.current && clearTimeout(clearTimer.current)), []);
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (clearTimer.current) clearTimeout(clearTimer.current);
+      if (pendingTimer.current) clearTimeout(pendingTimer.current);
+    },
+    [],
+  );
+  const ids = useId();
+  // A poll that agrees with the answer ends the override.
+  if (pending !== null && worker.update && worker.update.auto_update === pending) {
+    setPending(null);
+  }
+  const sw = autoUpdateSwitch(worker, asking === "auto", pending);
 
-  if (!view) return null;
+  if (!view || !sw) return null;
 
-  const ask = async (kind: "check" | "install") => {
+  const ask = async (kind: Asking) => {
     if (asking) return;
     setAsking(kind);
     setOutcome(null);
     if (clearTimer.current) clearTimeout(clearTimer.current);
     try {
-      const info =
-        kind === "check"
-          ? await api.checkWorkerUpdate(worker.id)
-          : await api.installWorkerUpdate(worker.id);
-      setOutcome({ text: outcomeText(kind, info), failed: false });
+      if (kind === "auto") {
+        const enabled = !sw.checked;
+        const info = await api.setWorkerAutoUpdate(worker.id, enabled);
+        setPending(info.auto_update);
+        // A later change made elsewhere wins after a while.
+        if (pendingTimer.current) clearTimeout(pendingTimer.current);
+        pendingTimer.current = setTimeout(() => setPending(null), OUTCOME_MS);
+        setOutcome({ text: autoUpdateSavedText(enabled, info), failed: false });
+      } else {
+        const info =
+          kind === "check"
+            ? await api.checkWorkerUpdate(worker.id)
+            : await api.installWorkerUpdate(worker.id);
+        setOutcome({ text: outcomeText(kind, info), failed: false });
+      }
     } catch (err: unknown) {
-      setOutcome({ text: updateProblemText(err), failed: true });
+      setOutcome({
+        text: kind === "auto" ? autoUpdateProblemText(err) : updateProblemText(err),
+        failed: true,
+      });
     } finally {
       setAsking(null);
       onChanged();
       clearTimer.current = setTimeout(() => setOutcome(null), OUTCOME_MS);
     }
   };
+
+  const switchLabelId = `${ids}-auto-label`;
+  const switchWhyId = `${ids}-auto-why`;
+  // While its own change is saving the switch keeps the keyboard focus:
+  // aria-disabled, not disabled (ask ignores a second press).
+  const switchBlocked = sw.reason !== "" || (asking !== null && asking !== "auto");
 
   const why = [
     !view.check.enabled && view.check.reason,
@@ -93,9 +136,62 @@ export function WorkerUpdatePanel({ worker, onChanged }: WorkerUpdatePanelProps)
           {view.reason}
         </p>
       )}
-      <p data-testid="worker-update-auto" className="text-zinc-500 dark:text-zinc-400">
-        Auto-update: {view.autoUpdate ? "on" : "off"}
-      </p>
+      <div data-testid="worker-update-auto" className="space-y-1">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span id={switchLabelId} className="font-medium text-zinc-700 dark:text-zinc-200">
+            Auto-update
+          </span>
+          <button
+            type="button"
+            role="switch"
+            data-testid="worker-update-auto-switch"
+            aria-checked={sw.checked}
+            aria-labelledby={switchLabelId}
+            aria-describedby={sw.reason || sw.note ? switchWhyId : undefined}
+            aria-busy={asking === "auto"}
+            aria-disabled={asking === "auto" || undefined}
+            disabled={switchBlocked}
+            onClick={() => void ask("auto")}
+            className={cn(
+              "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors",
+              "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-zinc-900",
+              "disabled:cursor-not-allowed disabled:opacity-60",
+              sw.checked
+                ? "border-blue-600 bg-blue-600 dark:border-blue-500 dark:bg-blue-500"
+                : "border-zinc-300 bg-zinc-200 dark:border-zinc-600 dark:bg-zinc-700",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "inline-block size-3.5 rounded-full bg-white shadow transition-transform",
+                sw.checked ? "translate-x-4" : "translate-x-0.5",
+              )}
+            />
+          </button>
+          <span
+            data-testid="worker-update-auto-state"
+            aria-live="polite"
+            className="text-zinc-600 dark:text-zinc-300"
+          >
+            {sw.text}
+          </span>
+          {sw.downloading && (
+            <Badge data-testid="worker-update-auto-downloading" variant="info">
+              downloading
+            </Badge>
+          )}
+        </div>
+        {(sw.reason || sw.note) && (
+          <p
+            id={switchWhyId}
+            data-testid="worker-update-auto-why"
+            className="text-zinc-500 dark:text-zinc-400"
+          >
+            {[sw.reason, sw.note].filter(Boolean).join(" ")}
+          </p>
+        )}
+      </div>
 
       <div className="flex flex-wrap gap-2">
         <Button

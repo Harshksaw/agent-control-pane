@@ -45,6 +45,9 @@ def update_info(state, **over):
         "offered_version": "v0.4.0",
         "reason": "",
         "auto_update": True,
+        "auto_update_locked": False,
+        "can_set_auto_update": True,
+        "can_restart": True,
         "reported_at": "2026-10-29T21:00:00Z",
     }
     info.update(over)
@@ -106,7 +109,8 @@ def check_rail(browser):
     assert "v0.2.1 → v0.4.0" in text(page, "worker-update-versions"), text(page, "worker-update-versions")
     assert text(page, "worker-update-state") == "Update available"
     assert "auto-update off" in text(page, "worker-update-summary")
-    assert text(page, "worker-update-auto") == "Auto-update: off"
+    assert text(page, "worker-update-auto-state") == "Off"
+    assert page.get_attribute("[data-testid=worker-update-auto-switch]", "aria-checked") == "false"
     assert page.is_enabled("[data-testid=worker-update-check]")
     assert page.is_enabled("[data-testid=worker-update-install]")
     assert page.locator("[data-testid=worker-update-why]").count() == 0
