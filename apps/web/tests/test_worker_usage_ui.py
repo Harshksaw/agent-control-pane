@@ -133,7 +133,8 @@ def check_fleet(browser):
 
     nat = "usage-wrk_native"
     cost = page.locator(f"[data-testid={nat}-claude-code-cost]")
-    assert cost.inner_text() == "$1.00+" and cost.get_attribute("data-incomplete") == "true"
+    assert cost.inner_text().startswith("$1.00+") and cost.get_attribute("data-incomplete") == "true"
+    assert page.locator(f"[data-testid={nat}-claude-code-cost] .sr-only").inner_text().strip() == "(cost incomplete)"
     assert "Cost incomplete" in cost.get_attribute("title")
     assert text(page, f"{nat}-codex-cost") == "$0.50"
     assert text(page, f"{nat}-codex-as-of") == "limits as of 2h ago", text(page, f"{nat}-codex-as-of")
@@ -201,7 +202,7 @@ def check_details(browser):
     assert "Cost incomplete" in text(page, f"{d}-claude-code-cost-incomplete")
     assert page.locator(f"[data-testid={d}-codex-cost-incomplete]").count() == 0
     no_quota = text(page, f"{d}-claude-code-no-quota")
-    assert "read by CodeBurn" in no_quota and "provider refused" not in no_quota, no_quota
+    assert "only from CodeBurn" in no_quota and "could not be read" not in no_quota, no_quota
     assert text(page, f"{d}-claude-code-no-quota-command") == "npm install -g codeburn@0.9.27"
     assert "Plan limits as of 2h ago" in text(page, f"{d}-codex-as-of"), text(page, f"{d}-codex-as-of")
     print("  ✓ the native reader: its caption, cost incomplete, why Claude Code has no limits, Codex's 'as of'")
@@ -239,6 +240,10 @@ def check_narrow(browser):
     page.wait_for_selector("[data-testid=usage-details]")
     scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert scroll <= 0, f"details: horizontal scroll {scroll}px"
+    page.goto(f"{BASE}/workers/wrk_native?tab=details")
+    page.wait_for_selector("[data-testid=usage-details-claude-code-no-quota]")
+    scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+    assert scroll <= 0, f"native details: horizontal scroll {scroll}px"
     print("  ✓ no sideways scroll on the fleet page or the usage section")
     ctx.close()
 

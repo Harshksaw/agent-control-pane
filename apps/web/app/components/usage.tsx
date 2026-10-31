@@ -141,6 +141,7 @@ export function UsageSummary({ worker }: { worker: Worker }) {
                     title={costIncomplete(a.today) ? COST_INCOMPLETE_NOTE : undefined}
                   >
                     {formatAgentCost(a.today)}
+                    {costIncomplete(a.today) && <span className="sr-only"> (cost incomplete)</span>}
                   </span>
                   <span className="text-zinc-400"> · </span>
                   <span>{formatTokens(totalTokens(a.today))} tokens</span>
@@ -194,7 +195,11 @@ export function FleetCostLine({ workers }: { workers: Worker[] }) {
     >
       <span className="font-semibold text-zinc-950 dark:text-zinc-50">
         {formatCost(cost.usd)}
-        {cost.incomplete ? "+" : ""}
+        {cost.incomplete && (
+          <>
+            +<span className="sr-only"> (cost incomplete)</span>
+          </>
+        )}
       </span>
       <span>API-equivalent cost today</span>
     </span>
@@ -289,8 +294,9 @@ export function UsageDetails({ worker }: { worker: Worker }) {
       ))}
       <p data-testid={`${testId}-age`} className={caption}>
         Read {age || "a moment ago"}
-        {view.usage.day ? ` for ${view.usage.day}` : ""} {readerCaption(view.usage)}. The cost is
-        what the same calls would cost at the API&apos;s prices, not a bill.
+        {view.usage.day ? ` for ${view.usage.day}` : ""}
+        {readerCaption(view.usage) ? ` ${readerCaption(view.usage)}` : ""}. The cost is what the
+        same calls would cost at the API&apos;s prices, not a bill.
       </p>
     </div>
   );

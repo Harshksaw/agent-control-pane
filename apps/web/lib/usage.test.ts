@@ -111,6 +111,22 @@ describe("the native reader's figures (D-058)", () => {
     expect(readerCaption(usage({ reader: "native", reader_version: null }))).toBe(
       "by the worker itself (ro-worker)",
     );
+    // auto mode: windows read live, so by CodeBurn; Codex's from its files are not.
+    const live = usage({
+      reader: "native",
+      reader_version: "0.6.0",
+      agents: [agent({ agent_type: "claude-code", quota_as_of: null })],
+    });
+    expect(readerCaption(live)).toBe(
+      "by the worker itself (ro-worker 0.6.0), plan limits by CodeBurn",
+    );
+    const fromFiles = usage({
+      reader: "native",
+      reader_version: "0.6.0",
+      agents: [agent({ quota_as_of: "2026-10-30T12:00:00Z" })],
+    });
+    expect(readerCaption(fromFiles)).toBe("by the worker itself (ro-worker 0.6.0)");
+    expect(readerCaption(usage({ reader: "", reader_version: null }))).toBe("");
   });
 
   it("explains missing plan windows by reader and agent", () => {
@@ -123,9 +139,12 @@ describe("the native reader's figures (D-058)", () => {
     expect(claude.command).toBe(INSTALL_COMMAND);
     const codex = noQuotaText(native, agent({ quota_unavailable: true }));
     expect(codex.text).toContain("agent's own files");
+    expect(codex.text).toContain("RO_USAGE_QUOTA=off");
+    expect(claude.text).toContain("RO_USAGE_QUOTA=off");
     expect(codex.command).toBeUndefined();
     const old = noQuotaText(usage(), agent({ agent_type: "claude-code", quota_unavailable: true }));
     expect(old.text).toContain("not signed in");
+    expect(old.text).toContain("RO_USAGE_QUOTA=off");
     expect(old.command).toBeUndefined();
   });
 });

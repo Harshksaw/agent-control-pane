@@ -60,7 +60,7 @@ export function formatAgentCost(t: AgentUsageToday): string {
 }
 
 export const COST_INCOMPLETE_NOTE =
-  "Cost incomplete: some of today's calls used a model this worker has no price for. Their tokens count, their cost does not, so the real figure is higher.";
+  "Cost incomplete: some of today's calls came without a known price. Their tokens count, their cost does not, so the real figure may be higher.";
 
 /**
  * "as of 2h ago" for plan windows read from the agent's own files (Codex
@@ -73,12 +73,18 @@ export function quotaAsOf(agent: Agent, nowMs = Date.now()): string {
   return `as of ${formatTimeAgo(at, nowMs)}`;
 }
 
-/** Who read the figures, for the worker page's caption. */
+/**
+ * Who read the figures, for the worker page's caption. On the worker's own
+ * reader, windows without an "as of" were read live by CodeBurn (D-058).
+ */
 export function readerCaption(usage: WorkerUsage): string {
   const v = usage.reader_version ? ` ${usage.reader_version}` : "";
-  if (usage.reader === "native") return `by the worker itself (ro-worker${v})`;
+  if (usage.reader === "native") {
+    const live = usage.agents.some((a) => a.quota.length > 0 && !a.quota_as_of);
+    return `by the worker itself (ro-worker${v})${live ? ", plan limits by CodeBurn" : ""}`;
+  }
   if (usage.reader === "codeburn") return `by CodeBurn${v}`;
-  return `by ${usage.reader}${v}`;
+  return usage.reader ? `by ${usage.reader}${v}` : "";
 }
 
 /**
@@ -87,19 +93,20 @@ export function readerCaption(usage: WorkerUsage): string {
  */
 export function noQuotaText(usage: WorkerUsage, agent: Agent): { text: string; command?: string } {
   const still = "Today's figures above still count.";
+  const off = "or they are turned off (RO_USAGE_QUOTA=off)";
   if (usage.reader === "native" && agent.agent_type === "claude-code") {
     return {
-      text: `No plan limits: Claude Code's are read by CodeBurn, which is not on this machine, not signed in, or turned off (RO_USAGE_QUOTA=off, RO_USAGE_READER=native). ${still} To see them, run this as the user that runs the worker's agents:`,
+      text: `No plan limits: Claude Code's come only from CodeBurn, so they are missing when it is not installed, not signed in or refused by the provider, when RO_USAGE_READER=native, ${off}. ${still} If CodeBurn is not installed, run this as the user that runs the worker's agents:`,
       command: INSTALL_COMMAND,
     };
   }
   if (usage.reader === "native") {
     return {
-      text: `No plan limits: none current in the agent's own files, and none from CodeBurn. ${still}`,
+      text: `No plan limits: none current in the agent's own files and none from CodeBurn, ${off}. ${still}`,
     };
   }
   return {
-    text: `The plan limits could not be read (not signed in, or the provider refused). ${still}`,
+    text: `The plan limits could not be read (not signed in, the provider refused, ${off}). ${still}`,
   };
 }
 
@@ -161,7 +168,7 @@ export function usageView(usage: WorkerUsage | null | undefined): UsageView {
       return {
         kind: "notice",
         title: "Usage needs CodeBurn on this machine",
-        body: "This worker reads usage with CodeBurn: it is set to RO_USAGE_READER=codeburn, or it is older than the worker's own reader and updating it is enough. Otherwise run this as the user that runs the worker's agents, then wait a few minutes:",
+        body: "This worker reads usage only with CodeBurn. If it is older than the worker's own reader, updating it is enough. If it is set to RO_USAGE_READER=codeburn, run this as the user that runs the worker's agents, then wait a few minutes:",
         command: INSTALL_COMMAND,
       };
     case "unsupported":
