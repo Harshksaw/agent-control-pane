@@ -11,7 +11,9 @@ import (
 // A brief with every character the quoting has to survive.
 const trickyBrief = "Line one, \"quoted\", 'single', a back\\slash;\n\tline two\r\x01 and é."
 
-var launch = HomeLaunch{Worker: "/opt/ro worker/ro-worker", Brief: trickyBrief, BriefFile: "/state/home-brief.md"}
+var launch = HomeLaunch{Worker: "/opt/ro worker/ro-worker", StateDir: `/home/o "q"/state\`, Brief: trickyBrief, BriefFile: "/state/home-brief.md"}
+
+var serverArgs = []string{"mcp", "--state-dir", launch.StateDir}
 
 func TestEveryAdapterCanRunAsTheHomeAgent(t *testing.T) {
 	for _, name := range Names() {
@@ -32,7 +34,11 @@ func TestEveryAdapterCanRunAsTheHomeAgent(t *testing.T) {
 				t.Errorf("%s: %q ends in \";\", which tmux would cut", name, s)
 			}
 		}
-		for _, bad := range []HomeLaunch{{Worker: "ro-worker", Brief: "b", BriefFile: "/f"}, {Worker: "/ro-worker", Brief: " \n", BriefFile: "/f"}} {
+		for _, bad := range []HomeLaunch{
+			{Worker: "ro-worker", StateDir: "/s", Brief: "b", BriefFile: "/f"},
+			{Worker: "/ro-worker", StateDir: "s", Brief: "b", BriefFile: "/f"},
+			{Worker: "/ro-worker", StateDir: "/s", Brief: " \n", BriefFile: "/f"},
+		} {
 			if _, _, _, err := l.HomeCommand(bad); err == nil {
 				t.Errorf("%s accepted %+v", name, bad)
 			}
@@ -54,7 +60,7 @@ func TestClaudeCodeLoadsTheHomeToolsAndBrief(t *testing.T) {
 	if err := json.Unmarshal([]byte(args[1]), &cfg); err != nil {
 		t.Fatal(err)
 	}
-	if s := cfg.MCPServers[HomeServer]; len(cfg.MCPServers) != 1 || s.Command != launch.Worker || !slices.Equal(s.Args, []string{"mcp"}) {
+	if s := cfg.MCPServers[HomeServer]; len(cfg.MCPServers) != 1 || s.Command != launch.Worker || !slices.Equal(s.Args, serverArgs) {
 		t.Fatalf("mcp config %s", args[1])
 	}
 	if slices.Contains(args, "--strict-mcp-config") {
@@ -75,8 +81,14 @@ func TestCodexLoadsTheHomeToolsAndBrief(t *testing.T) {
 		k, v, _ := strings.Cut(args[i+1], "=")
 		got[k] = v
 	}
-	if got["check_for_update_on_startup"] != "false" || got["mcp_servers."+HomeServer+".args"] != `["mcp"]` || len(got) != 4 {
+	if got["check_for_update_on_startup"] != "false" || len(got) != 4 {
 		t.Fatalf("overrides %q", got)
+	}
+	// A TOML array of basic strings reads back as a JSON array here: the
+	// state directory holds only escapes the two share.
+	var gotArgs []string
+	if err := json.Unmarshal([]byte(got["mcp_servers."+HomeServer+".args"]), &gotArgs); err != nil || !slices.Equal(gotArgs, serverArgs) {
+		t.Fatalf("args override %s: %q, %v", got["mcp_servers."+HomeServer+".args"], gotArgs, err)
 	}
 	// A TOML basic string's escapes are a subset of Go's, so Unquote reads
 	// it back; and it holds no raw newline or control character.
@@ -112,7 +124,7 @@ func TestOpenCodeLoadsTheHomeToolsAndBriefFromItsOwnServer(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := cfg.MCP[HomeServer]
-	if len(cfg.MCP) != 1 || s.Type != "local" || !s.Enabled || !slices.Equal(s.Command, []string{launch.Worker, "mcp"}) ||
+	if len(cfg.MCP) != 1 || s.Type != "local" || !s.Enabled || !slices.Equal(s.Command, append([]string{launch.Worker}, serverArgs...)) ||
 		!slices.Equal(cfg.Instructions, []string{launch.BriefFile}) {
 		t.Fatalf("config %s", value)
 	}

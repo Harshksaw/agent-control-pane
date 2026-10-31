@@ -113,10 +113,12 @@ given, with no shell, so only Codex's TOML values need quoting. No argument may
 end in `;`: tmux would end the command there (H2a checks every Home argument).
 
 - **Claude Code:** `claude --mcp-config '{"mcpServers":{"run_control":
-  {"command":"<Worker>","args":["mcp"]}}}' --append-system-prompt '<Brief>'`.
+  {"command":"<Worker>","args":["mcp","--state-dir","<StateDir>"]}}}'
+  --append-system-prompt '<Brief>'`.
 - **Codex:** `codex -c check_for_update_on_startup=false -c
   'mcp_servers.run_control.command="<Worker>"' -c
-  'mcp_servers.run_control.args=["mcp"]' -c 'developer_instructions="<Brief>"'`
+  'mcp_servers.run_control.args=["mcp","--state-dir","<StateDir>"]' -c
+  'developer_instructions="<Brief>"'`
   (H0; not `base_instructions`, which replaces Codex's own prompt). Without the
   update check off, Codex's "Update available" prompt holds the MCP server back
   until someone answers it (H0 addendum; checked off in H2a, 30 Oct). Values
@@ -124,7 +126,7 @@ end in `;`: tmux would end the command there (H2a checks every Home argument).
   Codex in embedded mode: the tab runs its own Codex process, not the shared
   background server.
 - **OpenCode:** `opencode --standalone`, with
-  `OPENCODE_CONFIG_CONTENT='{"mcp":{"run_control":{"type":"local","command":["<Worker>","mcp"],"enabled":true}},"instructions":["<brief file>"]}'`
+  `OPENCODE_CONFIG_CONTENT='{"mcp":{"run_control":{"type":"local","command":["<Worker>","mcp","--state-dir","<StateDir>"],"enabled":true}},"instructions":["<brief file>"]}'`
   in the slot's environment (H0). Without `--standalone` the shared
   background service ignores the variable. `instructions` takes file paths,
   so the worker writes the brief 0600 as `<state dir>/home-brief.md`. The
@@ -144,23 +146,37 @@ end in `;`: tmux would end the command there (H2a checks every Home argument).
   - give the owner a reason when it asks to end an agent.
 
   The MCP server's `instructions` repeat a short version.
-- No token or socket path travels in arguments or the environment: the
-  server finds the Home socket in the worker's state directory (§4.4). The
-  worker binary's path and the brief file's path are not secrets.
+- No token travels in arguments or the environment: the server finds the
+  Home socket and token in the worker's state directory (§4.4). The state
+  directory itself is an argument, `--state-dir` (H2b): the tab's
+  environment need not hold the worker's `RO_WORKER_STATE_DIR` (tmux gives
+  a session its server's environment), and an agent may not pass its
+  environment on to its MCP servers. The worker binary's path, the state
+  directory and the brief file's path are not secrets.
 
 ### 4.3 `ro-worker mcp`
 
-A stdio MCP server, a subcommand of the same binary. It uses the official Go
-SDK (`github.com/modelcontextprotocol/go-sdk`, a new dependency, version
-pinned in H2). It keeps no state: each tool call becomes one request on the
-Home socket, and the answer is returned as the tool's result. If the socket
-is missing, every tool answers "The Home tab is not running on this worker".
+A stdio MCP server, a subcommand of the same binary:
+`ro-worker mcp --state-dir <dir>` (package `internal/worker/hometools`). It
+uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk` v1.8.0,
+pinned in H2b). It keeps no state: each tool call is one connection to the
+Home socket, and the answer is returned as the tool's result, structured,
+or as the tool's error in words. If the socket or token is missing, or the
+worker runs no Home agent, every tool answers "the Home tab is not running
+on this worker". It answers `server/discover`, which Claude Code sends
+before `initialize`, with "method not found", as H0's stand-in did, and the
+session goes on (tested).
 
 ### 4.4 The Home socket
 
-`<state dir>/home.sock`: the daemon creates it when a Home slot starts and
-removes it when the slot ends. The state directory is 0700 and the socket
-0600. Each connection passes three checks, or is closed:
+`<state dir>/home.sock`: the daemon listens on it for as long as it runs,
+on Linux only (below). While no Home agent runs, a same-user peer is told
+"the Home tab is not running on this worker" and nothing else; check 2
+cannot pass without a Home pane. (Written 24 Oct as created at each Home
+start and removed at its end. H2b listens throughout instead: the checks
+are the same, and the worker need not follow an agent that exits by
+itself.) The state directory is 0700 and the socket 0600. Each connection
+passes three checks, or is closed:
 
 1. **Same user:** `SO_PEERCRED`'s uid is the worker's.
 2. **Inside the Home tab:** the peer's pid descends from the Home pane's
@@ -169,11 +185,19 @@ removes it when the slot ends. The state directory is 0700 and the socket
    is refused: the check fails closed.
 3. **The current Home token:** 32 random bytes, written 0600 as
    `<state dir>/home-token` and renewed each time the Home slot starts. The
-   server sends it first; it is compared in constant time.
+   server sends it first; it is compared in constant time. A worker restart
+   keeps it, so a running Home agent's server goes on working.
 
-The socket carries newline-delimited JSON (`{"id","tool","args"}` →
-`{"id","result"|"error"}`) between two copies of the same binary, so it is
-internal and is not part of the protobuf contract.
+Each connection carries one call as newline-delimited JSON: `{"token"}`,
+then `{"tool","args"}`, answered by `{"result"|"error"}`. It runs between
+two copies of the same binary, so it is internal and is not part of the
+protobuf contract.
+
+**Linux only, for now.** `SO_PEERCRED` and `/proc` are Linux's. On other
+platforms the worker does not listen, runs no Home slot and does not list
+`home_agent` in its hello, so the dashboard does not offer Home there. H5's
+wording must fit both an older worker and one that cannot run Home. macOS (`LOCAL_PEERCRED`, `LOCAL_PEERPID` and `kern.proc`) is a
+follow-up.
 
 **What this does not stop.** These checks stop other tabs' agents and
 supervised runs from using the Home tools by accident, or casually. They do
@@ -307,7 +331,7 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
 | Case | Result |
 |---|---|
 | Worker offline from the control plane | `open_agent` and `end_agent` answer "Run Control is unreachable; nothing was started or ended"; the read tools still answer |
-| The Home agent exits | The socket is removed; its MCP server's calls answer "not running" |
+| The Home agent exits | Its MCP server goes with it (H0 addendum); a call from anywhere else answers "not running" |
 | Home restarted | A new token; the old server's connection is refused |
 | The owner never answers an end request | `expired` after 5 minutes; nothing ends |
 | A second Home | 409 `home_exists` |
@@ -339,16 +363,25 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
 - [x] **H1 Protocol:** §4.6's messages and fields, the `home_agent`
       feature; `task generate`; `buf breaking` clean. Done 30 Oct, with golden
       fixtures that Go writes and Python and TypeScript decode.
-- [ ] **H2 Worker,** in two parts:
+- [x] **H2 Worker,** in two parts:
       - [x] **H2a,** the Home slot: the role and `@ro_role`; a fixed folder;
             the exemption; adoption after a restart; announced and started
             only where the welcome lists `home_agent`; and `HomeLauncher` for
             Claude Code, Codex and OpenCode (H0), with the embedded brief.
-      - [ ] **H2b,** the tools:
+      - [x] **H2b,** the tools:
             - the socket with its three checks;
             - `ro-worker mcp` with the five tools;
             - Home commands over the connection;
             - `home_agent` in the hello.
+
+            Done 31 Oct. Changes from this spec, written into §4.2-§4.4: the
+            server takes `--state-dir`; the socket listens while the worker
+            runs; Linux only. A live check, with no model call: Claude Code
+            2.1.316, codex-cli 0.165.0 and OpenCode 2.0.32, launched with the
+            Home arguments in a folder they trust, each started
+            `ro-worker mcp` below its pane, in H0's three shapes. In a
+            folder they do not yet trust, Claude Code and Codex first ask,
+            and load the tools once the owner answers (for H7).
 
       Tests, under race: a non-descendant peer, a wrong or stale token,
       the exemption in both directions, adapter arguments (a brief holding

@@ -345,6 +345,18 @@ func (b *TmuxBackend) Alive(ctx context.Context) bool { return b.Tmux.Exists(ctx
 // Kill ends the tmux session.
 func (b *TmuxBackend) Kill(ctx context.Context) error { return b.Tmux.Kill(ctx) }
 
+// Pane names the process tmux runs in the session's pane (PaneBackend).
+func (b *TmuxBackend) Pane(ctx context.Context) (pty.Pane, error) { return b.Tmux.Pane(ctx) }
+
+// PaneBackend is a Backend that can name the process running in its pane:
+// tmux can, a test's fake may.
+type PaneBackend interface {
+	Pane(ctx context.Context) (pty.Pane, error)
+}
+
+// ErrNoPane means the backend cannot name the process in its pane.
+var ErrNoPane = errors.New("this terminal cannot name the process in its pane")
+
 // Start attaches to the session (creating it if needed) and starts
 // streaming. Call it once, before connection.Run. ctx bounds startup only;
 // the session runs until Close.
@@ -554,6 +566,23 @@ func (r *Runtime) Live() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.started && r.state != workerv1.SessionStatus_STATE_EXITED
+}
+
+// Pane names the process running in the slot's pane, and when its session
+// was created.
+func (r *Runtime) Pane(ctx context.Context) (pty.Pane, error) {
+	if b, ok := r.backend.(PaneBackend); ok {
+		return b.Pane(ctx)
+	}
+	return pty.Pane{}, ErrNoPane
+}
+
+// Activity is the agent's state and when it last wrote to its terminal
+// (zero before it has).
+func (r *Runtime) Activity() (workerv1.SessionStatus_State, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.state, r.lastOutput
 }
 
 func (cfg Config) role() workerv1.SessionRole {

@@ -82,8 +82,9 @@ const FeatureUsage = "usage"
 // WorkerCapabilities.features once it can run the Home slot and its tools;
 // a control plane lists it in WorkerWelcome.features once it handles Home
 // commands. SessionStart and SessionAnnounce carry a role, and HomeCommand
-// and HomeCommandResult flow, only on a connection where both did. Neither
-// side lists it yet (H2, H3).
+// and HomeCommandResult flow, only on a connection where both did. A worker
+// lists it on Linux, with its Home socket listening (H2b); no control plane
+// lists it before H3.
 const FeatureHomeAgent = "home_agent"
 
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control

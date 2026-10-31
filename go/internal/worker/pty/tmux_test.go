@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -568,5 +569,35 @@ func TestCommandSafe(t *testing.T) {
 		if got := pty.CommandSafe(list); got != want {
 			t.Errorf("CommandSafe(%q) = %v, want %v", list, got, want)
 		}
+	}
+}
+
+// Pane names the process tmux runs in the pane: the program itself, which
+// the Home socket's process check walks up to (D-046).
+func TestPaneNamesTheProgramTmuxRuns(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	if _, err := tm.Pane(ctx); err == nil {
+		t.Fatal("Pane found a session that does not exist")
+	}
+	pidFile := t.TempDir() + "/pid"
+	before := time.Now().Add(-time.Second).Truncate(time.Second)
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "echo $$ > " + pidFile + " && exec sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var want string
+	for deadline := time.Now().Add(5 * time.Second); want == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		b, _ := os.ReadFile(pidFile)
+		want = strings.TrimSpace(string(b))
+	}
+	p, err := tm.Pane(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strconv.Itoa(p.PID) != want || p.Created.Before(before) || p.Created.After(time.Now()) {
+		t.Fatalf("Pane = %+v, want pid %s created after %v", p, want, before)
 	}
 }

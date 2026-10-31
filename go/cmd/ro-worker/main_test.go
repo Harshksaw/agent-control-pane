@@ -29,3 +29,12 @@ func TestJoinNeedsAServer(t *testing.T) {
 		}
 	}
 }
+
+// mcp needs the worker's state directory, absolute: the Home tab passes it.
+func TestMCPNeedsAnAbsoluteStateDir(t *testing.T) {
+	for _, args := range [][]string{{"mcp"}, {"mcp", "--state-dir", "state"}, {"mcp", "--state-dir", "/s", "extra"}} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "usage: ro-worker mcp") {
+			t.Errorf("%v: err = %v, want the usage", args, err)
+		}
+	}
+}

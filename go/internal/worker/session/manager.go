@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -71,6 +72,9 @@ type ManagerConfig struct {
 	// the Home agent runs as its tools' server (`ro-worker mcp`, D-046).
 	// Empty, or without Roots, the worker runs no Home slot.
 	HomeWorker string
+	// HomeStarting, if set, runs before each Home agent starts, and the
+	// start fails if it does: the Home socket renews its token there.
+	HomeStarting func() error
 }
 
 // BriefFile, in the worker's state directory, holds the Home brief for an
@@ -398,6 +402,12 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 			failed(err.Error())
 			return
 		}
+		if m.cfg.HomeStarting != nil {
+			if err := m.cfg.HomeStarting(); err != nil {
+				failed(err.Error())
+				return
+			}
+		}
 	}
 	rt, err := m.newRuntime(c)
 	if err == nil {
@@ -563,8 +573,13 @@ func (m *Manager) homeEnabled() bool { return m.cfg.HomeWorker != "" && m.cfg.Ro
 // homeConfig is the Home slot's settings for agent in dir.
 func (m *Manager) homeConfig(agent, dir string) Config {
 	c := m.slotConfig(slots.HomeSession, agent, dir)
+	state, err := filepath.Abs(m.cfg.StateDir)
+	if err != nil {
+		state = m.cfg.StateDir // HomeCommand refuses it
+	}
 	c.Home = &agents.HomeLaunch{
-		Worker: m.cfg.HomeWorker, Brief: home.Brief(dir), BriefFile: filepath.Join(m.cfg.StateDir, BriefFile),
+		Worker: m.cfg.HomeWorker, StateDir: state,
+		Brief: home.Brief(dir), BriefFile: filepath.Join(state, BriefFile),
 	}
 	return c
 }
@@ -588,6 +603,82 @@ func (m *Manager) writeBrief(brief string) error {
 		return fmt.Errorf("write the Home brief: %w", err)
 	}
 	return nil
+}
+
+// Agent is one running agent, as the Home agent's list_agents tells it
+// (D-046).
+type Agent struct {
+	// SessionID is "" until the control plane has assigned one.
+	SessionID string
+	Agent     string
+	Dir       string
+	// Slot is "main", "extra" or "home".
+	Slot       string
+	State      workerv1.SessionStatus_State
+	LastOutput time.Time
+	// Started is when its tmux session was created; zero when tmux cannot
+	// say.
+	Started time.Time
+}
+
+// Agents lists the slots whose agent is running, main first, then by
+// folder.
+func (m *Manager) Agents(ctx context.Context) []Agent {
+	type live struct {
+		s  slot
+		rt *Runtime
+	}
+	m.mu.Lock()
+	var list []live
+	for _, s := range m.slots {
+		if s.live() {
+			list = append(list, live{*s, s.rt})
+		}
+	}
+	m.mu.Unlock()
+	out := make([]Agent, 0, len(list))
+	for _, l := range list {
+		a := Agent{SessionID: l.rt.SessionID(), Agent: l.s.agent, Dir: l.s.dir, Slot: "extra"}
+		switch {
+		case l.s.home:
+			a.Slot = "home"
+		case l.s.name == m.cfg.Main.TmuxSession:
+			a.Slot = "main"
+		}
+		a.State, a.LastOutput = l.rt.Activity()
+		if p, err := l.rt.Pane(ctx); err == nil {
+			a.Started = p.Created
+		}
+		out = append(out, a)
+	}
+	slices.SortFunc(out, func(a, b Agent) int {
+		if (a.Slot == "main") != (b.Slot == "main") {
+			if a.Slot == "main" {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Dir, b.Dir)
+	})
+	return out
+}
+
+// ErrNoHome means no Home agent is running on this worker.
+var ErrNoHome = errors.New("the Home tab is not running on this worker")
+
+// Home returns the running Home slot's session id ("" before the control
+// plane assigns one) and the process in its pane, which every process of
+// the Home agent descends from. It answers whether or not the connection
+// lists "home_agent": the Home tools that read the worker work offline.
+func (m *Manager) Home(ctx context.Context) (sessionID string, pane pty.Pane, err error) {
+	rt := m.runtime(func(s *slot) bool { return s.home && s.rt.Live() })
+	if rt == nil {
+		return "", pty.Pane{}, ErrNoHome
+	}
+	if pane, err = rt.Pane(ctx); err != nil {
+		return "", pty.Pane{}, err
+	}
+	return rt.SessionID(), pane, nil
 }
 
 // running counts slots with a live agent or a start in progress.

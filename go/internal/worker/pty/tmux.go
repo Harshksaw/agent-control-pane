@@ -207,6 +207,32 @@ func (t Tmux) ListSessions(ctx context.Context, options ...string) ([]SessionInf
 	return list, nil
 }
 
+// Pane is what tmux knows about a session's first pane.
+type Pane struct {
+	// PID is the process tmux started in the pane: the agent itself, as
+	// tmux runs its program with no shell.
+	PID int
+	// Created is when the session was created.
+	Created time.Time
+}
+
+// Pane returns the session's first pane: its process and when the session
+// was created.
+func (t Tmux) Pane(ctx context.Context) (Pane, error) {
+	args := append(t.base(), "display-message", "-p", "-t", t.exact(), "#{pane_pid} #{session_created}")
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
+	if err != nil {
+		return Pane{}, fmt.Errorf("tmux display-message on %q: %w", t.Session, err)
+	}
+	pid, created, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	p, perr := strconv.Atoi(pid)
+	c, cerr := strconv.ParseInt(created, 10, 64)
+	if perr != nil || cerr != nil || p <= 0 {
+		return Pane{}, fmt.Errorf("tmux display-message on %q: unexpected answer %q", t.Session, out)
+	}
+	return Pane{PID: p, Created: time.Unix(c, 0)}, nil
+}
+
 // Kill ends the session and every process in it: tmux closes the pane, and
 // the program running there gets SIGHUP, as when a terminal window closes.
 // A session that is already gone is not an error.
