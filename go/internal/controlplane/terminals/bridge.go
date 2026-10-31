@@ -96,7 +96,7 @@ func (b *Bridge) Announce(ctx context.Context, workerID string, a *workerv1.Sess
 	// exit report arrives: its viewers are told now. Only the service knows
 	// which one it ended; the announce's claim alone decides nothing.
 	if reply.GetSessionId() != "" {
-		b.commands.announced(workerID, a.GetStartRequestId())
+		b.commands.announced(workerID, a.GetStartRequestId(), reply.GetSessionId())
 	}
 
 	b.mu.Lock()
@@ -151,7 +151,7 @@ func (b *Bridge) Assigned(_ context.Context, workerID, sessionID string) {
 
 // FromWorker routes SessionOutput, SessionSnapshot and SessionStatus to the
 // session's viewers. A message about a session the worker does not hold is
-// dropped.
+// dropped. Commands takes refusals, project lists and Home commands.
 func (b *Bridge) FromWorker(ctx context.Context, workerID string, msg *workerv1.WorkerMessage) {
 	switch body := msg.GetBody().(type) {
 	case *workerv1.WorkerMessage_SessionOutput:
@@ -172,6 +172,8 @@ func (b *Bridge) FromWorker(ctx context.Context, workerID string, msg *workerv1.
 		b.commands.refused(ctx, workerID, body.SessionCommandRefused)
 	case *workerv1.WorkerMessage_ProjectsReport:
 		b.commands.reported(workerID, body.ProjectsReport)
+	case *workerv1.WorkerMessage_HomeCommand:
+		b.commands.homeCommand(ctx, workerID, body.HomeCommand)
 	}
 }
 

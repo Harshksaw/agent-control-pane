@@ -281,21 +281,38 @@ message HomeCommandResult {
 the file browser's, D-047; update control's, D-056; usage's, D-053; and
 worker restart's, D-057. H1 took the next free numbers.)
 
+- **Who may ask:** only the worker's live session with role home
+  (`HomeCommand.home_session_id`). Anything else is `refused` with `stale`.
+  The role is stored on the session (D-059, `terminal_sessions.role`),
+  accepted only under the tmux name `ro-home` and only where both sides
+  listed `home_agent`.
 - **open:** handled exactly as the owner's `POST /workers/{id}/terminals`
   (`Commands`: limit, busy, installed agent, one agent per folder), then
-  SessionStart to the worker. It is `done` when the announce carries its
-  `start_request_id`.
+  SessionStart to the worker. The worker's request id is the request's id,
+  so it becomes the new session's `start_request_id`. It is `done` when the
+  announce carries it.
 - **end:** a confirmation for the owner, held in memory for 5 minutes and
   shown in `terminal_requests` with state `awaiting_owner` and the Home
-  agent's reason. **Allow** sends SessionEnd; **Deny** or expiry answers
-  `denied` or `expired`.
-- **Limits:** at most one Home request pending at a time per worker, and at
-  most 10 a minute. Over that, `refused` with `busy`.
+  agent's reason (trimmed, cut to 200 characters; an empty one is
+  `refused` with `invalid`). **Allow** sends SessionEnd; **Deny** or expiry
+  answers `denied` or `expired`. If the agent ends before the owner
+  answers, the end is `done`.
+- **Refusals** use the worker's D-035 codes: `not_found`, `offline`,
+  `not_supported`, `busy`, `limit`, `folder_in_use`, `stale`,
+  `not_installed`, `bad_directory`, plus `invalid`, `failed` and, for a
+  start the worker never reported within 30 seconds, `no_answer`.
+- **request_status:** answered from memory. What became of a request is
+  kept an hour, at most 64 per worker; after that, or after a control plane
+  restart, it is `refused` with `unknown`.
+- **Limits:** at most one Home open being carried out and one end waiting
+  for the owner at a time per worker, and at most 10 opens and ends a minute
+  (`request_status` is not counted). Over that, `refused` with `busy`.
 - **Ledger** (new types, no tables):
   - `terminal_session.start_requested` and `end_requested` gain
-    `requested_by: "home"` and `home_session_id`;
+    `requested_by: "home"` and `home_session_id`; an end also gains the
+    `reason`, and a start of the Home slot `role: "home"`;
   - `terminal_session.end_confirmed` and `end_declined` record the owner's
-    answer.
+    answer. Expiry is not an answer: it is logged, not recorded.
 
 ### 4.7 API and browser
 
@@ -388,9 +405,15 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       `"`, `'`, `\` and newlines survives TOML and shell quoting),
       `server/discover` before `initialize` (Claude Code sends it),
       `list_projects` on temp git repositories.
-- [ ] **H3 Control plane:** Home commands through `Commands`, owner
+- [x] **H3 Control plane:** Home commands through `Commands`, owner
       confirmations in memory with expiry, the ledger fields, `role` in
       `Ensure` (`slot: home`), one Home per worker.
+      Done 31 Oct, as §4.6 now says: the role is a column (D-059); the
+      gateway lists `home_agent` wherever it lists parallel terminals;
+      `Commands.StartHome` and `Commands.Answer` are ready for H4's routes.
+      Left to H4: `slot: "home"` in the API. `terminal_requests` already has
+      a `reason` (the worker's refusal code), so the Home agent's reason
+      needs another name there, such as `end_reason`.
 - [ ] **H4 API:** `role` on start, allow and deny, the new
       `terminal_requests` fields, OpenAPI, `@ro/api-client`. Handler tests
       for ownership, `home_exists`, `not_awaiting` and expiry.

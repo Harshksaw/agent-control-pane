@@ -189,7 +189,7 @@ func scanEvent(r pgx.CollectableRow) (events.Event, error) {
 	return e, json.Unmarshal(payload, &e.Payload)
 }
 
-const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, started_at, ended_at`
+const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, started_at, ended_at`
 
 // GetTerminalSession implements store.Store.
 func (s *Store) GetTerminalSession(ctx context.Context, id string) (store.TerminalSessionRecord, error) {
@@ -217,7 +217,7 @@ func (s *Store) ListTerminalSessions(ctx context.Context, workerID string) ([]st
 
 func scanTerminalSession(row pgx.CollectableRow) (store.TerminalSessionRecord, error) {
 	var r store.TerminalSessionRecord
-	err := row.Scan(&r.ID, &r.WorkerID, &r.TmuxName, &r.AgentType, &r.WorkspaceDir, &r.Status, &r.StartRequestID, &r.StartedAt, &r.EndedAt)
+	err := row.Scan(&r.ID, &r.WorkerID, &r.TmuxName, &r.AgentType, &r.WorkspaceDir, &r.Status, &r.StartRequestID, &r.Role, &r.StartedAt, &r.EndedAt)
 	if err != nil {
 		return r, err
 	}
@@ -483,10 +483,10 @@ func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSession
 	// microsecond, and scanning normalises them to UTC, so a later Get
 	// returns exactly what this returns.
 	rows, err = t.Query(ctx, `
-		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		RETURNING `+terminalCols,
-		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartRequestID, cs.StartedAt)
+		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartRequestID, cs.Role, cs.StartedAt)
 	if err != nil {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
 	}

@@ -78,9 +78,10 @@ type SessionHandler interface {
 	// Assigned runs after the reply is queued, so anything it sends through
 	// the registry (such as re-attaching waiting viewers) arrives after it.
 	Assigned(ctx context.Context, workerID, sessionID string)
-	// FromWorker receives SessionOutput, SessionSnapshot and SessionStatus,
-	// and, on a connection that negotiated parallel terminals,
-	// SessionCommandRefused and ProjectsReport.
+	// FromWorker receives SessionOutput, SessionSnapshot and SessionStatus;
+	// on a connection that negotiated parallel terminals,
+	// SessionCommandRefused and ProjectsReport; and on one that negotiated
+	// home_agent too, HomeCommand.
 	FromWorker(ctx context.Context, workerID string, msg *workerv1.WorkerMessage)
 	// WorkerGone runs once when the worker's connection ends. It does not run
 	// for a connection that a newer one from the same worker replaced, since
@@ -330,6 +331,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.autoUpdateSetting = out.updates && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureAutoUpdateSetting)
 	out.restart = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureWorkerRestart)
 	out.usage = h.usage != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsage)
+	// Home rides on parallel terminals: it starts and ends slots (D-046).
+	out.home = out.parallel && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureHomeAgent)
 	out.agents = slices.Clone(hello.GetCapabilities().GetAgents())
 	writerCtx, stopWriter := context.WithCancel(ctx)
 	writerDone := make(chan struct{})
@@ -357,7 +360,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 
 	features := []string{workerws.FeatureWorkerRelease}
 	if h.sessions != nil {
-		features = append(features, workerws.FeatureTerminalSessions, workerws.FeatureParallelTerminals)
+		features = append(features, workerws.FeatureTerminalSessions, workerws.FeatureParallelTerminals, workerws.FeatureHomeAgent)
 	}
 	if h.executions != nil {
 		features = append(features, workerws.FeatureManagedRuns)
@@ -532,6 +535,10 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 			if h.sessions == nil {
 				continue
 			}
+			if !out.home {
+				// A role is read only where both sides listed home_agent.
+				b.SessionAnnounce.Role = workerv1.SessionRole_SESSION_ROLE_UNSPECIFIED
+			}
 			queued := true
 			if !h.reg.route(workerID, out, func() {
 				reply := h.sessions.Announce(ctx, workerID, b.SessionAnnounce)
@@ -550,6 +557,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 			if h.sessions == nil || !out.parallel {
 				log.Debug("ignoring a parallel terminals message on a connection without the feature",
 					slog.String("body", fmt.Sprintf("%T", msg.GetBody())))
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.sessions.FromWorker(ctx, workerID, &msg) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_HomeCommand:
+			wd.Kick()
+			if h.sessions == nil || !out.home {
+				log.Debug("ignoring a Home command on a connection without the feature")
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.sessions.FromWorker(ctx, workerID, &msg) }) {
