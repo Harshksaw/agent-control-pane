@@ -68,7 +68,7 @@ class RoCiCheckTests(unittest.TestCase):
         (src / ".env.example").write_text(ENV_EXAMPLE)
         (src / ".gitignore").write_text(".env\n")
         (src / "generated.txt").write_text("fresh\n")
-        (src / "Taskfile.yml").write_text("tasks:\n  test:infra:\n    cmds: []\n")
+        (src / "Taskfile.yml").write_text("tasks:\n  test:infra:\n    cmds: []\n  test:web:ui:\n    cmds: []\n")
         git(src, "add", "-A")
         git(src, "commit", "-q", "-m", "first")
         self.main_sha = git(src, "rev-parse", "HEAD")
@@ -141,7 +141,7 @@ class RoCiCheckTests(unittest.TestCase):
     def test_each_check_runs_its_commands_in_a_clean_clone(self):
         want = {
             "go": ["task lint:go", "task test:go"],
-            "typescript": ["pnpm install --frozen-lockfile", "task lint:web", "task test:web"],
+            "typescript": ["pnpm install --frozen-lockfile", "task lint:web", "task test:web", "task test:web:ui"],
             "python": ["uv sync --locked --directory python", "task lint:python", "task test:python", "task test:infra"],
             "protocol": ["task proto:lint", "task proto:breaking"],
             "codegen": ["pnpm install --frozen-lockfile", "task generate"],
@@ -174,6 +174,19 @@ class RoCiCheckTests(unittest.TestCase):
         result = self.run_check("python", sha, "pr")
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("task test:infra", [c["call"] for c in self.calls()])
+
+    def test_typescript_skips_the_browser_tests_on_a_branch_without_them(self):
+        src = self.root / "src"
+        (src / "Taskfile.yml").write_text("tasks: {}\n")
+        git(src, "commit", "-q", "-am", "older Taskfile")
+        git(self.mirror, "fetch", "-q", "origin")
+        sha = git(src, "rev-parse", "HEAD")
+        result = self.run_check("typescript", sha, "pr")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(
+            [c["call"] for c in self.calls()],
+            ["pnpm install --frozen-lockfile", "task lint:web", "task test:web"],
+        )
 
     def test_main_skips_the_breaking_change_check(self):
         result = self.run_check("protocol", self.main_sha, "main")

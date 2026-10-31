@@ -1456,3 +1456,27 @@ and updating the worker does not fix it. **Rules out:** a SQLite driver in
 providers' usage endpoints for plan windows; guessing a price, or pricing a
 model OpenCode itself prices; parsing terminal output for usage.
 
+## D-059 · 2026-10-30 · CI's TypeScript check runs the dashboard's browser tests
+
+Raised by #135's challenger: the ten Playwright tests in `apps/web/tests`
+ran only by hand, so a UI change could break one with every status green.
+The owner said to go ahead (30 Oct).
+
+- **`task test:web:ui`** syncs a `web-ui` dependency group in the Python
+  workspace (`playwright` pinned, `websockets`), installs Chromium, builds
+  `apps/web` once with its defaults, and runs every `apps/web/tests/test_*_ui.py`
+  in turn. Each test points the build's `/api/v1` at its own mock, the
+  terminal test included (it needed its own build before).
+- **It runs inside the TypeScript check**, after `task test:web`, so branch
+  protection's five statuses stay as they are. `ro-ci-check` runs it only
+  when the branch's Taskfile has the target, as for `test:infra`.
+- **Chromium comes from Playwright's CDN** into `ro-ci-run`'s cache, which
+  is kept between runs: about a minute the first time, nothing after.
+- It adds about three minutes to the TypeScript check, well inside its
+  20 minutes.
+
+**Why:** UI work is now built and merged by Claude Code (D-037), and its
+browser tests catch what vitest cannot: layout at 390 px, real clicks, the
+terminal's copy and links. **Rules out:** a sixth required status (the
+owner would have to change branch protection); GitHub Actions (D-036);
+Playwright's Node runner, since the tests are Python.

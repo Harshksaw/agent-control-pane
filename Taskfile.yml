@@ -143,6 +143,21 @@ tasks:
     cmds:
       - pnpm test
 
+  test:web:ui:
+    desc: The dashboard's browser tests (Playwright, each against a mocked API), on a fresh build
+    deps: [_need:pnpm, _need:uv]
+    cmds:
+      - uv sync --locked --directory {{.PY}} --group web-ui
+      # Chromium goes to $XDG_CACHE_HOME/ms-playwright, kept between CI runs.
+      - uv run --directory {{.PY}} --group web-ui playwright install chromium
+      # One default build serves every test: each points the build's /api/v1 at its own mock.
+      - pnpm --filter @ro/web build
+      - for: { var: UI_TESTS }
+        cmd: uv run --directory {{.PY}} --group web-ui python {{.ROOT_DIR}}/{{.ITEM}}
+    vars:
+      UI_TESTS:
+        sh: ls apps/web/tests/test_*_ui.py
+
   test:python:
     desc: Python tests
     deps: [_need:uv]
