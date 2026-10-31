@@ -113,7 +113,7 @@ and merged; challenge reports for #106 and #109 copied to the untracked
 `backups/challenge-reports/`) and 34 merged local branches deleted with
 `git branch -d`. The superseded branches listed on 23 Oct are gone locally.
 - Open PRs: #132 (W-8f panel, W-8g docs; challenger reviewing; `main` merged in at `810d8a0`). #121–#131, #133 and #134 merged 30 Oct.
-- Merged heads not deleted yet (owner to decide): `spec/native-usage-quota-as-of` (#128) and `usage/native-n1-claude`, `-n2-codex`, `-n3-opencode`, `-n4-scan`, `-n5a-fields`, `-n5b-wiring`, `-n6-e2e` (#126, #127, #129–#131, #133, #134), on GitHub and locally.
+- Deleted 30 Oct at the owner's word, each checked to be in `main` with its PR merged: `spec/native-usage-quota-as-of` (#128) and `usage/native-n1-claude`, `-n2-codex`, `-n3-opencode`, `-n4-scan`, `-n5a-fields`, `-n5b-wiring`, `-n6-e2e` (#126, #127, #129–#131, #133, #134), on GitHub and locally. On GitHub besides `main`: `runs/a8-service` (WIP, kept) and #132's `worker/controls-w8-panel`.
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Deleted 30 Oct at the owner's word, each bundled first in
   `~/worktree-archive/2026-10-30/` (they were local branches in
