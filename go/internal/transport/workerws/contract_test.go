@@ -432,6 +432,86 @@ func goldenFilesReplyErrorInvalidName() *workerv1.WorkerMessage {
 	}}}
 }
 
+// Home agent (D-046). The ids are made by the worker (hreq_) and the
+// control plane (treq_).
+const goldenHomeSessionID = "tsess_01j0000000000000000000home"
+
+func goldenHelloHomeAgent() *workerv1.WorkerMessage {
+	m := goldenHelloParallel()
+	c := m.GetHello().Capabilities
+	c.Features = append(c.Features, workerws.FeatureHomeAgent)
+	return m
+}
+
+func goldenSessionStartHome() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: &workerv1.SessionStart{
+		RequestId: "treq_01j00000000000000000000010",
+		AgentType: "claude-code",
+		Role:      workerv1.SessionRole_SESSION_ROLE_HOME,
+	}}}
+}
+
+func goldenSessionAnnounceHome() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{SessionAnnounce: &workerv1.SessionAnnounce{
+		TmuxName:       "ro-home",
+		WorkspaceDir:   "/home/ro-agent/projects",
+		AgentType:      "claude-code",
+		StartRequestId: "treq_01j00000000000000000000010",
+		Role:           workerv1.SessionRole_SESSION_ROLE_HOME,
+	}}}
+}
+
+func goldenHomeCommandOpen() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_HomeCommand{HomeCommand: &workerv1.HomeCommand{
+		RequestId:     "hreq_01j00000000000000000000000",
+		HomeSessionId: goldenHomeSessionID,
+		Kind:          &workerv1.HomeCommand_Open{Open: &workerv1.OpenAgent{AgentType: "codex", Directory: "~/projects/website"}},
+	}}}
+}
+
+func goldenHomeCommandEnd() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_HomeCommand{HomeCommand: &workerv1.HomeCommand{
+		RequestId:     "hreq_01j00000000000000000000001",
+		HomeSessionId: goldenHomeSessionID,
+		Kind: &workerv1.HomeCommand_End{End: &workerv1.EndAgent{
+			SessionId: goldenSessionID,
+			Reason:    "its task is done and its branch is pushed",
+		}},
+	}}}
+}
+
+func goldenHomeCommandStatus() *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_HomeCommand{HomeCommand: &workerv1.HomeCommand{
+		RequestId:     "hreq_01j00000000000000000000002",
+		HomeSessionId: goldenHomeSessionID,
+		Kind:          &workerv1.HomeCommand_StatusOf{StatusOf: "hreq_01j00000000000000000000001"},
+	}}}
+}
+
+func goldenHomeCommandResultDone() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HomeCommandResult{HomeCommandResult: &workerv1.HomeCommandResult{
+		RequestId: "hreq_01j00000000000000000000000",
+		State:     workerv1.HomeCommandResult_STATE_DONE,
+		SessionId: "tsess_01j00000000000000000000001",
+	}}}
+}
+
+func goldenHomeCommandResultAwaitingOwner() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HomeCommandResult{HomeCommandResult: &workerv1.HomeCommandResult{
+		RequestId: "hreq_01j00000000000000000000001",
+		State:     workerv1.HomeCommandResult_STATE_AWAITING_OWNER,
+	}}}
+}
+
+func goldenHomeCommandResultRefused() *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HomeCommandResult{HomeCommandResult: &workerv1.HomeCommandResult{
+		RequestId: "hreq_01j00000000000000000000000",
+		State:     workerv1.HomeCommandResult_STATE_REFUSED,
+		Reason:    "folder_in_use",
+		Detail:    "codex is already running in /home/ro-agent/projects/website",
+	}}}
+}
+
 func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
@@ -605,5 +685,25 @@ func TestIsExecutionMessage(t *testing.T) {
 	}
 	if execution != len(want) {
 		t.Errorf("found %d execution fields, want %d", execution, len(want))
+	}
+}
+
+func TestGoldenHomeAgentMessages(t *testing.T) {
+	for name, golden := range map[string]func() *workerv1.ControlPlaneMessage{
+		"control_plane_message_session_start_home.binpb":                 goldenSessionStartHome,
+		"control_plane_message_home_command_result_done.binpb":           goldenHomeCommandResultDone,
+		"control_plane_message_home_command_result_awaiting_owner.binpb": goldenHomeCommandResultAwaitingOwner,
+		"control_plane_message_home_command_result_refused.binpb":        goldenHomeCommandResultRefused,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+	for name, golden := range map[string]func() *workerv1.WorkerMessage{
+		"worker_message_hello_home_agent.binpb":      goldenHelloHomeAgent,
+		"worker_message_session_announce_home.binpb": goldenSessionAnnounceHome,
+		"worker_message_home_command_open.binpb":     goldenHomeCommandOpen,
+		"worker_message_home_command_end.binpb":      goldenHomeCommandEnd,
+		"worker_message_home_command_status.binpb":   goldenHomeCommandStatus,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
 	}
 }

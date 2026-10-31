@@ -78,6 +78,14 @@ const FeatureWorkerRestart = "worker_restart"
 // did.
 const FeatureUsage = "usage"
 
+// FeatureHomeAgent names the Home agent (D-046). A worker lists it in
+// WorkerCapabilities.features once it can run the Home slot and its tools;
+// a control plane lists it in WorkerWelcome.features once it handles Home
+// commands. SessionStart and SessionAnnounce carry a role, and HomeCommand
+// and HomeCommandResult flow, only on a connection where both did. Neither
+// side lists it yet (H2, H3).
+const FeatureHomeAgent = "home_agent"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.
