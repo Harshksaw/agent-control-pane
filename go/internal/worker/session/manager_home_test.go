@@ -1,10 +1,14 @@
 package session_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
@@ -51,7 +55,7 @@ func TestManagerStartsTheHomeSlotInTheProjectsRoot(t *testing.T) {
 	}
 	c := h.config(slots.HomeSession, 0)
 	briefFile := filepath.Join(h.state, session.BriefFile)
-	if c.Home == nil || c.Home.Worker != "/opt/ro/ro-worker" || c.Home.BriefFile != briefFile ||
+	if c.Home == nil || c.Home.Worker != "/opt/ro/ro-worker" || c.Home.StateDir != h.state || c.Home.BriefFile != briefFile ||
 		c.Home.Brief != home.Brief(h.root) || !c.Record {
 		t.Fatalf("Home config = %+v", c)
 	}
@@ -193,4 +197,84 @@ func adoptingHome(t *testing.T, options func(*harness) map[string]string) *harne
 	return buildHarnessWith(t, 4, func(h *harness) []pty.SessionInfo {
 		return []pty.SessionInfo{{Name: slots.HomeSession, Options: options(h)}}
 	}, "main")
+}
+
+// The Home socket renews its token before each Home agent starts (D-046);
+// if it cannot, the agent does not start.
+func TestEachHomeStartRunsHomeStartingFirst(t *testing.T) {
+	h := newHarness(t, 4, nil)
+	var starts int
+	h.mu.Lock()
+	h.homeStarting = func() error { starts++; return nil }
+	h.mu.Unlock()
+	h.connectMainWith(withHome)
+	a := h.startHome("treq_home", "claude-code", "tsess_home")
+	h.assign(h.startAfterEnd(&workerv1.SessionStart{RequestId: "treq_codex", AgentType: "codex", Role: roleHome,
+		TmuxName: a.GetTmuxName(), ReplacesSessionId: "tsess_home"}), "tsess_home2")
+	h.mu.Lock()
+	got := starts
+	h.homeStarting = func() error { return errors.New("the disk is full") }
+	h.mu.Unlock()
+	if got != 2 {
+		t.Fatalf("HomeStarting ran %d times for two Home starts", got)
+	}
+	// An ordinary slot does not run it.
+	h.startExtra("treq_web", "codex", h.dir("web"), "tsess_web")
+
+	h.end("treq_end", "tsess_home2")
+	h.exited("tsess_home2")
+	for range 100 {
+		h.start(&workerv1.SessionStart{RequestId: "treq_again", AgentType: "claude-code", Role: roleHome})
+		r := h.refusal()
+		if r.GetReason() == workerv1.SessionCommandRefused_REASON_BUSY {
+			time.Sleep(10 * time.Millisecond) // still ending
+			continue
+		}
+		if r.GetReason() != workerv1.SessionCommandRefused_REASON_FAILED || !strings.Contains(r.GetDetail(), "disk is full") {
+			t.Fatalf("Home start with a failing HomeStarting: %v", r)
+		}
+		return
+	}
+	t.Fatal("the Home slot stayed busy")
+}
+
+// Agents lists the running agents for the Home tools, main first; Home names
+// the Home slot's session and pane process.
+func TestAgentsAndHomeForTheHomeTools(t *testing.T) {
+	h := newHarness(t, 4, nil)
+	ctx := context.Background()
+	if _, _, err := h.m.Home(ctx); !errors.Is(err, session.ErrNoHome) {
+		t.Fatalf("Home with none running: %v", err)
+	}
+	h.connectMainWith(withHome)
+	h.startExtra("treq_web", "codex", h.dir("web"), "tsess_web")
+	h.startHome("treq_home", "claude-code", "tsess_home")
+
+	if _, _, err := h.m.Home(ctx); !errors.Is(err, session.ErrNoPane) {
+		t.Fatalf("Home before tmux names its pane: %v", err)
+	}
+	created := time.Unix(1_800_000_000, 0)
+	h.backend(slots.HomeSession, 0).SetPane(pty.Pane{PID: 4242, Created: created})
+	id, pane, err := h.m.Home(ctx)
+	if err != nil || id != "tsess_home" || pane.PID != 4242 {
+		t.Fatalf("Home = %q, %+v, %v", id, pane, err)
+	}
+
+	got := h.m.Agents(ctx)
+	type row struct{ id, agent, dir, slot string }
+	var rows []row
+	for _, a := range got {
+		rows = append(rows, row{a.SessionID, a.Agent, a.Dir, a.Slot})
+	}
+	want := []row{
+		{"tsess_main", "claude-code", h.dir("main"), "main"},
+		{"tsess_home", "claude-code", h.root, "home"},
+		{"tsess_web", "codex", h.dir("web"), "extra"},
+	}
+	if !slices.Equal(rows, want) {
+		t.Fatalf("Agents = %+v\nwant %+v", rows, want)
+	}
+	if !got[1].Started.Equal(created) || !got[0].Started.IsZero() {
+		t.Fatalf("Started = %v, %v", got[1].Started, got[0].Started)
+	}
 }

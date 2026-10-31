@@ -627,6 +627,8 @@ type status struct {
 	ahead, behind int32
 	upstream      bool // the branch has an upstream: ahead and behind mean something
 	changes       []change
+	// records counts the changed paths: a rename is one.
+	records int
 }
 
 // change is one changed path, relative to the repository root, as git
@@ -659,6 +661,7 @@ func parseStatus(out []byte) (status, error) {
 				return status{}, errMalformed
 			}
 			st.changes = append(st.changes, change{f[8], ordinary(f[1])})
+			st.records++
 		case strings.HasPrefix(r, "2 "):
 			// 2 XY sub mH mI mW hH hI Xscore path, then the old path
 			f := strings.SplitN(r, " ", 10)
@@ -669,6 +672,7 @@ func parseStatus(out []byte) (status, error) {
 			st.changes = append(st.changes,
 				change{f[9], renamed(f[1])},
 				change{recs[i], workerv1.DirectoryListing_GIT_STATE_UNSPECIFIED})
+			st.records++
 		case strings.HasPrefix(r, "u "):
 			// u XY sub m1 m2 m3 mW h1 h2 h3 path
 			f := strings.SplitN(r, " ", 11)
@@ -676,8 +680,10 @@ func parseStatus(out []byte) (status, error) {
 				return status{}, errMalformed
 			}
 			st.changes = append(st.changes, change{f[10], workerv1.DirectoryListing_GIT_STATE_CONFLICTED})
+			st.records++
 		case strings.HasPrefix(r, "? "):
 			st.changes = append(st.changes, change{r[2:], workerv1.DirectoryListing_GIT_STATE_UNTRACKED})
+			st.records++
 		}
 		// "! " (ignored) comes only with --ignored, and a record from a
 		// newer git carries nothing this needs.

@@ -41,6 +41,8 @@ type harness struct {
 	mu       sync.Mutex
 	backends map[string][]*sessiontest.Backend // by tmux name, oldest first
 	configs  map[string][]session.Config       // the same, the slot's settings
+	// homeStarting is what ManagerConfig.HomeStarting runs; nil does nothing.
+	homeStarting func() error
 }
 
 func newHarness(t *testing.T, max int, adopt []pty.SessionInfo) *harness {
@@ -91,6 +93,15 @@ func buildHarnessWith(t *testing.T, max int, adopt func(*harness) []pty.SessionI
 				return "", errors.New("not found")
 			}
 			return "/bin/" + prog, nil
+		},
+		HomeStarting: func() error {
+			h.mu.Lock()
+			f := h.homeStarting
+			h.mu.Unlock()
+			if f == nil {
+				return nil
+			}
+			return f()
 		},
 		NewBackend: func(c session.Config) session.Backend {
 			b := sessiontest.NewBackend([]byte(c.TmuxSession))
