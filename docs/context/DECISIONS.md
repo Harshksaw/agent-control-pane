@@ -1046,6 +1046,10 @@ built after the file browser (D-047).
 - **A Home tab per worker** runs the owner's agent (Claude Code or Codex) in
   the projects root (`RO_PROJECTS_DIR`), so it can read, search and explain
   every project there with its own tools.
+  **30 Oct, H0:** OpenCode too. The spec admitted it if H0 found a
+  per-launch config, and H0 found one: `opencode --standalone` with
+  `OPENCODE_CONFIG_CONTENT`. Codex's brief goes in `developer_instructions`
+  (`docs/research/2026-10-30-home-agent-h0-spike.md`).
 - **`ro-worker mcp`**, a stdio MCP server the Home agent loads, adds what it
   cannot do by itself:
   - v1: list the projects (with git state); list running agents; open an
