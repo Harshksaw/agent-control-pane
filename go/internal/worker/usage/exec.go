@@ -34,8 +34,9 @@ type runner func(ctx context.Context, args ...string) ([]byte, error)
 
 // execRunner runs program (an absolute path) as the worker's own user, with
 // the worker's environment, at a lower priority when nice is available.
-// Only the arguments it is given run: callers pass the three commands of
-// spec §4.2 and nothing else.
+// Only the arguments it is given run: callers pass the three CodeBurn
+// commands of spec §4.2, or OpenCode's native.OpenCodeArgs (D-058), and
+// nothing else.
 func execRunner(program string, timeout time.Duration, log *slog.Logger) runner {
 	nice, _ := exec.LookPath("nice")
 	return func(ctx context.Context, args ...string) ([]byte, error) {

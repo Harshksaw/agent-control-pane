@@ -91,6 +91,7 @@ func allAgents() []string { return []string{"claude-code", "codex", "opencode"} 
 
 func newReader(s *script, mutate ...func(*Config)) *Reader {
 	cfg := Config{
+		Mode:     ModeCodeBurn, // D-053's reader; the native modes are in native_test.go
 		Agents:   allAgents,
 		LookPath: func(string) (string, error) { return "/usr/bin/codeburn", nil },
 		Run:      s.run,

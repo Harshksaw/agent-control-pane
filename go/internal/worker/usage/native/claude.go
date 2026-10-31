@@ -10,9 +10,10 @@ import (
 )
 
 // Tokens are one call's token counts. Input is the input that was not read
-// from the cache.
+// from the cache. CacheWrite1h is the part of CacheWrite kept for an hour,
+// which costs more than the rest (Claude Code; N5).
 type Tokens struct {
-	Input, Output, CacheRead, CacheWrite uint64
+	Input, Output, CacheRead, CacheWrite, CacheWrite1h uint64
 }
 
 // Call is one API call as an agent's file records it, and only what the
@@ -68,6 +69,9 @@ type claudeLine struct {
 			OutputTokens        uint64 `json:"output_tokens"`
 			CacheReadTokens     uint64 `json:"cache_read_input_tokens"`
 			CacheCreationTokens uint64 `json:"cache_creation_input_tokens"`
+			CacheCreation       *struct {
+				OneHour uint64 `json:"ephemeral_1h_input_tokens"`
+			} `json:"cache_creation"`
 		} `json:"usage"`
 	} `json:"message"`
 }
@@ -109,8 +113,14 @@ func ParseClaude(line []byte) (c Call, ok bool, err error) {
 		return Call{}, false, fmt.Errorf("%w: no valid timestamp", errUnreadable)
 	}
 	t := Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadTokens, CacheWrite: u.CacheCreationTokens}
+	if u.CacheCreation != nil {
+		t.CacheWrite1h = u.CacheCreation.OneHour
+	}
 	if t.Input > maxTokens || t.Output > maxTokens || t.CacheRead > maxTokens || t.CacheWrite > maxTokens {
 		return Call{}, false, fmt.Errorf("%w: a token count is out of range", errUnreadable)
+	}
+	if t.CacheWrite1h > t.CacheWrite {
+		return Call{}, false, fmt.Errorf("%w: more hour-long cache writes than cache writes", errUnreadable)
 	}
 	return Call{
 		Key: m.ID + "\x00" + l.RequestID, Model: m.Model, Session: l.SessionID,

@@ -85,6 +85,9 @@ type Config struct {
 	// is run and the report says so. UsageQuotaOff skips the plan windows
 	// (RO_USAGE_QUOTA=off).
 	UsageOff, UsageQuotaOff bool
+	// UsageReader is RO_USAGE_READER (D-058): auto (the default), native or
+	// codeburn. An unknown value is auto, with a warning.
+	UsageReader string
 	// UsageFirstRead and UsageInterval replace the usage schedule (30 s after
 	// a welcome, then every 5 minutes). For tests.
 	UsageFirstRead, UsageInterval time.Duration
@@ -127,6 +130,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		AutoUpdate:      e.String("RO_AUTO_UPDATE", "on") != "off",
 		UsageOff:        e.String("RO_USAGE", "on") == "off",
 		UsageQuotaOff:   e.String("RO_USAGE_QUOTA", "on") == "off",
+		UsageReader:     e.String("RO_USAGE_READER", "auto"),
 		DownloadURL:     e.String("RO_DOWNLOAD_URL", ""),
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
 		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
@@ -330,7 +334,13 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	// AI usage (D-053): every worker can say what it knows, even that CodeBurn
 	// is not installed. The agents are read on every read, so an agent
 	// installed later counts at once.
+	mode, ok := usage.ParseMode(cfg.UsageReader)
+	if !ok {
+		log.Warn("RO_USAGE_READER is not auto, native or codeburn; reading usage as auto", slog.String("value", cfg.UsageReader))
+	}
 	connCfg.Usage = usage.NewHook(usage.NewReader(usage.Config{
+		Mode:     mode,
+		Version:  cfg.Version,
 		Agents:   func() []string { return reportedAgents(cfg.lookPath(), mcfg.Main.Agent) },
 		Off:      cfg.UsageOff,
 		QuotaOff: cfg.UsageQuotaOff,
