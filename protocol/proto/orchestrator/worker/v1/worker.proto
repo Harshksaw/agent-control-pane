@@ -650,7 +650,7 @@ message WorkerRestartReply {
 // project, path, session or model name is ever in it.
 message UsageReport {
   Status status = 1;
-  // "codeburn" in v1.
+  // "codeburn", or "native" for the reader inside ro-worker (D-058).
   string reader = 2;
   string reader_version = 3;
   // When the worker finished reading.
@@ -687,6 +687,10 @@ message UsageReport {
     // The reader could not read this agent's limits (logged out, the
     // provider refused, RO_USAGE_QUOTA=off). Today's figures still count.
     bool quota_unavailable = 5;
+    // When the plan windows were last reported by their source, for windows
+    // read from the agent's own file (Codex without CodeBurn, D-058). 0 means
+    // they were read live, as CodeBurn reads them.
+    int64 quota_as_of_unix_ms = 6;
   }
 
   message Today {
@@ -698,6 +702,10 @@ message UsageReport {
     uint64 cache_read_tokens = 6;
     uint64 cache_write_tokens = 7;
     double cache_hit_pct = 8;
+    // Some of the day's calls used a model with no known price: their tokens
+    // count, their cost does not (D-058). Phrased as incomplete so that the
+    // default, false, keeps every older report complete.
+    bool cost_incomplete = 9;
   }
 
   message QuotaWindow {

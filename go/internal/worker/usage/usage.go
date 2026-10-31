@@ -1,11 +1,13 @@
-// Package usage reads the AI usage the agents on this machine have caused,
-// with CodeBurn when it is installed, and reports numbers only (D-053, spec
-// docs/superpowers/specs/2026-10-28-worker-usage-design.md).
+// Package usage reads the AI usage the agents on this machine have caused
+// and reports numbers only (D-053, spec
+// docs/superpowers/specs/2026-10-28-worker-usage-design.md). Today's figures
+// come from the agents' own files, read inside ro-worker (package native,
+// D-058), or from CodeBurn; plan windows come from CodeBurn when it is
+// installed, or from Codex's own files.
 //
-// Nothing here parses an agent's terminal output. CodeBurn reads the files
-// the agents write themselves; the worker reads CodeBurn's JSON, copies an
-// allow-list of numbers out of it and drops everything else, so a project
-// name, a path, a session or a model never reaches the control plane.
+// Nothing here parses an agent's terminal output. The worker copies an
+// allow-list of numbers and drops everything else, so a project name, a
+// path, a session or a model never reaches the control plane.
 package usage
 
 import (
@@ -23,11 +25,14 @@ import (
 	"unicode/utf8"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/usage/native"
 )
 
 const (
-	// ReaderName is what the report calls the reader.
-	ReaderName = "codeburn"
+	// ReaderName is what the report calls CodeBurn; NativeReaderName, the
+	// reader inside ro-worker (D-058).
+	ReaderName       = "codeburn"
+	NativeReaderName = "native"
 	// supportedPrefix is the CodeBurn line this worker knows how to read.
 	supportedPrefix = "0.9."
 	program         = "codeburn"
@@ -51,8 +56,37 @@ var providerOf = map[string]string{
 // providers are dropped).
 var hasQuota = map[string]bool{"claude": true, "codex": true}
 
+// Mode picks where the usage is read from (RO_USAGE_READER, D-058).
+type Mode string
+
+const (
+	// ModeAuto, the default: today's figures from the agents' own files;
+	// plan windows from CodeBurn when it is installed, otherwise Codex's
+	// from its files.
+	ModeAuto Mode = "auto"
+	// ModeNative never runs CodeBurn.
+	ModeNative Mode = "native"
+	// ModeCodeBurn is D-053's reader: everything from CodeBurn.
+	ModeCodeBurn Mode = "codeburn"
+)
+
+// ParseMode reads RO_USAGE_READER; ok is false for a value it does not know.
+func ParseMode(s string) (m Mode, ok bool) {
+	switch m := Mode(strings.ToLower(strings.TrimSpace(s))); m {
+	case "":
+		return ModeAuto, true
+	case ModeAuto, ModeNative, ModeCodeBurn:
+		return m, true
+	}
+	return ModeAuto, false
+}
+
 // Config configures a Reader.
 type Config struct {
+	// Mode is where the usage is read from; "" means ModeAuto.
+	Mode Mode
+	// Version is ro-worker's: the native reader's reader_version.
+	Version string
 	// Agents lists the agent_type values installed on this machine. It is
 	// called on every read, so a newly installed agent counts at once.
 	Agents func() []string
@@ -68,7 +102,12 @@ type Config struct {
 	Now func() time.Time
 	// Run replaces the real command runner. For tests.
 	Run func(ctx context.Context, args ...string) ([]byte, error)
-	Log *slog.Logger
+	// Scan reads today's figures from the agents' files; nil means a
+	// native.Scanner on the user's home. For tests.
+	Scan func() native.Report
+	// OpenCode replaces running `opencode`. For tests.
+	OpenCode func(ctx context.Context, args ...string) ([]byte, error)
+	Log      *slog.Logger
 }
 
 // Reader makes one usage report at a time.
@@ -91,6 +130,12 @@ func NewReader(cfg Config) *Reader {
 	if cfg.Log == nil {
 		cfg.Log = slog.Default()
 	}
+	if cfg.Mode == "" {
+		cfg.Mode = ModeAuto
+	}
+	if cfg.Mode != ModeCodeBurn && cfg.Scan == nil {
+		cfg.Scan = homeScanner(cfg.Log)
+	}
 	return &Reader{cfg: cfg}
 }
 
@@ -107,10 +152,36 @@ func (r *Reader) Collect(ctx context.Context) *workerv1.UsageReport {
 		CollectedUnixMs: start.UnixMilli(),
 		Day:             start.Format("2006-01-02"),
 	}
+	if r.cfg.Mode != ModeCodeBurn {
+		rep.Reader, rep.ReaderVersion = NativeReaderName, cleanString(r.cfg.Version, maxLabelRunes)
+	}
 	if r.cfg.Off {
 		rep.Status, rep.Day, rep.Detail = workerv1.UsageReport_STATUS_OFF, "", "switched off with RO_USAGE=off"
 		return rep
 	}
+	if r.cfg.Mode != ModeCodeBurn {
+		return r.collectNative(ctx, rep)
+	}
+	return r.collectCodeBurn(ctx, rep)
+}
+
+// installed lists the agents on this machine that have usage, in order.
+func (r *Reader) installed() []string {
+	var agents []string
+	for _, a := range r.cfg.Agents() {
+		if _, ok := providerOf[a]; ok && !slices.Contains(agents, a) {
+			agents = append(agents, a)
+		}
+	}
+	slices.Sort(agents)
+	if len(agents) > maxAgents {
+		agents = agents[:maxAgents]
+	}
+	return agents
+}
+
+// collectCodeBurn is D-053's reader: CodeBurn for everything.
+func (r *Reader) collectCodeBurn(ctx context.Context, rep *workerv1.UsageReport) *workerv1.UsageReport {
 	path, err := r.cfg.LookPath(program)
 	if err != nil {
 		rep.Status, rep.Day, rep.Detail = workerv1.UsageReport_STATUS_NOT_INSTALLED, "", "CodeBurn is not on this machine's PATH"
@@ -133,16 +204,7 @@ func (r *Reader) Collect(ctx context.Context) *workerv1.UsageReport {
 		return rep
 	}
 
-	var agents []string
-	for _, a := range r.cfg.Agents() {
-		if _, ok := providerOf[a]; ok && !slices.Contains(agents, a) {
-			agents = append(agents, a)
-		}
-	}
-	slices.Sort(agents)
-	if len(agents) > maxAgents {
-		agents = agents[:maxAgents]
-	}
+	agents := r.installed()
 
 	// Today's figures, per agent. A report that fails leaves that agent out
 	// of Today; the others still count.

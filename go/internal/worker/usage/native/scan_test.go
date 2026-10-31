@@ -16,7 +16,7 @@ import (
 var (
 	fixtureNoon = time.Date(2026, 1, 15, 20, 0, 0, 0, time.UTC)
 	fixtureDay  = time.Date(2026, 1, 15, 19, 0, 0, 0, time.UTC) // a file time on that day
-	claudeToday = Tokens{Input: 12, Output: 2808, CacheRead: 307418, CacheWrite: 43026}
+	claudeToday = Tokens{Input: 12, Output: 2808, CacheRead: 307418, CacheWrite: 43026, CacheWrite1h: 43026}
 	codexToday  = Tokens{Input: 33456, Output: 2982, CacheRead: 309248}
 )
 

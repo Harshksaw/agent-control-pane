@@ -158,3 +158,45 @@ func TestACollectedTimeFromTheFutureIsReplaced(t *testing.T) {
 		t.Errorf("a plausible time was replaced: %v", got)
 	}
 }
+
+// D-058's two fields: a CodeBurn report, and every older worker's, reads as
+// complete and live; a native reader's flags pass through. An "as of" time
+// that cannot be right becomes the report's own time, never "live".
+func TestCostIncompleteAndQuotaAsOfPassThrough(t *testing.T) {
+	s := newStore()
+	s.FromWorker(context.Background(), "w1", listed, okReport())
+	v := s.View("w1")
+	if v.Agents[1].Today.CostIncomplete || v.Agents[0].QuotaAsOf != nil || v.Agents[1].QuotaAsOf != nil {
+		t.Fatalf("a CodeBurn report: %+v", v.Agents)
+	}
+
+	asOf := time.Date(2026, 10, 30, 11, 0, 0, 0, time.UTC)
+	rep := okReport()
+	rep.Reader = "native"
+	rep.Agents[0].Today.CostIncomplete = true
+	rep.Agents[0].QuotaAsOfUnixMs = asOf.UnixMilli()
+	s.FromWorker(context.Background(), "w1", listed, rep)
+	x := s.View("w1").Agents[1] // codex, after sorting
+	if !x.Today.CostIncomplete || x.QuotaAsOf == nil || !x.QuotaAsOf.Equal(asOf) {
+		t.Fatalf("a native report: %+v", x)
+	}
+
+	collected := time.UnixMilli(okReport().CollectedUnixMs).UTC()
+	for name, ms := range map[string]int64{
+		"from the future": time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).UnixMilli(),
+		"far too large":   math.MaxInt64,
+	} {
+		rep := okReport()
+		rep.Agents[0].QuotaAsOfUnixMs = ms
+		s.FromWorker(context.Background(), "w1", listed, rep)
+		if got := s.View("w1").Agents[1].QuotaAsOf; got == nil || !got.Equal(collected) {
+			t.Errorf("%s: quota_as_of = %v, want the report's time %v", name, got, collected)
+		}
+	}
+	rep = okReport()
+	rep.Agents[0].QuotaAsOfUnixMs = -5
+	s.FromWorker(context.Background(), "w1", listed, rep)
+	if got := s.View("w1").Agents[1].QuotaAsOf; got != nil {
+		t.Errorf("a negative time: quota_as_of = %v, want live", got)
+	}
+}

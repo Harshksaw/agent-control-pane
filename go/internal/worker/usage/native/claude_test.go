@@ -53,12 +53,13 @@ func TestClaudeFixture(t *testing.T) {
 		sum.Output += c.Tokens.Output
 		sum.CacheRead += c.Tokens.CacheRead
 		sum.CacheWrite += c.Tokens.CacheWrite
+		sum.CacheWrite1h += c.Tokens.CacheWrite1h
 		sessions[c.Session] = true
 		if c.Model != "claude-opus-5-5" || c.At.Format(time.DateOnly) != "2026-01-15" {
 			t.Errorf("call %q: model %q at %s", c.Key, c.Model, c.At)
 		}
 	}
-	if want := (Tokens{Input: 12, Output: 2808, CacheRead: 307418, CacheWrite: 43026}); len(calls) != 6 || sum != want || len(sessions) != 1 {
+	if want := (Tokens{Input: 12, Output: 2808, CacheRead: 307418, CacheWrite: 43026, CacheWrite1h: 43026}); len(calls) != 6 || sum != want || len(sessions) != 1 {
 		t.Fatalf("%d calls, %d sessions, totals %+v; want 6, 1, %+v", len(calls), len(sessions), sum, want)
 	}
 }
@@ -71,25 +72,26 @@ func TestParseClaude(t *testing.T) {
 		line   string
 		ok, bd bool
 	}{
-		"a call":                           {line: ok, ok: true},
-		"unknown fields and id-keyed maps": {line: with(`"type":"assistant",`, `"type":"assistant","wireIngestContext":{"toolu_1":{"cwd":"/x"}},"cwd":"/home/x",`), ok: true},
-		"no request id":                    {line: with(`"requestId":"req_1",`, ``), ok: true},
-		"a user line":                      {line: `{"type":"user","message":{"role":"user","content":"assistant"}}`},
-		"no assistant at all":              {line: `{"type":"attachment"}`},
-		"an empty line":                    {line: ``},
-		"assistant in a user's text":       {line: `{"type":"user","message":{"content":"\"assistant\""}}`},
-		"no usage":                         {line: with(`,"usage":{"input_tokens":3,"output_tokens":40,"cache_read_input_tokens":500,"cache_creation_input_tokens":60}`, ``)},
-		"made by Claude Code":              {line: with(`"claude-x"`, `"<synthetic>"`)},
-		"not JSON":                         {line: `{"type":"assistant",`, bd: true},
-		"a JSON array":                     {line: `["assistant"]`, bd: true},
-		"no message id":                    {line: with(`"id":"msg_1",`, ``), bd: true},
-		"no timestamp":                     {line: with(`"timestamp":"2026-01-15T10:00:00.5Z",`, ``), bd: true},
-		"a bad timestamp":                  {line: with(`2026-01-15T10:00:00.5Z`, `yesterday`), bd: true},
-		"a negative count":                 {line: with(`"output_tokens":40`, `"output_tokens":-40`), bd: true},
-		"a fractional count":               {line: with(`"output_tokens":40`, `"output_tokens":4.5`), bd: true},
-		"a count as a string":              {line: with(`"output_tokens":40`, `"output_tokens":"40"`), bd: true},
-		"a count out of range":             {line: with(`"output_tokens":40`, `"output_tokens":9007199254740993`), bd: true},
-		"an id far too long":               {line: with(`"msg_1"`, `"`+strings.Repeat("m", 300)+`"`), bd: true},
+		"a call":                            {line: ok, ok: true},
+		"unknown fields and id-keyed maps":  {line: with(`"type":"assistant",`, `"type":"assistant","wireIngestContext":{"toolu_1":{"cwd":"/x"}},"cwd":"/home/x",`), ok: true},
+		"no request id":                     {line: with(`"requestId":"req_1",`, ``), ok: true},
+		"a user line":                       {line: `{"type":"user","message":{"role":"user","content":"assistant"}}`},
+		"no assistant at all":               {line: `{"type":"attachment"}`},
+		"an empty line":                     {line: ``},
+		"assistant in a user's text":        {line: `{"type":"user","message":{"content":"\"assistant\""}}`},
+		"no usage":                          {line: with(`,"usage":{"input_tokens":3,"output_tokens":40,"cache_read_input_tokens":500,"cache_creation_input_tokens":60}`, ``)},
+		"made by Claude Code":               {line: with(`"claude-x"`, `"<synthetic>"`)},
+		"not JSON":                          {line: `{"type":"assistant",`, bd: true},
+		"a JSON array":                      {line: `["assistant"]`, bd: true},
+		"no message id":                     {line: with(`"id":"msg_1",`, ``), bd: true},
+		"no timestamp":                      {line: with(`"timestamp":"2026-01-15T10:00:00.5Z",`, ``), bd: true},
+		"a bad timestamp":                   {line: with(`2026-01-15T10:00:00.5Z`, `yesterday`), bd: true},
+		"a negative count":                  {line: with(`"output_tokens":40`, `"output_tokens":-40`), bd: true},
+		"a fractional count":                {line: with(`"output_tokens":40`, `"output_tokens":4.5`), bd: true},
+		"a count as a string":               {line: with(`"output_tokens":40`, `"output_tokens":"40"`), bd: true},
+		"a count out of range":              {line: with(`"output_tokens":40`, `"output_tokens":9007199254740993`), bd: true},
+		"an id far too long":                {line: with(`"msg_1"`, `"`+strings.Repeat("m", 300)+`"`), bd: true},
+		"more hour-long writes than writes": {line: with(`"cache_creation_input_tokens":60}`, `"cache_creation_input_tokens":60,"cache_creation":{"ephemeral_1h_input_tokens":61}}`), bd: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, got, err := ParseClaude([]byte(tc.line))
@@ -100,6 +102,9 @@ func TestParseClaude(t *testing.T) {
 				t.Errorf("err = %v, want errUnreadable", err)
 			}
 		})
+	}
+	if c, ok, _ := ParseClaude([]byte(with(`"cache_creation_input_tokens":60}`, `"cache_creation_input_tokens":60,"cache_creation":{"ephemeral_5m_input_tokens":20,"ephemeral_1h_input_tokens":40}}`))); !ok || c.Tokens.CacheWrite != 60 || c.Tokens.CacheWrite1h != 40 {
+		t.Fatalf("the hour-long part of the cache writes: %+v", c.Tokens)
 	}
 	c, _, _ := ParseClaude([]byte(ok))
 	want := Call{Key: "msg_1\x00req_1", Model: "claude-x", Session: "s1",
