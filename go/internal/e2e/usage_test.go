@@ -23,27 +23,33 @@ esac
 `
 
 type workerUsage struct {
-	Status        string  `json:"status"`
-	Reader        string  `json:"reader"`
-	ReaderVersion *string `json:"reader_version"`
-	Detail        *string `json:"detail"`
-	Agents        []struct {
-		AgentType string  `json:"agent_type"`
-		Plan      *string `json:"plan"`
-		Today     *struct {
-			CostUSD      float64 `json:"cost_usd"`
-			Calls        uint64  `json:"calls"`
-			InputTokens  uint64  `json:"input_tokens"`
-			OutputTokens uint64  `json:"output_tokens"`
-			CacheHitPct  float64 `json:"cache_hit_pct"`
-		} `json:"today"`
-		Quota []struct {
-			Label    string     `json:"label"`
-			UsedPct  float64    `json:"used_pct"`
-			ResetsAt *time.Time `json:"resets_at"`
-		} `json:"quota"`
-		QuotaUnavailable bool `json:"quota_unavailable"`
-	} `json:"agents"`
+	Status        string       `json:"status"`
+	Reader        string       `json:"reader"`
+	ReaderVersion *string      `json:"reader_version"`
+	Detail        *string      `json:"detail"`
+	Agents        []agentUsage `json:"agents"`
+}
+
+type agentUsage struct {
+	AgentType string  `json:"agent_type"`
+	Plan      *string `json:"plan"`
+	Today     *struct {
+		CostUSD         float64 `json:"cost_usd"`
+		CostIncomplete  bool    `json:"cost_incomplete"`
+		Calls           uint64  `json:"calls"`
+		Sessions        uint32  `json:"sessions"`
+		InputTokens     uint64  `json:"input_tokens"`
+		OutputTokens    uint64  `json:"output_tokens"`
+		CacheReadTokens uint64  `json:"cache_read_tokens"`
+		CacheHitPct     float64 `json:"cache_hit_pct"`
+	} `json:"today"`
+	Quota []struct {
+		Label    string     `json:"label"`
+		UsedPct  float64    `json:"used_pct"`
+		ResetsAt *time.Time `json:"resets_at"`
+	} `json:"quota"`
+	QuotaUnavailable bool       `json:"quota_unavailable"`
+	QuotaAsOf        *time.Time `json:"quota_as_of"`
 }
 
 // waitForUsage polls the owner's worker list until the worker has a usage
@@ -90,7 +96,7 @@ func TestAWorkerReportsItsAIUsageToTheDashboard(t *testing.T) {
 	owner := cp.setUp(t, ownerEmail)
 	cfg := joinWorker(t, cp, owner.joinCode())
 	cfg.UsageFirstRead, cfg.UsageInterval = 20*time.Millisecond, time.Hour
-	cfg.UsageReader = "codeburn" // D-053's reader; the native one is N6's e2e
+	cfg.UsageReader = "codeburn" // D-053's reader; the native one is in usage_native_test.go
 	w := startWorker(t, cfg)
 
 	u, _ := waitForUsage(t, owner, w.ID, "ok")
@@ -132,7 +138,7 @@ func TestAWorkerWithoutCodeBurnSaysSo(t *testing.T) {
 	owner := cp.setUp(t, ownerEmail)
 	cfg := joinWorker(t, cp, owner.joinCode())
 	cfg.UsageFirstRead, cfg.UsageInterval = 20*time.Millisecond, time.Hour
-	cfg.UsageReader = "codeburn" // D-053's reader; the native one is N6's e2e
+	cfg.UsageReader = "codeburn" // D-053's reader; the native one is in usage_native_test.go
 	w := startWorker(t, cfg)
 	u, _ := waitForUsage(t, owner, w.ID, "not_installed")
 	if len(u.Agents) != 0 || u.Detail == nil || *u.Detail == "" {
