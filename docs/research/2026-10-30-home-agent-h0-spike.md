@@ -144,3 +144,31 @@ Claude Code: one print-mode call on Haiku 5.5, $0.0073. Codex: one `exec`
 turn (51,562 input tokens, 46,080 cached, 114 output). OpenCode: two runs
 on a free model, $0. Every other check launched an agent without sending
 a prompt.
+
+## 6. Addendum: a second run (Claude Code, same day)
+
+A second session ran the same spike a few minutes later, before it had seen
+#136. It used the same versions and its own stand-in server, on
+`tmux -L h0spike`. Its results agree with §1–§3. It also saw two things the
+run above did not record:
+
+- **Interactive Codex starts no MCP server until its update prompt is
+  dismissed.** Launched with §4.2's `-c` overrides while 0.166.0 was out,
+  Codex 0.165.0 first showed "Update available! 0.165.0 → 0.166.0" with
+  "Update now / Skip / Skip until next version". The stand-in received
+  nothing until Skip was chosen. Then `initialize`, `notifications/initialized`
+  and `tools/list` arrived at once. Its ancestry was
+  `python3` ← `codex` ← `node` (= `#{pane_pid}`), as in §2. So a Codex Home
+  tab waits for the owner's click whenever a Codex update is out, and the
+  Home tools appear only after that click. `codex exec` showed no such prompt.
+- **Ending the slot leaves no server behind.** `tmux kill-session` on the
+  interactive Claude Code slot and on the interactive Codex slot took the
+  agent and the stand-in down together: no stand-in process was left
+  (`pgrep`), with no cleanup step. Ending the Home slot needs nothing extra
+  for `ro-worker mcp`. Two Ctrl-C presses did not quit Claude Code in that
+  slot; only `kill-session` ended it.
+
+Spent by the second run: one Claude Code print-mode call on the default
+model (Opus 5.5, $0.26, 3 turns), one Codex `exec` turn (51,910 input
+tokens, 46,336 cached, 180 output), and one OpenCode prompt on a free model
+($0).
