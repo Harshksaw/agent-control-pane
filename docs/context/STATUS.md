@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#125 merged; `main@30b708c` (#125) deployed 30 Oct 15:11 PDT). **v0.5.0 is tagged** on `11dc3da` and is the worker release production offers; it predates W-8 (#121, #122), so **workers have none of the worker controls yet**. **Owner's next:** tag the next release on `main` once W-8f/W-8g land, so workers get W-8 and #122's worker fixes (Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn on the workers you want usage from, replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **Claude's next:** the native usage reader (D-058, amends D-053; spec `docs/superpowers/specs/2026-10-30-native-usage-reader-design.md`, #124): N0 merged in **#125** (real formats and scrubbed fixtures; Claude Code matches CodeBurn exactly; Codex's plan windows are read natively; OpenCode's cost is its own); **N1 (Claude Code parser) next**. W-8 (D-057; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`): W-8a–W-8e merged in #121 (`140d42a`); #121's four LOWs closed in **#122** (`53edd84`: LOW-1 to LOW-3 fixed, LOW-4 decided by the owner as (a), stop nothing already downloading, recorded under D-057); **W-8f (panel) and W-8g (docs) in PR #132** (`worker/controls-w8-panel`), challenger reviewing (show `downloading` next to the switch, and the status `reason` whenever `auto_update` is false: an unreadable setting file now reads as off and says why, #122); then the Home agent (H0 needs the owner's go-ahead))
+Last updated: 2026-10-30 (**production** runs `main` (deployed automatically on each green commit; #106–#131, #133 and #134 merged; `main@c11a8f4` (#134) deployed 30 Oct 21:53 PDT). **v0.5.0 is tagged** on `11dc3da` and is the worker release production offers; it predates W-8 (#121, #122) and the native usage reader (#126–#134), so **workers have neither yet**. **Owner's next:** tag the next release on `main` once W-8f/W-8g land, so workers get W-8, #122's worker fixes and the native usage reader (Claude Code's tag push is refused), update each worker once on its machine (run the install command again), install CodeBurn only on workers where you want Claude Code's plan windows (usage itself no longer needs it), replace the classic CI token with the fine-grained one, and choose a time for production's own Postgres (`infra/deploy/containers.md`, D-054). **The native usage reader is done on `main`** (D-058, amends D-053; spec `docs/superpowers/specs/2026-10-30-native-usage-reader-design.md`): N0 #125, N1 #126 (Claude Code parser), N2 #127 (Codex parser and its plan windows), N3 #129 (OpenCode through `opencode stats`), N4 #130 (scanner), N5a #131 (`cost_incomplete`, `quota_as_of` through protocol and API), N5b #133 (wired into `ro-worker`: `RO_USAGE_READER=auto|native|codeburn`, default `auto`; price table in `native/price.go`), N6 #134 (e2e with fixture homes, installer, `docs/install.md`). Checked on this VPS: Claude Code's figures and cost match CodeBurn's, plan windows identical, 3.2 s against CodeBurn's 5.8 s. **UI task N7 (Gemini or Codex, `apps/web`):** the caption says "by CodeBurn" even for a `native` report; show "cost incomplete" and the "as of" time; the "Usage needs CodeBurn" notice is for `RO_USAGE_READER=codeburn` only. **Claude's next:** after W-8f/W-8g, the Home agent (H0 needs the owner's go-ahead). W-8 (D-057; spec `docs/superpowers/specs/2026-10-30-worker-controls-design.md`): W-8a–W-8e merged in #121 (`140d42a`); #121's four LOWs closed in **#122** (`53edd84`: LOW-1 to LOW-3 fixed, LOW-4 decided by the owner as (a), stop nothing already downloading, recorded under D-057); **W-8f (panel) and W-8g (docs) in PR #132** (`worker/controls-w8-panel`), challenger reviewing (show `downloading` next to the switch, and the status `reason` whenever `auto_update` is false: an unreadable setting file now reads as off and says why, #122))
 
 ## Where we are
 
@@ -112,7 +112,8 @@ plan) and in `stash@{0}`; the responsive part was already on `main`
 and merged; challenge reports for #106 and #109 copied to the untracked
 `backups/challenge-reports/`) and 34 merged local branches deleted with
 `git branch -d`. The superseded branches listed on 23 Oct are gone locally.
-- Open PRs: #132 (W-8f panel, W-8g docs; challenger reviewing). #121–#125 merged 30 Oct.
+- Open PRs: #132 (W-8f panel, W-8g docs; challenger reviewing). #121–#131, #133 and #134 merged 30 Oct.
+- Merged heads not deleted yet (owner to decide): `spec/native-usage-quota-as-of` (#128) and `usage/native-n1-claude`, `-n2-codex`, `-n3-opencode`, `-n4-scan`, `-n5a-fields`, `-n5b-wiring`, `-n6-e2e` (#126, #127, #129–#131, #133, #134), on GitHub and locally.
 - Kept: `runs/a8-service` (WIP, see Open work).
 - Deleted 30 Oct at the owner's word, each bundled first in
   `~/worktree-archive/2026-10-30/` (they were local branches in
@@ -122,7 +123,7 @@ and merged; challenge reports for #106 and #109 copied to the untracked
   `release/github-publish-design` (Codex's dual-destination release design;
   D-020 rules out GitHub Releases for now).
 - Unique work, owner to decide: `stash@{1}` (Gemini's fleet Add worker button; `main` has one).
-- Merged heads on GitHub: none left. Deleted 30 Oct at the owner's
+- Merged heads on GitHub up to #125: none left. Deleted 30 Oct at the owner's
   go-ahead, each checked to be in `main` with its PR merged into `main`: 33
   branches (#85–#125's heads). Also deleted at the owner's word:
   `ui/dashboard-visibility-blue-accents`, whose one unmerged commit
@@ -192,7 +193,8 @@ that unnecessary.
 8. **Run UI:** start a run, approvals, diff review, budget, and the
    five-second completion review (`docs/product.md`).
 9. **In parallel with 5–7, UI only:** parallel-agent UI (P8, **merged 27 Oct, #101**),
-   tags and notes (N3), dashboard Phase 1.5 (U11–U18). **U14 (workspace
+   tags and notes (N3), dashboard Phase 1.5 (U11–U18), and the native usage
+   reader's UI, N7 (D-058; see the top of this file). **U14 (workspace
    space) in #97** `ui/u14-workspace-space`, by Claude Code (D-037), owner's
    request 24 Oct: one-row header, full-height terminal, collapsible rail,
    focus mode, collapsible Details. **Merged** (`ffd4708`; `d0b05da` merges `main` and resolves the `app-shell.tsx` conflict with #95): first challenge FAIL (focus mode came back after a reconnect; ⌘K guard untested), fixed in `be62191`; second challenge PASS; `57ffbdd` closes its LOW (shortcut test keys one at a time). Follow-up: check on a real phone whether the soft keyboard hides the terminal's bottom rows. #95 also edits
