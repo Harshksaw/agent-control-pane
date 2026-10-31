@@ -1,9 +1,12 @@
 // What the dashboard shows of a worker's AI usage (D-053, spec
-// docs/superpowers/specs/2026-10-28-worker-usage-design.md §4.5). Pure
-// functions, so they are tested without a browser.
+// docs/superpowers/specs/2026-10-28-worker-usage-design.md §4.5; the native
+// reader's additions, D-058, N7). Pure functions, so they are tested without
+// a browser.
 import type { AgentUsageToday, Worker, WorkerUsage } from "@ro/api-client";
 
 import { formatTimeAgo } from "./status";
+
+type Agent = WorkerUsage["agents"][number];
 
 /** The command that gives a worker usage, run as the user that runs its agents. */
 export const INSTALL_COMMAND = "npm install -g codeburn@0.9.27";
@@ -44,6 +47,60 @@ export function formatTokens(n: number): string {
 /** Every token of the day: input, output and both cache kinds. */
 export function totalTokens(t: AgentUsageToday): number {
   return t.input_tokens + t.output_tokens + t.cache_read_tokens + t.cache_write_tokens;
+}
+
+/** The cost of a day with calls to a model the worker has no price for is low (D-058). */
+export function costIncomplete(t: AgentUsageToday | null | undefined): boolean {
+  return t?.cost_incomplete === true;
+}
+
+/** $9.68, or $9.68+ when some calls have no price. */
+export function formatAgentCost(t: AgentUsageToday): string {
+  return costIncomplete(t) ? `${formatCost(t.cost_usd)}+` : formatCost(t.cost_usd);
+}
+
+export const COST_INCOMPLETE_NOTE =
+  "Cost incomplete: some of today's calls used a model this worker has no price for. Their tokens count, their cost does not, so the real figure is higher.";
+
+/**
+ * "as of 2h ago" for plan windows read from the agent's own files (Codex
+ * without CodeBurn, D-058); "" for windows read live, or none.
+ */
+export function quotaAsOf(agent: Agent, nowMs = Date.now()): string {
+  if (!agent.quota_as_of || agent.quota.length === 0) return "";
+  const at = Date.parse(agent.quota_as_of);
+  if (Number.isNaN(at)) return "";
+  return `as of ${formatTimeAgo(at, nowMs)}`;
+}
+
+/** Who read the figures, for the worker page's caption. */
+export function readerCaption(usage: WorkerUsage): string {
+  const v = usage.reader_version ? ` ${usage.reader_version}` : "";
+  if (usage.reader === "native") return `by the worker itself (ro-worker${v})`;
+  if (usage.reader === "codeburn") return `by CodeBurn${v}`;
+  return `by ${usage.reader}${v}`;
+}
+
+/**
+ * Why an agent has no plan windows, by reader: on the worker's own reader
+ * Claude Code's need CodeBurn, and Codex's come from its files (D-058).
+ */
+export function noQuotaText(usage: WorkerUsage, agent: Agent): { text: string; command?: string } {
+  const still = "Today's figures above still count.";
+  if (usage.reader === "native" && agent.agent_type === "claude-code") {
+    return {
+      text: `No plan limits: Claude Code's are read by CodeBurn, which is not on this machine, not signed in, or turned off (RO_USAGE_QUOTA=off, RO_USAGE_READER=native). ${still} To see them, run this as the user that runs the worker's agents:`,
+      command: INSTALL_COMMAND,
+    };
+  }
+  if (usage.reader === "native") {
+    return {
+      text: `No plan limits: none current in the agent's own files, and none from CodeBurn. ${still}`,
+    };
+  }
+  return {
+    text: `The plan limits could not be read (not signed in, or the provider refused). ${still}`,
+  };
 }
 
 export type WindowTone = "ok" | "warn" | "bad";
@@ -104,7 +161,7 @@ export function usageView(usage: WorkerUsage | null | undefined): UsageView {
       return {
         kind: "notice",
         title: "Usage needs CodeBurn on this machine",
-        body: "Run this as the user that runs the worker's agents, then wait a few minutes:",
+        body: "This worker reads usage with CodeBurn: it is set to RO_USAGE_READER=codeburn, or it is older than the worker's own reader and updating it is enough. Otherwise run this as the user that runs the worker's agents, then wait a few minutes:",
         command: INSTALL_COMMAND,
       };
     case "unsupported":
@@ -136,6 +193,8 @@ export interface FleetCost {
   workers: number;
   /** The day they cover, YYYY-MM-DD. */
   day: string;
+  /** Some agent counted had calls with no price, so usd is low. */
+  incomplete: boolean;
 }
 
 /**
@@ -149,10 +208,16 @@ export function fleetCost(workers: Worker[]): FleetCost | null {
     const u = w.usage;
     if (!u || u.status !== "ok" || !u.day) return [];
     const usd = u.agents.reduce((sum, a) => sum + (a.today?.cost_usd ?? 0), 0);
-    return [{ day: u.day, usd }];
+    const incomplete = u.agents.some((a) => costIncomplete(a.today));
+    return [{ day: u.day, usd, incomplete }];
   });
   if (counted.length === 0) return null;
   const day = counted.reduce((latest, c) => (c.day > latest ? c.day : latest), counted[0]!.day);
   const same = counted.filter((c) => c.day === day);
-  return { usd: same.reduce((sum, c) => sum + c.usd, 0), workers: same.length, day };
+  return {
+    usd: same.reduce((sum, c) => sum + c.usd, 0),
+    workers: same.length,
+    day,
+    incomplete: same.some((c) => c.incomplete),
+  };
 }

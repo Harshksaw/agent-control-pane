@@ -3,10 +3,15 @@ import { describe, expect, it } from "vitest";
 
 import {
   ageStamp,
+  costIncomplete,
   fleetCost,
+  formatAgentCost,
   formatCost,
   formatTokens,
   INSTALL_COMMAND,
+  noQuotaText,
+  quotaAsOf,
+  readerCaption,
   resetText,
   shortLabel,
   totalTokens,
@@ -69,6 +74,59 @@ describe("formatting", () => {
 
   it("adds every kind of token", () => {
     expect(totalTokens(today())).toBe(444 + 157_080 + 60_783_562 + 508_359);
+  });
+});
+
+describe("the native reader's figures (D-058)", () => {
+  const agent = (over = {}) => ({
+    agent_type: "codex",
+    plan: "Plus",
+    today: today(),
+    quota: [{ label: "5-hour", used_pct: 8, resets_at: null }],
+    quota_unavailable: false,
+    ...over,
+  });
+
+  it("marks a cost with unpriced calls, and only then", () => {
+    expect(formatAgentCost(today({ cost_incomplete: true }))).toBe("$9.68+");
+    expect(formatAgentCost(today({ cost_incomplete: false }))).toBe("$9.68");
+    expect(formatAgentCost(today())).toBe("$9.68"); // a control plane before D-058
+    expect(costIncomplete(null)).toBe(false);
+  });
+
+  it("says when plan windows read from the agent's files are from", () => {
+    const now = Date.parse("2026-10-30T14:00:00Z");
+    expect(quotaAsOf(agent({ quota_as_of: "2026-10-30T12:00:00Z" }), now)).toBe("as of 2h ago");
+    expect(quotaAsOf(agent({ quota_as_of: null }), now)).toBe(""); // read live
+    expect(quotaAsOf(agent(), now)).toBe(""); // before D-058
+    expect(quotaAsOf(agent({ quota_as_of: "garbage" }), now)).toBe("");
+    expect(quotaAsOf(agent({ quota_as_of: "2026-10-30T12:00:00Z", quota: [] }), now)).toBe("");
+  });
+
+  it("names the reader in the caption", () => {
+    expect(readerCaption(usage())).toBe("by CodeBurn 0.9.27");
+    expect(readerCaption(usage({ reader: "native", reader_version: "0.6.0" }))).toBe(
+      "by the worker itself (ro-worker 0.6.0)",
+    );
+    expect(readerCaption(usage({ reader: "native", reader_version: null }))).toBe(
+      "by the worker itself (ro-worker)",
+    );
+  });
+
+  it("explains missing plan windows by reader and agent", () => {
+    const native = usage({ reader: "native" });
+    const claude = noQuotaText(
+      native,
+      agent({ agent_type: "claude-code", quota_unavailable: true }),
+    );
+    expect(claude.text).toContain("CodeBurn");
+    expect(claude.command).toBe(INSTALL_COMMAND);
+    const codex = noQuotaText(native, agent({ quota_unavailable: true }));
+    expect(codex.text).toContain("agent's own files");
+    expect(codex.command).toBeUndefined();
+    const old = noQuotaText(usage(), agent({ agent_type: "claude-code", quota_unavailable: true }));
+    expect(old.text).toContain("not signed in");
+    expect(old.command).toBeUndefined();
   });
 });
 
@@ -187,6 +245,7 @@ describe("fleetCost", () => {
       usd: 6.5,
       workers: 2,
       day: "2026-10-30",
+      incomplete: false,
     });
   });
 
@@ -197,6 +256,7 @@ describe("fleetCost", () => {
       usd: 3,
       workers: 2,
       day: "2026-10-30",
+      incomplete: false,
     });
   });
 
@@ -210,6 +270,42 @@ describe("fleetCost", () => {
         { agent_type: "codex", plan: null, today: null, quota: [], quota_unavailable: true },
       ],
     });
-    expect(fleetCost([worker("a", u)])).toEqual({ usd: 0, workers: 1, day: "2026-10-30" });
+    expect(fleetCost([worker("a", u)])).toEqual({
+      usd: 0,
+      workers: 1,
+      day: "2026-10-30",
+      incomplete: false,
+    });
+  });
+
+  it("is incomplete when any counted agent's cost is, but not for a worker left out", () => {
+    const priced = (id: string, day: string, incomplete: boolean) =>
+      worker(
+        id,
+        usage({
+          day,
+          agents: [
+            {
+              agent_type: "claude-code",
+              plan: null,
+              today: today({ cost_usd: 1, cost_incomplete: incomplete }),
+              quota: [],
+              quota_unavailable: false,
+            },
+          ],
+        }),
+      );
+    expect(
+      fleetCost([priced("a", "2026-10-30", false), priced("b", "2026-10-30", true)]),
+    ).toMatchObject({
+      usd: 2,
+      incomplete: true,
+    });
+    expect(
+      fleetCost([priced("a", "2026-10-30", false), priced("b", "2026-10-29", true)]),
+    ).toMatchObject({
+      usd: 1,
+      incomplete: false,
+    });
   });
 });

@@ -6,9 +6,15 @@ import { cn } from "@ro/ui";
 import { formatAgentLabel } from "@/lib/agents";
 import {
   ageStamp,
+  COST_INCOMPLETE_NOTE,
+  costIncomplete,
+  formatAgentCost,
   formatCost,
   formatTokens,
   fleetCost,
+  noQuotaText,
+  quotaAsOf,
+  readerCaption,
   resetText,
   shortLabel,
   totalTokens,
@@ -129,8 +135,12 @@ export function UsageSummary({ worker }: { worker: Worker }) {
             <span className="shrink-0 text-zinc-600 dark:text-zinc-300">
               {a.today ? (
                 <>
-                  <span data-testid={`${testId}-${a.agent_type}-cost`}>
-                    {formatCost(a.today.cost_usd)}
+                  <span
+                    data-testid={`${testId}-${a.agent_type}-cost`}
+                    data-incomplete={costIncomplete(a.today) || undefined}
+                    title={costIncomplete(a.today) ? COST_INCOMPLETE_NOTE : undefined}
+                  >
+                    {formatAgentCost(a.today)}
                   </span>
                   <span className="text-zinc-400"> · </span>
                   <span>{formatTokens(totalTokens(a.today))} tokens</span>
@@ -147,6 +157,15 @@ export function UsageSummary({ worker }: { worker: Worker }) {
               testId={`${testId}-${a.agent_type}-window-${shortLabel(w.label)}`}
             />
           ))}
+          {quotaAsOf(a) && (
+            <p
+              data-testid={`${testId}-${a.agent_type}-as-of`}
+              className="text-zinc-400"
+              title={`Plan limits from the agent's own files, ${quotaAsOf(a)}: the account's may have moved since`}
+            >
+              limits {quotaAsOf(a)}
+            </p>
+          )}
         </div>
       ))}
       {age && (
@@ -170,9 +189,13 @@ export function FleetCostLine({ workers }: { workers: Worker[] }) {
     <span
       data-testid="usage-fleet-cost"
       className="inline-flex items-center gap-1.5 text-zinc-600 dark:text-zinc-300"
-      title={`API-equivalent cost on ${cost.day}, summed over ${cost.workers} ${cost.workers === 1 ? "worker" : "workers"} with usage`}
+      data-incomplete={cost.incomplete || undefined}
+      title={`API-equivalent cost on ${cost.day}, summed over ${cost.workers} ${cost.workers === 1 ? "worker" : "workers"} with usage${cost.incomplete ? "; incomplete, since some calls used a model with no known price" : ""}`}
     >
-      <span className="font-semibold text-zinc-950 dark:text-zinc-50">{formatCost(cost.usd)}</span>
+      <span className="font-semibold text-zinc-950 dark:text-zinc-50">
+        {formatCost(cost.usd)}
+        {cost.incomplete ? "+" : ""}
+      </span>
       <span>API-equivalent cost today</span>
     </span>
   );
@@ -214,7 +237,7 @@ export function UsageDetails({ worker }: { worker: Worker }) {
           </div>
           {a.today ? (
             <dl className="grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-              <Figure label="API-equivalent cost" value={formatCost(a.today.cost_usd)} />
+              <Figure label="API-equivalent cost" value={formatAgentCost(a.today)} />
               <Figure label="Calls" value={a.today.calls.toLocaleString("en-US")} />
               <Figure label="Sessions" value={a.today.sessions.toLocaleString("en-US")} />
               <Figure label="Cache hit" value={`${Math.round(a.today.cache_hit_pct)}%`} />
@@ -225,6 +248,14 @@ export function UsageDetails({ worker }: { worker: Worker }) {
             </dl>
           ) : (
             <p className="text-zinc-500 dark:text-zinc-400">Nothing read for today.</p>
+          )}
+          {costIncomplete(a.today) && (
+            <p
+              data-testid={`${testId}-${a.agent_type}-cost-incomplete`}
+              className="text-amber-700 dark:text-amber-400"
+            >
+              {COST_INCOMPLETE_NOTE}
+            </p>
           )}
           {a.quota.length > 0 && (
             <div className="space-y-1.5 font-mono">
@@ -241,25 +272,45 @@ export function UsageDetails({ worker }: { worker: Worker }) {
                   )}
                 </div>
               ))}
+              {quotaAsOf(a) && (
+                <p
+                  data-testid={`${testId}-${a.agent_type}-as-of`}
+                  className="text-[11px] text-zinc-500 dark:text-zinc-400"
+                  title={a.quota_as_of ? new Date(a.quota_as_of).toLocaleString() : undefined}
+                >
+                  Plan limits {quotaAsOf(a)}, from the agent&apos;s last call on this machine; the
+                  account&apos;s may have moved since.
+                </p>
+              )}
             </div>
           )}
-          {a.quota_unavailable && (
-            <p
-              data-testid={`${testId}-${a.agent_type}-no-quota`}
-              className="text-zinc-500 dark:text-zinc-400"
-            >
-              The plan limits could not be read (not signed in, or the provider refused).
-              Today&apos;s figures above still count.
-            </p>
-          )}
+          {a.quota_unavailable && <NoQuota usage={view.usage} agent={a} testId={testId} />}
         </section>
       ))}
       <p data-testid={`${testId}-age`} className={caption}>
         Read {age || "a moment ago"}
-        {view.usage.day ? ` for ${view.usage.day}` : ""} by CodeBurn{" "}
-        {view.usage.reader_version ?? ""}. The cost is what the same calls would cost at the
-        API&apos;s prices, not a bill.
+        {view.usage.day ? ` for ${view.usage.day}` : ""} {readerCaption(view.usage)}. The cost is
+        what the same calls would cost at the API&apos;s prices, not a bill.
       </p>
+    </div>
+  );
+}
+
+/** Why an agent has no plan windows, with the install command when CodeBurn would give them. */
+function NoQuota({ usage, agent, testId }: { usage: WorkerUsage; agent: Agent; testId: string }) {
+  const why = noQuotaText(usage, agent);
+  const id = `${testId}-${agent.agent_type}-no-quota`;
+  return (
+    <div data-testid={id} className="space-y-1.5 text-zinc-500 dark:text-zinc-400">
+      <p>{why.text}</p>
+      {why.command && (
+        <code
+          data-testid={`${id}-command`}
+          className="block overflow-x-auto rounded-md bg-zinc-100 px-2.5 py-1.5 font-mono text-[11px] text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
+        >
+          {why.command}
+        </code>
+      )}
     </div>
   );
 }
