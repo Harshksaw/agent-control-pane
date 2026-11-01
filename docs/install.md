@@ -390,7 +390,8 @@ that project's `AGENTS.md` or `CLAUDE.md`, files and git history.
   or around it, is refused. Two agents on one project (each on its own git
   branch) is a later step.
 - **Which folders.** Any folder under `RO_PROJECTS_DIR`, by default the home
-  directory of the user running the worker, and `RO_WORKSPACE_DIR`. The
+  directory of the user running the worker (set it to a projects folder if
+  you use the Home tab, below), and `RO_WORKSPACE_DIR`. The
   page lists folders two levels down, git repositories first; you can also
   type a path such as `~/projects/shop-api`.
 - **How many.** `RO_MAX_TERMINALS`, 4 by default, the main tab included.
@@ -420,6 +421,79 @@ and restart the worker:
 RO_PROJECTS_DIR=/home/ro-agent/projects
 RO_MAX_TERMINALS=3
 ```
+
+## The Home agent
+
+The **Home tab** runs your agent (Claude Code, Codex or OpenCode) in the
+worker's projects root, the folder that holds every project, with a few Run
+Control tools (D-046). Ask it what is going on across your projects, and
+let it open agents where work is needed. It reads; it does not edit project
+files itself.
+
+- **Start it** with **Start Home**, beside **+ Agent** on the worker's page,
+  and choose the agent. The Home tab sits first, with a house icon, as
+  "Home · Codex". There is one per worker, and it counts towards
+  `RO_MAX_TERMINALS` like any agent. Its menu changes the agent, restarts it
+  or ends it; its folder is always the projects root. It never starts by
+  itself: it survives a worker restart, not a reboot, and after a reboot you
+  start it again. Locally, `tmux attach -t ro-home` looks at it.
+- **What it can do.** Its tools are an MCP server named `run_control`:
+  - `list_projects`: every folder under the projects root, with its git
+    branch, uncommitted changes, commits ahead and behind, last commit, and
+    the agent running there;
+  - `list_agents`: the agents running on the worker, and their tabs;
+  - `open_agent`: opens an agent in a project folder. A new tab appears,
+    labelled **by Home**, with nothing typed into it. The rules of **+ Agent**
+    apply: the limit, one agent per folder, an installed agent;
+  - `end_agent`: asks you to end an agent (below);
+  - `request_status`: what became of an open or an end.
+
+  Your own MCP servers and settings stay loaded beside these.
+- **Ending an agent always asks you.** A banner on the worker's page says
+  "Home wants to end Codex · shop-api", with Home's reason, and **End it** or
+  **Keep**. If you do not answer within 5 minutes the request expires and
+  nothing ends. Home is told what you chose. Your answer is recorded in the
+  ledger (`terminal_session.end_confirmed` or `end_declined`); an expiry is
+  not.
+- **What it cannot do.** Type into another tab or read its screen: Run
+  Control never passes it an agent's output. Edit files through Run Control:
+  it has its agent's own file tools, and its brief tells it to open an agent
+  in the project instead. Start supervised runs, which come later. It may
+  open or end at most 10 agents a minute, one open and one end request at a
+  time.
+- **"by Home"** on tabs and Activity lines comes from the requests your
+  browser saw Home make, kept in that browser. Another browser, or a page
+  opened after the agent started, shows the agent as yours. The ledger
+  records who asked (`terminal_session.start_requested` with
+  `requested_by: home`).
+
+**Set `RO_PROJECTS_DIR` to a projects folder** before you start Home, for
+example `~/projects`, not the home directory (the default). Home starts in
+that folder and can read everything under it, so it should not start among
+`~/.ssh` and other dotfiles. Set it in
+`~/.config/remote-orchestrator/worker.env` and restart the worker (see
+"Running several agents").
+
+**The first start in a new folder.** Claude Code and Codex ask whether you
+trust a folder the first time they run in it. In the Home tab, answer that
+prompt and the tools load.
+
+**How each agent runs there.** Codex's Home tab runs in embedded mode, a
+Codex process of its own rather than the shared background server, and says
+so when it starts. OpenCode's runs on a private server (`opencode
+--standalone`). Each takes its own memory, like any other tab.
+
+**Where it works.** Linux workers on a release with the Home tab; macOS is a
+later step. Elsewhere, and on an older worker, the page shows no **Start
+Home**. To get it, update the worker (see "Updating a worker").
+
+**What the tools' checks do not stop.** The tools answer only a process
+inside the Home tab, of the worker's user, with the token the worker renews
+each time Home starts. That keeps other tabs' agents and supervised runs
+from using them by accident. It does not stop a determined program running
+as the same user, which can type into the `ro-home` tmux session as you
+can. The real boundary between agents of one user, a separate user for the
+agents, comes later.
 
 ## When something fails
 

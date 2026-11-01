@@ -464,6 +464,10 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       declined and confirmed, and nothing recorded for an expiry. Two hooks
       for tests: `daemon.Config.HomeWorker` turns Home on over fake
       terminals, and `app.Config.TerminalClock` moves the 5-minute wait on.
-- [ ] **H7 Docs:** "The Home agent" in `docs/install.md`: what it can do,
+- [x] **H7 Docs:** "The Home agent" in `docs/install.md`: what it can do,
       `RO_PROJECTS_DIR` advice, §4.4's limits, and that Codex's Home tab
       runs in embedded mode and OpenCode's on a private server (H0).
+      Done 1 Nov: "The Home agent" in `docs/install.md`, after "Running
+      several agents", which now points to it for `RO_PROJECTS_DIR`. It also
+      covers the trust prompt on a first start (H2b), the end request's
+      5 minutes, the rate limits, and where "by Home" comes from (H5).
