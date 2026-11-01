@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -213,6 +214,7 @@ func TestHomeAgent(t *testing.T) {
 		stateDir = c.StateDir
 	})
 	gitCommit(t, filepath.Join(w.root, "web"), "Fix the header")
+	ownerWritable(t, w.root)
 	main := owner.waitForRunning(w.ID, func(s slotSession) bool { return s.Slot == "main" })
 
 	// The worker page offers Start Home, and the owner starts it.
@@ -399,8 +401,29 @@ func gitCommit(t *testing.T, dir, subject string) {
 	} {
 		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com",
 			"-c", "commit.gpgsign=false"}, args...)...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("git %v: %v\n%s", args, err, out)
 		}
+	}
+}
+
+// ownerWritable makes dir and everything in it writable by this user alone,
+// whatever the umask: the worker runs no git in a repository that a group
+// it shares may write (D-050), and CI's umask is 0002.
+func ownerWritable(t *testing.T, dir string) {
+	t.Helper()
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := d.Info()
+		if err != nil || d.Type()&fs.ModeSymlink != 0 {
+			return err
+		}
+		return os.Chmod(path, info.Mode().Perm()&^0o022)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
