@@ -58,6 +58,8 @@ const req = (over: Partial<TerminalRequest> = {}): TerminalRequest => ({
   reason: "",
   detail: "",
   at: iso(100),
+  requested_by: "owner",
+  end_reason: "",
   ...over,
 });
 

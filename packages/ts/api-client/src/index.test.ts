@@ -63,6 +63,8 @@ describe("api client", () => {
       reason: "",
       detail: "",
       at: "2026-10-18T21:00:00Z",
+      requested_by: "owner",
+      end_reason: "",
     };
     const seen: { url: string; method: string | undefined; body: unknown }[] = [];
     const f: typeof fetch = async (input, init) => {
@@ -467,6 +469,38 @@ describe("worker controls (D-057)", () => {
     await expect(client.endAllTerminals("worker_x")).resolves.toEqual(result);
     expect(seen.map((s) => [s.method, s.url])).toEqual([
       ["POST", "/api/v1/workers/worker_x/terminals/end-all"],
+    ]);
+  });
+
+  it("answers the Home agent's end request and resolves with the request", async () => {
+    const request = {
+      id: "treq_00000000000000000000000000",
+      kind: "end",
+      agent_type: "",
+      directory: "",
+      session_id: "tsess_00000000000000000000000000",
+      tmux_name: "ro-abcd",
+      state: "pending",
+      reason: "",
+      detail: "",
+      at: "2026-11-01T10:00:00Z",
+      requested_by: "home",
+      end_reason: "it has finished",
+    };
+    const { seen, client } = recording(202, { request });
+    await expect(client.allowTerminalRequest("treq_a/b")).resolves.toEqual(request);
+    await client.denyTerminalRequest("treq_x");
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "/api/v1/terminal-requests/treq_a%2Fb/allow"],
+      ["POST", "/api/v1/terminal-requests/treq_x/deny"],
+    ]);
+  });
+
+  it("starts the Home tab with role home", async () => {
+    const { seen, client } = recording(202, { request: {} });
+    await client.startTerminal("worker_x", { agent_type: "claude-code", role: "home" });
+    expect(seen.map((s) => [s.url, s.body])).toEqual([
+      ["/api/v1/workers/worker_x/terminals", '{"agent_type":"claude-code","role":"home"}'],
     ]);
   });
 

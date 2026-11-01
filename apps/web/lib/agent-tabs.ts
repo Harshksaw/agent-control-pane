@@ -28,7 +28,7 @@ export interface AgentTab {
   /** The tmux name of the slot, or `new:<request id>` for an agent not started yet. */
   key: string;
   tmuxName: string | null;
-  slot: "main" | "extra";
+  slot: TerminalSession["slot"];
   /** The slot's newest session: the live one, else the one that ended last. */
   session: TerminalSession | null;
   agentType: string;

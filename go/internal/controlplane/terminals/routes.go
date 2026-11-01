@@ -44,7 +44,7 @@ func toSessionJSON(r store.TerminalSessionRecord) sessionJSON {
 		status = apiStatusExited
 	}
 	return sessionJSON{
-		ID: r.ID, TmuxName: r.TmuxName, Slot: slotOf(r.TmuxName), AgentType: r.AgentType,
+		ID: r.ID, TmuxName: r.TmuxName, Slot: slotOf(r.TmuxName, r.Role), AgentType: r.AgentType,
 		WorkspaceDir: r.WorkspaceDir, Status: status, StartRequestID: r.StartRequestID,
 		StartedAt: r.StartedAt, EndedAt: r.EndedAt,
 	}

@@ -74,6 +74,8 @@ describe("agentActivity", () => {
       reason: "bad_directory",
       detail: "no such folder",
       at: iso(50),
+      requested_by: "owner",
+      end_reason: "",
     };
     const pending = { ...refused, id: "treq_2", state: "pending" as const, at: iso(60) };
     const lines = agentActivity([s({})], [refused, pending]);

@@ -317,11 +317,21 @@ worker restart's, D-057. H1 took the next free numbers.)
 ### 4.7 API and browser
 
 - `POST /api/v1/workers/{id}/terminals` accepts `"role": "home"`. The
-  directory is ignored, and a second Home answers 409 `home_exists`.
+  directory is ignored, and a second Home answers 409 `home_exists`. A
+  worker whose connection did not list `home_agent` answers 409
+  `not_supported`. Restarting the Home tab in another folder is 422
+  `home_folder`.
 - `POST /api/v1/terminal-requests/{id}/allow` and `/deny` answer an
-  `awaiting_owner` request. Owner-only; 409 `not_awaiting` otherwise.
+  `awaiting_owner` request. Owner-only: another account's request is 404.
+  Allow answers 202 with the request, now `pending`; deny answers 200 with
+  it `denied`. A request that was answered, expired, or whose agent ended
+  first is 409 `not_awaiting` for the hour the control plane remembers it,
+  then 404.
 - `TerminalSession.slot` gains `"home"`. `terminal_requests` entries gain
-  `requested_by` and `reason`.
+  `requested_by` (`owner` or `home`) and `end_reason`, the Home agent's
+  reason: `reason` already holds the worker's refusal code. The worker
+  read model gains `home_agent`, whether its connection can run a Home tab
+  (null while offline), so the browser offers "Start Home" only there.
 - **Browser:**
   - **Tabs:** the Home tab is pinned first, as "Home · Claude Code" with a
     house icon. When there is none, the tab bar offers "Start Home", with a
@@ -414,9 +424,16 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       Left to H4: `slot: "home"` in the API. `terminal_requests` already has
       a `reason` (the worker's refusal code), so the Home agent's reason
       needs another name there, such as `end_reason`.
-- [ ] **H4 API:** `role` on start, allow and deny, the new
+- [x] **H4 API:** `role` on start, allow and deny, the new
       `terminal_requests` fields, OpenAPI, `@ro/api-client`. Handler tests
       for ownership, `home_exists`, `not_awaiting` and expiry.
+      Done 1 Nov, as §4.7 now says: the reason is `end_reason`, the worker
+      read model gains `home_agent`, and deny answers 200. `apps/web` only
+      follows the contract's types (test fixtures, and `AgentTab.slot` is
+      `TerminalSession["slot"]`); the Home tab is H5's. For H5: a tab opened
+      by Home can be labelled while its request is in `terminal_requests`
+      (`requested_by`, then the session's `start_request_id`); after a
+      reload nothing in the API says so, since the ledger is not served.
 - [ ] **H5 Browser:** the Home tab, "Start Home", the end-request banner,
       "by Home" labels and Activity lines. Playwright with a mocked API,
       including 390 px.

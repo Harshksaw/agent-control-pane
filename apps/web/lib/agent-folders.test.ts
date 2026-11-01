@@ -35,6 +35,8 @@ const request = (over: Partial<TerminalRequest>): TerminalRequest => ({
   reason: "",
   detail: "",
   at: "2026-10-24T10:05:00Z",
+  requested_by: "owner",
+  end_reason: "",
   ...over,
 });
 

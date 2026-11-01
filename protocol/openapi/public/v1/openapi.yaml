@@ -351,6 +351,11 @@ paths:
         terminal_requests. One agent per folder: a folder equal to, inside
         or around a live agent's is refused. Recorded in the ledger
         (terminal_session.start_requested, with the account).
+
+        With role home it starts the worker's Home tab (D-046): the agent
+        with Run Control's tools, in the tab ro-home, always in the projects
+        root, so directory is ignored. One per worker (409 home_exists); the
+        worker's connection must list home_agent (409 not_supported).
       parameters:
         - name: id
           in: path
@@ -679,6 +684,65 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409": { $ref: "#/components/responses/TerminalConflict" }
+  /api/v1/terminal-requests/{id}/allow:
+    post:
+      operationId: allowTerminalRequest
+      summary: Allow the Home agent's request to end an agent (D-046).
+      description: |
+        Answers a request in the worker's terminal_requests with state
+        awaiting_owner: sends SessionEnd exactly as endTerminal does, and
+        answers 202 with the request, now pending. Recorded in the ledger
+        (terminal_session.end_confirmed, with the account). A request that
+        is no longer waiting, because it was answered, expired after 5
+        minutes or its agent ended first, is 409 not_awaiting.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^treq_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "202": { $ref: "#/components/responses/TerminalAccepted" }
+        "404":
+          description: No such request, one on another account's worker, or one over an hour old (code not_found)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409": { $ref: "#/components/responses/TerminalConflict" }
+  /api/v1/terminal-requests/{id}/deny:
+    post:
+      operationId: denyTerminalRequest
+      summary: Keep the agent the Home agent asked to end (D-046).
+      description: |
+        Answers a request with state awaiting_owner: the agent keeps
+        running, and the Home agent is told denied. Done at once: 200 with
+        the request, state denied; it leaves terminal_requests. Recorded in
+        the ledger (terminal_session.end_declined, with the account). A
+        request that is no longer waiting is 409 not_awaiting.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^treq_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "200":
+          description: Denied
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request]
+                properties:
+                  request: { $ref: "#/components/schemas/TerminalRequest" }
+        "404":
+          description: No such request, one on another account's worker, or one over an hour old (code not_found)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409": { $ref: "#/components/responses/TerminalConflict" }
   /api/v1/join-codes:
     post:
       operationId: createJoinCode
@@ -935,14 +999,16 @@ components:
               request: { $ref: "#/components/schemas/TerminalRequest" }
     TerminalConflict:
       description: |
-        code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live.
+        code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals, or for role home the Home agent; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live, home_exists (the worker runs a Home tab already), not_awaiting (the request is not waiting for the owner's answer).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
     TerminalUnprocessable:
       description: |
-        code is agent_not_installed (not in the worker's capabilities.agents)
-        or invalid_directory (not absolute and not starting with ~/).
+        code is agent_not_installed (not in the worker's capabilities.agents),
+        invalid_directory (not absolute and not starting with ~/) or
+        home_folder (a directory for the Home tab, which always runs in the
+        projects root).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -1203,9 +1269,10 @@ components:
           type: array
           description: |
             Only on GET /api/v1/workers/{id}. Requests to start or end agents
-            still pending (30 s at most), and the worker's refusals of the
-            last 5 minutes. Held in memory; a control plane restart clears
-            them.
+            still pending (30 s at most), the Home agent's end requests
+            awaiting the owner's answer (5 minutes at most, D-046), and the
+            worker's refusals of the last 5 minutes. Held in memory; a
+            control plane restart clears them.
           items: { $ref: "#/components/schemas/TerminalRequest" }
         projects:
           description: |
@@ -1224,6 +1291,12 @@ components:
             at most, the main one included, while it is online with parallel
             terminals and sent a limit; null otherwise. A worker without parallel terminals
             does not list parallel_terminals in capabilities.features.
+        home_agent:
+          type: [boolean, "null"]
+          description: |
+            Only on GET /api/v1/workers/{id}. Whether the worker's connection
+            can run a Home tab (D-046, startTerminal with role home): null
+            while the worker is offline, false for a worker that predates it.
         file_browser:
           type: [boolean, "null"]
           description: |
@@ -1460,10 +1533,11 @@ components:
         tmux_name: { type: string, description: "The tmux session on the worker: the tab it runs in." }
         slot:
           type: string
-          enum: [main, extra]
+          enum: [main, extra, home]
           description: |
             main: the agent the worker starts by itself (RO_TMUX_SESSION).
             extra: one started from the dashboard (D-035).
+            home: the Home agent (D-046), at most one live per worker.
         agent_type:
           type: string
           description: "Adapter name: claude-code, codex, opencode."
@@ -1483,13 +1557,17 @@ components:
         ended_at: { type: [string, "null"], format: date-time }
     TerminalStart:
       type: object
-      required: [agent_type, directory]
+      required: [agent_type]
       properties:
         agent_type: { type: string, description: "One of the worker's capabilities.agents." }
         directory:
           type: string
           maxLength: 4096
-          description: "Absolute, or starting ~/ (the worker user's home). Must be under the worker's RO_PROJECTS_DIR, or be its RO_WORKSPACE_DIR."
+          description: "Absolute, or starting ~/ (the worker user's home). Must be under the worker's RO_PROJECTS_DIR, or be its RO_WORKSPACE_DIR. Required unless role is home, which ignores it."
+        role:
+          type: string
+          enum: [home]
+          description: "home starts the worker's Home tab (D-046) in its projects root. Omitted: a new tab in directory."
     TerminalRestart:
       type: object
       required: [agent_type]
@@ -1501,7 +1579,7 @@ components:
           description: "A new folder, as in TerminalStart. Omitted or empty: the session's folder."
     TerminalRequest:
       type: object
-      required: [id, kind, agent_type, directory, session_id, tmux_name, state, reason, detail, at]
+      required: [id, kind, agent_type, directory, session_id, tmux_name, state, reason, detail, at, requested_by, end_reason]
       properties:
         id: { type: string, pattern: "^treq_[0-9a-z]{26}$" }
         kind: { type: string, enum: [start, restart, end] }
@@ -1511,14 +1589,28 @@ components:
           description: "As asked; empty when a live session's folder is kept. Starting an ended session again names its stored folder."
         session_id: { type: string, description: "The session restarted or ended; empty for start." }
         tmux_name: { type: string, description: "The tab; empty for a new one." }
-        state: { type: string, enum: [pending, refused] }
+        state:
+          type: string
+          enum: [pending, refused, awaiting_owner, denied]
+          description: |
+            awaiting_owner: the Home agent's end request, waiting for
+            allowTerminalRequest or denyTerminalRequest. denied appears only
+            in denyTerminalRequest's answer.
         reason:
           type: string
           description: |
             Set when refused: unknown_agent, not_installed, stale, busy, limit,
             bad_directory, folder_in_use or failed.
         detail: { type: string, description: "The worker's explanation, when refused." }
-        at: { type: string, format: date-time, description: "When it was sent, or refused." }
+        at: { type: string, format: date-time, description: "When it was sent, or refused, or asked of the owner." }
+        requested_by:
+          type: string
+          enum: [owner, home]
+          description: "owner: from the dashboard. home: the Home agent asked (D-046)."
+        end_reason:
+          type: string
+          maxLength: 200
+          description: "The Home agent's reason for an end, shown to the owner; empty otherwise."
     Projects:
       type: object
       required: [root, items, truncated]

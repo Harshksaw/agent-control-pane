@@ -365,8 +365,11 @@ func TestTheOwnerDeniesOrDoesNotAnswer(t *testing.T) {
 	if res := f.status(t, denied.GetRequestId()); res.GetState() != workerv1.HomeCommandResult_STATE_DENIED {
 		t.Fatalf("status once denied = %v", res)
 	}
-	if _, err := f.cmd.Answer(ctx, pOwner, denied.GetRequestId(), true); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("allow once denied: %v, want ErrNotFound", err)
+	if _, err := f.cmd.Answer(ctx, pOwner, denied.GetRequestId(), true); !errors.Is(err, terminals.ErrNotAwaiting) {
+		t.Fatalf("allow once denied: %v, want ErrNotAwaiting", err)
+	}
+	if _, err := f.cmd.Answer(ctx, "acct_other", denied.GetRequestId(), true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("another account, once denied: %v, want ErrNotFound", err)
 	}
 
 	expired := end(f.mainID, "idle")
@@ -375,8 +378,8 @@ func TestTheOwnerDeniesOrDoesNotAnswer(t *testing.T) {
 	if res := f.status(t, expired.GetRequestId()); res.GetState() != workerv1.HomeCommandResult_STATE_EXPIRED {
 		t.Fatalf("status after 5 minutes = %v", res)
 	}
-	if _, err := f.cmd.Answer(ctx, pOwner, expired.GetRequestId(), true); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("allow once expired: %v, want ErrNotFound", err)
+	if _, err := f.cmd.Answer(ctx, pOwner, expired.GetRequestId(), true); !errors.Is(err, terminals.ErrNotAwaiting) {
+		t.Fatalf("allow once expired: %v, want ErrNotAwaiting", err)
 	}
 	if reqs := f.cmd.Requests(f.workerID); len(reqs) != 0 {
 		t.Fatalf("requests = %+v", reqs)
@@ -391,6 +394,9 @@ func TestTheOwnerDeniesOrDoesNotAnswer(t *testing.T) {
 	if res := f.status(t, expired.GetRequestId()); res.GetReason() != "unknown" {
 		t.Fatalf("status an hour later = %v", res)
 	}
+	if _, err := f.cmd.Answer(ctx, pOwner, expired.GetRequestId(), true); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("allow an hour later: %v, want ErrNotFound", err)
+	}
 }
 
 // If the agent ends while the owner has not answered, the end is done.
@@ -402,8 +408,8 @@ func TestAnEndWaitingForTheOwnerIsDoneIfTheAgentEnds(t *testing.T) {
 	if res := f.status(t, cmd.GetRequestId()); res.GetState() != workerv1.HomeCommandResult_STATE_DONE {
 		t.Fatalf("status = %v", res)
 	}
-	if _, err := f.cmd.Answer(context.Background(), pOwner, cmd.GetRequestId(), true); !errors.Is(err, store.ErrNotFound) {
-		t.Fatalf("allow: %v, want ErrNotFound", err)
+	if _, err := f.cmd.Answer(context.Background(), pOwner, cmd.GetRequestId(), true); !errors.Is(err, terminals.ErrNotAwaiting) {
+		t.Fatalf("allow: %v, want ErrNotAwaiting", err)
 	}
 }
 
