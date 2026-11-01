@@ -450,8 +450,20 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
         as the owner's.
       - **Activity** also shows "Home asks to end …" while an end waits,
         and ", asked by Home" on Home's refusals.
-- [ ] **H6 End-to-end:** a scripted MCP client plays the Home agent with no
+- [x] **H6 End-to-end:** a scripted MCP client plays the Home agent with no
       model: list, open, end with allow, end with deny, end expired.
+      Done 1 Nov (`go/internal/e2e/home_test.go`): the real control plane
+      and worker in one process, with fake terminals. The owner starts Home
+      through the API; the client, the SDK's own, runs the Home tools'
+      server as its child (the test binary again, as the agent runs
+      `ro-worker mcp`), so the socket's three checks run for real against
+      the Home pane, which is the test's process. Besides the five cases it
+      checks a second Home (409 `home_exists`), `folder_in_use` on an open,
+      `not_awaiting` after deny and after expiry, the new session's
+      `start_request_id`, and the ledger: start requested by Home, end
+      declined and confirmed, and nothing recorded for an expiry. Two hooks
+      for tests: `daemon.Config.HomeWorker` turns Home on over fake
+      terminals, and `app.Config.TerminalClock` moves the 5-minute wait on.
 - [ ] **H7 Docs:** "The Home agent" in `docs/install.md`: what it can do,
       `RO_PROJECTS_DIR` advice, §4.4's limits, and that Codex's Home tab
       runs in embedded mode and OpenCode's on a private server (H0).

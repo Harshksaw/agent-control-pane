@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session/sessiontest"
 )
@@ -25,6 +26,8 @@ type slotSession struct {
 	AgentType    string `json:"agent_type"`
 	WorkspaceDir string `json:"workspace_dir"`
 	Status       string `json:"status"`
+	// StartRequestID is the request that started it, the Home agent's own.
+	StartRequestID string `json:"start_request_id"`
 }
 
 // parallelWorker is a worker whose every slot gets its own fake terminal.
@@ -36,14 +39,14 @@ type parallelWorker struct {
 	backends map[string][]*sessiontest.Backend // by tmux name, oldest first
 }
 
-func startParallelWorker(t *testing.T, cp *controlPlane, code string) *parallelWorker {
+func startParallelWorker(t *testing.T, cp *controlPlane, code string, opts ...func(*daemon.Config)) *parallelWorker {
 	t.Helper()
-	return startParallelWorkerVia(t, cp, code, "")
+	return startParallelWorkerVia(t, cp, code, "", opts...)
 }
 
 // startParallelWorkerVia is startParallelWorker reaching the control plane
 // through via, a proxy's URL, when it is not empty.
-func startParallelWorkerVia(t *testing.T, cp *controlPlane, code, via string) *parallelWorker {
+func startParallelWorkerVia(t *testing.T, cp *controlPlane, code, via string, opts ...func(*daemon.Config)) *parallelWorker {
 	t.Helper()
 	cfg := joinWorker(t, cp, code)
 	if via != "" {
@@ -67,6 +70,9 @@ func startParallelWorkerVia(t *testing.T, cp *controlPlane, code, via string) *p
 		}
 		return "", errors.New("not found")
 	}
+	for _, o := range opts {
+		o(&cfg)
+	}
 	id, err := daemon.ResolveWorkerID(cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
@@ -77,6 +83,11 @@ func startParallelWorkerVia(t *testing.T, cp *controlPlane, code, via string) *p
 	go func() {
 		done <- daemon.RunWithBackends(ctx, cfg, quiet, func(c session.Config) session.Backend {
 			b := sessiontest.NewBackend([]byte(c.Agent + "@" + filepath.Base(c.WorkspaceDir)))
+			if c.Home != nil {
+				// The Home pane is this test's process, so the Home tools'
+				// server, a child of it, is inside the Home tab.
+				b.SetPane(pty.Pane{PID: os.Getpid(), Created: time.Now()})
+			}
 			w.mu.Lock()
 			w.backends[c.TmuxSession] = append(w.backends[c.TmuxSession], b)
 			w.mu.Unlock()
