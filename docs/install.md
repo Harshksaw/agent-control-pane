@@ -438,9 +438,10 @@ files itself.
   itself: it survives a worker restart, not a reboot, and after a reboot you
   start it again. Locally, `tmux attach -t ro-home` looks at it.
 - **What it can do.** Its tools are an MCP server named `run_control`:
-  - `list_projects`: every folder under the projects root, with its git
-    branch, uncommitted changes, commits ahead and behind, last commit, and
-    the agent running there;
+  - `list_projects`: the project folders **+ Agent** lists (two levels
+    below the projects root, at most 200), each with its git branch,
+    uncommitted changes, commits ahead and behind, last commit, and the
+    agent running there;
   - `list_agents`: the agents running on the worker, and their tabs;
   - `open_agent`: opens an agent in a project folder. A new tab appears,
     labelled **by Home**, with nothing typed into it. The rules of **+ Agent**
