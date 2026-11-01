@@ -20,6 +20,14 @@ func NewTestParallelOutbound(n int, max uint32) (*Outbound, <-chan *workerv1.Con
 	return o, o.ch
 }
 
+// NewTestHomeOutbound is NewTestParallelOutbound for a connection that
+// negotiated home_agent too (D-046).
+func NewTestHomeOutbound(n int, max uint32) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o, ch := NewTestParallelOutbound(n, max)
+	o.home = true
+	return o, ch
+}
+
 // NewTestFilesOutbound is NewTestOutbound for a connection that negotiated
 // the file browser.
 func NewTestFilesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {

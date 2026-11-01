@@ -30,6 +30,11 @@ var (
 	ErrNotLive           = errors.New("that terminal session is not the one to act on")
 	ErrAgentNotInstalled = errors.New("that agent is not installed on the worker")
 	ErrInvalidDirectory  = errors.New("the folder must be an absolute path or start with ~/")
+	// The Home slot (D-046).
+	ErrHomeNotSupported = errors.New("the worker cannot run a Home tab; update it")
+	ErrHomeExists       = errors.New("the worker already runs a Home tab")
+	ErrHomeFolder       = errors.New("the Home tab always runs in the projects root")
+	ErrNotAwaiting      = errors.New("that request is not waiting for the owner's answer")
 )
 
 const (
@@ -48,6 +53,12 @@ const (
 
 	StatePending = "pending"
 	StateRefused = "refused"
+	// StateAwaitingOwner is the Home agent's end request while it waits for
+	// the owner's answer (D-046).
+	StateAwaitingOwner = "awaiting_owner"
+
+	// RequestedByHome marks a request the Home agent made (D-046).
+	RequestedByHome = "home"
 )
 
 // Request is a browser's request to start or end a terminal session, held in
@@ -67,6 +78,14 @@ type Request struct {
 	Reason string
 	Detail string
 	At     time.Time
+	// Role is store.RoleHome for a start or restart of the Home slot.
+	Role string
+	// RequestedBy is RequestedByHome for a request the Home agent made,
+	// else "": the owner's. HomeSessionID is the Home session that asked,
+	// and EndReason its reason for an end, which the owner reads.
+	RequestedBy   string
+	HomeSessionID string
+	EndReason     string
 
 	// creates says that carrying it out adds a live session: a start, or a
 	// restart of an ended session. Such requests count against the limit
@@ -104,34 +123,73 @@ type Commands struct {
 	// and nothing outside mu ever sees one. Callers get copies.
 	requests map[string][]*Request
 	projects map[string]Projects // worker id -> latest list, while online
+	// outcomes holds each worker's finished Home requests, oldest first,
+	// for request_status (home.go).
+	outcomes map[string][]outcome
+	// homeAsks holds when each worker's Home agent last asked to open or
+	// end an agent, within the last minute.
+	homeAsks map[string][]time.Time
 }
 
 func newCommands(svc *Service, reg *gateway.Registry, log *slog.Logger) *Commands {
-	return &Commands{svc: svc, reg: reg, log: log, requests: map[string][]*Request{}, projects: map[string]Projects{}}
+	return &Commands{svc: svc, reg: reg, log: log, requests: map[string][]*Request{}, projects: map[string]Projects{},
+		outcomes: map[string][]outcome{}, homeAsks: map[string][]time.Time{}}
 }
 
 // StartNew starts agentType in a new slot on the worker, in directory.
 func (c *Commands) StartNew(ctx context.Context, accountID, workerID, agentType, directory string) (Request, error) {
+	return c.startNew(ctx, accountID, Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory})
+}
+
+// startNew is StartNew for r, which the Home agent may have asked for.
+func (c *Commands) startNew(ctx context.Context, accountID string, r Request) (Request, error) {
+	if err := c.svc.checkOwner(ctx, r.WorkerID, accountID); err != nil {
+		return Request{}, err
+	}
+	if err := checkDirectory(r.Directory, true); err != nil {
+		return Request{}, err
+	}
+	live, max, err := c.ready(ctx, accountID, r.WorkerID, r.AgentType)
+	if err != nil {
+		return Request{}, err
+	}
+	if err := folderFree(live, r.Directory, ""); err != nil {
+		return Request{}, err
+	}
+	r.creates = true
+	return c.send(ctx, accountID, r, "", func() error { return c.belowLimitLocked(r.WorkerID, live, max) })
+}
+
+// StartHome starts agentType in the worker's Home slot (D-046): one per
+// worker, always in the projects root, which the worker chooses.
+func (c *Commands) StartHome(ctx context.Context, accountID, workerID, agentType string) (Request, error) {
 	if err := c.svc.checkOwner(ctx, workerID, accountID); err != nil {
 		return Request{}, err
 	}
-	if err := checkDirectory(directory, true); err != nil {
+	if err := c.homeOnline(workerID); err != nil {
 		return Request{}, err
 	}
 	live, max, err := c.ready(ctx, accountID, workerID, agentType)
 	if err != nil {
 		return Request{}, err
 	}
-	if err := folderFree(live, directory, ""); err != nil {
-		return Request{}, err
-	}
-	r := Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, Directory: directory, creates: true}
-	return c.send(ctx, accountID, r, "", func() error {
-		if max > 0 && len(live)+c.pendingCreatesLocked(workerID) >= int(max) {
-			return ErrLimitReached
+	for _, s := range live {
+		if s.Role == store.RoleHome {
+			return Request{}, ErrHomeExists
 		}
-		return nil
-	})
+	}
+	r := Request{Kind: KindStart, WorkerID: workerID, AgentType: agentType, TmuxName: HomeTmuxName,
+		Role: store.RoleHome, creates: true}
+	return c.send(ctx, accountID, r, "", func() error { return c.belowLimitLocked(workerID, live, max) })
+}
+
+// belowLimitLocked checks that one more live session keeps the worker
+// within max, counting pending requests that add one.
+func (c *Commands) belowLimitLocked(workerID string, live []store.TerminalSessionRecord, max uint32) error {
+	if max > 0 && len(live)+c.pendingCreatesLocked(workerID) >= int(max) {
+		return ErrLimitReached
+	}
+	return nil
 }
 
 // Restart ends sessionID if it is live and starts agentType in its slot, in
@@ -145,6 +203,15 @@ func (c *Commands) Restart(ctx context.Context, accountID, sessionID, agentType,
 	}
 	if err := checkDirectory(directory, false); err != nil {
 		return Request{}, err
+	}
+	home := rec.Role == store.RoleHome
+	if home {
+		if directory != "" {
+			return Request{}, ErrHomeFolder
+		}
+		if err := c.homeOnline(rec.WorkerID); err != nil {
+			return Request{}, err
+		}
 	}
 	live, max, err := c.ready(ctx, accountID, rec.WorkerID, agentType)
 	if err != nil {
@@ -163,26 +230,28 @@ func (c *Commands) Restart(ctx context.Context, accountID, sessionID, agentType,
 	if dir == "" {
 		dir = rec.WorkspaceDir
 	}
-	if err := folderFree(live, dir, rec.ID); err != nil {
-		return Request{}, err
+	if !home {
+		if err := folderFree(live, dir, rec.ID); err != nil {
+			return Request{}, err
+		}
 	}
 	// An ended tab may no longer exist on the worker (an extra tab is
 	// removed when its agent ends, and none survives a reboot), so starting
 	// it again names its folder rather than leaving it to the worker.
 	sendDir := directory
-	if sendDir == "" && !rec.Live() {
+	if sendDir == "" && !rec.Live() && !home { // the worker chooses Home's
 		sendDir = rec.WorkspaceDir
 	}
 	creates := !rec.Live()
 	r := Request{Kind: KindRestart, WorkerID: rec.WorkerID, AgentType: agentType, Directory: sendDir,
-		SessionID: rec.ID, TmuxName: rec.TmuxName, creates: creates}
+		SessionID: rec.ID, TmuxName: rec.TmuxName, Role: rec.Role, creates: creates}
 	replaces := ""
 	if rec.Live() {
 		replaces = rec.ID
 	}
 	return c.send(ctx, accountID, r, replaces, func() error {
-		if creates && max > 0 && len(live)+c.pendingCreatesLocked(rec.WorkerID) >= int(max) {
-			return ErrLimitReached
+		if creates {
+			return c.belowLimitLocked(rec.WorkerID, live, max)
 		}
 		return nil
 	})
@@ -360,12 +429,18 @@ func (c *Commands) latestIn(ctx context.Context, rec store.TerminalSessionRecord
 // The map gets its own copy of r. Once the command is on its way the worker
 // may refuse it, and refused updates that copy under the lock while send is
 // still running; send works on, and returns, r as it was sent.
+//
+// A request the Home agent made comes with the id the worker gave it, which
+// must not name a request the control plane already holds.
 func (c *Commands) send(ctx context.Context, accountID string, r Request, replaces string, check func() error) (Request, error) {
 	now := c.svc.clock.Now()
-	r.ID, r.State, r.At = ids.NewAt(ids.TerminalRequest, now), StatePending, now
+	if r.ID == "" {
+		r.ID = ids.NewAt(ids.TerminalRequest, now)
+	}
+	r.State, r.At = StatePending, now
 	c.mu.Lock()
 	c.expireLocked(r.WorkerID)
-	if c.busyLocked(r.WorkerID, r.TmuxName) {
+	if c.busyLocked(r.WorkerID, r.TmuxName) || c.knownLocked(r.WorkerID, r.ID) {
 		c.mu.Unlock()
 		return Request{}, ErrBusy
 	}
@@ -389,13 +464,23 @@ func (c *Commands) send(ctx context.Context, accountID string, r Request, replac
 		ev = events.New(events.TerminalSessionEndRequested, events.SubjectTerminalSession, r.SessionID, now,
 			map[string]any{"account_id": accountID, "request_id": r.ID})
 	default:
-		msg = &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: &workerv1.SessionStart{
+		start := &workerv1.SessionStart{
 			RequestId: r.ID, AgentType: r.AgentType, TmuxName: r.TmuxName, ReplacesSessionId: replaces, Directory: r.Directory,
-		}}}
+		}
+		if r.Role == store.RoleHome {
+			start.Role = workerv1.SessionRole_SESSION_ROLE_HOME
+		}
+		msg = &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_SessionStart{SessionStart: start}}
 		ev = events.New(events.TerminalSessionStartRequested, events.SubjectWorker, r.WorkerID, now, map[string]any{
 			"account_id": accountID, "request_id": r.ID, "agent_type": r.AgentType, "directory": r.Directory,
 			"tmux_name": r.TmuxName, "replaces_session_id": replaces,
 		})
+		if r.Role != "" {
+			ev.Payload["role"] = r.Role
+		}
+	}
+	if r.RequestedBy != "" {
+		ev.Payload["requested_by"], ev.Payload["home_session_id"] = r.RequestedBy, r.HomeSessionID
 	}
 	// The request is on the record before it reaches the worker.
 	err := c.svc.store.InTx(ctx, func(tx store.Tx) error { return tx.AppendEvents(ctx, ev) })
@@ -413,7 +498,8 @@ func (c *Commands) send(ctx context.Context, accountID string, r Request, replac
 		return Request{}, err
 	}
 	c.log.Info("terminal request sent", slog.String(logging.WorkerID, r.WorkerID), slog.String("request_id", r.ID),
-		slog.String("kind", r.Kind), slog.String("agent_type", r.AgentType), slog.String("tmux_name", r.TmuxName))
+		slog.String("kind", r.Kind), slog.String("agent_type", r.AgentType), slog.String("tmux_name", r.TmuxName),
+		slog.String("requested_by", r.RequestedBy))
 	return r, nil
 }
 
@@ -442,11 +528,26 @@ func (c *Commands) pendingCreatesLocked(workerID string) int {
 func (c *Commands) expireLocked(workerID string) {
 	now := c.svc.clock.Now()
 	c.requests[workerID] = slices.DeleteFunc(c.requests[workerID], func(r *Request) bool {
-		if r.State == StatePending {
-			return now.Sub(r.At) > pendingFor
+		switch r.State {
+		case StatePending:
+			if now.Sub(r.At) <= pendingFor {
+				return false
+			}
+			r.Detail = "the worker did not report it done within 30 seconds; list_agents shows whether it happened"
+			c.finishedLocked(r, homeRefused, "no_answer", "")
+			return true
+		case StateAwaitingOwner:
+			if now.Sub(r.At) <= confirmFor {
+				return false
+			}
+			c.log.Info("the owner did not answer the Home agent's end request", slog.String(logging.WorkerID, workerID),
+				slog.String("request_id", r.ID), slog.String(logging.TerminalSessionID, r.SessionID))
+			c.finishedLocked(r, homeExpired, "", "")
+			return true
 		}
 		return now.Sub(r.At) > refusedFor
 	})
+	c.pruneOutcomesLocked(workerID)
 	if len(c.requests[workerID]) == 0 {
 		delete(c.requests, workerID)
 	}
@@ -458,19 +559,34 @@ func (c *Commands) forget(workerID, requestID string) {
 	c.requests[workerID] = slices.DeleteFunc(c.requests[workerID], func(r *Request) bool { return r.ID == requestID })
 }
 
-// announced clears the start that a worker's announce carried out.
-func (c *Commands) announced(workerID, requestID string) {
-	if requestID != "" {
-		c.forget(workerID, requestID)
+// announced clears the start that a worker's announce carried out, which
+// started sessionID.
+func (c *Commands) announced(workerID, requestID, sessionID string) {
+	if requestID == "" {
+		return
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.requests[workerID] = slices.DeleteFunc(c.requests[workerID], func(r *Request) bool {
+		if r.ID != requestID {
+			return false
+		}
+		c.finishedLocked(r, homeDone, "", sessionID)
+		return true
+	})
 }
 
-// exited clears pending ends of sessionID.
+// exited clears ends of sessionID, pending or waiting for the owner: the
+// agent has ended either way.
 func (c *Commands) exited(workerID, sessionID string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests[workerID] = slices.DeleteFunc(c.requests[workerID], func(r *Request) bool {
-		return r.Kind == KindEnd && r.State == StatePending && r.SessionID == sessionID
+		if r.Kind != KindEnd || r.SessionID != sessionID || (r.State != StatePending && r.State != StateAwaitingOwner) {
+			return false
+		}
+		c.finishedLocked(r, homeDone, "", sessionID)
+		return true
 	})
 }
 
@@ -480,8 +596,9 @@ func (c *Commands) refused(ctx context.Context, workerID string, m *workerv1.Ses
 	reason := strings.ToLower(strings.TrimPrefix(m.GetReason().String(), "REASON_"))
 	c.mu.Lock()
 	for _, r := range c.requests[workerID] {
-		if r.ID == m.GetRequestId() {
+		if r.ID == m.GetRequestId() && r.State == StatePending {
 			r.State, r.Reason, r.Detail, r.At = StateRefused, reason, m.GetDetail(), now
+			c.finishedLocked(r, homeRefused, reason, "")
 		}
 	}
 	c.mu.Unlock()
@@ -534,14 +651,15 @@ func checkDirectory(dir string, required bool) error {
 
 // folderFree checks dir against the folders of live sessions other than
 // except. Only an absolute dir can be compared here; the worker checks
-// every folder again after resolving it.
+// every folder again after resolving it. The Home slot is left out: it runs
+// in the projects root, which holds every project (D-046).
 func folderFree(live []store.TerminalSessionRecord, dir, except string) error {
 	if !filepath.IsAbs(dir) {
 		return nil
 	}
 	dir = filepath.Clean(dir)
 	for _, s := range live {
-		if s.ID != except && s.WorkspaceDir != "" && overlaps(filepath.Clean(s.WorkspaceDir), dir) {
+		if s.ID != except && s.Role != store.RoleHome && s.WorkspaceDir != "" && overlaps(filepath.Clean(s.WorkspaceDir), dir) {
 			return fmt.Errorf("%w: %s runs in %s", ErrFolderInUse, s.AgentType, s.WorkspaceDir)
 		}
 	}

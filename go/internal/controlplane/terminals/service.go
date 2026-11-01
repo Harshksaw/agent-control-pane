@@ -29,6 +29,15 @@ import (
 // changing RO_AGENT under a running session must not relabel it.
 var ErrAgentMismatch = errors.New("terminal session runs a different agent")
 
+// ErrRoleMismatch means a live session already exists under the tmux name
+// with another role: an extra slot an older worker named ro-home is not the
+// Home slot, nor the other way round (D-046).
+var ErrRoleMismatch = errors.New("terminal session has a different role")
+
+// HomeTmuxName is the Home slot's tmux session (D-046). A session with role
+// home has this name and no other.
+const HomeTmuxName = "ro-home"
+
 // statusRunning is the status of a newly created session.
 const statusRunning = "running"
 
@@ -66,6 +75,8 @@ type Announced struct {
 	// records it (D-051) when it is a well-formed treq_ id; an existing row
 	// keeps the one it was created with.
 	StartRequestID string
+	// Role is store.RoleHome for the Home slot (D-046), else "".
+	Role string
 }
 
 // ensure is Ensure, ending a replaced session first. ended is the session
@@ -78,7 +89,7 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 	candidate := store.TerminalSessionRecord{
 		ID: ids.NewAt(ids.TerminalSession, now), WorkerID: workerID, TmuxName: tmuxName,
 		AgentType: agentType, WorkspaceDir: workspaceDir, Status: statusRunning,
-		StartRequestID: storedRequestID(a.StartRequestID), StartedAt: now,
+		StartRequestID: storedRequestID(a.StartRequestID), Role: a.Role, StartedAt: now,
 	}
 	var (
 		got     store.TerminalSessionRecord
@@ -110,6 +121,9 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 				return fmt.Errorf("%w: tmux session %q runs %q, not %q",
 					ErrAgentMismatch, tmuxName, got.AgentType, agentType)
 			}
+			if got.Role != a.Role {
+				return fmt.Errorf("%w: tmux session %q has role %q, not %q", ErrRoleMismatch, tmuxName, got.Role, a.Role)
+			}
 			return nil
 		}
 		payload := map[string]any{
@@ -117,6 +131,9 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 		}
 		if a.StartRequestID != "" {
 			payload["start_request_id"] = a.StartRequestID
+		}
+		if a.Role != "" {
+			payload["role"] = a.Role
 		}
 		return tx.AppendEvents(ctx, events.New(events.TerminalSessionStarted, events.SubjectTerminalSession, got.ID, now, payload))
 	})
@@ -126,7 +143,7 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 	if created {
 		s.log.Info("terminal session started",
 			slog.String(logging.WorkerID, workerID), slog.String(logging.TerminalSessionID, got.ID),
-			slog.String("tmux_name", tmuxName), slog.String("agent_type", agentType))
+			slog.String("tmux_name", tmuxName), slog.String("agent_type", agentType), slog.String("role", a.Role))
 	}
 	return got, ended, nil
 }
@@ -173,13 +190,27 @@ func (s *Service) announce(ctx context.Context, workerID string, a *workerv1.Ses
 			TmuxName: a.GetTmuxName(),
 		}, ""
 	}
+	// The gateway clears the role on a connection without home_agent.
+	role := ""
+	if a.GetRole() == workerv1.SessionRole_SESSION_ROLE_HOME {
+		if a.GetTmuxName() != HomeTmuxName {
+			return &workerv1.SessionAssigned{
+				Refusal:  workerv1.SessionAssigned_REFUSAL_INVALID,
+				Detail:   "the Home slot's tmux session is " + HomeTmuxName,
+				TmuxName: a.GetTmuxName(),
+			}, ""
+		}
+		role = store.RoleHome
+	}
 	rec, ended, err := s.ensure(ctx, Announced{
 		WorkerID: workerID, TmuxName: a.GetTmuxName(), AgentType: a.GetAgentType(), WorkspaceDir: a.GetWorkspaceDir(),
-		ReplacesSessionID: a.GetReplacesSessionId(), StartRequestID: a.GetStartRequestId(),
+		ReplacesSessionID: a.GetReplacesSessionId(), StartRequestID: a.GetStartRequestId(), Role: role,
 	})
 	switch {
 	case errors.Is(err, ErrAgentMismatch):
 		return &workerv1.SessionAssigned{Refusal: workerv1.SessionAssigned_REFUSAL_AGENT_MISMATCH, Detail: err.Error(), TmuxName: a.GetTmuxName()}, ""
+	case errors.Is(err, ErrRoleMismatch):
+		return &workerv1.SessionAssigned{Refusal: workerv1.SessionAssigned_REFUSAL_INVALID, Detail: err.Error(), TmuxName: a.GetTmuxName()}, ""
 	case err != nil:
 		s.log.Error("session announce failed", slog.String(logging.WorkerID, workerID),
 			slog.String("tmux_name", a.GetTmuxName()), slog.Any("error", err))

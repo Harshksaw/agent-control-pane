@@ -82,6 +82,14 @@ a session found on reconnect, or a row older than D-051. It is fixed when
 the row is created, like `agent_type`, and lets the browser find the session
 its request started without matching by agent and folder.
 
+Since D-059 the row also records `role`: `'home'` for the Home slot
+(D-046), the one agent per worker that runs in the projects root with Run
+Control's tools, or `''` for a main or extra slot, which the tmux name tells
+apart. It is fixed when the row is created, from the worker's announce, and
+is set only on the tmux name `ro-home`. The Home agent's requests to open
+or end agents, and the owner's confirmations, are not stored: they are held
+in memory, and the ledger records them.
+
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored
 either — only the number of bytes sent, in the event ledger.

@@ -1456,3 +1456,34 @@ and updating the worker does not fix it. **Rules out:** a SQLite driver in
 providers' usage endpoints for plan windows; guessing a price, or pricing a
 model OpenCode itself prices; parsing terminal output for usage.
 
+
+## D-059 · 2026-10-31 · A TerminalSession records its role; the Home agent's requests stay in memory
+
+Made in H3 of the Home agent (D-046). The spec held requests and
+confirmations in memory and added no table, but the control plane must also
+know which session is the Home slot: to leave it out of one agent per
+folder, to allow one per worker, to take Home commands only from it, and to
+show it as Home after it ends.
+
+- **`terminal_sessions.role`** (migration 00008, `text NOT NULL DEFAULT ''`,
+  `CHECK (role IN ('', 'home'))`): `'home'` for the Home slot, `''` for main
+  and extra slots, which the tmux name tells apart as before. Set once from
+  the announce's `SessionRole`, in the same transaction as
+  `EnsureTerminalSession`; an announce for a live row with another role is
+  refused (`REFUSAL_INVALID`). A role of home is accepted only under the tmux
+  name `ro-home`, and only on a connection where both sides listed
+  `home_agent`: elsewhere the gateway clears it. No index.
+- **The Home agent's requests stay in memory,** like the owner's: an end
+  waits 5 minutes for the owner; what became of each request is kept an
+  hour (at most 64 per worker) for `request_status`. A control plane
+  restart forgets them, and `request_status` says it has no record.
+- **The worker's request id is the request's id.** An open's `treq_` from
+  the `HomeCommand` goes into `SessionStart`, so the session's
+  `start_request_id` names the Home agent's request.
+
+**Why:** the slot cannot be told from the tmux name alone (an older worker
+may have named an extra slot `ro-home`), and a role held only in memory
+would be lost for ended sessions at each control plane restart. A column
+fixed at creation is the smallest durable answer, as D-051's was.
+**Rules out:** a table for Home requests or confirmations; recognising the
+Home slot by tmux name; a ledger scan to find it.

@@ -64,6 +64,8 @@ type Outbound struct {
 	autoUpdateSetting bool
 	restart           bool
 	usage             bool // both sides listed usage (D-053)
+	// home: both listed parallel_terminals and home_agent (D-046).
+	home bool
 	// agents are the agent_type values the hello listed, which a usage
 	// report may be about.
 	agents []string
@@ -284,6 +286,14 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.parallel {
 			return 0, ErrFeatureNotNegotiated
 		}
+		// An older worker would start an extra slot (D-046).
+		if msg.GetSessionStart().GetRole() != workerv1.SessionRole_SESSION_ROLE_UNSPECIFIED && !o.home {
+			return 0, ErrFeatureNotNegotiated
+		}
+	case *workerv1.ControlPlaneMessage_HomeCommandResult:
+		if !o.home {
+			return 0, ErrFeatureNotNegotiated
+		}
 	case *workerv1.ControlPlaneMessage_FilesRequest:
 		if !o.files {
 			return 0, ErrFeatureNotNegotiated
@@ -320,6 +330,18 @@ func (r *Registry) Terminals(workerID string) (connected, parallel bool, max uin
 		return false, false, 0
 	}
 	return true, o.parallel, o.maxTerminals
+}
+
+// Home reports whether the worker is connected and negotiated home_agent
+// (D-046).
+func (r *Registry) Home(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.home
 }
 
 // Files reports whether the worker is connected and negotiated the file

@@ -38,6 +38,7 @@ type fakeSessions struct {
 
 	mu    sync.Mutex
 	calls []string
+	roles []workerv1.SessionRole // each announce's, in order
 
 	fromWorker chan *workerv1.WorkerMessage
 	gone       chan string
@@ -67,6 +68,9 @@ func (f *fakeSessions) Calls() []string {
 
 func (f *fakeSessions) Announce(_ context.Context, workerID string, a *workerv1.SessionAnnounce) *workerv1.SessionAssigned {
 	f.record("announce:" + workerID + ":" + a.GetTmuxName())
+	f.mu.Lock()
+	f.roles = append(f.roles, a.GetRole())
+	f.mu.Unlock()
 	return f.reply
 }
 
