@@ -57,7 +57,11 @@ export function sameFolder(asked: string, dir: string): boolean {
   return cleanAbsolute(asked) === cleanAbsolute(dir);
 }
 
-/** Who runs in a folder, or around or inside it, if anyone: "Claude Code is running here". */
+/**
+ * Who runs in a folder, or around or inside it, if anyone: "Claude Code is
+ * running here". The Home tab does not count: it runs in the projects root,
+ * around every folder, and the worker exempts it (D-046).
+ */
 export function folderInUse(
   path: string,
   live: TerminalSession[],
@@ -65,6 +69,7 @@ export function folderInUse(
 ): string | null {
   for (const s of live) {
     if (s.id === exceptSessionId || s.status !== "running" || !s.workspace_dir) continue;
+    if (s.slot === "home") continue;
     if (!foldersOverlap(s.workspace_dir, path)) continue;
     const agent = formatAgentLabel(s.agent_type);
     return cleanAbsolute(s.workspace_dir) === cleanAbsolute(path)

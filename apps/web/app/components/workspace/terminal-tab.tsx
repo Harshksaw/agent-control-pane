@@ -4,7 +4,13 @@ import { type ReactNode, useCallback, useId, useState } from "react";
 import type { FileEntry, TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 import { Dialog, DialogTitle, DrawerContent, cn } from "@ro/ui";
 
-import { type AgentTab, addAgentBlock, commandsBlock, startAgainBlock } from "@/lib/agent-tabs";
+import {
+  type AgentTab,
+  addAgentBlock,
+  commandsBlock,
+  startAgainBlock,
+  startHomeOffer,
+} from "@/lib/agent-tabs";
 import type { FileTree } from "@/lib/hooks/use-file-tree";
 import { commandErrorText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
@@ -15,6 +21,7 @@ import { type AgentChange, ConfirmAgentDialog } from "./confirm-agent-dialog";
 import { FileExplorer } from "./file-explorer";
 import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
+import { HOME_HINT, StartHomeDialog } from "./start-home-dialog";
 
 /** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
 export interface ExplorerView {
@@ -41,6 +48,8 @@ interface TerminalTabProps {
   explorer: ExplorerView;
   onSelect: (key: string) => void;
   onStart: (agentType: string, directory: string) => Promise<void>;
+  /** Starts the worker's Home tab (D-046) with this agent. */
+  onStartHome: (agentType: string) => Promise<void>;
   onRestart: (session: TerminalSession, agentType: string, directory?: string) => Promise<void>;
   onEnd: (session: TerminalSession) => Promise<void>;
   onDismiss: (requestId: string) => void;
@@ -65,6 +74,7 @@ export function TerminalTab({
   explorer,
   onSelect,
   onStart,
+  onStartHome,
   onRestart,
   onEnd,
   onDismiss,
@@ -73,6 +83,7 @@ export function TerminalTab({
 }: TerminalTabProps) {
   const panelId = useId();
   const [dialog, setDialog] = useState<StartDialogMode | null>(null);
+  const [homeDialog, setHomeDialog] = useState(false);
   const [change, setChange] = useState<AgentChange | null>(null);
   const [actionError, setActionError] = useState<{ key: string; text: string } | null>(null);
   // The file previewed over the terminal; the terminal stays mounted under it.
@@ -115,6 +126,7 @@ export function TerminalTab({
   );
 
   const blocked = commandsBlock(worker)?.text ?? null;
+  const homeOffer = startHomeOffer(worker, tabs, sessions, requests);
   const session = selected?.session ?? null;
   const startAgainBlocked =
     selected && session && selected.state === "exited"
@@ -200,6 +212,13 @@ export function TerminalTab({
               onAdd={() => setDialog({ kind: "new" })}
               onClose={onClose}
               menu={menu}
+              startHome={
+                homeOffer && {
+                  block: homeOffer.block,
+                  hint: HOME_HINT,
+                  onStart: () => setHomeDialog(true),
+                }
+              }
             />
           )}
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
@@ -268,6 +287,12 @@ export function TerminalTab({
         sessions={sessions}
         requests={requests}
         onSubmit={submitDialog}
+      />
+      <StartHomeDialog
+        open={homeDialog}
+        onClose={() => setHomeDialog(false)}
+        worker={worker}
+        onSubmit={onStartHome}
       />
       <ConfirmAgentDialog
         change={change}

@@ -6,7 +6,7 @@ import { Button, LoaderCircle, Play, TriangleAlert, X, cn } from "@ro/ui";
 
 import { folderName } from "@/lib/agent-folders";
 import type { AgentTab } from "@/lib/agent-tabs";
-import { formatAgentLabel } from "@/lib/agents";
+import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { formatEndReason, formatTimeAgo } from "@/lib/status";
 import { NO_ANSWER_TEXT, describeRequest, refusalText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
@@ -234,9 +234,11 @@ export function AgentPanel({
     );
   } else if (session !== null) {
     // An ended agent: the main tab offers to start it again (§4.9), an
-    // extra tab whose agent exited by itself offers Start again (§4.10).
-    const agent = formatAgentLabel(session.agent_type);
-    const folder = folderName(session.workspace_dir);
+    // extra tab whose agent exited by itself offers Start again (§4.10), and
+    // so does the Home tab, always in the projects root (D-046).
+    const home = tab.slot === "home";
+    const agent = home ? homeLabel(session.agent_type) : formatAgentLabel(session.agent_type);
+    const folder = home ? "" : folderName(session.workspace_dir);
     const endedMs = session.ended_at ? Date.parse(session.ended_at) : NaN;
     const quick = endedMs - Date.parse(session.started_at) < QUICK_EXIT_MS;
     const isMain = tab.slot === "main";
@@ -273,15 +275,17 @@ export function AgentPanel({
                 <Play aria-hidden="true" />
                 {isMain ? `Start ${agent}${folder ? ` in ${folder}` : ""}` : "Start again"}
               </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                data-testid="choose-agent-button"
-                onClick={onChoose}
-              >
-                Choose agent and folder…
-              </Button>
+              {!home && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  data-testid="choose-agent-button"
+                  onClick={onChoose}
+                >
+                  Choose agent and folder…
+                </Button>
+              )}
               {!isMain && (
                 <Button type="button" size="sm" variant="ghost" onClick={onClose}>
                   Close tab
@@ -308,7 +312,11 @@ export function AgentPanel({
     <div
       id={panelId}
       role="tabpanel"
-      aria-label={tab ? `${formatAgentLabel(tab.agentType)} terminal` : "Terminal"}
+      aria-label={
+        tab
+          ? `${tab.slot === "home" ? homeLabel(tab.agentType) : formatAgentLabel(tab.agentType)} terminal`
+          : "Terminal"
+      }
       data-testid="agent-panel"
       data-state={worker.status !== "online" ? "offline" : (tab?.state ?? "none")}
       data-session-id={live ? session.id : undefined}
