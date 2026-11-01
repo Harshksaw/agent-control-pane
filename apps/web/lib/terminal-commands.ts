@@ -4,7 +4,7 @@
 import { ApiError, type TerminalRequest, type TerminalSession } from "@ro/api-client";
 
 import { folderName } from "./agent-folders";
-import { formatAgentLabel } from "./agents";
+import { HOME_TMUX, formatAgentLabel, homeLabel } from "./agents";
 
 /** What a request does, in words: while pending, and when it failed. */
 export interface RequestWords {
@@ -25,6 +25,12 @@ export function describeRequest(
   const agent = formatAgentLabel(request.agent_type || session?.agent_type);
   switch (request.kind) {
     case "start":
+      if (request.tmux_name === HOME_TMUX) {
+        return {
+          pending: `Starting ${homeLabel(request.agent_type)}…`,
+          failed: `${homeLabel(request.agent_type)} could not start`,
+        };
+      }
       return {
         pending: `Starting ${agent}${inFolder(request.directory)}…`,
         failed: `${agent} could not start${inFolder(request.directory)}`,
@@ -109,6 +115,20 @@ export function commandErrorText(err: unknown, max?: number | null): string {
       return "Use an absolute path, or one starting with ~/";
     case "not_found":
       return "This machine or agent no longer exists.";
+    case "home_exists":
+      return "This machine already runs a Home tab.";
+    case "home_folder":
+      return "The Home tab always runs in the projects root.";
+    case "not_awaiting":
+      return "That request is no longer waiting for you: it was answered, it expired, or its agent ended.";
   }
   return err.problem?.detail || `The control plane answered ${err.status}. Try again.`;
+}
+
+/** What an error from starting the Home tab means: an old worker needs updating for Home. */
+export function homeErrorText(err: unknown, max?: number | null): string {
+  if (err instanceof ApiError && err.problem?.code === "not_supported") {
+    return "Update this worker to run a Home tab.";
+  }
+  return commandErrorText(err, max);
 }

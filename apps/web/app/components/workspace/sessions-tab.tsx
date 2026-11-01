@@ -5,7 +5,7 @@ import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 
 import { folderName } from "@/lib/agent-folders";
 import { latestInSlot, startAgainBlock } from "@/lib/agent-tabs";
-import { formatAgentLabel } from "@/lib/agents";
+import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { formatDuration, formatTimeAgo } from "@/lib/status";
 import { commandErrorText } from "@/lib/terminal-commands";
 
@@ -127,7 +127,7 @@ export function SessionsTab({
               >
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <span className="min-w-0 truncate font-sans font-semibold text-zinc-900 dark:text-zinc-100">
-                    {formatAgentLabel(s.agent_type)}
+                    {s.slot === "home" ? homeLabel(s.agent_type) : formatAgentLabel(s.agent_type)}
                     <span className="font-normal text-zinc-500 dark:text-zinc-400">
                       {" "}
                       · {folder(s)}
@@ -184,7 +184,7 @@ export function SessionsTab({
                     className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30"
                   >
                     <td className="px-4 py-3 font-sans font-medium text-zinc-900 dark:text-zinc-100">
-                      {formatAgentLabel(s.agent_type)}
+                      {s.slot === "home" ? homeLabel(s.agent_type) : formatAgentLabel(s.agent_type)}
                     </td>
                     <td className="px-4 py-3 text-zinc-600 dark:text-zinc-300">{folder(s)}</td>
                     <td className="px-4 py-3 text-zinc-500">{s.tmux_name}</td>

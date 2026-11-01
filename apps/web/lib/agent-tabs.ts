@@ -7,7 +7,7 @@
 
 import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 
-import { formatAgentLabel } from "./agents";
+import { HOME_TMUX, formatAgentLabel } from "./agents";
 import { folderInUse, sameFolder } from "./agent-folders";
 
 /** The feature both sides list when a worker can run agents in parallel. */
@@ -38,6 +38,8 @@ export interface AgentTab {
   pending: TerminalRequest | null;
   /** The worker's refusal, or a request it never answered (lost), until dismissed. */
   failed: { request: TerminalRequest; lost: boolean } | null;
+  /** The Home agent opened it (D-046), as far as this browser has seen. */
+  byHome: boolean;
 }
 
 /** A request this page sent, followed until the polls show its result. */
@@ -66,6 +68,12 @@ export interface AgentTabsState {
   completed: string[];
   /** Slots with a live agent at the last poll; null before the first. */
   liveSlots: string[] | null;
+  /**
+   * Start requests the Home agent made, seen in the polls (D-046). The
+   * control plane forgets a request once it is done, and a session does not
+   * say who started it, so "by Home" lasts as long as this list.
+   */
+  byHome: string[];
 }
 
 /** Where a browser keeps the refusals dismissed on a worker's page, a convenience (D-031). */
@@ -73,7 +81,12 @@ export function dismissedKey(workerId: string): string {
   return `ro.workspace.dismissed.${workerId}`;
 }
 
-/** The dismissed request ids stored, or none: storage may be missing, blocked or hold junk. */
+/** Where it keeps the start requests the Home agent made, kept the same way. */
+export function byHomeKey(workerId: string): string {
+  return `ro.workspace.by-home.${workerId}`;
+}
+
+/** The request ids stored, or none: storage may be missing, blocked or hold junk. */
 export function readDismissed(storage: Pick<Storage, "getItem"> | null, key: string): string[] {
   try {
     const parsed: unknown = JSON.parse(storage?.getItem(key) ?? "[]");
@@ -107,6 +120,7 @@ export const initialAgentTabs: AgentTabsState = {
   dismissed: [],
   completed: [],
   liveSlots: null,
+  byHome: [],
 };
 
 export type AgentTabsAction =
@@ -130,6 +144,11 @@ const NEW_PREFIX = "new:";
 /** The tab a request is for. */
 export function tabKeyOf(request: TerminalRequest): string {
   return request.tmux_name || `${NEW_PREFIX}${request.id}`;
+}
+
+/** The slot a start request asks for: the Home tab, or a new extra one. */
+function startSlot(r: TerminalRequest): TerminalSession["slot"] {
+  return r.tmux_name === HOME_TMUX ? "home" : "extra";
 }
 
 function liveSlotsOf(sessions: TerminalSession[]): string[] {
@@ -184,27 +203,29 @@ function completion(
   const fresh = sessions.filter((s) => !t.knownSessions.includes(s.id));
   switch (r.kind) {
     case "start": {
-      // A new extra slot: the session that names this request. For one
-      // that names none, a session the page had not seen, in a slot that
-      // had no live agent, running the agent asked for, in the folder asked
-      // for: another browser may start the same agent elsewhere at the same
-      // time, and that session is not this one. Such a guess misses a
-      // folder the worker resolved through a symlink or from ~/; the
-      // request then shows as unanswered, and its agent as a tab of its own.
-      // A session that names this request wins over any guess.
-      const named = fresh.find((s) => s.slot === "extra" && s.start_request_id === r.id);
+      // A new extra slot, or the Home tab: the session that names this
+      // request. For one that names none, a session the page had not seen,
+      // in a slot that had no live agent, running the agent asked for, in
+      // the folder asked for (Home's is always the projects root): another
+      // browser may start the same agent elsewhere at the same time, and
+      // that session is not this one. Such a guess misses a folder the
+      // worker resolved through a symlink or from ~/; the request then shows
+      // as unanswered, and its agent as a tab of its own. A session that
+      // names this request wins over any guess.
+      const slot = startSlot(r);
+      const named = fresh.find((s) => s.slot === slot && s.start_request_id === r.id);
       if (named) return named;
       const started = fresh
         .filter(
           (s) =>
-            s.slot === "extra" &&
+            s.slot === slot &&
             startedBy(
               r,
               s,
               (s) =>
                 !t.liveSlots.includes(s.tmux_name) &&
                 s.agent_type === r.agent_type &&
-                sameFolder(r.directory, s.workspace_dir),
+                (slot === "home" || sameFolder(r.directory, s.workspace_dir)),
             ),
         )
         .sort((a, b) => time(a.started_at) - time(b.started_at));
@@ -302,8 +323,9 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
       }
       const endedByMe = state.endedByMe.filter((id) => !notEnded.has(id));
 
-      // An extra slot whose agent exited by itself stays as a tab, so its
-      // exit is seen; one this page ended, or one being switched, does not.
+      // An extra or Home slot whose agent exited by itself stays as a tab,
+      // so its exit is seen; one this page ended, or one being switched,
+      // does not.
       if (state.liveSlots !== null) {
         const busy = new Set(
           [...requests, ...tracked.map((t) => t.request)]
@@ -313,7 +335,7 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
         for (const slot of state.liveSlots) {
           if (live.includes(slot) || busy.has(slot)) continue;
           const latest = latestInSlot(sessions, slot);
-          if (latest?.slot !== "extra" || latest.status !== "exited") continue;
+          if (!latest || latest.slot === "main" || latest.status !== "exited") continue;
           if (endedByMe.includes(latest.id)) continue;
           kept.add(slot);
         }
@@ -321,6 +343,13 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
       for (const slot of live) kept.delete(slot);
 
       const known = new Set([...requests.map((r) => r.id), ...tracked.map((t) => t.request.id)]);
+      const byHome = [
+        ...state.byHome,
+        ...requests
+          .filter((r) => r.requested_by === "home" && r.kind === "start")
+          .map((r) => r.id)
+          .filter((id) => !state.byHome.includes(id)),
+      ].slice(-ENDED_MEMORY);
       return {
         selected,
         tracked,
@@ -329,6 +358,7 @@ export function agentTabsReducer(state: AgentTabsState, action: AgentTabsAction)
         dismissed: state.dismissed.filter((id) => known.has(id)),
         completed: [...completed].filter((id) => server.has(id)),
         liveSlots: live,
+        byHome,
       };
     }
   }
@@ -351,14 +381,14 @@ function startedAlready(r: TerminalRequest, sessions: TerminalSession[]): boolea
     r.state === "pending" &&
     sessions.some(
       (s) =>
-        s.slot === "extra" &&
+        s.slot === startSlot(r) &&
         startedBy(
           r,
           s,
           (s) =>
             s.agent_type === r.agent_type &&
             time(s.started_at) >= time(r.at) &&
-            sameFolder(r.directory, s.workspace_dir),
+            (s.slot === "home" || sameFolder(r.directory, s.workspace_dir)),
         ),
     )
   );
@@ -414,10 +444,11 @@ export function requestsForActivity(
 const newest = (a: ShownRequest, b: ShownRequest) => time(b.request.at) - time(a.request.at);
 
 /**
- * The tabs, main first, then the others in the order they first started,
- * then agents still starting. A slot is a tab while its agent runs, while a
- * request for it is pending or refused, and, for the main slot, always: its
- * empty state offers to start it again (§4.9).
+ * The tabs: Home pinned first (D-046), then main, then the others in the
+ * order they first started, then agents still starting. A slot is a tab
+ * while its agent runs, while a request for it is pending or refused, and,
+ * for the main slot, always: its empty state offers to start it again
+ * (§4.9).
  */
 export function buildAgentTabs(
   state: AgentTabsState,
@@ -425,6 +456,7 @@ export function buildAgentTabs(
   requests: TerminalRequest[],
 ): { tabs: AgentTab[]; selected: AgentTab | null } {
   const shown = shownRequests(state, requests, sessions);
+  const byHome = new Set(state.byHome);
   const slots = new Map<string, TerminalSession[]>();
   for (const s of sessions) slots.set(s.tmux_name, [...(slots.get(s.tmux_name) ?? []), s]);
 
@@ -464,33 +496,48 @@ export function buildAgentTabs(
       state: live ? "live" : pending ? "pending" : "exited",
       pending,
       failed,
+      byHome: latest.start_request_id !== "" && byHome.has(latest.start_request_id),
     });
   }
   const firstStart = (name: string) =>
     Math.min(...(slots.get(name) ?? []).map((s) => time(s.started_at)));
   slotTabs.sort(
     (a, b) =>
+      Number(b.slot === "home") - Number(a.slot === "home") ||
       Number(b.tmuxName === mainSlot) - Number(a.tmuxName === mainSlot) ||
       firstStart(a.key) - firstStart(b.key) ||
       a.key.localeCompare(b.key),
   );
 
+  // A start of the Home tab names its slot, which has no session yet the
+  // first time; it is a new tab then, pinned first like the Home tab.
   const newTabs: AgentTab[] = shown
-    .filter((s) => s.request.kind === "start" && s.request.tmux_name === "")
-    .sort((a, b) => time(a.request.at) - time(b.request.at))
+    .filter(
+      (s) =>
+        s.request.kind === "start" &&
+        (s.request.tmux_name === "" ||
+          (s.request.tmux_name === HOME_TMUX && !slots.has(HOME_TMUX))),
+    )
+    .sort(
+      (a, b) =>
+        Number(startSlot(b.request) === "home") - Number(startSlot(a.request) === "home") ||
+        time(a.request.at) - time(b.request.at),
+    )
     .map(({ request, lost }) => ({
       key: tabKeyOf(request),
       tmuxName: null,
-      slot: "extra",
+      slot: startSlot(request),
       session: null,
       agentType: request.agent_type,
       directory: request.directory,
       state: lost ? "lost" : request.state === "refused" ? "refused" : "pending",
       pending: lost || request.state !== "pending" ? null : request,
       failed: lost || request.state === "refused" ? { request, lost } : null,
+      byHome: request.requested_by === "home",
     }));
 
-  const tabs = [...slotTabs, ...newTabs];
+  const home = newTabs.filter((t) => t.slot === "home");
+  const tabs = [...home, ...slotTabs, ...newTabs.filter((t) => t.slot !== "home")];
   return { tabs, selected: tabs.find((t) => t.key === state.selected) ?? tabs[0] ?? null };
 }
 
@@ -572,5 +619,28 @@ export function startAgainBlock(
   }
   const limit = limitBlock(worker, sessions, requests);
   if (limit) return limit.text;
-  return session.workspace_dir ? folderInUse(session.workspace_dir, sessions, session.id) : null;
+  // The Home tab's folder is the projects root, which holds every other.
+  if (session.slot === "home" || !session.workspace_dir) return null;
+  return folderInUse(session.workspace_dir, sessions, session.id);
+}
+
+/**
+ * Whether the tab bar offers "Start Home" (D-046): only where the worker's
+ * connection can run a Home tab and none is shown. Disabled, with why, when
+ * no command can be sent or the agents are at the limit.
+ */
+export function startHomeOffer(
+  worker: Worker,
+  tabs: AgentTab[],
+  sessions: TerminalSession[],
+  requests: TerminalRequest[],
+): { block: Block | null } | null {
+  if (worker.status !== "online" || worker.home_agent !== true) return null;
+  if (tabs.some((t) => t.slot === "home")) return null;
+  return { block: commandsBlock(worker) ?? limitBlock(worker, sessions, requests) };
+}
+
+/** The Home agent's end requests waiting for the owner's answer (D-046). */
+export function homeEndRequests(requests: TerminalRequest[]): TerminalRequest[] {
+  return requests.filter((r) => r.kind === "end" && r.state === "awaiting_owner");
 }

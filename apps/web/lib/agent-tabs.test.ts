@@ -9,12 +9,14 @@ import {
   agentTabsReducer,
   buildAgentTabs,
   dismissedKey,
+  homeEndRequests,
   initialAgentTabs,
   latestInSlot,
   readDismissed,
   requestsForActivity,
   requestsInView,
   startAgainBlock,
+  startHomeOffer,
   writeDismissed,
 } from "./agent-tabs";
 
@@ -751,5 +753,154 @@ describe("startAgainBlock", () => {
     expect(startAgainBlock(ended, worker(), [sameFolder, ended], [])).toBe(
       "Claude Code is running in projects",
     );
+  });
+});
+
+describe("the Home tab (D-046)", () => {
+  const home = (over: Partial<TerminalSession> = {}): TerminalSession => ({
+    id: "tsess_home",
+    tmux_name: "ro-home",
+    slot: "home",
+    agent_type: "claude-code",
+    workspace_dir: "/home/me/projects",
+    status: "running",
+    start_request_id: "treq_home",
+    started_at: iso(30),
+    ended_at: null,
+    ...over,
+  });
+  const startHome = req({
+    id: "treq_home",
+    agent_type: "claude-code",
+    directory: "",
+    tmux_name: "ro-home",
+  });
+  const homeWorker = worker({ home_agent: true });
+
+  it("is pinned first, before the main tab and those that started earlier", () => {
+    const sessions = [extra({ started_at: iso(-60) }), main(), home()];
+    const tabs = buildAgentTabs(run([polled(sessions)]), sessions, []).tabs;
+    expect(tabs.map((t) => `${t.key}:${t.slot}`)).toEqual([
+      "ro-home:home",
+      "ro-main:main",
+      "ro-k3f9:extra",
+    ]);
+  });
+
+  it("opens a Starting tab first, and becomes the Home tab when the worker starts it", () => {
+    const sessions = [main(), extra()];
+    const sent: AgentTabsAction = {
+      type: "sent",
+      request: startHome,
+      sessions,
+      nowMs: T0 + 100_000,
+      select: true,
+    };
+    const state = run([sent]);
+    const { tabs, selected } = buildAgentTabs(state, sessions, [startHome]);
+    expect(tabs.map((t) => `${t.key}:${t.state}:${t.slot}`)).toEqual([
+      "ro-home:pending:home",
+      "ro-main:live:main",
+      "ro-k3f9:live:extra",
+    ]);
+    expect(selected?.key).toBe("ro-home");
+
+    const started = [...sessions, home({ started_at: iso(101) })];
+    const done = agentTabsReducer(state, polled(started));
+    expect(done.tracked).toEqual([]);
+    expect(keys(done, started)).toEqual(["ro-home:live", "ro-main:live", "ro-k3f9:live"]);
+    expect(buildAgentTabs(done, started, []).selected?.key).toBe("ro-home");
+  });
+
+  it("stays as a tab when its agent exits by itself, and closes when this page ends it", () => {
+    const live = [main(), home()];
+    const exited = [main(), home({ status: "exited", ended_at: iso(150) })];
+    const kept = run([polled(live), polled(exited)]);
+    expect(keys(kept, exited)).toEqual(["ro-home:exited", "ro-main:live"]);
+    const end = req({
+      id: "treq_end",
+      kind: "end",
+      agent_type: "",
+      directory: "",
+      session_id: "tsess_home",
+      tmux_name: "ro-home",
+    });
+    const ended = run([
+      polled(live),
+      { type: "sent", request: end, sessions: live, nowMs: T0 + 140_000, select: false },
+      polled(exited),
+    ]);
+    expect(keys(ended, exited)).toEqual(["ro-main:live"]);
+  });
+
+  it("is offered as Start Home only where the worker can run one and none is shown", () => {
+    const sessions = [main()];
+    const none = buildAgentTabs(run([polled(sessions)]), sessions, []).tabs;
+    expect(startHomeOffer(homeWorker, none, sessions, [])).toEqual({ block: null });
+    expect(startHomeOffer(worker(), none, sessions, [])).toBeNull();
+    expect(startHomeOffer(worker({ home_agent: false }), none, sessions, [])).toBeNull();
+    expect(startHomeOffer({ ...homeWorker, status: "offline" }, none, sessions, [])).toBeNull();
+    const withHome = [main(), home()];
+    const tabs = buildAgentTabs(run([polled(withHome)]), withHome, []).tabs;
+    expect(startHomeOffer(homeWorker, tabs, withHome, [])).toBeNull();
+    // At the limit it is offered, disabled, with why.
+    const full = [main(), extra(), extra({ id: "tsess_b", tmux_name: "ro-bbbb" })];
+    const fullTabs = buildAgentTabs(run([polled(full)]), full, []).tabs;
+    expect(startHomeOffer(homeWorker, fullTabs, full, [])?.block?.reason).toBe("limit");
+  });
+
+  it("does not take the folder of any other agent", () => {
+    const sessions = [main({ status: "exited", ended_at: iso(10) }), home()];
+    expect(startAgainBlock(sessions[0]!, worker(), sessions, [])).toBeNull();
+    const ended = home({ status: "exited", ended_at: iso(50) });
+    expect(startAgainBlock(ended, worker(), [main(), ended], [])).toBeNull();
+  });
+
+  it("labels the agents Home opened, and remembers them once the request is gone", () => {
+    const open = req({ id: "treq_byhome", requested_by: "home" });
+    const sessions = [main(), home()];
+    const asked = run([polled(sessions, [open])]);
+    expect(asked.byHome).toEqual(["treq_byhome"]);
+    const pendingTab = buildAgentTabs(asked, sessions, [open]).tabs.find(
+      (t) => t.key === "new:treq_byhome",
+    );
+    expect(pendingTab?.byHome).toBe(true);
+
+    const started = [...sessions, extra({ start_request_id: "treq_byhome", started_at: iso(101) })];
+    const done = agentTabsReducer(asked, polled(started));
+    const tabs = buildAgentTabs(done, started, []).tabs;
+    expect(tabs.map((t) => `${t.key}:${t.byHome}`)).toEqual([
+      "ro-home:false",
+      "ro-main:false",
+      "ro-k3f9:true",
+    ]);
+    // The owner's own starts are not remembered.
+    expect(run([polled(sessions, [req()])]).byHome).toEqual([]);
+  });
+
+  it("lists the end requests waiting for the owner", () => {
+    const awaiting = req({
+      id: "treq_ask",
+      kind: "end",
+      session_id: "tsess_k3f9",
+      tmux_name: "ro-k3f9",
+      state: "awaiting_owner",
+      requested_by: "home",
+      end_reason: "finished",
+    });
+    expect(homeEndRequests([req(), awaiting]).map((r) => r.id)).toEqual(["treq_ask"]);
+    // It holds nothing up: the tab is neither pending nor busy.
+    const sessions = [main(), extra()];
+    const tab = buildAgentTabs(run([polled(sessions, [awaiting])]), sessions, [awaiting]).tabs[1];
+    expect(tab?.pending).toBeNull();
+    expect(tab?.failed).toBeNull();
+    expect(
+      startAgainBlock(
+        extra({ status: "exited", ended_at: iso(90) }),
+        worker(),
+        [main()],
+        [awaiting],
+      ),
+    ).toBeNull();
   });
 });

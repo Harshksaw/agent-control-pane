@@ -38,3 +38,11 @@ export function agentChoices(installed: string[]): AgentChoice[] {
     installed: installed.includes(type),
   }));
 }
+
+/** The tab the Home agent runs in (D-046): one per worker, in its projects root. */
+export const HOME_TMUX = "ro-home";
+
+/** "Home · Claude Code": the Home tab's name, wherever it is shown. */
+export function homeLabel(agentType: string | undefined | null): string {
+  return `Home · ${formatAgentLabel(agentType)}`;
+}

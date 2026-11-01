@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { use, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
+import type { TerminalRequest, TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import {
   Button,
   Dialog,
@@ -20,14 +20,16 @@ import {
   type AgentTab,
   agentTabsReducer,
   buildAgentTabs,
+  byHomeKey,
   dismissedKey,
+  homeEndRequests,
   initialAgentTabs,
   readDismissed,
   requestsForActivity,
   requestsInView,
   writeDismissed,
 } from "@/lib/agent-tabs";
-import { formatAgentLabel } from "@/lib/agents";
+import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
 import { EXPLORER_KEY, EXPLORER_PANEL_MIN_WIDTH_PX } from "@/lib/file-browser";
 import { useFileTree } from "@/lib/hooks/use-file-tree";
@@ -47,6 +49,7 @@ import { ActivityTab } from "../../components/workspace/activity-tab";
 import { tabLabel } from "../../components/workspace/agent-tab-strip";
 import { DetailsTab } from "../../components/workspace/details-tab";
 import { FocusBar } from "../../components/workspace/focus-bar";
+import { HomeEndBanner } from "../../components/workspace/home-end-banner";
 import { SessionsTab } from "../../components/workspace/sessions-tab";
 import { TerminalTab } from "../../components/workspace/terminal-tab";
 import {
@@ -92,14 +95,21 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const [notFound, setNotFound] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   // The agent tabs (D-035): which is selected and what each waits for. A
-  // refusal dismissed here stays dismissed in this browser after a reload.
+  // refusal dismissed here stays dismissed in this browser after a reload,
+  // and so does what the Home agent opened (D-046), for its "by Home".
   const [tabsState, dispatch] = useReducer(agentTabsReducer, workerId, (id) => ({
     ...initialAgentTabs,
     dismissed: readDismissed(localStore(), dismissedKey(id)),
+    byHome: readDismissed(localStore(), byHomeKey(id)),
   }));
   useEffect(() => {
     writeDismissed(localStore(), dismissedKey(workerId), tabsState.dismissed);
   }, [workerId, tabsState.dismissed]);
+  useEffect(() => {
+    writeDismissed(localStore(), byHomeKey(workerId), tabsState.byHome);
+  }, [workerId, tabsState.byHome]);
+  // The Home agent's end requests answered here, hidden before the next poll drops them.
+  const [answered, setAnswered] = useState<string[]>([]);
   // The last status frame of each session the terminal has shown, by id, so
   // a frame from an ended session never describes the next one.
   const [frames, setFrames] = useState<Record<string, SessionStatus>>({});
@@ -257,6 +267,23 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
       directory ? { agent_type: agentType, directory } : { agent_type: agentType },
     );
     dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: true });
+    refreshSoon();
+  };
+  const startHome = async (agentType: string) => {
+    const request = await api.startTerminal(workerId, { agent_type: agentType, role: "home" });
+    dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: true });
+    refreshSoon();
+  };
+  // End it or Keep, for the Home agent's end request (D-046). An allowed end
+  // is followed like the page's own, so its tab closes rather than stays.
+  const answerEnd = async (r: TerminalRequest, allow: boolean) => {
+    if (allow) {
+      const request = await api.allowTerminalRequest(r.id);
+      dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: false });
+    } else {
+      await api.denyTerminalRequest(r.id);
+    }
+    setAnswered((prev) => [...prev, r.id].slice(-50));
     refreshSoon();
   };
   const endAgent = async (session: TerminalSession) => {
@@ -442,7 +469,9 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   };
 
   const agentLabel = selected
-    ? formatAgentLabel(selected.agentType)
+    ? selected.slot === "home"
+      ? homeLabel(selected.agentType)
+      : formatAgentLabel(selected.agentType)
     : worker.capabilities.agents.length > 0
       ? formatAgentLabel(worker.capabilities.agents[0])
       : "No agent";
@@ -451,6 +480,10 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     sessions,
     requestsForActivity(tabsState, worker.terminal_requests ?? []),
     worker,
+    new Set(tabsState.byHome),
+  );
+  const homeEnds = homeEndRequests(worker.terminal_requests ?? []).filter(
+    (r) => !answered.includes(r.id),
   );
   const showRail = activeTab === "terminal" && !inFocus && railOpen === true;
   const explorerMode =
@@ -514,6 +547,11 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
           />
         )}
 
+        {/* The Home agent asks before it ends an agent (D-046), on every tab. */}
+        {worker.status === "online" && (
+          <HomeEndBanner requests={homeEnds} sessions={sessions} onAnswer={answerEnd} />
+        )}
+
         {/* 1. Terminal tab: a tab per agent over the terminal (§4.9, §11.2) */}
         {activeTab === "terminal" && (
           <TerminalTab
@@ -544,6 +582,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
             }}
             onSelect={selectTab}
             onStart={startAgent}
+            onStartHome={startHome}
             onRestart={restartAgent}
             onEnd={endAgent}
             onDismiss={(requestId) => dispatch({ type: "dismiss", requestId })}

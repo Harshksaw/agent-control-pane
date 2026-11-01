@@ -56,6 +56,7 @@ export {
   Gem,
   GitBranch,
   HardDrive,
+  House,
   Laptop,
   Leaf,
   Link2,

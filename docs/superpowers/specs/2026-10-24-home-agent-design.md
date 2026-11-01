@@ -434,9 +434,22 @@ Goals and their pieces (Objective → WorkUnit) wait for `state-model.md`.
       by Home can be labelled while its request is in `terminal_requests`
       (`requested_by`, then the session's `start_request_id`); after a
       reload nothing in the API says so, since the ledger is not served.
-- [ ] **H5 Browser:** the Home tab, "Start Home", the end-request banner,
+- [x] **H5 Browser:** the Home tab, "Start Home", the end-request banner,
       "by Home" labels and Activity lines. Playwright with a mocked API,
       including 390 px.
+      Done 1 Nov (`apps/web/tests/test_home_ui.py`):
+      - **Start Home** is offered only where the worker read model says
+        `home_agent: true` and no Home tab shows. It opens a dialog to
+        choose the agent: Claude Code, Codex or OpenCode.
+      - **Tabs:** a Home tab that exits by itself stays, like an extra one,
+        with Start again. Its menu has no folder to change.
+      - **Folders:** the Home tab never makes a folder look taken.
+      - **"by Home"** comes from the start requests this browser has seen
+        Home make, kept in local storage like dismissed refusals. Another
+        browser, or one opened after the request was done, shows the agent
+        as the owner's.
+      - **Activity** also shows "Home asks to end …" while an end waits,
+        and ", asked by Home" on Home's refusals.
 - [ ] **H6 End-to-end:** a scripted MCP client plays the Home agent with no
       model: list, open, end with allow, end with deny, end expired.
 - [ ] **H7 Docs:** "The Home agent" in `docs/install.md`: what it can do,
