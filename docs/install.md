@@ -32,8 +32,9 @@ run the installer as root on Linux, it:
 1. creates `ro-agent`, an ordinary user without sudo (`RO_AGENT_USER=name`
    picks another name);
 2. installs tmux while it still has root;
-3. turns on linger, so the worker keeps running after you log out;
-4. finishes the install as `ro-agent`: binaries in `~ro-agent/.local/bin`, the
+3. sets up `ro-run`, the user supervised agents will run as (below);
+4. turns on linger, so the worker keeps running after you log out;
+5. finishes the install as `ro-agent`: binaries in `~ro-agent/.local/bin`, the
    worker's key and the agent's sign-in all belong to that user.
 
 The agent's CLI signs in as `ro-agent`, so a sign-in you made as root is not
@@ -46,6 +47,26 @@ su - ro-agent                                          # e.g. run `claude` to si
 ```
 
 `RO_ALLOW_ROOT=1` installs for root instead. Not advised.
+
+**The run user.** Supervised runs, which come later, give an agent a task
+and leave it working alone. That agent runs as a second user, `ro-run`, so
+it cannot reach `ro-agent`'s files, keys and sign-ins, its terminals, or the
+worker (D-049). As root, the installer creates:
+
+- `ro-run`, with no password, no login shell and no sudo, and its group
+  `ro-runs`, which `ro-agent` joins;
+- `/var/lib/remote-orchestrator/runs`, where runs keep their copies of a
+  repository (`ro-agent`'s, group `ro-runs`, mode `2770`);
+- `/etc/sudoers.d/ro-run-ro-agent`, which lets `ro-agent` run commands as
+  `ro-run`, and never as root.
+
+Installed as your own user instead, set it up later with
+`sudo ro-worker setup-run-user`. It names what it changes, refuses rather
+than weaken anything already there (a `ro-run` in `sudo` or `docker`, for
+example), and is safe to run again. If the worker was already running, it
+joins `ro-runs` only when its session starts again: reboot, or restart its
+user manager as the command says, which ends the agents in its tabs.
+Interactive tabs and the Home tab still run as the worker's user, as before.
 
 Running the command again on a machine that already has a worker is fine: it
 stops the worker, joins again, and starts it.

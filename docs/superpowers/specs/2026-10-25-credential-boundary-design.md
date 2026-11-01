@@ -1,7 +1,8 @@
 # Credential boundary for supervised runs (#41-2, F-01)
 
 Status: **approved 25 Oct (D-049),** with question 1 answered "run user
-only". Nothing here is built yet; next is CB1.
+only". CB1's spike is done but for its real-`ro-run` repeat; CB2 (the run
+user, `ro-worker setup-run-user`) is built (1 Nov). Next is CB3.
 
 ## 1. Goal
 
@@ -230,9 +231,40 @@ Owner tasks (host), with Claude Code writing the units and
       root: the owner creates the user, or CB2 does), OAuth refresh on a
       copied Claude/Codex sign-in (design §8; needs a real sign-in), and
       S3/S4 with the real executor (CB3's tests).
-- [ ] CB2 `scripts/install.sh` as root: create `ro-run`, `ro-runs`, the
+- [x] CB2 `scripts/install.sh` as root: create `ro-run`, `ro-runs`, the
       runs root and the sudoers line; `ro-worker setup-run-user` for later.
       Tests in `infra/deploy/tests`.
+      Done 1 Nov, with one implementation: `ro-worker setup-run-user`
+      (`go/internal/worker/runuser`), which `install.sh` runs as root from
+      a copy it downloaded and checked itself, never the one in the
+      worker's home, which that user (and the worker's self-update) can
+      replace. Changes from §5:
+      - **The sudoers file is `ro-run-<worker user>`,** so a second worker
+        user on a machine would not overwrite the first's. One runs root
+        serves one worker user, though: a second is refused, before its
+        groups change, until it is given its own `--runs-dir`.
+      - **`ro-run` has no home** (`/nonexistent`, `nologin`): every run sets
+        its own `HOME` (§5.3). So `safe.directory = *` cannot sit in
+        `ro-run`'s global config: CB3 passes it in the run's environment
+        (`GIT_CONFIG_COUNT`) or the run home's `.gitconfig`.
+      - **Group membership takes a new session:** a user's service manager
+        keeps the groups it started with. The root installer sets up the
+        run user before linger starts the manager. `setup-run-user` on a
+        running worker says so, and CB3's self-check must find `ro-runs`
+        among the worker process's own groups (`getgroups`), not only in
+        `/etc/group`.
+      - **Refusals:** a run user that is root, the worker's user, outside
+        `ro-runs`, or in a privileged group (`sudo`, `wheel`, `admin`,
+        `adm`, `docker`, `lxd`, `libvirt`, `disk`, `shadow`,
+        `systemd-journal`, `root`); a runs root under a folder anyone but
+        root may write, a symlink, or another user's.
+
+      Tests: Go, with a fake machine and the real `visudo` (not
+      `infra/deploy/tests`, which tests the server installer). Checked in
+      a Debian 12 container with a release built from the branch: the
+      root install, a second run that changes nothing, a second worker
+      user refused, and a `ro-run` in `sudo` refused; `sudo -n -u ro-run`
+      works for the worker's user and `sudo -n true` does not.
 - [ ] CB3 Executor: `RunUserContainment` (clone, homes, allowlist env,
       `sudo` wrap, fetch back, cleanup), the self-check, hello advertises
       `ISOLATION_RUN_USER`. Race-clean tests; Linux-only tests for S3/S4.
