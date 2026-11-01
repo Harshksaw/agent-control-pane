@@ -39,6 +39,7 @@ const (
 type controlPlane struct {
 	URL   string
 	stack *app.Stack
+	db    *memory.Store
 }
 
 // startControlPlane serves the real control plane on the memory store.
@@ -52,7 +53,8 @@ func startControlPlane(t *testing.T, opts ...func(*app.Config)) *controlPlane {
 	for _, o := range opts {
 		o(&cfg)
 	}
-	st, err := app.NewStack(ctx, memory.New(), cfg, quiet)
+	db := memory.New()
+	st, err := app.NewStack(ctx, db, cfg, quiet)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +73,7 @@ func startControlPlane(t *testing.T, opts ...func(*app.Config)) *controlPlane {
 			t.Errorf("control plane did not drain: %v", err)
 		}
 	})
-	return &controlPlane{URL: srv.URL, stack: st}
+	return &controlPlane{URL: srv.URL, stack: st, db: db}
 }
 
 // user is a signed-in browser: its session cookie, and on API requests an

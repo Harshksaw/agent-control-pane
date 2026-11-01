@@ -70,6 +70,10 @@ type Config struct {
 	MaxTerminals int
 	// LookPath finds an agent's program; nil means exec.LookPath. For tests.
 	LookPath func(string) (string, error)
+	// HomeWorker turns the Home tab on under RunWithBackend(s), as the path
+	// its agent would run as `ro-worker mcp` (D-046). With tmux the worker
+	// uses its own path and ignores this. For tests.
+	HomeWorker string
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
@@ -237,13 +241,18 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir, slots.OptionRole)
 		}
 		mcfg.HomeWorker = homeWorker(log)
-		// The Home socket renews its token before each Home agent starts.
-		mcfg.HomeStarting = func() error { return hometools.RenewToken(cfg.StateDir) }
 	} else {
 		mcfg.NewBackend = newBackend
 		if fi, err := os.Stat(cfg.Session.WorkspaceDir); err == nil && fi.IsDir() {
 			mcfg.Roots = projectRoots(cfg, log)
 		}
+		if cfg.HomeWorker != "" && hometools.Supported {
+			mcfg.HomeWorker = cfg.HomeWorker
+		}
+	}
+	if mcfg.HomeWorker != "" {
+		// The Home socket renews its token before each Home agent starts.
+		mcfg.HomeStarting = func() error { return hometools.RenewToken(cfg.StateDir) }
 	}
 	slotsRunner := session.NewManager(mcfg, log)
 	// The file browser (D-047) needs the folders it may show.
