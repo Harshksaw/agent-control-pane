@@ -321,9 +321,9 @@ func (c *Commands) pruneOutcomesLocked(workerID string) {
 
 // Answer is the owner's answer to the Home agent's end request (D-046):
 // allow sends the end, as the owner's own End does; deny keeps the agent.
-// A request that is not the account's is store.ErrNotFound; one that is
-// not waiting for an answer is ErrNotAwaiting. It returns the request as
-// it is now.
+// A request that is not the account's, or that the control plane neither
+// holds nor remembers, is store.ErrNotFound; one that is not waiting for an
+// answer is ErrNotAwaiting. It returns the request as it is now.
 func (c *Commands) Answer(ctx context.Context, accountID, requestID string, allow bool) (Request, error) {
 	c.mu.Lock()
 	for workerID := range c.requests {
@@ -340,9 +340,16 @@ func (c *Commands) Answer(ctx context.Context, accountID, requestID string, allo
 	var r Request
 	if held != nil {
 		r = *held
+	} else {
+		// One that is over: answered, expired, or the agent ended first.
+		for workerID, os := range c.outcomes {
+			if slices.ContainsFunc(os, func(o outcome) bool { return o.id == requestID }) {
+				r = Request{ID: requestID, WorkerID: workerID}
+			}
+		}
 	}
 	c.mu.Unlock()
-	if held == nil {
+	if r.WorkerID == "" {
 		return Request{}, store.ErrNotFound
 	}
 	if err := c.svc.checkOwner(ctx, r.WorkerID, accountID); err != nil {

@@ -18,11 +18,13 @@ import (
 //	POST /api/v1/sessions/{id}/restart    change, restart or start again
 //	POST /api/v1/sessions/{id}/end        end it
 //	POST /api/v1/workers/{id}/terminals/end-all  end every agent on the worker (D-057)
+//	POST /api/v1/terminal-requests/{id}/allow    the owner allows the Home agent's end (D-046)
+//	POST /api/v1/terminal-requests/{id}/deny     the owner keeps the agent
 //
 // Each answers 202 with the request (end-all: the requests and what it
 // skipped): sent to the worker, not yet done. The browser sees the result
 // in the sessions list, or the worker's refusal in the worker's
-// terminal_requests.
+// terminal_requests. Deny is done at once and answers 200.
 
 // maxCommandBody bounds a start or restart body.
 const maxCommandBody = 8 << 10
@@ -34,18 +36,28 @@ var extraSlot = regexp.MustCompile(`^ro-[a-z2-7]{4}$`)
 const (
 	slotMain  = "main"
 	slotExtra = "extra"
+	slotHome  = "home"
 )
 
-func slotOf(tmuxName string) string {
-	if tmuxName != "ro-main" && extraSlot.MatchString(tmuxName) {
+func slotOf(tmuxName, role string) string {
+	switch {
+	case role == store.RoleHome:
+		return slotHome
+	case tmuxName != "ro-main" && extraSlot.MatchString(tmuxName):
 		return slotExtra
 	}
 	return slotMain
 }
 
+// requestedByOwner is RequestedBy's API name for the owner's own request.
+const requestedByOwner = "owner"
+
 type startBody struct {
 	AgentType string `json:"agent_type"`
 	Directory string `json:"directory"`
+	// Role is "" or "home", which starts the Home tab and ignores
+	// Directory.
+	Role string `json:"role"`
 }
 
 // requestJSON is TerminalRequest in the OpenAPI document.
@@ -60,24 +72,44 @@ type requestJSON struct {
 	Reason    string    `json:"reason"`
 	Detail    string    `json:"detail"`
 	At        time.Time `json:"at"`
+	// RequestedBy is "owner" or "home"; EndReason is the Home agent's
+	// reason for an end, which the owner reads before answering.
+	RequestedBy string `json:"requested_by"`
+	EndReason   string `json:"end_reason"`
 }
 
 func toRequestJSON(r Request) requestJSON {
+	by := r.RequestedBy
+	if by == "" {
+		by = requestedByOwner
+	}
 	return requestJSON{ID: r.ID, Kind: r.Kind, AgentType: r.AgentType, Directory: r.Directory, SessionID: r.SessionID,
-		TmuxName: r.TmuxName, State: r.State, Reason: r.Reason, Detail: r.Detail, At: r.At}
+		TmuxName: r.TmuxName, State: r.State, Reason: r.Reason, Detail: r.Detail, At: r.At,
+		RequestedBy: by, EndReason: r.EndReason}
 }
 
 type acceptedJSON struct {
 	Request requestJSON `json:"request"`
 }
 
-// StartAgent serves POST /api/v1/workers/{id}/terminals.
+// StartAgent serves POST /api/v1/workers/{id}/terminals. Role home starts
+// the worker's Home tab (D-046) in its projects root.
 func (e *Endpoints) StartAgent(w http.ResponseWriter, r *http.Request) {
 	var b startBody
 	if !readBody(w, r, &b) {
 		return
 	}
-	req, err := e.bridge.commands.StartNew(r.Context(), accountID(r), r.PathValue("id"), b.AgentType, b.Directory)
+	var req Request
+	var err error
+	switch b.Role {
+	case "":
+		req, err = e.bridge.commands.StartNew(r.Context(), accountID(r), r.PathValue("id"), b.AgentType, b.Directory)
+	case store.RoleHome:
+		req, err = e.bridge.commands.StartHome(r.Context(), accountID(r), r.PathValue("id"), b.AgentType)
+	default:
+		problemCode(w, http.StatusBadRequest, "Bad Request", "bad_request", `role must be "home" or absent`)
+		return
+	}
 	e.accepted(w, req, err, "no worker with that id")
 }
 
@@ -96,6 +128,27 @@ func (e *Endpoints) RestartSession(w http.ResponseWriter, r *http.Request) {
 func (e *Endpoints) EndSession(w http.ResponseWriter, r *http.Request) {
 	req, err := e.bridge.commands.End(r.Context(), accountID(r), r.PathValue("id"))
 	e.accepted(w, req, err, "no session with that id")
+}
+
+// AllowRequest serves POST /api/v1/terminal-requests/{id}/allow: the
+// owner allows the Home agent's end request, which is sent as the owner's
+// own end. 202 with the request, pending.
+func (e *Endpoints) AllowRequest(w http.ResponseWriter, r *http.Request) {
+	req, err := e.bridge.commands.Answer(r.Context(), accountID(r), r.PathValue("id"), true)
+	e.accepted(w, req, err, "no request with that id")
+}
+
+// DenyRequest serves POST /api/v1/terminal-requests/{id}/deny: the owner
+// keeps the agent. 200 with the request, denied.
+func (e *Endpoints) DenyRequest(w http.ResponseWriter, r *http.Request) {
+	req, err := e.bridge.commands.Answer(r.Context(), accountID(r), r.PathValue("id"), false)
+	if err != nil {
+		e.accepted(w, req, err, "no request with that id")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(acceptedJSON{Request: toRequestJSON(req)})
 }
 
 // endAllJSON is EndAllResult in the OpenAPI document.
@@ -144,12 +197,16 @@ func (e *Endpoints) accepted(w http.ResponseWriter, req Request, err error, notF
 		{store.ErrNotFound, http.StatusNotFound, "not_found"},
 		{ErrWorkerOffline, http.StatusConflict, "worker_offline"},
 		{ErrNotSupported, http.StatusConflict, "not_supported"},
+		{ErrHomeNotSupported, http.StatusConflict, "not_supported"},
+		{ErrHomeExists, http.StatusConflict, "home_exists"},
+		{ErrNotAwaiting, http.StatusConflict, "not_awaiting"},
 		{ErrBusy, http.StatusConflict, "busy"},
 		{ErrLimitReached, http.StatusConflict, "limit_reached"},
 		{ErrFolderInUse, http.StatusConflict, "folder_in_use"},
 		{ErrNotLive, http.StatusConflict, "not_live"},
 		{ErrAgentNotInstalled, http.StatusUnprocessableEntity, "agent_not_installed"},
 		{ErrInvalidDirectory, http.StatusUnprocessableEntity, "invalid_directory"},
+		{ErrHomeFolder, http.StatusUnprocessableEntity, "home_folder"},
 	} {
 		if errors.Is(err, m.err) {
 			detail := err.Error()
@@ -172,12 +229,14 @@ func (e *Endpoints) accepted(w http.ResponseWriter, req Request, err error, notF
 
 // WorkerTerminals is what the worker read model adds while the control plane
 // knows it (GET /api/v1/workers/{id}): pending requests and recent
-// refusals, the folders the worker offers (nil while offline), and how many
-// agents it runs at most (nil while offline or without parallel terminals).
+// refusals, the folders the worker offers (nil while offline), how many
+// agents it runs at most (nil while offline or without parallel terminals),
+// and whether it can run a Home tab (nil while offline).
 type WorkerTerminals struct {
 	Requests            []requestJSON `json:"terminal_requests"`
 	Projects            *projectsJSON `json:"projects"`
 	MaxTerminalSessions *uint32       `json:"max_terminal_sessions"`
+	HomeAgent           *bool         `json:"home_agent"`
 }
 
 type projectsJSON struct {
@@ -209,6 +268,9 @@ func (e *Endpoints) WorkerTerminals(workerID string) WorkerTerminals {
 	// Zero means the worker sent no limit, which the API shows as null.
 	if connected, parallel, max := c.reg.Terminals(workerID); connected && parallel && max > 0 {
 		out.MaxTerminalSessions = &max
+	}
+	if connected, home := c.reg.Home(workerID); connected {
+		out.HomeAgent = &home
 	}
 	return out
 }
