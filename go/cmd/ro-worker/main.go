@@ -9,10 +9,16 @@
 //	ro-worker version
 //	ro-worker rollback                                 go back to the version before the last update
 //	ro-worker mcp --state-dir <dir>                    the Home agent's tools, over stdio (D-046)
+//	sudo ro-worker setup-run-user [--worker-user NAME]  the user supervised agents run as (D-049)
 //	ro-worker ui check|choose|confirm ...              install.sh's menus (ui.go)
 //
 // mcp is the MCP server the Home agent starts (D-046): the worker's Home
 // tab runs its agent with it configured, so the owner never runs it.
+//
+// setup-run-user, as root on Linux, creates the user ro-run that supervised
+// agents run as, its group, the runs folder and one sudoers line letting
+// the worker's user act as ro-run, never as root (D-049). install.sh runs
+// it when it is run as root; it is safe to run again.
 //
 // join without --code prints a link to approve this machine in the browser
 // and waits for it (D-029). With --code it exchanges a code from the
@@ -88,8 +94,10 @@ func run(args []string) error {
 			return rollback()
 		case "mcp":
 			return serveMCP(args[1:])
+		case "setup-run-user":
+			return setupRunUser(args[1:], os.Stdout)
 		}
-		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|mcp|ui]", args[0])
+		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|mcp|setup-run-user|ui]", args[0])
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
 	if err != nil {
