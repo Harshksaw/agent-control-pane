@@ -530,17 +530,30 @@ agents, comes later.
 | `the worker stopped` | It could not start or was refused | `journalctl --user -u ro-worker -n 50` |
 | The worker shows offline after a while | You logged out without lingering on, or the network dropped | `sudo loginctl enable-linger $USER`; it reconnects by itself |
 | The terminal shows the agent's login prompt | The agent is not signed in yet | Sign in there, or run `claude` on the machine |
-| The worker stopped with exit status 3 | It was revoked in the dashboard | Run the install command again with a new code |
+| The worker stopped with exit status 3 | It was revoked or removed in the dashboard | Run the install command again with a new code |
 
 ## Remove a worker
 
-Revoke it on the dashboard, then on the machine:
+Removing a worker takes it off your fleet. It works only while the worker
+is offline, so stop it first: uninstall it on the machine, as below, or
+revoke it on the dashboard, which disconnects it.
+
+Then, on the worker's page, open **Details** and choose **Remove this
+worker**. The worker leaves the fleet and can no longer connect. Its
+history (its sessions and what they did) is kept. If you join the same
+machine again, it comes back with its name, icon, tags, notes and history.
+A worker with a run that has not ended cannot be removed yet.
+
+To uninstall it from the machine:
 
 ```sh
 systemctl --user disable --now ro-worker
 rm ~/.config/systemd/user/ro-worker.service ~/.local/bin/ro ~/.local/bin/ro-worker
 rm -r ~/.config/remote-orchestrator          # its key and settings
 ```
+
+Without the dashboard's button, the API does the same:
+`DELETE /api/v1/workers/<worker id>` with your session.
 
 ## For operators
 

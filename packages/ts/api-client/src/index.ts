@@ -110,6 +110,13 @@ export interface ApiClient {
   createJoinCode(init?: RequestInit): Promise<JoinCode>;
   /** Revokes the worker's credential and disconnects it; it must join again. */
   revokeWorker(id: string, init?: RequestInit): Promise<void>;
+  /**
+   * Removes an offline worker: it leaves the fleet and cannot connect; its
+   * history is kept, and it comes back if the machine joins again (D-060).
+   * ApiError 409 with problem.code worker_online or executions_unended; 404
+   * when unknown or already removed.
+   */
+  removeWorker(id: string, init?: RequestInit): Promise<void>;
   /** Renames the worker, changes its icon, or sets its tags and notes, and returns it as it is now. */
   updateWorker(id: string, update: WorkerUpdate, init?: RequestInit): Promise<Worker>;
   /** Creates an account and signs in, when sign-up is open. Needs no session. */
@@ -280,6 +287,9 @@ export function createApiClient({
     createJoinCode: (init) => post<JoinCode>("/api/v1/join-codes", undefined, init),
     revokeWorker: async (id, init) => {
       await send("POST", `/api/v1/workers/${encodeURIComponent(id)}/revoke`, undefined, init);
+    },
+    removeWorker: async (id, init) => {
+      await send("DELETE", `/api/v1/workers/${encodeURIComponent(id)}`, undefined, init);
     },
     updateWorker: async (id, update, init) =>
       (await (

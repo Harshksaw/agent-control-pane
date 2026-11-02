@@ -33,7 +33,8 @@ type state struct {
 	terms    map[string]store.TerminalSessionRecord
 	events   []events.Event
 
-	owners   map[string]string // worker ID → account ID
+	owners   map[string]string    // worker ID → account ID
+	removed  map[string]time.Time // worker ID → when it was removed
 	accounts map[string]store.Account
 	logins   map[string]store.LoginSession
 	codes    map[string]store.JoinCode
@@ -48,6 +49,7 @@ type state struct {
 func New() *Store {
 	return &Store{state: state{
 		workers:  map[string]worker.Worker{},
+		removed:  map[string]time.Time{},
 		sessions: map[string]worker.Session{},
 		terms:    map[string]store.TerminalSessionRecord{},
 		owners:   map[string]string{},
@@ -70,6 +72,7 @@ func (s state) clone() state {
 		terms:    maps.Clone(s.terms),
 		events:   slices.Clone(s.events),
 		owners:   maps.Clone(s.owners),
+		removed:  maps.Clone(s.removed),
 		accounts: maps.Clone(s.accounts),
 		logins:   maps.Clone(s.logins),
 		codes:    maps.Clone(s.codes),
@@ -116,18 +119,32 @@ func (m *Store) GetWorker(_ context.Context, id, accountID string) (store.Worker
 	return m.record(id), nil
 }
 
-// ownedBy matches every worker when accountID is empty, as store/postgres does.
+// ownedBy matches every worker when accountID is empty, else only that
+// account's workers that were not removed, as store/postgres does.
 func (m *Store) ownedBy(workerID, accountID string) bool {
-	return accountID == "" || m.state.owners[workerID] == accountID
+	return m.state.ownedBy(workerID, accountID)
 }
 
-func (m *Store) record(id string) store.WorkerRecord {
-	r := store.WorkerRecord{Worker: m.state.workers[id], AccountID: m.state.owners[id]}
-	for i := len(m.state.order) - 1; i >= 0; i-- {
-		if s := m.state.sessions[m.state.order[i]]; s.WorkerID == id {
-			r.LatestSession = &s
+func (s state) ownedBy(workerID, accountID string) bool {
+	if accountID == "" {
+		return true
+	}
+	_, removed := s.removed[workerID]
+	return s.owners[workerID] == accountID && !removed
+}
+
+func (m *Store) record(id string) store.WorkerRecord { return m.state.record(id) }
+
+func (s state) record(id string) store.WorkerRecord {
+	r := store.WorkerRecord{Worker: s.workers[id], AccountID: s.owners[id]}
+	for i := len(s.order) - 1; i >= 0; i-- {
+		if sess := s.sessions[s.order[i]]; sess.WorkerID == id {
+			r.LatestSession = &sess
 			break
 		}
+	}
+	if at, ok := s.removed[id]; ok {
+		r.RemovedAt = &at
 	}
 	return r
 }
@@ -191,6 +208,35 @@ func (t *tx) UpsertWorker(_ context.Context, w worker.Worker) (bool, error) {
 	}
 	t.state.workers[w.ID] = w
 	return !ok, nil
+}
+
+func (t *tx) GetWorkerForUpdate(_ context.Context, id string) (store.WorkerRecord, error) {
+	if _, ok := t.state.workers[id]; !ok {
+		return store.WorkerRecord{}, store.ErrNotFound
+	}
+	return t.state.record(id), nil
+}
+
+func (t *tx) SetWorkerRemoved(_ context.Context, id string, at *time.Time) (bool, error) {
+	if _, ok := t.state.workers[id]; !ok {
+		return false, fmt.Errorf("set worker removed %s: %w", id, store.ErrNotFound)
+	}
+	_, was := t.state.removed[id]
+	if at == nil {
+		delete(t.state.removed, id)
+	} else {
+		t.state.removed[id] = *pgTimePtr(at)
+	}
+	return was, nil
+}
+
+func (t *tx) HasUnendedExecutions(_ context.Context, workerID string) (bool, error) {
+	for _, e := range t.state.execs {
+		if e.WorkerID == workerID && e.EndedAt == nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (t *tx) SetWorkerName(_ context.Context, workerID, name string) (string, error) {

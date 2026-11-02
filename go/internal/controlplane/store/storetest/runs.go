@@ -40,6 +40,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ApprovalRequestInsertedPending":     testApprovalInsertedPending,
 	"ApprovalDecidedOnlyByRunsAccount":   testApprovalDecider,
 	"ExecutionAndApprovalReadsByAccount": testRunReadsScoped,
+	"UnendedExecutionsOfAWorker":         testUnendedExecutions,
 }
 
 const (
@@ -939,5 +940,35 @@ func testRunReadsScoped(t *testing.T, s store.Store) {
 	}
 	if got, err := s.GetExecutionUnscoped(ctx, other.exec.ID); err != nil || got.ID != other.exec.ID {
 		t.Errorf("unscoped get = %+v, %v", got, err)
+	}
+}
+
+// A worker with an execution that has not ended cannot be removed (D-060).
+func testUnendedExecutions(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	unended := func(id string) bool {
+		t.Helper()
+		var got bool
+		tx(t, s, func(tx store.Tx) error {
+			var err error
+			got, err = tx.HasUnendedExecutions(ctx, id)
+			return err
+		})
+		return got
+	}
+	if !unended(f.worker) {
+		t.Fatal("a dispatched execution is not unended")
+	}
+	if unended(createWorker(t, s)) {
+		t.Fatal("a worker without executions has unended ones")
+	}
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting, WorktreePath: worktree, Branch: branchName})
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
+	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.EndReport{
+		Outcome: execution.OutcomeCancelled, StopReason: execution.StopCancelRequested, Termination: execution.TerminationVerified,
+	})
+	if unended(f.worker) {
+		t.Fatal("an ended execution is still unended")
 	}
 }

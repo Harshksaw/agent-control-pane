@@ -701,7 +701,7 @@ var errCredentialRevoked = errors.New("worker credential revoked")
 func (h *Handler) reject(ctx context.Context, conn *websocket.Conn, err error) {
 	reason := workerv1.WorkerRejected_REASON_INVALID_HELLO
 	switch {
-	case errors.Is(err, errWrongWorker), errors.Is(err, errCredentialRevoked):
+	case errors.Is(err, errWrongWorker), errors.Is(err, errCredentialRevoked), errors.Is(err, worker.ErrRemoved):
 		reason = workerv1.WorkerRejected_REASON_UNAUTHORIZED
 	case errors.Is(err, worker.ErrUnsupportedProtocol):
 		reason = workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION

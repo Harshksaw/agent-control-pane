@@ -14,6 +14,7 @@
 //	POST /api/v1/join-codes             a one-time code to join a worker (join.go)
 //	POST /api/v1/workers/join           ro-worker exchanges the code for its secret
 //	POST /api/v1/workers/{id}/revoke    revoke a worker's credential and disconnect it
+//	DELETE /api/v1/workers/{id}         remove an offline worker (join.go)
 //
 // Reserved (501 until implemented): projects, objectives, executions,
 // approvals. Versioning is by path prefix; a breaking change is /api/v2.
@@ -113,6 +114,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("PATCH /api/v1/workers/{id}", need(h.updateWorker))
 	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
 	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
+	a.Handle("DELETE /api/v1/workers/{id}", need(h.removeWorker))
 	a.Handle("GET /api/v1/connect-requests/{code}", need(h.getConnectRequest))
 	a.Handle("POST /api/v1/connect-requests/{code}/approve", need(h.approveConnect))
 	a.Handle("POST /api/v1/connect-requests/{code}/deny", need(h.denyConnect))
@@ -467,6 +469,13 @@ func problem(w http.ResponseWriter, code int, title, detail string) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": title, "status": code, "detail": detail})
+}
+
+// problemCode is problem with a machine-readable code.
+func problemCode(w http.ResponseWriter, status int, title, code, detail string) {
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"type": "about:blank", "title": title, "status": status, "code": code, "detail": detail})
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

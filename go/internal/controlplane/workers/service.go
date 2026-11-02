@@ -95,6 +95,18 @@ func (s *Service) Open(ctx context.Context, h worker.Hello) (Welcome, error) {
 		if err != nil {
 			return err
 		}
+		// The upsert holds the row lock, so a removal either committed
+		// before it, and is seen here, or waits and sees this session
+		// (D-060).
+		if !created {
+			r, err := tx.GetWorkerForUpdate(ctx, w.ID)
+			if err != nil {
+				return err
+			}
+			if r.RemovedAt != nil {
+				return worker.ErrRemoved
+			}
+		}
 		superseded, err = tx.EndOpenSessions(ctx, w.ID, worker.EndSuperseded, now)
 		if err != nil {
 			return err

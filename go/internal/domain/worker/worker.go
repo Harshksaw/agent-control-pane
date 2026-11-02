@@ -114,6 +114,10 @@ var (
 	ErrMissingPlatform     = errors.New("os and architecture are required")
 	ErrMissingVersion      = errors.New("worker_version is required")
 	ErrUnsupportedProtocol = errors.New("no mutually supported protocol version")
+	// ErrRemoved refuses a hello from a worker its owner removed (D-060).
+	// It cannot happen with a live credential but in a race with the
+	// removal; joining again restores the worker.
+	ErrRemoved = errors.New("the worker was removed by its owner; join it again to bring it back")
 )
 
 // Hello is a worker's request to open a session.

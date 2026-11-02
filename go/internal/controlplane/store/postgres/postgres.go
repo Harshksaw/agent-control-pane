@@ -125,7 +125,7 @@ const sessionCols = `id, worker_id, protocol_version, worker_version, started_at
 	last_heartbeat_at, last_sequence, ended_at, end_reason`
 
 const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.tags, coalesce(w.notes, ''), w.os,
-	w.architecture, w.worker_version, w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id`
+	w.architecture, w.worker_version, w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id, w.removed_at`
 
 // latestSessionJoin attaches each worker's most recent session.
 const latestSessionJoin = `
@@ -134,8 +134,11 @@ const latestSessionJoin = `
 		WHERE ws.worker_id = w.id ORDER BY ws.started_at DESC, ws.id DESC LIMIT 1
 	) s ON true`
 
-// ownedBy matches every worker when $n is empty, else only that account's.
-func ownedBy(n string) string { return `($` + n + ` = '' OR w.account_id = $` + n + `)` }
+// ownedBy matches every worker when $n is empty, else only that account's
+// workers that were not removed.
+func ownedBy(n string) string {
+	return `($` + n + ` = '' OR (w.account_id = $` + n + ` AND w.removed_at IS NULL))`
+}
 
 // ListWorkers implements store.Store.
 func (s *Store) ListWorkers(ctx context.Context, accountID string) ([]store.WorkerRecord, error) {
@@ -247,7 +250,7 @@ func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 	)
 	w := &r.Worker
 	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.Tags, &w.Notes, &w.OS, &w.Architecture, &w.WorkerVersion,
-		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account,
+		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account, &r.RemovedAt,
 		&ns.ID, &ns.WorkerID, &ns.ProtocolVersion, &ns.WorkerVersion, &ns.StartedAt,
 		&ns.LastHeartbeatAt, &ns.LastSequence, &ns.EndedAt, &ns.EndReason)
 	if err != nil {
@@ -256,6 +259,10 @@ func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 	w.FirstSeenAt, w.LastConnectedAt = w.FirstSeenAt.UTC(), w.LastConnectedAt.UTC()
 	if account != nil {
 		r.AccountID = *account
+	}
+	if r.RemovedAt != nil {
+		at := r.RemovedAt.UTC()
+		r.RemovedAt = &at
 	}
 	var c capabilitiesJSON
 	if err := json.Unmarshal(caps, &c); err != nil {
@@ -394,6 +401,46 @@ func setWorkerErr(field, workerID string, err error) error {
 	default:
 		return fmt.Errorf("set worker %s %s: %w", field, workerID, err)
 	}
+}
+
+// GetWorkerForUpdate implements store.Tx.
+func (t *tx) GetWorkerForUpdate(ctx context.Context, id string) (store.WorkerRecord, error) {
+	rows, err := t.Query(ctx, `SELECT `+workerCols+`, s.* FROM workers w`+latestSessionJoin+`
+		WHERE w.id = $1 FOR UPDATE OF w`, id)
+	if err != nil {
+		return store.WorkerRecord{}, fmt.Errorf("get worker for update: %w", err)
+	}
+	r, err := pgx.CollectExactlyOneRow(rows, scanWorkerRecord)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return store.WorkerRecord{}, store.ErrNotFound
+	}
+	return r, err
+}
+
+// SetWorkerRemoved implements store.Tx.
+func (t *tx) SetWorkerRemoved(ctx context.Context, id string, at *time.Time) (bool, error) {
+	var was bool
+	err := t.QueryRow(ctx, `
+		UPDATE workers w SET removed_at = $2 FROM workers old
+		WHERE w.id = $1 AND old.id = w.id
+		RETURNING old.removed_at IS NOT NULL`, id, at).Scan(&was)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("set worker removed %s: %w", id, store.ErrNotFound)
+	}
+	if err != nil {
+		return false, fmt.Errorf("set worker removed %s: %w", id, err)
+	}
+	return was, nil
+}
+
+// HasUnendedExecutions implements store.Tx.
+func (t *tx) HasUnendedExecutions(ctx context.Context, workerID string) (bool, error) {
+	var unended bool
+	err := t.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM executions WHERE worker_id = $1 AND ended_at IS NULL)`, workerID).Scan(&unended)
+	if err != nil {
+		return false, fmt.Errorf("unended executions of %s: %w", workerID, err)
+	}
+	return unended, nil
 }
 
 func (t *tx) EndOpenSessions(ctx context.Context, workerID string, reason worker.EndReason, at time.Time) ([]worker.Session, error) {
