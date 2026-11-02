@@ -159,3 +159,55 @@ func agentEnv(base []string, spec AgentSpec, configDir string) []string {
 	}
 	return out
 }
+
+// runUserEnv names the worker's variables an agent running as the run user
+// inherits (D-049, spec §5.2): an allowlist, now that the agent sits on a
+// real boundary. Locale and terminal, the network's proxies and CA bundles,
+// and the model providers' sign-in and settings, which D-045 keeps too
+// (design §8). Nothing withheld passes, whatever its name.
+//
+// The rest stays with the worker: the owner's toolchain variables
+// (GOPATH, CARGO_HOME, VIRTUAL_ENV, …) point into the worker's home, which
+// the run user cannot read, so the run's builds use their defaults under
+// the run's own HOME. A CA bundle or credentials file in the worker's home
+// is unreadable to the run user as well.
+//
+// HOME, TMPDIR, PATH, the agent's config directory and RO_EXECUTION_ID are
+// the run's own and set apart (RunUser.command).
+var runUserEnv = map[string]bool{
+	"LANG": true, "LANGUAGE": true, "TZ": true,
+	"TERM": true, "COLORTERM": true, "NO_COLOR": true,
+	"HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true, "ALL_PROXY": true,
+	"http_proxy": true, "https_proxy": true, "no_proxy": true, "all_proxy": true,
+	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true, "NODE_EXTRA_CA_CERTS": true,
+	"REQUESTS_CA_BUNDLE": true, "CURL_CA_BUNDLE": true,
+}
+
+// runUserPrefixes are allowed like runUserEnv: the locale, and each model
+// provider's variables (Anthropic, Claude Code, OpenAI and Azure OpenAI,
+// Codex, OpenCode, Bedrock's AWS_*, Vertex's and Gemini's Google ones,
+// OpenRouter, Ollama).
+var runUserPrefixes = []string{
+	"LC_",
+	"ANTHROPIC_", "CLAUDE_CODE_",
+	"OPENAI_", "AZURE_OPENAI_", "CODEX_", "OPENCODE_",
+	"AWS_", "GOOGLE_", "GEMINI_", "VERTEX_", "CLOUD_ML_",
+	"OPENROUTER_", "OLLAMA_",
+}
+
+// inherited reports whether an agent running as the run user inherits the
+// worker's variable named k.
+func inherited(k string) bool {
+	if withheld(k) {
+		return false
+	}
+	if runUserEnv[k] {
+		return true
+	}
+	for _, p := range runUserPrefixes {
+		if strings.HasPrefix(k, p) {
+			return true
+		}
+	}
+	return false
+}

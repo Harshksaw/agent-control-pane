@@ -68,6 +68,7 @@ type Started struct {
 	AgentVersion string `json:"agent_version,omitempty"`
 	Mode         string `json:"mode"`
 	Containment  string `json:"containment"`
+	Isolation    string `json:"isolation"`
 }
 
 // ToolCall is a tool call starting or changing. Tool output bodies are never

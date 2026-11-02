@@ -40,6 +40,9 @@ type Record struct {
 	Worktree   string `json:"worktree,omitempty"`
 	Branch     string `json:"branch,omitempty"`
 	BaseCommit string `json:"base_commit,omitempty"`
+	// RunDir is the run's folder under the runs root (IsolationRunUser),
+	// recorded before it is made, so a restarted worker can collect it.
+	RunDir string `json:"run_dir,omitempty"`
 
 	// Process is the agent's containment handle, once it started.
 	Process   *supervisor.Handle `json:"process,omitempty"`

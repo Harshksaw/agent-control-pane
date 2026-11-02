@@ -1,8 +1,9 @@
 # Credential boundary for supervised runs (#41-2, F-01)
 
 Status: **approved 25 Oct (D-049),** with question 1 answered "run user
-only". CB1's spike is done but for its real-`ro-run` repeat; CB2 (the run
-user, `ro-worker setup-run-user`) is built (1 Nov). Next is CB3.
+only". CB1's spike is done but for its real-`ro-run` repeat on the VPS;
+CB2 (the run user, `ro-worker setup-run-user`) merged in #146 (1 Nov); CB3
+(the executor runs agents as `ro-run`) is built (1 Nov). Next is CB4.
 
 ## 1. Goal
 
@@ -265,9 +266,74 @@ Owner tasks (host), with Claude Code writing the units and
       root install, a second run that changes nothing, a second worker
       user refused, and a `ro-run` in `sudo` refused; `sudo -n -u ro-run`
       works for the worker's user and `sudo -n true` does not.
-- [ ] CB3 Executor: `RunUserContainment` (clone, homes, allowlist env,
+- [x] CB3 Executor: `RunUserContainment` (clone, homes, allowlist env,
       `sudo` wrap, fetch back, cleanup), the self-check, hello advertises
       `ISOLATION_RUN_USER`. Race-clean tests; Linux-only tests for S3/S4.
+      Done 1 Nov as `executor.RunUser` (`go/internal/worker/executor/runuser.go`),
+      chosen per execution by `Dispatch.Isolation = run_user`, around the
+      same systemd scope; the self-check is `runuser.Check`, wrapped by
+      `executor.ProbeRunUser`, which also needs a scope per execution with
+      verified stops. Changes from §5:
+      - **The run user makes its own clone.** The worker creates `ro/<id>`
+        in the source repository at the base, copies that one branch into a
+        bare seed in the run's folder (`git clone --bare --no-local
+        --single-branch --no-tags`), and `ro-run` clones the seed and drops
+        its `origin`; the seed goes. So the agent owns every file of its
+        repository and can `chmod` them, and the worker never writes in it.
+        No `core.sharedRepository`.
+      - **`safe.directory` only for the seed, in a global config file**
+        given by `GIT_CONFIG_GLOBAL`: git drops `-c` and `GIT_CONFIG_COUNT`
+        for the `upload-pack` it starts in another repository (found with
+        the real `ro-run`). The agent's own clone is `ro-run`'s and needs
+        none.
+      - **The environment's values never go on a command line**, which
+        every user reads in `/proc`: sudo passes the inherited variables by
+        name (`--preserve-env=<names>`, allowed since the sudoers command
+        is `ALL`), and `env(1)` after sudo sets only what the run owns and
+        is not secret: `HOME`, `TMPDIR` (glibc drops it through a setuid
+        program), `PATH`, the config directory and `RO_EXECUTION_ID`. The
+        allowlist (`inherited` in `env.go`): locale and terminal, proxies
+        and CA bundles, and the providers' prefixes (`ANTHROPIC_`,
+        `CLAUDE_CODE_`, `OPENAI_`, `AZURE_OPENAI_`, `CODEX_`, `OPENCODE_`,
+        `AWS_`, `GOOGLE_`, `GEMINI_`, `VERTEX_`, `CLOUD_ML_`, `OPENROUTER_`,
+        `OLLAMA_`), minus D-045's denylist; plus the adapter's `Env`.
+      - **The agent's program is resolved by the worker and must be
+        runnable by `ro-run`**, checked before the start: one installed in
+        the worker's home is refused with that reason. For A0: `npx`,
+        `node` and the adapters must be installed system-wide, and `npx`'s
+        cache is per run (`HOME`).
+      - **Fetch back** updates `refs/heads/ro/<id>` alone, forced, from
+        the clone's `ro/<id>` (not every branch into `refs/ro/<id>/*`). If
+        it fails (the agent deleted its branch), the clone is kept and
+        named in the end report's `worktree`; its home, temporary files and
+        config are removed. Otherwise the whole run's folder is removed as
+        `ro-run`, then as the worker (the seed's leftovers). A folder
+        already at a new run's place is never used, collected or removed.
+      - **A restarted worker collects a run** (fetch back, removal) once
+        its end is verified; an unverified one is left.
+      - **The hello:** feature `isolation_run_user`, listed with
+        `managed_runs` by an executor whose `RunUser()` is true. Nothing
+        lists it yet: the executor is not wired to the connection (A4),
+        where `ProbeRunUser` runs at start.
+      - `Started` carries the isolation. `KindSystemdScope` moved to every
+        platform.
+
+      Not done, for later tasks: the credential copy readable by the run
+      group (A0), and the approval policy classifying paths against the
+      clone (A7).
+
+      Tests: the whole path with a fake sudo (the test binary, passing on
+      only the preserved names) in CI; and, with a real `ro-run` made by
+      `ro-worker setup-run-user`, `RO_TEST_RUNS_DIR` set and lingering on,
+      `TestRealRunUserKeepsTheWorkerOut` (the agent runs as `ro-run`, cannot
+      read a worker's file or `/proc/<worker pid>/environ`, cannot move
+      itself into the worker's cgroup (S4), and its commit comes back) and
+      `TestRealRunUserStopIsVerified` (an agent with a `setsid` child, both
+      ignoring SIGTERM: the scope's stop reaches them, though the worker
+      cannot signal them, and is verified, S2). Both passed on 1 Nov in a
+      throwaway Debian 12 container booted with systemd (git 2.39, sudo
+      1.9.13), as were the executor and supervisor suites there. The VPS
+      itself has no `ro-run` yet (owner's step).
 - [ ] CB4 Protocol: `ISOLATION_RUN_USER = 3` (additive, `buf breaking`
       clean); control plane accepts and prefers it; API and UI label.
 - [ ] CB5 `PR_SET_DUMPABLE` in `ro-worker`; `ISOLATION_HOST` end reports

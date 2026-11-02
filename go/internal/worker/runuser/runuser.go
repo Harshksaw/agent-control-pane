@@ -4,7 +4,9 @@
 // sudoers line that lets the worker's user act as ro-run, never as root.
 //
 // Setup runs as root, once: from install.sh when it is run as root, or by
-// hand as `sudo ro-worker setup-run-user`. It is safe to run again.
+// hand as `sudo ro-worker setup-run-user`. It is safe to run again. Check
+// runs in the worker, as its user, and says whether supervised agents can
+// run as the run user here.
 package runuser
 
 import (
@@ -55,6 +57,11 @@ type Host struct {
 	// Run runs a command and returns its combined output.
 	Run   func(ctx context.Context, name string, args ...string) ([]byte, error)
 	Chown func(path string, uid, gid int) error
+	// UID and Groups are this process's user and groups, for Check: the
+	// groups it runs with, not those /etc/group lists, which a running
+	// process only gets in a new session.
+	UID    func() int
+	Groups func() ([]int, error)
 	// RootUID owns the folders above the runs root: 0, but for tests.
 	RootUID int
 	// top, for tests, is a folder whose own path is not checked: the
@@ -71,8 +78,19 @@ func System() Host {
 		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
 			return exec.CommandContext(ctx, name, args...).CombinedOutput()
 		},
-		Chown: os.Chown,
+		Chown:  os.Chown,
+		UID:    os.Getuid,
+		Groups: processGroups,
 	}
+}
+
+// processGroups returns this process's primary and supplementary groups.
+func processGroups() ([]int, error) {
+	ids, err := os.Getgroups()
+	if err != nil {
+		return nil, err
+	}
+	return append(ids, os.Getgid()), nil
 }
 
 // Report is what Setup did and what is left to do.
@@ -228,29 +246,8 @@ func (h Host) privilegedGroups(u *user.User) ([]string, error) {
 // folder of root's or the worker's. It returns what it changed, if
 // anything.
 func (h Host) runsDir(dir string, wuid, gid int) (string, error) {
-	for _, d := range above(dir) {
-		if h.top != "" && !strings.HasPrefix(d, h.top+string(filepath.Separator)) {
-			continue
-		}
-		fi, err := os.Lstat(d)
-		if errors.Is(err, fs.ErrNotExist) {
-			// 0755 whatever the umask: the worker's user goes through it.
-			err := os.Mkdir(d, 0o755)
-			if err == nil {
-				err = os.Chmod(d, 0o755)
-			}
-			if err != nil {
-				return "", fmt.Errorf("create %s: %w", d, err)
-			}
-			continue
-		}
-		if err != nil {
-			return "", err
-		}
-		uid, _, ok := owner(fi)
-		if !fi.IsDir() || !ok || uid != h.RootUID || fi.Mode().Perm()&0o022 != 0 {
-			return "", fmt.Errorf("the runs folder %s must sit in folders only root can write; %s is not one (choose another with --runs-dir)", dir, d)
-		}
+	if err := h.checkAbove(dir, true); err != nil {
+		return "", err
 	}
 	const mode = fs.ModeSetgid | 0o770
 	fi, err := os.Lstat(dir)
@@ -284,6 +281,37 @@ func (h Host) runsDir(dir string, wuid, gid int) (string, error) {
 		return "created the runs folder " + dir + " (2770, group " + Group + ")", nil
 	}
 	return "set the runs folder " + dir + " to the worker's user, group " + Group + ", 2770", nil
+}
+
+// checkAbove checks that every folder above dir is root's and writable by no
+// one else, so that dir cannot be swapped for another path. With create, a
+// missing folder is made, 0755 whatever the umask.
+func (h Host) checkAbove(dir string, create bool) error {
+	for _, d := range above(dir) {
+		if h.top != "" && !strings.HasPrefix(d, h.top+string(filepath.Separator)) {
+			continue
+		}
+		fi, err := os.Lstat(d)
+		if create && errors.Is(err, fs.ErrNotExist) {
+			// The worker's user goes through it.
+			err := os.Mkdir(d, 0o755)
+			if err == nil {
+				err = os.Chmod(d, 0o755)
+			}
+			if err != nil {
+				return fmt.Errorf("create %s: %w", d, err)
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		uid, _, ok := owner(fi)
+		if !fi.IsDir() || !ok || uid != h.RootUID || fi.Mode().Perm()&0o022 != 0 {
+			return fmt.Errorf("the runs folder %s must sit in folders only root can write; %s is not one (choose another with --runs-dir)", dir, d)
+		}
+	}
+	return nil
 }
 
 // above returns the folders from / down to dir's parent.

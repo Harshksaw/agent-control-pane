@@ -25,6 +25,33 @@ type Dispatch struct {
 	// Policy is the approval policy name (design §6). It is carried and
 	// recorded; evaluating it is plan task A7.
 	Policy string `json:"policy,omitempty"`
+	// Isolation is how the agent is kept from the worker. Empty is
+	// IsolationHost.
+	Isolation Isolation `json:"isolation,omitempty"`
+}
+
+// Isolation is how an execution's agent is kept from the worker and the
+// owner's credentials.
+type Isolation string
+
+// Isolations.
+const (
+	// IsolationHost runs the agent as the worker's user, in a worktree of
+	// the repository (design §7). Not a boundary: for tests and the fake
+	// agent (D-049).
+	IsolationHost Isolation = "host"
+	// IsolationRunUser runs the agent as the run user, in a clone under the
+	// runs root, with an allowlisted environment (D-049, credential
+	// boundary spec §5). Only where Config.RunUser is set.
+	IsolationRunUser Isolation = "run_user"
+)
+
+// isolationOf is the dispatch's isolation, IsolationHost if it named none.
+func isolationOf(d Dispatch) string {
+	if d.Isolation == "" {
+		return string(IsolationHost)
+	}
+	return string(d.Isolation)
 }
 
 // Workspace names the repository and the ref the execution starts from.
@@ -127,7 +154,10 @@ type EndReport struct {
 	// Usage is the last usage the agent reported, as the agent sent it.
 	Usage json.RawMessage `json:"usage,omitempty"`
 
-	// The worktree and branch survive every end.
+	// The worktree and branch survive every end. Under IsolationRunUser
+	// the branch is fetched back from the run's clone, which is then
+	// removed; Worktree is set only if the fetch failed and the clone was
+	// kept, and names it.
 	Worktree   string `json:"worktree,omitempty"`
 	Branch     string `json:"branch,omitempty"`
 	BaseCommit string `json:"base_commit,omitempty"`

@@ -17,6 +17,8 @@ type Kind string
 // Containment kinds.
 const (
 	KindProcessGroup Kind = "process_group"
+	// KindSystemdScope is the containment of SystemdScope (Linux).
+	KindSystemdScope Kind = "systemd_scope"
 )
 
 // Spec is what to run for one execution.

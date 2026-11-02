@@ -105,7 +105,7 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 }
 
 func TestHelloAlwaysListsUsage(t *testing.T) {
-	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true})} {
+	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true})} {
 		found := false
 		for _, x := range f {
 			found = found || x == "usage"

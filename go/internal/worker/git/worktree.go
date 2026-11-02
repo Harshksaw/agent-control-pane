@@ -72,9 +72,9 @@ func AddWorktree(ctx context.Context, repo, dir, branch, base string) (Worktree,
 	if wt, ok, err := existing(ctx, dir, branch); err != nil || ok {
 		return wt, err
 	}
-	commit, err := run(ctx, repo, "rev-parse", "--verify", "--quiet", "--end-of-options", base+"^{commit}")
+	commit, err := resolve(ctx, repo, base)
 	if err != nil {
-		return Worktree{}, fmt.Errorf("resolve base ref %q: %w", base, err)
+		return Worktree{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
 		return Worktree{}, err
@@ -83,6 +83,18 @@ func AddWorktree(ctx context.Context, repo, dir, branch, base string) (Worktree,
 		return Worktree{}, fmt.Errorf("add worktree: %w", err)
 	}
 	return Worktree{Dir: dir, Branch: branch, BaseCommit: commit}, nil
+}
+
+// resolve returns the commit base resolves to in repo.
+func resolve(ctx context.Context, repo, base string) (string, error) {
+	if strings.HasPrefix(base, "-") || base == "" {
+		return "", fmt.Errorf("invalid base ref %q", base)
+	}
+	commit, err := run(ctx, repo, "rev-parse", "--verify", "--quiet", "--end-of-options", base+"^{commit}")
+	if err != nil {
+		return "", fmt.Errorf("resolve base ref %q: %w", base, err)
+	}
+	return commit, nil
 }
 
 // existing returns the worktree at dir if it is already on branch.
