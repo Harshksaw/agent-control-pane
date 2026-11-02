@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -96,5 +97,16 @@ func ForHost(ctx context.Context, p HostProbe, scope *SystemdScope, t StopTiming
 		return nil, c
 	}
 	c.ManagedRuns, c.VerifiedStops, c.Containment = true, true, KindSystemdScope
+	c.CgroupKill = hasCgroupKill(cgroupOf(os.Getpid()))
 	return scope, c
+}
+
+// hasCgroupKill reports whether cg has cgroup.kill. The root cgroup has
+// none, so the worker's own cgroup is asked: a scope's is like it.
+func hasCgroupKill(cg string) bool {
+	if cg == "" || cg == "/" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(cgroupRoot, filepath.Clean("/"+cg), "cgroup.kill"))
+	return err == nil
 }

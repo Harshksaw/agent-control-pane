@@ -211,6 +211,9 @@ func TestScopeBackstopEndsATermIgnoringProcess(t *testing.T) {
 	if st := s.State(context.Background(), id); st["Result"] != "timeout" || st["ActiveState"] != "failed" {
 		t.Fatalf("scope state = %v", st)
 	}
+	// The kill timer fired and unloaded itself, and its service too, with
+	// nobody to disarm them.
+	waitUnloaded(t, s.KillUnit(id)+".timer", s.KillUnit(id)+".service")
 
 	// A restarted worker reads it as the backstop's end, verified.
 	got := s.Recover(context.Background(), id, nil)
@@ -225,6 +228,50 @@ func TestScopeBackstopEndsATermIgnoringProcess(t *testing.T) {
 	}
 }
 
+// loadState returns a user unit's LoadState.
+func loadState(t *testing.T, unit string) string {
+	t.Helper()
+	out, err := exec.Command("systemctl", "--user", "show", "-p", "LoadState", "--value", unit).Output()
+	if err != nil {
+		t.Fatalf("systemctl show %s: %v", unit, err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// waitUnloaded waits until none of units is loaded.
+func waitUnloaded(t *testing.T, units ...string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for _, u := range units {
+		for loadState(t, u) != "not-found" {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s still loaded", u)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+}
+
+// Every scope gets a kill timer, for processes systemd's backstop cannot
+// signal (an agent as the run user); releasing the execution disarms it.
+func TestScopeKillTimerIsDisarmedOnRelease(t *testing.T) {
+	s := supervisortest.Scopes(t, time.Second, supervisor.StopTimings{TermGrace: 500 * time.Millisecond})
+	id := ids.New(ids.Execution)
+	supervisortest.KillTagged(t, id)
+	p := startShell(t, s, id, "sleep 300", time.Minute)
+	timer := s.KillUnit(id) + ".timer"
+	if got := loadState(t, timer); got != "loaded" {
+		t.Fatalf("%s: LoadState = %q", timer, got)
+	}
+	if term := s.Stop(context.Background(), id, p.Handle); !term.Verified {
+		t.Fatalf("termination = %+v", term)
+	}
+	if err := s.Release(context.Background(), id, &p.Handle); err != nil {
+		t.Fatal(err)
+	}
+	waitUnloaded(t, timer, s.KillUnit(id)+".service")
+}
+
 // A scope that is gone on an unchanged boot says nothing about the end.
 func TestScopeRecoverOfAMissingScope(t *testing.T) {
 	s := supervisortest.Scopes(t, time.Second, supervisor.StopTimings{})
@@ -236,7 +283,7 @@ func TestScopeRecoverOfAMissingScope(t *testing.T) {
 func TestForHostOnThisHost(t *testing.T) {
 	s := supervisortest.Scopes(t, time.Second, supervisor.StopTimings{})
 	c, capab := supervisor.ForHost(context.Background(), supervisor.HostProbe{}, s, supervisor.StopTimings{})
-	if c == nil || !capab.ManagedRuns || !capab.VerifiedStops || !capab.UserSystemd || !capab.Lingering {
+	if c == nil || !capab.ManagedRuns || !capab.VerifiedStops || !capab.UserSystemd || !capab.Lingering || !capab.CgroupKill {
 		t.Fatalf("capability = %+v", capab)
 	}
 }

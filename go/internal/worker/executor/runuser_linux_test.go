@@ -38,7 +38,7 @@ func realRunUser(t *testing.T) (*executor.RunUser, *supervisor.SystemdScope, str
 	}
 	scope := supervisortest.Scopes(t, 2*time.Second, scopeTimings())
 	ru, err := executor.ProbeRunUser(context.Background(),
-		supervisor.Capability{ManagedRuns: true, VerifiedStops: true, Containment: supervisor.KindSystemdScope},
+		supervisor.Capability{ManagedRuns: true, VerifiedStops: true, CgroupKill: true, Containment: supervisor.KindSystemdScope},
 		executor.RunUser{RunsDir: runs})
 	if err != nil {
 		t.Fatalf("the run user's self-check: %v", err)
@@ -201,6 +201,36 @@ func TestRealRunUserRestartedWorkerReportsAVerifiedEnd(t *testing.T) {
 		if supervisortest.Alive(pid) {
 			t.Fatalf("pid %d survived recovery", pid)
 		}
+	}
+	gone(t, filepath.Join(ru.RunsDir, d.ExecutionID))
+}
+
+// With nobody supervising, the scope ends at RuntimeMaxSec. systemd cannot
+// signal the run user's processes, so the kill timer empties the cgroup
+// after TimeoutStopSec; the restarted worker reports limit_reached /
+// wall_clock, verified, and resets the scope once the report is
+// acknowledged.
+func TestRealRunUserBackstopEndIsReported(t *testing.T) {
+	h, ru, scope, agent := realHarnessWith(t)
+	// RuntimeMaxSec = 2 s + 1 s; TimeoutStopSec = 2 s.
+	d, children := killMidRunAs(t, h, scope, 2*time.Second, time.Second, ru, agent)
+	waitForWithin(t, 10*time.Second, func() bool {
+		return scope.State(context.Background(), d.ExecutionID)["ActiveState"] == "failed" &&
+			!slices.ContainsFunc(children, supervisortest.Alive)
+	})
+	h.restart()
+	e := h.sender.waitEnds(t, 1)[0]
+	if !e.Recovery || e.Outcome != executor.OutcomeLimitReached || e.StopReason != executor.StopWallClock || e.Termination != executor.TerminationVerified {
+		t.Fatalf("recovery end = %+v", e)
+	}
+	if err := h.ex.Ack(d.ExecutionID, e.LastSeq); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if st := scope.State(context.Background(), d.ExecutionID); st["LoadState"] != "not-found" {
+		t.Fatalf("scope not reset after the ack: %v", st)
 	}
 	gone(t, filepath.Join(ru.RunsDir, d.ExecutionID))
 }
