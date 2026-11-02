@@ -4,7 +4,9 @@ Status: **approved 25 Oct (D-049),** with question 1 answered "run user
 only". CB1's spike is done but for its real-`ro-run` repeat on the VPS;
 CB2 (the run user, `ro-worker setup-run-user`) merged in #146 (1 Nov); CB3
 (the executor runs agents as `ro-run`) merged in #147; CB4 (the protocol
-value and the control plane's choice) is built (1 Nov). Next is CB5.
+value and the control plane's choice) merged in #148; CB5 is built (1 Nov).
+**Open, found while testing CB5:** the run user's backstop does not hold
+(below, under CB5). Next: its fix, then CB6.
 
 ## 1. Goal
 
@@ -366,8 +368,42 @@ Owner tasks (host), with Claude Code writing the units and
         read model now, since no worker lists `managed_runs` before A4.
       - The worker still accepts `ISOLATION_HOST` for any agent; refusing
         it for real agents is CB5, with the end reports.
-- [ ] CB5 `PR_SET_DUMPABLE` in `ro-worker`; `ISOLATION_HOST` end reports
-      per question 1.
+- [x] CB5 `PR_SET_DUMPABLE` in `ro-worker`; `ISOLATION_HOST` end reports
+      per question 1. Done 1 Nov:
+      - **`PR_SET_DUMPABLE` = 0** in the worker (`ro-worker` with no
+        command) and in `ro-worker join`, before the secret is read. A
+        process of the same user can no longer read their
+        `/proc/<pid>/environ` or memory, or ptrace them; tested from outside
+        (`TestWorkerIsNotDumpable`, which fails without the call).
+        `/proc/<pid>/stat` stays world-readable, so the Home socket's peer
+        check is unchanged, and `execve` makes tmux and the agents dumpable
+        again. `ro-worker mcp`, `ui` and the rest are left as they are.
+      - **Question 1, on the worker:** a dispatch for `ISOLATION_HOST`
+        (said or empty) is refused for any agent but the mock one.
+      - **`ISOLATION_HOST` never reports a verified stop.** A stop the scope
+        verified is reported `unverified`, with `termination_note` saying
+        why (S3). A restarted worker's recovery of a host execution is
+        therefore recorded silently (F12), with its outcome (the backstop's
+        `limit_reached` included), and its scope released at once; only a
+        reboot still verifies a host end. The run user's are verified as
+        before: `TestRealRunUserRestartedWorkerReportsAVerifiedEnd` (a
+        worker SIGKILLed mid-run, restarted: `worker_restarted`, verified,
+        the run collected) passed in the Debian 12 container.
+      - A failed start keeps what the containment says of it.
+
+      **Found while testing: the run user's backstop does not hold.** When
+      a scope reaches `RuntimeMaxSec`, the user manager SIGTERMs and
+      SIGKILLs its processes one by one with kill(2), which it may not do
+      to another user's: `sudo` (the worker's) dies, the scope is marked
+      failed with `Result=timeout`, and the run user's agent and children
+      live on in its cgroup. Seen with the executor in the container
+      (systemd 252), and on the VPS (systemd 255) with `sudo -n -u nobody`
+      in a user scope. S2 still holds: a stop the worker makes reaches them,
+      through `cgroup.kill`, which the worker's user may write for its own
+      scopes (checked on the VPS). The fix, a backstop of the worker's that
+      needs no worker process (a transient timer writing the scope's
+      `cgroup.kill`), is the next task; no worker runs supervised agents
+      yet (A4).
 - [ ] CB6 Part B units and `infra/deploy/install.sh`; owner applies them.
 - [ ] CB7 Docs: "What this does not protect you from", the install page.
 

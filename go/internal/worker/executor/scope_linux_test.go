@@ -26,9 +26,11 @@ func scopeTimings() supervisor.StopTimings {
 }
 
 // The spike's non-cooperative agent, with a child in its own session:
-// session/cancel is ignored, so the scope is stopped, nothing is left, and
-// the stop is verified.
-func TestCancelStubbornAgentInItsScopeIsVerified(t *testing.T) {
+// session/cancel is ignored, so the scope is stopped and nothing is left.
+// The agent is the worker's own user, though, which could have moved a
+// process out of the scope (S3): the stop is reported unverified, with the
+// reason (D-049). As the run user it is verified (runuser_linux_test.go).
+func TestCancelStubbornAgentInItsScopeIsStoppedButNotVerified(t *testing.T) {
 	scope := supervisortest.Scopes(t, 2*time.Second, scopeTimings())
 	h := newHarness(t, withContainment(scope), withTimings(500*time.Millisecond, 0))
 	pidfile := filepath.Join(t.TempDir(), "pids")
@@ -48,7 +50,7 @@ func TestCancelStubbornAgentInItsScopeIsVerified(t *testing.T) {
 	_ = h.ex.Cancel(d.ExecutionID)
 	rec = h.wait(d.ExecutionID)
 	e := rec.End
-	if e.Termination != executor.TerminationVerified || len(e.LeftoverPIDs) != 0 || e.Containment != supervisor.KindSystemdScope {
+	if e.Termination != executor.TerminationUnverified || e.TerminationNote == "" || len(e.LeftoverPIDs) != 0 || e.Containment != supervisor.KindSystemdScope {
 		t.Fatalf("end = %+v", e)
 	}
 	if e.Outcome != executor.OutcomeCancelled || e.StopReason != executor.StopCancelled {
@@ -56,7 +58,7 @@ func TestCancelStubbornAgentInItsScopeIsVerified(t *testing.T) {
 	}
 	for _, pid := range []int{agent, inherit, detached} {
 		if supervisortest.Alive(pid) {
-			t.Fatalf("pid %d survived a verified stop", pid)
+			t.Fatalf("pid %d survived the scope's stop", pid)
 		}
 	}
 	// cancel grace 0.5 s + SIGTERM grace 0.5 s, then SIGKILL.
@@ -66,10 +68,11 @@ func TestCancelStubbornAgentInItsScopeIsVerified(t *testing.T) {
 }
 
 // startChildWorker runs a worker process that dispatches d into scopes with
-// prefix and waits to be killed.
-func startChildWorker(t *testing.T, h *harness, scope *supervisor.SystemdScope, d executor.Dispatch, backstop time.Duration) *exec.Cmd {
+// prefix and waits to be killed. With a run user, it runs d as it, with the
+// mock agent at agent.
+func startChildWorker(t *testing.T, h *harness, scope *supervisor.SystemdScope, d executor.Dispatch, backstop time.Duration, ru *executor.RunUser, agent string) *exec.Cmd {
 	t.Helper()
-	cfg, err := json.Marshal(childWorker{
+	c := childWorker{
 		StateDir:      h.cfg.StateDir,
 		WorkspaceRoot: h.cfg.WorkspaceRoot,
 		Prefix:        scope.Prefix,
@@ -77,7 +80,11 @@ func startChildWorker(t *testing.T, h *harness, scope *supervisor.SystemdScope, 
 		BackstopGrace: backstop,
 		Host:          h.cfg.Host,
 		Dispatch:      d,
-	})
+	}
+	if ru != nil {
+		c.RunsDir, c.Agent = ru.RunsDir, agent
+	}
+	cfg, err := json.Marshal(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +103,24 @@ func startChildWorker(t *testing.T, h *harness, scope *supervisor.SystemdScope, 
 // the worker once the agent's children run.
 func killMidRun(t *testing.T, h *harness, scope *supervisor.SystemdScope, duration, backstop time.Duration) (executor.Dispatch, []int) {
 	t.Helper()
+	return killMidRunAs(t, h, scope, duration, backstop, nil, "")
+}
+
+// killMidRunAs is killMidRun, as the run user ru with the mock agent at
+// agent if ru is set.
+func killMidRunAs(t *testing.T, h *harness, scope *supervisor.SystemdScope, duration, backstop time.Duration, ru *executor.RunUser, agent string) (executor.Dispatch, []int) {
+	t.Helper()
+	d := h.dispatch("")
 	pidfile := filepath.Join(t.TempDir(), "pids")
-	d := h.dispatch("scenario:long-child ignore-cancel=1 setsid=1 pidfile=" + pidfile)
+	if ru != nil {
+		// Where the run user can write and the worker can read.
+		d.Isolation = executor.IsolationRunUser
+		pidfile = filepath.Join(ru.RunsDir, d.ExecutionID, "tmp", "pids")
+	}
+	d.Task = "scenario:long-child ignore-cancel=1 setsid=1 pidfile=" + pidfile
 	d.Limits.Duration = duration
 	supervisortest.KillTagged(t, d.ExecutionID)
-	worker := startChildWorker(t, h, scope, d, backstop)
+	worker := startChildWorker(t, h, scope, d, backstop, ru, agent)
 	var inherit, detached int
 	waitFor(t, func() bool {
 		var err error
@@ -115,10 +135,11 @@ func killMidRun(t *testing.T, h *harness, scope *supervisor.SystemdScope, durati
 }
 
 // SIGKILL the worker mid-run: the scope still ends at RuntimeMaxSec with
-// nobody supervising it, and the restarted worker reports limit_reached /
-// wall_clock as its one recovery end report, then resets the scope once
-// that report is acknowledged.
-func TestKilledWorkerScopeEndsAtTheBackstopAndIsReported(t *testing.T) {
+// nobody supervising it. The restarted worker records limit_reached /
+// wall_clock, but cannot verify a same-user agent's end (S3), so it reports
+// nothing (failure model F12) and releases the scope at once. As the run
+// user the end is reported (runuser_linux_test.go).
+func TestKilledWorkerScopeEndsAtTheBackstopAndIsRecordedSilently(t *testing.T) {
 	scope := supervisortest.Scopes(t, 2*time.Second, scopeTimings())
 	h := newHarness(t, withContainment(scope))
 	// RuntimeMaxSec = 2 s + 1 s; TimeoutStopSec = 2 s.
@@ -140,28 +161,22 @@ func TestKilledWorkerScopeEndsAtTheBackstopAndIsReported(t *testing.T) {
 	}
 
 	h.restart()
-	ends := h.sender.waitEnds(t, 1)
-	e := ends[0]
-	if !e.Recovery || e.Outcome != executor.OutcomeLimitReached || e.StopReason != executor.StopWallClock || e.Termination != executor.TerminationVerified {
-		t.Fatalf("recovery end = %+v", e)
+	rec := h.wait(d.ExecutionID)
+	e := rec.End
+	if !rec.Silent || e.Outcome != executor.OutcomeLimitReached || e.StopReason != executor.StopWallClock ||
+		e.Termination != executor.TerminationUnverified || e.TerminationNote == "" {
+		t.Fatalf("record = %+v, end = %+v", rec, e)
 	}
-	// The failed scope is kept until the end report is acknowledged.
-	if st := scope.State(context.Background(), d.ExecutionID); st["LoadState"] != "loaded" {
-		t.Fatalf("scope released before the ack: %v", st)
+	if _, ends := h.sender.snapshot(); len(ends) != 0 {
+		t.Fatalf("reported %+v", ends)
 	}
-	if err := h.ex.Ack(d.ExecutionID, e.LastSeq); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
-		t.Fatal(err)
-	}
-	if st := scope.State(context.Background(), d.ExecutionID); st["LoadState"] != "not-found" {
-		t.Fatalf("scope not reset after the ack: %v", st)
-	}
+	// A silent end is released at once: the failed scope is reset.
+	waitFor(t, func() bool { return scope.State(context.Background(), d.ExecutionID)["LoadState"] == "not-found" })
 }
 
-// A worker restarted before the deadline finds the scope running, stops it
-// and reports worker_restarted, verified.
+// A worker restarted before the deadline finds the scope running and stops
+// it. Its agent was the worker's own user: worker_restarted is recorded,
+// unverified, and not reported (S3, F12).
 func TestRestartedWorkerStopsTheOrphanedScope(t *testing.T) {
 	scope := supervisortest.Scopes(t, 2*time.Second, scopeTimings())
 	h := newHarness(t, withContainment(scope))
@@ -171,10 +186,12 @@ func TestRestartedWorkerStopsTheOrphanedScope(t *testing.T) {
 	}
 
 	h.restart()
-	ends := h.sender.waitEnds(t, 1)
-	e := ends[0]
-	if !e.Recovery || e.StopReason != executor.StopWorkerRestarted || e.Termination != executor.TerminationVerified {
-		t.Fatalf("recovery end = %+v", e)
+	rec := h.wait(d.ExecutionID)
+	if e := rec.End; !rec.Silent || e.StopReason != executor.StopWorkerRestarted || e.Termination != executor.TerminationUnverified || e.TerminationNote == "" {
+		t.Fatalf("record = %+v, end = %+v", rec, e)
+	}
+	if _, ends := h.sender.snapshot(); len(ends) != 0 {
+		t.Fatalf("reported %+v", ends)
 	}
 	for _, pid := range children {
 		if supervisortest.Alive(pid) {
@@ -242,7 +259,7 @@ func TestAgentInItsScopeHasNoSessionBus(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec = h.wait(d.ExecutionID)
-	if rec.End.Outcome != executor.OutcomeSucceeded || rec.End.Termination != executor.TerminationVerified {
+	if rec.End.Outcome != executor.OutcomeSucceeded || rec.End.Termination != executor.TerminationUnverified || rec.End.TerminationNote == "" {
 		t.Fatalf("end = %+v", rec.End)
 	}
 }

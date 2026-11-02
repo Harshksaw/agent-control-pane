@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	domain "github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
@@ -300,7 +301,9 @@ func (e *Executor) sameMachine(rec *Record) bool {
 // recover ends an execution an earlier worker process accepted. The end is
 // reported, as the one recovery end report, only if it is verified on this
 // machine; otherwise it is recorded silently and the control plane decides
-// `lost` on its own (failure model F4, F12). A run user's run is collected
+// `lost` on its own (failure model F4, F12). A host execution's end is
+// verified only by a reboot: its agent was the worker's own user (S3). A
+// run user's run is collected
 // once its end is verified: its branch fetched back, its folder removed.
 // One whose end is not verified is left, since its agent may still run.
 func (e *Executor) recover(x *execution) {
@@ -338,17 +341,21 @@ func (e *Executor) recover(x *execution) {
 	}
 	got := e.cfg.Containment.Recover(ctx, x.id, rec.Process)
 	end.LeftoverPIDs = got.Termination.Leftover
-	if got.Termination.Verified {
+	if got.TimedOut {
+		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
+	}
+	switch {
+	case got.Termination.Verified && sameUser(rec.Dispatch):
+		// The scope is empty, but a same-user agent may have left it (S3).
+		end.TerminationNote = sameUserNote
+	case got.Termination.Verified:
 		end.Termination = TerminationVerified
 	}
 	switch {
-	case !got.Termination.Verified:
+	case end.Termination != TerminationVerified:
 		e.log.Warn("recovered execution's end is not verified: not reporting it",
-			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover, "detail", got.Termination.Detail)
+			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover, "detail", got.Termination.Detail, "note", end.TerminationNote)
 		finish(end, true)
-	case got.TimedOut:
-		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
-		finish(end, false)
 	case got.Found:
 		finish(end, false)
 	default:
@@ -428,6 +435,11 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	}
 	switch d.Isolation {
 	case "", IsolationHost:
+		// The owner's answer to D-049's question 1: no real agent runs as
+		// the worker's own user.
+		if d.AgentType != domain.MockAgentType {
+			return AgentSpec{}, fmt.Errorf("isolation unavailable: %s runs only as the run user, not as the worker's own user (D-049)", d.AgentType)
+		}
 	case IsolationRunUser:
 		if e.cfg.RunUser == nil {
 			return AgentSpec{}, errors.New("isolation unavailable: the run user is not set up on this worker")
