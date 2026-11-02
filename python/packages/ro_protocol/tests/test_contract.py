@@ -107,7 +107,7 @@ def test_decodes_execution_dispatch() -> None:
     assert d.limits.wall_clock_ms == 1_800_000
     assert d.limits.token_limit == 2_000_000
     assert d.policy == execution_pb2.POLICY_ASK
-    assert d.isolation == execution_pb2.ISOLATION_HOST
+    assert d.isolation == execution_pb2.ISOLATION_RUN_USER
 
 
 def test_decodes_execution_accepted_and_refused() -> None:

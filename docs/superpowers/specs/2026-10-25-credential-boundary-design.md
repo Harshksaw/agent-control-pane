@@ -3,7 +3,8 @@
 Status: **approved 25 Oct (D-049),** with question 1 answered "run user
 only". CB1's spike is done but for its real-`ro-run` repeat on the VPS;
 CB2 (the run user, `ro-worker setup-run-user`) merged in #146 (1 Nov); CB3
-(the executor runs agents as `ro-run`) is built (1 Nov). Next is CB4.
+(the executor runs agents as `ro-run`) merged in #147; CB4 (the protocol
+value and the control plane's choice) is built (1 Nov). Next is CB5.
 
 ## 1. Goal
 
@@ -334,8 +335,37 @@ Owner tasks (host), with Claude Code writing the units and
       throwaway Debian 12 container booted with systemd (git 2.39, sudo
       1.9.13), as were the executor and supervisor suites there. The VPS
       itself has no `ro-run` yet (owner's step).
-- [ ] CB4 Protocol: `ISOLATION_RUN_USER = 3` (additive, `buf breaking`
+- [x] CB4 Protocol: `ISOLATION_RUN_USER = 3` (additive, `buf breaking`
       clean); control plane accepts and prefers it; API and UI label.
+      Done 1 Nov:
+      - **Protocol:** `ISOLATION_RUN_USER = 3`, and `ISOLATION_HOST` says it
+        is for tests and the mock agent only. The golden dispatch
+        (`claude-code`) now carries `ISOLATION_RUN_USER`, decoded in Go,
+        TypeScript and Python.
+      - **Gateway:** a connection gets the run user when its hello lists
+        `isolation_run_user` beside a negotiated `managed_runs`;
+        `Registry.RunUser(worker)` says so, and `Send` refuses a run-user
+        dispatch to any other connection (`ErrFeatureNotNegotiated`), as it
+        refuses every execution message without `managed_runs`.
+      - **The choice:** `execution.ChooseIsolation(agentType, runUser)` in
+        `go/internal/domain/execution`: the run user whenever the worker
+        has it; without it a real agent is refused with
+        `ErrIsolationUnavailable` and how to fix it; only the mock agent
+        (`MockAgentType`, tests) falls back to `ISOLATION_HOST`.
+
+      **Changes from the task:** there is no runs service (A8), runs API
+      (A9) or runs UI (B2, B3) to carry it yet, so:
+      - A8 calls `ChooseIsolation` with `Registry.RunUser` when it
+        dispatches, and must store the choice on the execution, since a
+        dispatch is re-sent on every hello and must not change: a column
+        (`executions.isolation`), with `state-model.md` amended then. Until
+        then the ledger has it from the `Started` event.
+      - The API's and UI's label go with A9 and B2/B3: the run's isolation
+        on the run, and the worker's ability on the New run form ("needs
+        `sudo ro-worker setup-run-user`"). Nothing is added to the worker
+        read model now, since no worker lists `managed_runs` before A4.
+      - The worker still accepts `ISOLATION_HOST` for any agent; refusing
+        it for real agents is CB5, with the end reports.
 - [ ] CB5 `PR_SET_DUMPABLE` in `ro-worker`; `ISOLATION_HOST` end reports
       per question 1.
 - [ ] CB6 Part B units and `infra/deploy/install.sh`; owner applies them.

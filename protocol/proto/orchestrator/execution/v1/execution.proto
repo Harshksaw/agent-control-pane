@@ -83,12 +83,22 @@ enum Policy {
   POLICY_TRUSTED = 3;
 }
 
+// How the agent is kept from the worker and the owner's credentials. A real
+// agent's run needs ISOLATION_RUN_USER (D-049); the control plane sends it
+// only to a worker whose hello lists "isolation_run_user".
 enum Isolation {
   ISOLATION_UNSPECIFIED = 0;
-  // A worktree and a systemd scope on the worker's host. Not a sandbox.
+  // A worktree and a systemd scope on the worker's host, as the worker's own
+  // user. Not a sandbox, nor a credential boundary: for tests and the mock
+  // agent only (D-049).
   ISOLATION_HOST = 1;
   // A clone in a container.
   ISOLATION_CONTAINER = 2;
+  // The worker's run user (ro-run), entered through sudo, in its own clone
+  // of the run's branch under the runs root, in a systemd scope, with an
+  // allowlisted environment. The branch is fetched back at the end
+  // (credential boundary spec §5).
+  ISOLATION_RUN_USER = 3;
 }
 
 // Acknowledges the execution's events up to last_contiguous_seq. After a

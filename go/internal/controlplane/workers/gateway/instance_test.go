@@ -281,6 +281,55 @@ func TestManagedRunsWorkerExchangesExecutionMessages(t *testing.T) {
 	}
 }
 
+// A run as the run user goes only to a worker that listed
+// isolation_run_user beside managed_runs (D-049); a host dispatch goes to
+// either.
+func TestRunUserDispatchGoesOnlyToAWorkerThatListedIt(t *testing.T) {
+	tg, reg := startGatewayWith(t, newFakeSessions(nil), newFakeExecutions())
+	runUser := func(isolation executionv1.Isolation) *workerv1.ControlPlaneMessage {
+		m := dispatchMsg()
+		m.GetExecutionDispatch().Isolation = isolation
+		return m
+	}
+
+	plain := dialInstance(t, tg, ids.New(ids.Worker), "inst_a", workerws.FeatureManagedRuns)
+	eventually(t, "the worker to register", func() bool { _, ok := reg.Instance(plain.id); return ok })
+	if connected, ok := reg.RunUser(plain.id); !connected || ok {
+		t.Fatalf("RunUser = %v, %v; want connected, not supported", connected, ok)
+	}
+	if err := reg.Send(plain.id, runUser(executionv1.Isolation_ISOLATION_RUN_USER)); !errors.Is(err, gateway.ErrFeatureNotNegotiated) {
+		t.Fatalf("run-user dispatch: %v, want ErrFeatureNotNegotiated", err)
+	}
+	if err := reg.Send(plain.id, runUser(executionv1.Isolation_ISOLATION_HOST)); err != nil {
+		t.Fatalf("host dispatch: %v", err)
+	}
+	if d := plain.read().GetExecutionDispatch(); d.GetIsolation() != executionv1.Isolation_ISOLATION_HOST {
+		t.Fatalf("got %v, want the host dispatch", d)
+	}
+
+	// isolation_run_user without managed_runs means nothing.
+	stray := dialInstance(t, tg, ids.New(ids.Worker), "inst_c", workerws.FeatureIsolationRunUser)
+	eventually(t, "the worker to register", func() bool { _, ok := reg.Instance(stray.id); return ok })
+	if _, ok := reg.RunUser(stray.id); ok {
+		t.Fatal("RunUser without managed_runs")
+	}
+
+	able := dialInstance(t, tg, ids.New(ids.Worker), "inst_b", workerws.FeatureManagedRuns, workerws.FeatureIsolationRunUser)
+	eventually(t, "the worker to register", func() bool { _, ok := reg.Instance(able.id); return ok })
+	if connected, ok := reg.RunUser(able.id); !connected || !ok {
+		t.Fatalf("RunUser = %v, %v; want connected and supported", connected, ok)
+	}
+	if err := reg.Send(able.id, runUser(executionv1.Isolation_ISOLATION_RUN_USER)); err != nil {
+		t.Fatalf("run-user dispatch: %v", err)
+	}
+	if d := able.read().GetExecutionDispatch(); d.GetIsolation() != executionv1.Isolation_ISOLATION_RUN_USER {
+		t.Fatalf("got %v, want the run-user dispatch", d)
+	}
+	if connected, _ := reg.RunUser(ids.New(ids.Worker)); connected {
+		t.Fatal("RunUser of an unknown worker says connected")
+	}
+}
+
 // A replaced connection's execution messages are dropped, like its session
 // messages.
 func TestReplacedConnectionCannotReportExecutions(t *testing.T) {

@@ -104,14 +104,24 @@ func (Policy) EnumDescriptor() ([]byte, []int) {
 	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{0}
 }
 
+// How the agent is kept from the worker and the owner's credentials. A real
+// agent's run needs ISOLATION_RUN_USER (D-049); the control plane sends it
+// only to a worker whose hello lists "isolation_run_user".
 type Isolation int32
 
 const (
 	Isolation_ISOLATION_UNSPECIFIED Isolation = 0
-	// A worktree and a systemd scope on the worker's host. Not a sandbox.
+	// A worktree and a systemd scope on the worker's host, as the worker's own
+	// user. Not a sandbox, nor a credential boundary: for tests and the mock
+	// agent only (D-049).
 	Isolation_ISOLATION_HOST Isolation = 1
 	// A clone in a container.
 	Isolation_ISOLATION_CONTAINER Isolation = 2
+	// The worker's run user (ro-run), entered through sudo, in its own clone
+	// of the run's branch under the runs root, in a systemd scope, with an
+	// allowlisted environment. The branch is fetched back at the end
+	// (credential boundary spec §5).
+	Isolation_ISOLATION_RUN_USER Isolation = 3
 )
 
 // Enum value maps for Isolation.
@@ -120,11 +130,13 @@ var (
 		0: "ISOLATION_UNSPECIFIED",
 		1: "ISOLATION_HOST",
 		2: "ISOLATION_CONTAINER",
+		3: "ISOLATION_RUN_USER",
 	}
 	Isolation_value = map[string]int32{
 		"ISOLATION_UNSPECIFIED": 0,
 		"ISOLATION_HOST":        1,
 		"ISOLATION_CONTAINER":   2,
+		"ISOLATION_RUN_USER":    3,
 	}
 )
 
@@ -2619,11 +2631,12 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x10POLICY_READ_ONLY\x10\x01\x12\x0e\n" +
 	"\n" +
 	"POLICY_ASK\x10\x02\x12\x12\n" +
-	"\x0ePOLICY_TRUSTED\x10\x03*S\n" +
+	"\x0ePOLICY_TRUSTED\x10\x03*k\n" +
 	"\tIsolation\x12\x19\n" +
 	"\x15ISOLATION_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eISOLATION_HOST\x10\x01\x12\x17\n" +
-	"\x13ISOLATION_CONTAINER\x10\x02*P\n" +
+	"\x13ISOLATION_CONTAINER\x10\x02\x12\x16\n" +
+	"\x12ISOLATION_RUN_USER\x10\x03*P\n" +
 	"\bDecision\x12\x18\n" +
 	"\x14DECISION_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13DECISION_ALLOW_ONCE\x10\x01\x12\x11\n" +

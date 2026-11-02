@@ -96,7 +96,7 @@ func goldenExecutionDispatch() *workerv1.ControlPlaneMessage {
 		Task:        "Fix the failing test in pkg/clock",
 		Limits:      &executionv1.Limits{WallClockMs: 1_800_000, TokenLimit: 2_000_000},
 		Policy:      executionv1.Policy_POLICY_ASK,
-		Isolation:   executionv1.Isolation_ISOLATION_HOST,
+		Isolation:   executionv1.Isolation_ISOLATION_RUN_USER,
 	}}}
 }
 

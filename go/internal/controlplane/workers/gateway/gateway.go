@@ -323,6 +323,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out := newOutbound(outboundCapacity)
 	out.instanceID = hello.GetInstanceId()
 	out.managedRuns = h.executions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns)
+	// The run user rides on managed runs (D-049): a worker lists it once its
+	// self-check passed.
+	out.runUser = out.managedRuns && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureIsolationRunUser)
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)

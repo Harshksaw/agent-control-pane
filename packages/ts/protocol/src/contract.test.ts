@@ -108,7 +108,7 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
     expect(d.limits?.wallClockMs).toBe(1_800_000n);
     expect(d.limits?.tokenLimit).toBe(2_000_000n);
     expect(d.policy).toBe(executionV1.Policy.ASK);
-    expect(d.isolation).toBe(executionV1.Isolation.HOST);
+    expect(d.isolation).toBe(executionV1.Isolation.RUN_USER);
   });
 
   it("decodes ExecutionAccepted carrying the end report", () => {
