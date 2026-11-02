@@ -41,9 +41,6 @@ type SystemdScope struct {
 	Fallback *ProcessGroup
 }
 
-// KindSystemdScope is the containment of SystemdScope.
-const KindSystemdScope Kind = "systemd_scope"
-
 // Defaults for SystemdScope.
 const (
 	DefaultUnitPrefix  = "ro-exec-"

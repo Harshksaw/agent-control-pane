@@ -4,8 +4,10 @@
 //
 //   - writes and fsyncs a record before any process starts, and answers a
 //     repeat dispatch from it, so nothing starts twice (design §3, Q3);
-//   - gives it its own git worktree on its own branch, ro/<execution id>,
-//     which survives every end (design §7, host isolation);
+//   - gives it its own branch, ro/<execution id>, which survives every
+//     end: in a git worktree as the worker's user (IsolationHost, design
+//     §7), or in the run user's own clone, fetched back at the end, as the
+//     run user ro-run (IsolationRunUser, D-049; runuser.go);
 //   - gives the agent its own config directory, deleted at the end
 //     (design §8);
 //   - starts the ACP adapter through the supervisor's launcher, so the

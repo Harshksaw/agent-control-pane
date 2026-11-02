@@ -78,8 +78,10 @@ type Config struct {
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
 	// Executions, if set, runs supervised executions, and the worker then
-	// lists managed_runs in its hello. Nil until the executor exists
-	// (supervised-runs plan, A6), so no worker advertises managed runs yet.
+	// lists managed_runs in its hello, and isolation_run_user if it has a
+	// RunUser() method that says so. Nil until the executor is wired to the
+	// connection (supervised-runs plan, A4), so no worker advertises managed
+	// runs yet.
 	Executions connection.Hooks
 	// AutoUpdate is false when RO_AUTO_UPDATE=off is set (D-033), which
 	// turns self-update off and locks it off: the dashboard's switch cannot
@@ -317,7 +319,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		Capabilities: &workerv1.WorkerCapabilities{
 			Agents: reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
 			Features: helloFeatures(can{
-				managedRuns: cfg.Executions != nil, fileBrowser: fileBrowser != nil,
+				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
 			}),
 			// Every slot counts, the main one included.
@@ -480,12 +482,20 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 // can is what this worker can do beyond its terminals and usage, as its
 // hello lists it.
 type can struct {
-	managedRuns, fileBrowser, updateControl, restart, home bool
+	managedRuns, runUser, fileBrowser, updateControl, restart, home bool
+}
+
+// runsAsRunUser reports whether the executor can run agents as the run user
+// (executor.ProbeRunUser passed).
+func runsAsRunUser(h connection.Hooks) bool {
+	r, ok := h.(interface{ RunUser() bool })
+	return ok && r.RunUser()
 }
 
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them, file_browser only with the folders it may show,
+// cannot run them, isolation_run_user with it once the run user's
+// self-check passed (D-049), file_browser only with the folders it may show,
 // update_control and auto_update_setting only with a binary it can replace
 // (D-056, D-057), worker_restart only where main can re-exec it (D-057),
 // home_agent only with the Home socket listening (D-046), and usage always:
@@ -494,6 +504,9 @@ func helloFeatures(c can) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
 	if c.managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
+		if c.runUser {
+			features = append(features, workerws.FeatureIsolationRunUser)
+		}
 	}
 	if c.fileBrowser {
 		features = append(features, workerws.FeatureFileBrowser)

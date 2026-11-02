@@ -34,6 +34,17 @@
 //	                                session/cancel kill both and end the turn
 //	                                cancelled, unless ignore-cancel=1: then
 //	                                ignore cancel, SIGTERM and stdin EOF.
+//	commit      file=NAME [probe=PATH,...] [escape=PATH] [drop-branch=1]
+//	                                write NAME in the working directory and
+//	                                commit it on the current branch. NAME
+//	                                holds what the agent saw: its uid, its
+//	                                environment ("env K=V" lines, sorted),
+//	                                for each probe whether it could read the
+//	                                file ("read PATH ok|denied"), and for
+//	                                escape whether writing its PID to that
+//	                                cgroup.procs moved it ("escape PATH
+//	                                ok|denied"). drop-branch=1 then detaches
+//	                                HEAD and deletes the branch.
 //
 // Session behaviour is set by environment, because session/new happens
 // before any prompt:
@@ -54,6 +65,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -249,6 +261,8 @@ func (a *agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		return t.modeChange(ctx, args["to"], time.Duration(atoi(args["hold"], 200))*time.Millisecond)
 	case "long-child":
 		return t.longChild(ctx, args["pidfile"], args["ignore-cancel"] == "1", args["setsid"] == "1")
+	case "commit":
+		return t.commit(ctx, args)
 	default:
 		if err := t.say(ctx, "unknown scenario: "+text); err != nil {
 			return acp.PromptResponse{}, err
@@ -479,7 +493,8 @@ func (t *turn) longChild(ctx context.Context, pidfile string, ignoreCancel, sets
 
 	tmp := pidfile + ".tmp"
 	body := fmt.Sprintf("inherit %d\ndetached %d\n", inherit.Process.Pid, detached.Process.Pid)
-	if err := os.WriteFile(tmp, []byte(body), 0o600); err != nil {
+	// Readable by the worker when the agent runs as the run user.
+	if err := os.WriteFile(tmp, []byte(body), 0o644); err != nil {
 		return acp.PromptResponse{}, err
 	}
 	if err := os.Rename(tmp, filepath.Clean(pidfile)); err != nil {
@@ -510,6 +525,59 @@ func (t *turn) longChild(ctx context.Context, pidfile string, ignoreCancel, sets
 		return acp.PromptResponse{}, err
 	}
 	return acp.PromptResponse{StopReason: acp.StopReasonCancelled}, nil
+}
+
+func (t *turn) commit(ctx context.Context, args map[string]string) (acp.PromptResponse, error) {
+	name := args["file"]
+	if name == "" || strings.ContainsRune(name, '/') {
+		return acp.PromptResponse{}, errors.New("file is a plain name and is required")
+	}
+	lines := []string{fmt.Sprintf("uid %d", os.Getuid())}
+	env := os.Environ()
+	slices.Sort(env)
+	for _, kv := range env {
+		lines = append(lines, "env "+kv)
+	}
+	for _, p := range strings.Split(args["probe"], ",") {
+		if p == "" {
+			continue
+		}
+		result := "ok"
+		if _, err := os.ReadFile(p); err != nil {
+			result = "denied"
+		}
+		lines = append(lines, "read "+p+" "+result)
+	}
+	if p := args["escape"]; p != "" {
+		result := "ok"
+		if err := os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())), 0); err != nil {
+			result = "denied"
+		}
+		lines = append(lines, "escape "+p+" "+result)
+	}
+	if err := os.WriteFile(name, []byte(strings.Join(lines, "\n")+"\n"), 0o644); err != nil {
+		return acp.PromptResponse{}, err
+	}
+	gitArgs := [][]string{
+		{"add", "--", name},
+		{"-c", "user.name=agent", "-c", "user.email=agent@example.invalid", "commit", "-q", "--no-verify", "-m", "run"},
+	}
+	if args["drop-branch"] == "1" {
+		branch, err := exec.CommandContext(ctx, "git", "symbolic-ref", "--short", "HEAD").Output()
+		if err != nil {
+			return acp.PromptResponse{}, err
+		}
+		gitArgs = append(gitArgs, []string{"checkout", "-q", "--detach"}, []string{"branch", "-q", "-D", strings.TrimSpace(string(branch))})
+	}
+	for _, a := range gitArgs {
+		if out, err := exec.CommandContext(ctx, "git", a...).CombinedOutput(); err != nil {
+			return acp.PromptResponse{}, fmt.Errorf("git %v: %w: %s", a, err, out)
+		}
+	}
+	if err := t.say(ctx, "committed "+name); err != nil {
+		return acp.PromptResponse{}, err
+	}
+	return endTurn()
 }
 
 // ReadPIDFile reads the PIDs a long-child scenario wrote.

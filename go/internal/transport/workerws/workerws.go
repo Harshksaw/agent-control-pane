@@ -36,6 +36,13 @@ const FeatureTerminalSessions = "terminal_sessions"
 // handles them. Execution messages flow only on a connection where both did.
 const FeatureManagedRuns = "managed_runs"
 
+// FeatureIsolationRunUser says a worker can run supervised agents as its run
+// user (ISOLATION_RUN_USER, D-049): its self-check passed. A worker lists it
+// in WorkerCapabilities.features, with managed_runs only; a control plane
+// sends that isolation only to a worker listing it (credential boundary
+// CB4).
+const FeatureIsolationRunUser = "isolation_run_user"
+
 // FeatureParallelTerminals names parallel terminal sessions (D-035): several
 // agents at once, each in its own tmux session and folder, started and
 // ended by SessionStart and SessionEnd. A worker lists it in
