@@ -559,7 +559,13 @@ func (noHooks) Connected([]string, func(*workerv1.WorkerMessage) bool) {}
 func (noHooks) Disconnected()                                          {}
 func (noHooks) Handle(*workerv1.ControlPlaneMessage)                   {}
 
-// The worker lists managed_runs only with an executor, and every process
+// runUserHooks is an executor whose run user's self-check passed.
+type runUserHooks struct{ noHooks }
+
+func (runUserHooks) RunUser() bool { return true }
+
+// The worker lists managed_runs only with an executor, isolation_run_user
+// only with one that can run agents as the run user, and every process
 // start is a new instance.
 func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
 	hello := func(executions connection.Hooks) *workerv1.WorkerHello {
@@ -580,12 +586,15 @@ func TestHelloListsManagedRunsOnlyWithAnExecutor(t *testing.T) {
 			return nil
 		}
 	}
-	without, with := hello(nil), hello(noHooks{})
+	without, with, runUser := hello(nil), hello(noHooks{}), hello(runUserHooks{})
 	if slices.Contains(without.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns) {
 		t.Fatalf("features without an executor = %v", without.GetCapabilities().GetFeatures())
 	}
-	if !slices.Contains(with.GetCapabilities().GetFeatures(), workerws.FeatureManagedRuns) {
-		t.Fatalf("features with an executor = %v, want managed_runs", with.GetCapabilities().GetFeatures())
+	if f := with.GetCapabilities().GetFeatures(); !slices.Contains(f, workerws.FeatureManagedRuns) || slices.Contains(f, workerws.FeatureIsolationRunUser) {
+		t.Fatalf("features with an executor = %v, want managed_runs alone", f)
+	}
+	if f := runUser.GetCapabilities().GetFeatures(); !slices.Contains(f, workerws.FeatureManagedRuns) || !slices.Contains(f, workerws.FeatureIsolationRunUser) {
+		t.Fatalf("features with a run user = %v, want managed_runs and isolation_run_user", f)
 	}
 	if without.GetInstanceId() == "" || without.GetInstanceId() == with.GetInstanceId() {
 		t.Fatalf("instance ids %q and %q, want a new one per process start", without.GetInstanceId(), with.GetInstanceId())

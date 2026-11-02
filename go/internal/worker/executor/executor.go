@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	domain "github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
@@ -84,8 +85,11 @@ type Config struct {
 
 	Agents      AgentResolver
 	Containment supervisor.Containment
-	Sender      Sender
-	Approver    Approver
+	// RunUser, if set, runs executions that ask for IsolationRunUser as
+	// the run user (ProbeRunUser). Nil refuses them.
+	RunUser  *RunUser
+	Sender   Sender
+	Approver Approver
 	// Credentials fills the agent config directory. Nil copies nothing.
 	//
 	// TODO(A0): copy the owner's provider credentials per agent (design
@@ -153,6 +157,13 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.Agents == nil || cfg.Containment == nil {
 		return nil, errors.New("executor: Agents and Containment are required")
+	}
+	if cfg.RunUser != nil {
+		r, err := cfg.RunUser.withDefaults()
+		if err != nil {
+			return nil, fmt.Errorf("executor: %w", err)
+		}
+		cfg.RunUser = &r
 	}
 	if cfg.Sender == nil {
 		cfg.Sender = discard{}
@@ -290,8 +301,19 @@ func (e *Executor) sameMachine(rec *Record) bool {
 // recover ends an execution an earlier worker process accepted. The end is
 // reported, as the one recovery end report, only if it is verified on this
 // machine; otherwise it is recorded silently and the control plane decides
-// `lost` on its own (failure model F4, F12).
+// `lost` on its own (failure model F4, F12). A host execution's end is
+// verified only by a reboot: its agent was the worker's own user (S3). A
+// run user's run is collected
+// once its end is verified: its branch fetched back, its folder removed.
+// One whose end is not verified is left, since its agent may still run.
 func (e *Executor) recover(x *execution) {
+	ctx := context.Background()
+	finish := func(end EndReport, silent bool) {
+		if end.Termination == TerminationVerified {
+			e.collect(ctx, x, &end)
+		}
+		e.finish(x, end, silent)
+	}
 	rec := x.record()
 	end := EndReport{
 		Outcome:     OutcomeFailed,
@@ -311,32 +333,35 @@ func (e *Executor) recover(x *execution) {
 		// gone, whatever contained it.
 		end.Termination = TerminationVerified
 		e.log.Info("execution ended with a reboot", "execution_id", x.id)
-		e.finish(x, end, false)
+		finish(end, false)
 		return
 	}
 	if rec.BootID == "" || e.cfg.Host.BootID == "" {
 		e.log.Warn("no boot id to compare: recovering by containment only", "execution_id", x.id)
 	}
-	ctx := context.Background()
 	got := e.cfg.Containment.Recover(ctx, x.id, rec.Process)
 	end.LeftoverPIDs = got.Termination.Leftover
-	if got.Termination.Verified {
+	if got.TimedOut {
+		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
+	}
+	switch {
+	case got.Termination.Verified && sameUser(rec.Dispatch):
+		// The scope is empty, but a same-user agent may have left it (S3).
+		end.TerminationNote = sameUserNote
+	case got.Termination.Verified:
 		end.Termination = TerminationVerified
 	}
 	switch {
-	case !got.Termination.Verified:
+	case end.Termination != TerminationVerified:
 		e.log.Warn("recovered execution's end is not verified: not reporting it",
-			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover, "detail", got.Termination.Detail)
-		e.finish(x, end, true)
-	case got.TimedOut:
-		end.Outcome, end.StopReason = OutcomeLimitReached, StopWallClock
-		e.finish(x, end, false)
+			"execution_id", x.id, "found", got.Found, "leftover_pids", got.Termination.Leftover, "detail", got.Termination.Detail, "note", end.TerminationNote)
+		finish(end, true)
 	case got.Found:
-		e.finish(x, end, false)
+		finish(end, false)
 	default:
 		// Not found on an unchanged boot: nothing says how it ended.
 		e.log.Warn("recovered execution's containment is gone: not reporting it", "execution_id", x.id)
-		e.finish(x, end, true)
+		finish(end, true)
 	}
 }
 
@@ -407,6 +432,20 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	}
 	if d.Workspace.BaseRef == "" {
 		return AgentSpec{}, errors.New("a base ref is required")
+	}
+	switch d.Isolation {
+	case "", IsolationHost:
+		// The owner's answer to D-049's question 1: no real agent runs as
+		// the worker's own user.
+		if d.AgentType != domain.MockAgentType {
+			return AgentSpec{}, fmt.Errorf("isolation unavailable: %s runs only as the run user, not as the worker's own user (D-049)", d.AgentType)
+		}
+	case IsolationRunUser:
+		if e.cfg.RunUser == nil {
+			return AgentSpec{}, errors.New("isolation unavailable: the run user is not set up on this worker")
+		}
+	default:
+		return AgentSpec{}, fmt.Errorf("unknown isolation %q", d.Isolation)
 	}
 	if err := git.CheckRepository(d.Workspace.RepoPath); err != nil {
 		return AgentSpec{}, fmt.Errorf("no such repository: %w", err)
@@ -545,6 +584,10 @@ func (e *Executor) releaseContainment(x *execution) {
 		e.log.Error("cannot record an execution's release", "execution_id", x.id, "err", err)
 	}
 }
+
+// RunUser reports whether executions can run as the run user here
+// (IsolationRunUser): the hello lists isolation_run_user then.
+func (e *Executor) RunUser() bool { return e.cfg.RunUser != nil }
 
 // Held lists the executions this worker holds: running ones, and ended
 // ones the control plane does not hold completely yet (the end report and

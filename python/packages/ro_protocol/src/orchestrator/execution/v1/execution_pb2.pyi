@@ -19,6 +19,7 @@ class Isolation(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     ISOLATION_UNSPECIFIED: _ClassVar[Isolation]
     ISOLATION_HOST: _ClassVar[Isolation]
     ISOLATION_CONTAINER: _ClassVar[Isolation]
+    ISOLATION_RUN_USER: _ClassVar[Isolation]
 
 class Decision(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -75,6 +76,7 @@ POLICY_TRUSTED: Policy
 ISOLATION_UNSPECIFIED: Isolation
 ISOLATION_HOST: Isolation
 ISOLATION_CONTAINER: Isolation
+ISOLATION_RUN_USER: Isolation
 DECISION_UNSPECIFIED: Decision
 DECISION_ALLOW_ONCE: Decision
 DECISION_DENY: Decision

@@ -36,6 +36,13 @@ const FeatureTerminalSessions = "terminal_sessions"
 // handles them. Execution messages flow only on a connection where both did.
 const FeatureManagedRuns = "managed_runs"
 
+// FeatureIsolationRunUser says a worker can run supervised agents as its run
+// user (ISOLATION_RUN_USER, D-049): its self-check passed. A worker lists it
+// in WorkerCapabilities.features, with managed_runs only; a control plane
+// sends that isolation only to a worker listing it (credential boundary
+// CB4).
+const FeatureIsolationRunUser = "isolation_run_user"
+
 // FeatureParallelTerminals names parallel terminal sessions (D-035): several
 // agents at once, each in its own tmux session and folder, started and
 // ended by SessionStart and SessionEnd. A worker lists it in
@@ -77,6 +84,15 @@ const FeatureWorkerRestart = "worker_restart"
 // WorkerWelcome.features. UsageReport flows only on a connection where both
 // did.
 const FeatureUsage = "usage"
+
+// FeatureHomeAgent names the Home agent (D-046). A worker lists it in
+// WorkerCapabilities.features once it can run the Home slot and its tools;
+// a control plane lists it in WorkerWelcome.features once it handles Home
+// commands. SessionStart and SessionAnnounce carry a role, and HomeCommand
+// and HomeCommandResult flow, only on a connection where both did. A worker
+// lists it on Linux, with its Home socket listening (H2b); no control plane
+// lists it before H3.
+const FeatureHomeAgent = "home_agent"
 
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers

@@ -89,6 +89,11 @@ type Config struct {
 	// worker_restart. The hello should list worker_restart exactly when
 	// this is set.
 	Restart RestartHooks
+	// Home, if set, sends the Home agent's commands and receives their
+	// answers (D-046). Like Files, it follows only the connections whose
+	// welcome lists home_agent. The hello should list home_agent exactly
+	// when this is set.
+	Home Hooks
 }
 
 // RestartHooks are Hooks that also hear when a WorkerRestartReply has been
@@ -349,6 +354,15 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		restart.Connected(welcome.GetFeatures(), send)
 		defer restart.Disconnected()
 	}
+	// Home commands flow only when the control plane listed home_agent.
+	home := cfg.Home
+	if home != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureHomeAgent) {
+		home = nil
+	}
+	if home != nil {
+		home.Connected(welcome.GetFeatures(), send)
+		defer home.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -398,6 +412,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				// Not an ack either. Unanswered without the feature.
 				if restart != nil {
 					restart.Handle(&msg)
+				}
+			case *workerv1.ControlPlaneMessage_HomeCommandResult:
+				// Not an ack either. Dropped without the feature.
+				if home != nil {
+					home.Handle(&msg)
 				}
 			default:
 				// A body this worker does not know: a newer control plane, or a

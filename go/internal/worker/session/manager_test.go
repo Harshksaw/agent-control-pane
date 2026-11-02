@@ -40,6 +40,9 @@ type harness struct {
 
 	mu       sync.Mutex
 	backends map[string][]*sessiontest.Backend // by tmux name, oldest first
+	configs  map[string][]session.Config       // the same, the slot's settings
+	// homeStarting is what ManagerConfig.HomeStarting runs; nil does nothing.
+	homeStarting func() error
 }
 
 func newHarness(t *testing.T, max int, adopt []pty.SessionInfo) *harness {
@@ -51,11 +54,22 @@ func newHarness(t *testing.T, max int, adopt []pty.SessionInfo) *harness {
 // relative to the root.
 func buildHarness(t *testing.T, max int, adopt []pty.SessionInfo, mainDir string) *harness {
 	t.Helper()
+	var list func(*harness) []pty.SessionInfo
+	if adopt != nil {
+		list = func(*harness) []pty.SessionInfo { return adopt }
+	}
+	return buildHarnessWith(t, max, list, mainDir)
+}
+
+// buildHarnessWith is buildHarness with the sessions to adopt made from the
+// harness, so they can name its folders. Nil adopts none.
+func buildHarnessWith(t *testing.T, max int, adopt func(*harness) []pty.SessionInfo, mainDir string) *harness {
+	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &harness{t: t, root: base, state: t.TempDir(), backends: map[string][]*sessiontest.Backend{}}
+	h := &harness{t: t, root: base, state: t.TempDir(), backends: map[string][]*sessiontest.Backend{}, configs: map[string][]session.Config{}}
 	for _, d := range []string{"main", "web/sub", "api"} {
 		if err := os.MkdirAll(filepath.Join(base, d), 0o755); err != nil {
 			t.Fatal(err)
@@ -73,23 +87,34 @@ func buildHarness(t *testing.T, max int, adopt []pty.SessionInfo, mainDir string
 	main := session.Config{Agent: "claude-code", TmuxSession: "ro-main", WorkspaceDir: h.dir(mainDir), Record: true}
 	cfg := session.ManagerConfig{
 		Main: main, EnvMain: slots.Slot{Agent: "claude-code", Dir: h.dir("main")},
-		StateDir: h.state, Max: max, Roots: &roots,
+		StateDir: h.state, Max: max, Roots: &roots, HomeWorker: "/opt/ro/ro-worker",
 		LookPath: func(prog string) (string, error) {
 			if prog == "opencode" {
 				return "", errors.New("not found")
 			}
 			return "/bin/" + prog, nil
 		},
+		HomeStarting: func() error {
+			h.mu.Lock()
+			f := h.homeStarting
+			h.mu.Unlock()
+			if f == nil {
+				return nil
+			}
+			return f()
+		},
 		NewBackend: func(c session.Config) session.Backend {
 			b := sessiontest.NewBackend([]byte(c.TmuxSession))
 			h.mu.Lock()
 			h.backends[c.TmuxSession] = append(h.backends[c.TmuxSession], b)
+			h.configs[c.TmuxSession] = append(h.configs[c.TmuxSession], c)
 			h.mu.Unlock()
 			return b
 		},
 	}
 	if adopt != nil {
-		cfg.List = func(context.Context) ([]pty.SessionInfo, error) { return adopt, nil }
+		list := adopt(h)
+		cfg.List = func(context.Context) ([]pty.SessionInfo, error) { return list, nil }
 	}
 	h.m = session.NewManager(cfg, quietLog())
 	if err := h.m.Start(context.Background()); err != nil {

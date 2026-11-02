@@ -31,9 +31,15 @@ const (
 	TerminalSessionInputSent Type = "terminal_session.input_sent" // payload: byte count only, never the bytes
 	// Parallel terminals (D-035). Who started, changed or ended an agent,
 	// and where; the worker's refusals.
+	// A request the Home agent made (D-046) adds requested_by "home" and
+	// home_session_id; a start of the Home slot adds role "home"; an end the
+	// Home agent asked for adds its reason, which the owner reads.
 	TerminalSessionStartRequested Type = "terminal_session.start_requested" // subject: the worker; payload: account_id, request_id, agent_type, directory, tmux_name, replaces_session_id
 	TerminalSessionEndRequested   Type = "terminal_session.end_requested"   // payload: account_id, request_id
 	TerminalSessionCommandRefused Type = "terminal_session.command_refused" // subject: the worker; payload: request_id, reason
+	// The owner's answer to the Home agent's end request (D-046).
+	TerminalSessionEndConfirmed Type = "terminal_session.end_confirmed" // payload: account_id, request_id
+	TerminalSessionEndDeclined  Type = "terminal_session.end_declined"  // payload: account_id, request_id
 
 	// Accounts (D-009). Payloads never carry a password, token or hash.
 	AccountCreated        Type = "account.created"         // payload: via ("setup" or "admin")

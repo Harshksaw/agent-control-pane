@@ -24,7 +24,9 @@ import (
 // left its process group or session, and an empty cgroup verifies the stop
 // (design §5). The scope carries RuntimeMaxSec, so the deadline holds even if
 // the worker dies, and TimeoutStopSec, so a process ignoring SIGTERM is
-// SIGKILLed that long after.
+// SIGKILLed that long after. A timer then empties the cgroup through
+// cgroup.kill, for the processes systemd cannot signal: an agent running as
+// another user (arm).
 //
 // The user manager must outlive the worker's login sessions: Detect checks
 // that lingering is on before managed runs are offered.
@@ -40,9 +42,6 @@ type SystemdScope struct {
 	// fallback.
 	Fallback *ProcessGroup
 }
-
-// KindSystemdScope is the containment of SystemdScope.
-const KindSystemdScope Kind = "systemd_scope"
 
 // Defaults for SystemdScope.
 const (
@@ -104,8 +103,7 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 	if err != nil {
 		return nil, nothingStarted(err)
 	}
-	cg, err := waitForCgroup(cmd.Process.Pid, unit, p.exited)
-	if err != nil {
+	fail := func(err error) (*Process, error) {
 		_ = cmd.Process.Kill()
 		_ = p.Stdin.Close()
 		_ = p.Stdout.Close()
@@ -113,10 +111,60 @@ func (s *SystemdScope) Start(spec Spec) (*Process, error) {
 		ctx := context.Background()
 		term := s.Stop(ctx, spec.ExecutionID, Handle{Kind: KindSystemdScope, Unit: unit})
 		_ = systemctl(ctx, "stop", unit)
+		s.disarm(ctx, spec.ExecutionID)
 		return nil, &StartError{Err: fmt.Errorf("start scope %s: %w", unit, err), Termination: term}
+	}
+	cg, err := waitForCgroup(cmd.Process.Pid, unit, p.exited)
+	if err != nil {
+		return fail(err)
+	}
+	if err := s.arm(context.Background(), spec.ExecutionID, cg, spec.RuntimeMax+s.TimeoutStop); err != nil {
+		return fail(err)
 	}
 	p.Handle = Handle{Kind: KindSystemdScope, PID: cmd.Process.Pid, Unit: unit, CGroup: cg}
 	return p, nil
+}
+
+// KillUnit is the name, without its suffix, of the timer and service that
+// kill an execution's scope after its backstop (arm).
+func (s *SystemdScope) KillUnit(executionID string) string {
+	return s.Prefix + executionID + "-kill"
+}
+
+// arm starts a transient user timer that writes the scope's cgroup.kill
+// once systemd's own backstop has had its time: RuntimeMaxSec, then
+// TimeoutStopSec. systemd stops a scope with kill(2), which reaches only
+// the worker's own processes, so an agent running as the run user (D-049)
+// would outlive it, and its children too. cgroup.kill reaches every process
+// in the cgroup, whoever it runs as, and the worker's user may write it.
+//
+// A transient timer unloads itself once it has fired, and CollectMode
+// unloads its service even if it failed, so a worker that never comes back
+// leaves nothing behind. A cgroup
+// already gone makes the write fail, harmlessly. Release disarms it sooner.
+// The worker dying between the scope's start and this call leaves only
+// systemd's backstop; a restarted worker still recovers the scope.
+func (s *SystemdScope) arm(ctx context.Context, executionID, cg string, after time.Duration) error {
+	path := filepath.Join(cgroupRoot, filepath.Clean("/"+cg), "cgroup.kill")
+	cmd := exec.CommandContext(ctx, "systemd-run", "--user", "--quiet",
+		"--unit="+s.KillUnit(executionID),
+		"--description=backstop kill of supervised execution "+executionID,
+		"--on-active="+seconds(after),
+		"--timer-property=AccuracySec=100ms",
+		"-p", "CollectMode=inactive-or-failed",
+		"--", "/bin/sh", "-c", `echo 1 > "$1"`, "sh", path)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("arm the backstop's kill timer: %w: %s", err, bytes.TrimSpace(out))
+	}
+	return nil
+}
+
+// disarm stops an execution's kill timer, if it is still there.
+func (s *SystemdScope) disarm(ctx context.Context, executionID string) {
+	timer := s.KillUnit(executionID) + ".timer"
+	if p := s.show(ctx, timer); p != nil && p["LoadState"] == "loaded" {
+		_ = systemctl(ctx, "stop", timer)
+	}
 }
 
 // scopeArgs returns systemd-run's arguments for one execution.
@@ -413,14 +461,16 @@ func (s *SystemdScope) Recover(ctx context.Context, executionID string, h *Handl
 	return Recovered{Found: true, Termination: s.Stop(ctx, executionID, hd)}
 }
 
-// Release implements Containment: it stops and resets the scope, so a
-// failed one (the backstop's Result=timeout) is unloaded. Call it once the
+// Release implements Containment: it disarms the kill timer, and stops and
+// resets the scope, so a failed one (the backstop's Result=timeout) is
+// unloaded. Call it once the
 // end report was acknowledged. It succeeds only once the unit is not
 // loaded, or was reset.
 func (s *SystemdScope) Release(ctx context.Context, executionID string, h *Handle) error {
 	if h != nil && h.Kind == KindProcessGroup {
 		return nil
 	}
+	s.disarm(ctx, executionID)
 	unit := s.Unit(executionID)
 	if h != nil && h.Unit != "" {
 		unit = h.Unit

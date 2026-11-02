@@ -1456,27 +1456,34 @@ and updating the worker does not fix it. **Rules out:** a SQLite driver in
 providers' usage endpoints for plan windows; guessing a price, or pricing a
 model OpenCode itself prices; parsing terminal output for usage.
 
-## D-059 · 2026-10-30 · CI's TypeScript check runs the dashboard's browser tests
 
-Raised by #135's challenger: the ten Playwright tests in `apps/web/tests`
-ran only by hand, so a UI change could break one with every status green.
-The owner said to go ahead (30 Oct).
+## D-059 · 2026-10-31 · A TerminalSession records its role; the Home agent's requests stay in memory
 
-- **`task test:web:ui`** syncs a `web-ui` dependency group in the Python
-  workspace (`playwright` pinned, `websockets`), installs Chromium, builds
-  `apps/web` once with its defaults, and runs every `apps/web/tests/test_*_ui.py`
-  in turn. Each test points the build's `/api/v1` at its own mock, the
-  terminal test included (it needed its own build before).
-- **It runs inside the TypeScript check**, after `task test:web`, so branch
-  protection's five statuses stay as they are. `ro-ci-check` runs it only
-  when the branch's Taskfile has the target, as for `test:infra`.
-- **Chromium comes from Playwright's CDN** into `ro-ci-run`'s cache, which
-  is kept between runs: about a minute the first time, nothing after.
-- It adds about three minutes to the TypeScript check, well inside its
-  20 minutes.
+Made in H3 of the Home agent (D-046). The spec held requests and
+confirmations in memory and added no table, but the control plane must also
+know which session is the Home slot: to leave it out of one agent per
+folder, to allow one per worker, to take Home commands only from it, and to
+show it as Home after it ends.
 
-**Why:** UI work is now built and merged by Claude Code (D-037), and its
-browser tests catch what vitest cannot: layout at 390 px, real clicks, the
-terminal's copy and links. **Rules out:** a sixth required status (the
-owner would have to change branch protection); GitHub Actions (D-036);
-Playwright's Node runner, since the tests are Python.
+- **`terminal_sessions.role`** (migration 00008, `text NOT NULL DEFAULT ''`,
+  `CHECK (role IN ('', 'home'))`): `'home'` for the Home slot, `''` for main
+  and extra slots, which the tmux name tells apart as before. Set once from
+  the announce's `SessionRole`, in the same transaction as
+  `EnsureTerminalSession`; an announce for a live row with another role is
+  refused (`REFUSAL_INVALID`). A role of home is accepted only under the tmux
+  name `ro-home`, and only on a connection where both sides listed
+  `home_agent`: elsewhere the gateway clears it. No index.
+- **The Home agent's requests stay in memory,** like the owner's: an end
+  waits 5 minutes for the owner; what became of each request is kept an
+  hour (at most 64 per worker) for `request_status`. A control plane
+  restart forgets them, and `request_status` says it has no record.
+- **The worker's request id is the request's id.** An open's `treq_` from
+  the `HomeCommand` goes into `SessionStart`, so the session's
+  `start_request_id` names the Home agent's request.
+
+**Why:** the slot cannot be told from the tmux name alone (an older worker
+may have named an extra slot `ro-home`), and a role held only in memory
+would be lost for ended sessions at each control plane restart. A column
+fixed at creation is the smallest durable answer, as D-051's was.
+**Rules out:** a table for Home requests or confirmations; recognising the
+Home slot by tmux name; a ledger scan to find it.

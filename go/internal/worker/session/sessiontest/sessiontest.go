@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
 )
 
@@ -31,6 +32,7 @@ type Backend struct {
 	hold       chan []byte
 	capturing  chan struct{}
 	captureErr error
+	pane       pty.Pane
 }
 
 // NewBackend returns a fake whose Capture returns scrollback.
@@ -72,6 +74,24 @@ func (b *Backend) Capture(ctx context.Context, _ int) ([]byte, error) {
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
+}
+
+// SetPane sets what Pane answers.
+func (b *Backend) SetPane(p pty.Pane) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pane = p
+}
+
+// Pane implements session.PaneBackend: what SetPane set, or
+// session.ErrNoPane before.
+func (b *Backend) Pane(context.Context) (pty.Pane, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.pane.PID == 0 {
+		return pty.Pane{}, session.ErrNoPane
+	}
+	return b.pane, nil
 }
 
 // Alive implements session.Backend.

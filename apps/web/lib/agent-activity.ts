@@ -6,7 +6,7 @@
 import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 
 import { folderName } from "./agent-folders";
-import { formatAgentLabel } from "./agents";
+import { formatAgentLabel, homeLabel } from "./agents";
 import { describeRequest, refusalText } from "./terminal-commands";
 
 /**
@@ -28,20 +28,23 @@ export interface ActivityLine {
 
 const ms = (iso: string | null | undefined) => Date.parse(iso ?? "");
 
-function where(dir: string): string {
+function inFolder(dir: string): string {
   const name = folderName(dir);
   return name ? ` in ${name}` : "";
 }
 
 /**
- * Newest first. Only the browser starts extra tabs, and only the worker's
- * owner can, so a start there is "by you"; the main tab also starts on its
- * own with the worker, so its starts do not say who.
+ * Newest first. Extra tabs are started by the worker's owner from the
+ * browser, "by you", or by the Home agent (D-046), "by Home": `byHome`
+ * holds the start requests it made, as far as this browser has seen. The
+ * main tab also starts on its own with the worker, so its starts do not say
+ * who; nor does a Home tab the worker found running when it reconnected.
  */
 export function agentActivity(
   sessions: TerminalSession[],
   requests: TerminalRequest[],
   worker?: Worker | null,
+  byHome: ReadonlySet<string> = new Set(),
 ): ActivityLine[] {
   const lines: ActivityLine[] = [];
   const bySlot = new Map<string, TerminalSession[]>();
@@ -52,7 +55,10 @@ export function agentActivity(
     list.forEach((s, i) => {
       const prev = list[i - 1];
       const next = list[i + 1];
-      const agent = formatAgentLabel(s.agent_type);
+      const home = s.slot === "home";
+      const agent = home ? homeLabel(s.agent_type) : formatAgentLabel(s.agent_type);
+      // The Home tab always runs in the projects root.
+      const where = (dir: string) => (home ? "" : inFolder(dir));
       const startMs = ms(s.started_at);
       const replaced =
         prev?.ended_at != null && Math.abs(startMs - ms(prev.ended_at)) <= REPLACED_WITHIN_MS;
@@ -72,9 +78,15 @@ export function agentActivity(
           prev !== undefined &&
           prev.agent_type === s.agent_type &&
           prev.workspace_dir === s.workspace_dir;
-        text = `${agent} started${again ? " again" : ""}${where(s.workspace_dir)}${
-          s.slot === "extra" ? " by you" : ""
-        }`;
+        const by =
+          s.slot === "extra"
+            ? byHome.has(s.start_request_id)
+              ? " by Home"
+              : " by you"
+            : home && s.start_request_id
+              ? " by you"
+              : "";
+        text = `${agent} started${again ? " again" : ""}${where(s.workspace_dir)}${by}`;
       }
       lines.push({ key: `${s.id}:start`, atMs: startMs, text, tone: "info" });
 
@@ -95,12 +107,25 @@ export function agentActivity(
   }
 
   for (const r of requests) {
-    if (r.state !== "refused") continue;
     const session = sessions.find((s) => s.id === r.session_id);
+    if (r.state === "awaiting_owner") {
+      const ending = session
+        ? `${formatAgentLabel(session.agent_type)}${inFolder(session.workspace_dir)}`
+        : "an agent";
+      lines.push({
+        key: `${r.id}:asked`,
+        atMs: ms(r.at),
+        text: `Home asks to end ${ending}`,
+        ...(r.end_reason ? { detail: r.end_reason } : {}),
+        tone: "warning",
+      });
+      continue;
+    }
+    if (r.state !== "refused") continue;
     lines.push({
       key: `${r.id}:refused`,
       atMs: ms(r.at),
-      text: describeRequest(r, session).failed,
+      text: `${describeRequest(r, session).failed}${r.requested_by === "home" ? ", asked by Home" : ""}`,
       detail: refusalText(r),
       tone: "warning",
     });

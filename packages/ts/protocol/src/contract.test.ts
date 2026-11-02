@@ -108,7 +108,7 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
     expect(d.limits?.wallClockMs).toBe(1_800_000n);
     expect(d.limits?.tokenLimit).toBe(2_000_000n);
     expect(d.policy).toBe(executionV1.Policy.ASK);
-    expect(d.isolation).toBe(executionV1.Isolation.HOST);
+    expect(d.isolation).toBe(executionV1.Isolation.RUN_USER);
   });
 
   it("decodes ExecutionAccepted carrying the end report", () => {
@@ -157,7 +157,10 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
     const asked = worker("worker_message_approval_asked.binpb");
     if (asked.case !== "approvalAsked") throw new Error(`body ${asked.case}`);
     expect(asked.value.approvalId).toBe("approval_1");
-    expect(asked.value.options).toEqual([executionV1.Decision.ALLOW_ONCE, executionV1.Decision.DENY]);
+    expect(asked.value.options).toEqual([
+      executionV1.Decision.ALLOW_ONCE,
+      executionV1.Decision.DENY,
+    ]);
     expect(asked.value.expiresAfterMs).toBe(1_800_000n);
 
     const decided = controlPlane("control_plane_message_approval_decision.binpb");
@@ -189,7 +192,9 @@ describe("supervised runs contract (orchestrator.execution.v1)", () => {
   it("decodes the reconnect exchange", () => {
     const held = worker("worker_message_held_executions.binpb");
     if (held.case !== "heldExecutions") throw new Error(`body ${held.case}`);
-    expect(held.value.executions.map((h) => [h.executionId, h.lastSeq])).toEqual([[executionId, 17n]]);
+    expect(held.value.executions.map((h) => [h.executionId, h.lastSeq])).toEqual([
+      [executionId, 17n],
+    ]);
 
     const reply = controlPlane("control_plane_message_held_executions_reply.binpb");
     if (reply.case !== "heldExecutionsReply") throw new Error(`body ${reply.case}`);
@@ -275,7 +280,9 @@ describe("file browser contract (D-047)", () => {
     const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
     const again = toBinary(workerV1.WorkerMessageSchema, msg);
     if (msg.body.case === "filesReply" && msg.body.value.part !== 0) {
-      expect(equals(workerV1.WorkerMessageSchema, fromBinary(workerV1.WorkerMessageSchema, again), msg)).toBe(true);
+      expect(
+        equals(workerV1.WorkerMessageSchema, fromBinary(workerV1.WorkerMessageSchema, again), msg),
+      ).toBe(true);
       expect(again.length).toBe(bytes.length);
     } else {
       expect(again).toEqual(bytes);
@@ -320,14 +327,70 @@ describe("file browser contract (D-047)", () => {
     expect([l.git?.ahead, l.git?.hasUpstream]).toEqual([1, true]);
     expect([l.root, l.parent]).toEqual(["/home/ro-agent", "/home/ro-agent/projects"]);
     expect(
-      l.entries.map((e) => [e.name, e.kind, e.git, e.ignored, e.sensitive, e.outsideRoot, e.changedInside]),
+      l.entries.map((e) => [
+        e.name,
+        e.kind,
+        e.git,
+        e.ignored,
+        e.sensitive,
+        e.outsideRoot,
+        e.changedInside,
+      ]),
     ).toEqual([
-      ["node_modules", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, false, false, false],
-      ["src", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, true],
-      [".env", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, true, true, false, false],
-      ["caf\uFFFD.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, false, false],
-      ["README.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.MODIFIED, false, false, false, false],
-      ["shared", workerV1.DirectoryListing_Kind.SYMLINK, workerV1.DirectoryListing_GitState.UNSPECIFIED, false, false, true, false],
+      [
+        "node_modules",
+        workerV1.DirectoryListing_Kind.DIRECTORY,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+        true,
+        false,
+        false,
+        false,
+      ],
+      [
+        "src",
+        workerV1.DirectoryListing_Kind.DIRECTORY,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+        false,
+        false,
+        false,
+        true,
+      ],
+      [
+        ".env",
+        workerV1.DirectoryListing_Kind.FILE,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+        true,
+        true,
+        false,
+        false,
+      ],
+      [
+        "caf\uFFFD.txt",
+        workerV1.DirectoryListing_Kind.FILE,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+        false,
+        false,
+        false,
+        false,
+      ],
+      [
+        "README.md",
+        workerV1.DirectoryListing_Kind.FILE,
+        workerV1.DirectoryListing_GitState.MODIFIED,
+        false,
+        false,
+        false,
+        false,
+      ],
+      [
+        "shared",
+        workerV1.DirectoryListing_Kind.SYMLINK,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+        false,
+        false,
+        true,
+        false,
+      ],
     ]);
     expect(l.entries.map((e) => e.invalidName)).toEqual([false, false, false, true, false, false]);
     expect(l.entries[4]?.size).toBe(12n);
@@ -354,15 +417,36 @@ describe("file browser contract (D-047)", () => {
     expect(part.value.last).toBe(false);
     if (part.value.body.case !== "listing") throw new Error(`reply ${part.value.body.case}`);
     const l = part.value.body.value;
-    expect([l.git?.ahead, l.git?.behind, l.git?.hasUpstream, l.git?.unavailable]).toEqual([1, 3, true, false]);
+    expect([l.git?.ahead, l.git?.behind, l.git?.hasUpstream, l.git?.unavailable]).toEqual([
+      1,
+      3,
+      true,
+      false,
+    ]);
     expect(l.git?.branch).toBe("feature/checkout");
     expect(l.entries.map((e) => [e.name, e.kind, e.git])).toEqual([
-      ["assets", workerV1.DirectoryListing_Kind.DIRECTORY, workerV1.DirectoryListing_GitState.UNSPECIFIED],
+      [
+        "assets",
+        workerV1.DirectoryListing_Kind.DIRECTORY,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+      ],
       ["added.go", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.ADDED],
-      ["conflict.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.CONFLICTED],
-      ["events.sock", workerV1.DirectoryListing_Kind.OTHER, workerV1.DirectoryListing_GitState.UNSPECIFIED],
+      [
+        "conflict.txt",
+        workerV1.DirectoryListing_Kind.FILE,
+        workerV1.DirectoryListing_GitState.CONFLICTED,
+      ],
+      [
+        "events.sock",
+        workerV1.DirectoryListing_Kind.OTHER,
+        workerV1.DirectoryListing_GitState.UNSPECIFIED,
+      ],
       ["moved.md", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.RENAMED],
-      ["new.txt", workerV1.DirectoryListing_Kind.FILE, workerV1.DirectoryListing_GitState.UNTRACKED],
+      [
+        "new.txt",
+        workerV1.DirectoryListing_Kind.FILE,
+        workerV1.DirectoryListing_GitState.UNTRACKED,
+      ],
     ]);
   });
 
@@ -376,9 +460,14 @@ describe("file browser contract (D-047)", () => {
 
     const lastPart = worker("worker_message_files_reply_listing_last_part.binpb");
     if (lastPart.case !== "filesReply") throw new Error(`body ${lastPart.case}`);
-    if (lastPart.value.body.case !== "listing") throw new Error(`reply ${lastPart.value.body.case}`);
-    expect([lastPart.value.part, lastPart.value.last, lastPart.value.body.value.truncated]).toEqual([1, true, true]);
-    expect(lastPart.value.body.value.entries.map((e) => [e.name, e.size])).toEqual([["README.md", 12n]]);
+    if (lastPart.value.body.case !== "listing")
+      throw new Error(`reply ${lastPart.value.body.case}`);
+    expect([lastPart.value.part, lastPart.value.last, lastPart.value.body.value.truncated]).toEqual(
+      [1, true, true],
+    );
+    expect(lastPart.value.body.value.entries.map((e) => [e.name, e.size])).toEqual([
+      ["README.md", 12n],
+    ]);
 
     const binary = worker("worker_message_files_reply_content_binary.binpb");
     if (binary.case !== "filesReply") throw new Error(`body ${binary.case}`);
@@ -390,5 +479,85 @@ describe("file browser contract (D-047)", () => {
     if (error.case !== "filesReply") throw new Error(`body ${error.case}`);
     if (error.value.body.case !== "error") throw new Error(`reply ${error.value.body.case}`);
     expect(error.value.body.value.code).toBe(workerV1.FilesError_Code.INVALID_NAME);
+  });
+});
+
+describe("home agent contract (D-046)", () => {
+  function worker(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  function controlPlane(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    return msg.body;
+  }
+
+  it("decodes a hello with home_agent, the Home start and its announce", () => {
+    const hello = worker("worker_message_hello_home_agent.binpb");
+    if (hello.case !== "hello") throw new Error(`body ${hello.case}`);
+    expect(hello.value.capabilities?.features).toContain("home_agent");
+
+    const start = controlPlane("control_plane_message_session_start_home.binpb");
+    if (start.case !== "sessionStart") throw new Error(`body ${start.case}`);
+    expect([start.value.agentType, start.value.role, start.value.directory]).toEqual([
+      "claude-code",
+      workerV1.SessionRole.HOME,
+      "",
+    ]);
+
+    const announce = worker("worker_message_session_announce_home.binpb");
+    if (announce.case !== "sessionAnnounce") throw new Error(`body ${announce.case}`);
+    expect([announce.value.tmuxName, announce.value.workspaceDir, announce.value.role]).toEqual([
+      "ro-home",
+      "/home/ro-agent/projects",
+      workerV1.SessionRole.HOME,
+    ]);
+  });
+
+  it("decodes the three kinds of HomeCommand", () => {
+    const open = worker("worker_message_home_command_open.binpb");
+    if (open.case !== "homeCommand") throw new Error(`body ${open.case}`);
+    expect(open.value.homeSessionId).toBe("tsess_01j0000000000000000000home");
+    if (open.value.kind.case !== "open") throw new Error(`kind ${open.value.kind.case}`);
+    expect([open.value.kind.value.agentType, open.value.kind.value.directory]).toEqual([
+      "codex",
+      "~/projects/website",
+    ]);
+
+    const end = worker("worker_message_home_command_end.binpb");
+    if (end.case !== "homeCommand") throw new Error(`body ${end.case}`);
+    if (end.value.kind.case !== "end") throw new Error(`kind ${end.value.kind.case}`);
+    expect(end.value.kind.value.sessionId).toBe("tsess_01j00000000000000000000000");
+    expect(end.value.kind.value.reason).toBe("its task is done and its branch is pushed");
+
+    const status = worker("worker_message_home_command_status.binpb");
+    if (status.case !== "homeCommand") throw new Error(`body ${status.case}`);
+    if (status.value.kind.case !== "statusOf") throw new Error(`kind ${status.value.kind.case}`);
+    expect(status.value.kind.value).toBe("hreq_01j00000000000000000000001");
+  });
+
+  it("decodes HomeCommandResult: done, awaiting the owner, refused", () => {
+    const done = controlPlane("control_plane_message_home_command_result_done.binpb");
+    if (done.case !== "homeCommandResult") throw new Error(`body ${done.case}`);
+    expect([done.value.state, done.value.sessionId]).toEqual([
+      workerV1.HomeCommandResult_State.DONE,
+      "tsess_01j00000000000000000000001",
+    ]);
+
+    const waiting = controlPlane("control_plane_message_home_command_result_awaiting_owner.binpb");
+    if (waiting.case !== "homeCommandResult") throw new Error(`body ${waiting.case}`);
+    expect(waiting.value.state).toBe(workerV1.HomeCommandResult_State.AWAITING_OWNER);
+
+    const refused = controlPlane("control_plane_message_home_command_result_refused.binpb");
+    if (refused.case !== "homeCommandResult") throw new Error(`body ${refused.case}`);
+    expect([refused.value.state, refused.value.reason]).toEqual([
+      workerV1.HomeCommandResult_State.REFUSED,
+      "folder_in_use",
+    ]);
   });
 });

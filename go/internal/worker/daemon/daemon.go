@@ -32,6 +32,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/files"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/hometools"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
@@ -69,12 +70,18 @@ type Config struct {
 	MaxTerminals int
 	// LookPath finds an agent's program; nil means exec.LookPath. For tests.
 	LookPath func(string) (string, error)
+	// HomeWorker turns the Home tab on under RunWithBackend(s), as the path
+	// its agent would run as `ro-worker mcp` (D-046). With tmux the worker
+	// uses its own path and ignores this. For tests.
+	HomeWorker string
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
 	// Executions, if set, runs supervised executions, and the worker then
-	// lists managed_runs in its hello. Nil until the executor exists
-	// (supervised-runs plan, A6), so no worker advertises managed runs yet.
+	// lists managed_runs in its hello, and isolation_run_user if it has a
+	// RunUser() method that says so. Nil until the executor is wired to the
+	// connection (supervised-runs plan, A4), so no worker advertises managed
+	// runs yet.
 	Executions connection.Hooks
 	// AutoUpdate is false when RO_AUTO_UPDATE=off is set (D-033), which
 	// turns self-update off and locks it off: the dashboard's switch cannot
@@ -233,13 +240,21 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			return err
 		}
 		mcfg.List = func(ctx context.Context) ([]pty.SessionInfo, error) {
-			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir)
+			return pty.Tmux{}.ListSessions(ctx, slots.OptionAgent, slots.OptionDir, slots.OptionRole)
 		}
+		mcfg.HomeWorker = homeWorker(log)
 	} else {
 		mcfg.NewBackend = newBackend
 		if fi, err := os.Stat(cfg.Session.WorkspaceDir); err == nil && fi.IsDir() {
 			mcfg.Roots = projectRoots(cfg, log)
 		}
+		if cfg.HomeWorker != "" && hometools.Supported {
+			mcfg.HomeWorker = cfg.HomeWorker
+		}
+	}
+	if mcfg.HomeWorker != "" {
+		// The Home socket renews its token before each Home agent starts.
+		mcfg.HomeStarting = func() error { return hometools.RenewToken(cfg.StateDir) }
 	}
 	slotsRunner := session.NewManager(mcfg, log)
 	// The file browser (D-047) needs the folders it may show.
@@ -247,6 +262,20 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	if mcfg.Roots != nil {
 		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
 		defer func() { _ = fileBrowser.Close() }()
+	}
+	// The Home agent's tools (D-046): the socket its MCP server calls, and
+	// the commands it sends to the control plane.
+	var homeCommands *hometools.Commands
+	if mcfg.HomeWorker != "" && fileBrowser != nil {
+		homeCommands = hometools.NewCommands()
+		tools := &hometools.Tools{Slots: slotsRunner, Roots: *mcfg.Roots, Files: fileBrowser, Commands: homeCommands}
+		srv, err := hometools.Listen(cfg.StateDir, slotsRunner, tools, log)
+		if err != nil {
+			log.Warn("this worker offers no Home tab: its tools cannot listen", slog.Any("error", err))
+			homeCommands = nil
+		} else {
+			defer func() { _ = srv.Close() }()
+		}
 	}
 	cred, err := identity.LoadCredential(cfg.StateDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -288,8 +317,11 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		DisplayName:               cfg.DisplayName,
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
-			Agents:   reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
-			Features: helloFeatures(cfg.Executions != nil, fileBrowser != nil, cfg.Binary != "", canRestart(cfg)),
+			Agents: reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
+			Features: helloFeatures(can{
+				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
+				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
+			}),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
 			Resources:           &workerv1.WorkerResources{CpuCount: uint32(runtime.NumCPU())},
@@ -322,6 +354,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	}
 	if updates != nil {
 		connCfg.Updates = updates
+	}
+	if homeCommands != nil {
+		connCfg.Home = homeCommands
 	}
 	if canRestart(cfg) {
 		// Restart worker (D-057): refused during a supervised run, as an
@@ -444,25 +479,46 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 	return w.GetServerVersion()
 }
 
+// can is what this worker can do beyond its terminals and usage, as its
+// hello lists it.
+type can struct {
+	managedRuns, runUser, fileBrowser, updateControl, restart, home bool
+}
+
+// runsAsRunUser reports whether the executor can run agents as the run user
+// (executor.ProbeRunUser passed).
+func runsAsRunUser(h connection.Hooks) bool {
+	r, ok := h.(interface{ RunUser() bool })
+	return ok && r.RunUser()
+}
+
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
-// cannot run them, file_browser only with the folders it may show,
+// cannot run them, isolation_run_user with it once the run user's
+// self-check passed (D-049), file_browser only with the folders it may show,
 // update_control and auto_update_setting only with a binary it can replace
 // (D-056, D-057), worker_restart only where main can re-exec it (D-057),
-// and usage always: even a worker without CodeBurn says so (D-053).
-func helloFeatures(managedRuns, fileBrowser, updateControl, restart bool) []string {
+// home_agent only with the Home socket listening (D-046), and usage always:
+// even a worker without CodeBurn says so (D-053).
+func helloFeatures(c can) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
-	if managedRuns {
+	if c.managedRuns {
 		features = append(features, workerws.FeatureManagedRuns)
+		if c.runUser {
+			features = append(features, workerws.FeatureIsolationRunUser)
+		}
 	}
-	if fileBrowser {
+	if c.fileBrowser {
 		features = append(features, workerws.FeatureFileBrowser)
 	}
-	if updateControl {
+	if c.updateControl {
 		features = append(features, workerws.FeatureUpdateControl, workerws.FeatureAutoUpdateSetting)
 	}
-	if restart {
+	if c.restart {
 		features = append(features, workerws.FeatureWorkerRestart)
+	}
+	if c.home {
+		features = append(features, workerws.FeatureHomeAgent)
 	}
 	return features
 }
@@ -538,4 +594,22 @@ func (c Config) lookPath() func(string) (string, error) {
 		return c.LookPath
 	}
 	return exec.LookPath
+}
+
+// homeWorker is this binary's resolved path, which the Home agent runs as
+// `ro-worker mcp` (D-046), or "" when it cannot be found or the Home
+// socket's checks cannot run here: then the worker runs no Home slot.
+func homeWorker(log *slog.Logger) string {
+	if !hometools.Supported {
+		return ""
+	}
+	path, err := os.Executable()
+	if err == nil {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	if err != nil {
+		log.Warn("this worker cannot find its own path, so it runs no Home tab", slog.Any("error", err))
+		return ""
+	}
+	return path
 }

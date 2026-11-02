@@ -32,7 +32,10 @@
 # Run as root on Linux, the installer sets up an ordinary user for the agent
 # (RO_AGENT_USER, default ro-agent, no sudo), installs tmux, keeps that user's
 # services running after logout, and finishes the install as that user: the
-# agent never runs as root. RO_ALLOW_ROOT=1 installs for root instead.
+# agent never runs as root. RO_ALLOW_ROOT=1 installs for root instead. It
+# also creates the user supervised agents run as, ro-run, with
+# `ro-worker setup-run-user` (D-049); installed otherwise, run that later
+# with sudo.
 #
 # Settings (environment):
 #   RO_VERSION      a version such as v0.1.0 (default: the server's LATEST)
@@ -154,6 +157,26 @@ pkg_install() {
 	fi
 }
 
+# fetch_release DIR: download this release into DIR, check it against
+# SHA256SUMS and unpack it. Sets version and pkg; the binaries are then in
+# DIR/$pkg.
+fetch_release() {
+	version=${RO_VERSION:-$(curl -fsSL "$base/LATEST")} || fail "cannot read $base/LATEST"
+	case $version in v[0-9]*) ;; *) fail "unexpected version '$version'" ;; esac
+	pkg=remote-orchestrator_${version}_${os}_${arch}
+	curl -fsSL -o "$1/$pkg.tar.gz" "$base/$version/$pkg.tar.gz" || fail "download failed: $base/$version/$pkg.tar.gz"
+	curl -fsSL -o "$1/SHA256SUMS" "$base/$version/SHA256SUMS" || fail "cannot read SHA256SUMS"
+	want=$(awk -v f="$pkg.tar.gz" '$2 == f { print $1 }' "$1/SHA256SUMS")
+	[ -n "$want" ] || fail "$pkg.tar.gz is not in SHA256SUMS"
+	if has sha256sum; then
+		got=$(sha256sum "$1/$pkg.tar.gz" | awk '{print $1}')
+	else
+		got=$(shasum -a 256 "$1/$pkg.tar.gz" | awk '{print $1}')
+	fi
+	[ "$got" = "$want" ] || fail "checksum mismatch for $pkg.tar.gz"
+	tar -xzf "$1/$pkg.tar.gz" -C "$1"
+}
+
 # ---- 0. as root: hand over to an ordinary user ---------------------------------
 
 # The agent runs as the worker's user, so that user must not be root: one bad
@@ -180,6 +203,27 @@ if [ -n "$join" ] && [ "$(id -u)" = 0 ] && [ -z "${RO_ALLOW_ROOT:-}" ]; then
 	ok "tmux $(tmux -V 2>/dev/null | awk '{print $2}')"
 	home=$(getent passwd "$user" | cut -d: -f6)
 	uid=$(id -u "$user")
+	# Supervised agents run as another user, ro-run, which only root can
+	# create (D-049). Before linger starts the user's service manager, so the
+	# worker starts in the run group. ro-worker does it, from a copy root
+	# downloaded and checked: never one the user could have replaced.
+	step "Setting up the user supervised agents run as"
+	has sudo || pkg_install sudo >/dev/null 2>&1 || true
+	rtmp=$(mktemp -d)
+	fetch_release "$rtmp"
+	rc=0
+	out=$("$rtmp/$pkg/ro-worker" setup-run-user --worker-user "$user" 2>&1) || rc=$?
+	rm -rf "$rtmp"
+	if [ $rc = 0 ]; then
+		[ -z "$out" ] || say "$out" | sed 's/^/  /'
+		ok "supervised agents run as ro-run, apart from $user's files and sign-ins"
+	else
+		case $out in
+		*"unknown command"*) warn "this release cannot set up the run user yet" ;;
+		*) say "$out" | sed 's/^/    /' ;;
+		esac
+		warn "the worker works without it; supervised runs wait until: sudo ro-worker setup-run-user --worker-user $user"
+	fi
 	if has loginctl && loginctl enable-linger "$user" >/dev/null 2>&1; then
 		# Linger starts the user's service manager; wait for its bus.
 		i=0
@@ -225,8 +269,6 @@ fi
 # ---- 1. binaries -------------------------------------------------------------
 
 step "Installing ro and ro-worker"
-version=${RO_VERSION:-$(curl -fsSL "$base/LATEST")} || fail "cannot read $base/LATEST"
-case $version in v[0-9]*) ;; *) fail "unexpected version '$version'" ;; esac
 
 if [ -n "${RO_INSTALL_DIR:-}" ]; then
 	dir=$RO_INSTALL_DIR
@@ -236,23 +278,9 @@ else
 	dir=$HOME/.local/bin
 fi
 
-pkg=remote-orchestrator_${version}_${os}_${arch}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-
-curl -fsSL -o "$tmp/$pkg.tar.gz" "$base/$version/$pkg.tar.gz" || fail "download failed: $base/$version/$pkg.tar.gz"
-curl -fsSL -o "$tmp/SHA256SUMS" "$base/$version/SHA256SUMS" || fail "cannot read SHA256SUMS"
-
-want=$(awk -v f="$pkg.tar.gz" '$2 == f { print $1 }' "$tmp/SHA256SUMS")
-[ -n "$want" ] || fail "$pkg.tar.gz is not in SHA256SUMS"
-if has sha256sum; then
-	got=$(sha256sum "$tmp/$pkg.tar.gz" | awk '{print $1}')
-else
-	got=$(shasum -a 256 "$tmp/$pkg.tar.gz" | awk '{print $1}')
-fi
-[ "$got" = "$want" ] || fail "checksum mismatch for $pkg.tar.gz"
-
-tar -xzf "$tmp/$pkg.tar.gz" -C "$tmp"
+fetch_release "$tmp"
 mkdir -p "$dir"
 for b in ro ro-worker; do
 	# Install beside the old binary, then rename: a running ro-worker keeps

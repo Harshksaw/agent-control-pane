@@ -18,6 +18,9 @@ func serveCommands(t *testing.T, f *parallelFixture, accountID string) (string, 
 	mux.Handle("POST /api/v1/workers/{id}/terminals", signedIn(accountID, e.StartAgent))
 	mux.Handle("POST /api/v1/sessions/{id}/restart", signedIn(accountID, e.RestartSession))
 	mux.Handle("POST /api/v1/sessions/{id}/end", signedIn(accountID, e.EndSession))
+	mux.Handle("POST /api/v1/terminal-requests/{id}/allow", signedIn(accountID, e.AllowRequest))
+	mux.Handle("POST /api/v1/terminal-requests/{id}/deny", signedIn(accountID, e.DenyRequest))
+	mux.Handle("GET /api/v1/workers/{id}/sessions", signedIn(accountID, e.ListForWorker))
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	return srv.URL, e
@@ -43,10 +46,12 @@ func TestCommandRoutes(t *testing.T) {
 
 	code, ctype, body := postJSON(t, url+"/api/v1/workers/"+f.workerID+"/terminals", `{"agent_type":"codex","directory":"~/web"}`)
 	req, _ := body["request"].(map[string]any)
-	if code != http.StatusAccepted || ctype != "application/json" || req["kind"] != "start" || req["state"] != "pending" {
+	if code != http.StatusAccepted || ctype != "application/json" || req["kind"] != "start" || req["state"] != "pending" ||
+		req["requested_by"] != "owner" || req["end_reason"] != "" {
 		t.Fatalf("start = %d %s %v", code, ctype, body)
 	}
-	wantKeys := []string{"id", "kind", "agent_type", "directory", "session_id", "tmux_name", "state", "reason", "detail", "at"}
+	wantKeys := []string{"id", "kind", "agent_type", "directory", "session_id", "tmux_name", "state", "reason", "detail", "at",
+		"requested_by", "end_reason"}
 	if len(req) != len(wantKeys) {
 		t.Fatalf("request %v has keys other than %v; update the OpenAPI schema first", req, wantKeys)
 	}
@@ -54,7 +59,8 @@ func TestCommandRoutes(t *testing.T) {
 
 	// The worker read model shows it pending, and the limit while online.
 	wt := e.WorkerTerminals(f.workerID)
-	if len(wt.Requests) != 1 || wt.MaxTerminalSessions == nil || *wt.MaxTerminalSessions != 4 || wt.Projects != nil {
+	if len(wt.Requests) != 1 || wt.MaxTerminalSessions == nil || *wt.MaxTerminalSessions != 4 || wt.Projects != nil ||
+		wt.HomeAgent == nil || *wt.HomeAgent {
 		t.Fatalf("worker terminals = %+v", wt)
 	}
 

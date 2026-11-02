@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -530,5 +531,73 @@ func TestViewerFeaturesLeaveTheServerAlone(t *testing.T) {
 	out, _ := show.CombinedOutput()
 	if strings.Contains(string(out), "hyperlinks") {
 		t.Fatalf("server terminal-features = %q, want them untouched", out)
+	}
+}
+
+// Env reaches the program in a session the command creates, as a JSON value
+// with quotes and spaces, unchanged (the Home slot's OpenCode, D-046).
+func TestNewSessionArgsPassesEnvToTheProgram(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	tm.Env = []string{`RO_TEST_CONFIG={"mcp": {"a b": ["x", "y"]}}`}
+	_, args := tm.NewSessionArgs("/w", "claude", nil)
+	if i := slices.Index(args, "-e"); i < 0 || args[i+1] != tm.Env[0] || slices.Index(args, "claude") < i {
+		t.Fatalf("args = %q", args)
+	}
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", `printf 'env=%s\n' "$RO_TEST_CONFIG"; sleep 30`})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 200, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	readUntil(t, s, `env={"mcp": {"a b": ["x", "y"]}}`)
+}
+
+func TestCommandSafe(t *testing.T) {
+	for args, want := range map[string]bool{
+		"":           true,
+		"a b":        true,
+		"a;b":        true,
+		";":          false,
+		"brief;":     false,
+		"x\nbrief ;": false,
+	} {
+		list := strings.Split(args, "\n")
+		if args == "" {
+			list = nil
+		}
+		if got := pty.CommandSafe(list); got != want {
+			t.Errorf("CommandSafe(%q) = %v, want %v", list, got, want)
+		}
+	}
+}
+
+// Pane names the process tmux runs in the pane: the program itself, which
+// the Home socket's process check walks up to (D-046).
+func TestPaneNamesTheProgramTmuxRuns(t *testing.T) {
+	ctx := context.Background()
+	tm := testTmux(t)
+	if _, err := tm.Pane(ctx); err == nil {
+		t.Fatal("Pane found a session that does not exist")
+	}
+	pidFile := t.TempDir() + "/pid"
+	before := time.Now().Add(-time.Second).Truncate(time.Second)
+	prog, args := tm.NewSessionArgs(t.TempDir(), "sh", []string{"-c", "echo $$ > " + pidFile + " && exec sleep 30"})
+	s, err := pty.Start(ctx, pty.Spec{Prog: prog, Args: args, Cols: 100, Rows: 30})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer func() { _ = s.Close() }()
+	var want string
+	for deadline := time.Now().Add(5 * time.Second); want == "" && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		b, _ := os.ReadFile(pidFile)
+		want = strings.TrimSpace(string(b))
+	}
+	p, err := tm.Pane(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strconv.Itoa(p.PID) != want || p.Created.Before(before) || p.Created.After(time.Now()) {
+		t.Fatalf("Pane = %+v, want pid %s created after %v", p, want, before)
 	}
 }

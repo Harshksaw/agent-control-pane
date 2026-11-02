@@ -8,6 +8,13 @@ from typing import ClassVar as _ClassVar, Optional as _Optional, Union as _Union
 
 DESCRIPTOR: _descriptor.FileDescriptor
 
+class SessionRole(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+    __slots__ = ()
+    SESSION_ROLE_UNSPECIFIED: _ClassVar[SessionRole]
+    SESSION_ROLE_HOME: _ClassVar[SessionRole]
+SESSION_ROLE_UNSPECIFIED: SessionRole
+SESSION_ROLE_HOME: SessionRole
+
 class WorkerMessage(_message.Message):
     __slots__ = ()
     HELLO_FIELD_NUMBER: _ClassVar[int]
@@ -28,6 +35,7 @@ class WorkerMessage(_message.Message):
     UPDATE_STATUS_FIELD_NUMBER: _ClassVar[int]
     USAGE_REPORT_FIELD_NUMBER: _ClassVar[int]
     WORKER_RESTART_REPLY_FIELD_NUMBER: _ClassVar[int]
+    HOME_COMMAND_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -46,7 +54,8 @@ class WorkerMessage(_message.Message):
     update_status: UpdateStatus
     usage_report: UsageReport
     worker_restart_reply: WorkerRestartReply
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ...) -> None: ...
+    home_command: HomeCommand
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -67,6 +76,7 @@ class ControlPlaneMessage(_message.Message):
     FILES_REQUEST_FIELD_NUMBER: _ClassVar[int]
     UPDATE_COMMAND_FIELD_NUMBER: _ClassVar[int]
     WORKER_RESTART_FIELD_NUMBER: _ClassVar[int]
+    HOME_COMMAND_RESULT_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -84,7 +94,8 @@ class ControlPlaneMessage(_message.Message):
     files_request: FilesRequest
     update_command: UpdateCommand
     worker_restart: WorkerRestart
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ...) -> None: ...
+    home_command_result: HomeCommandResult
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -183,12 +194,14 @@ class SessionAnnounce(_message.Message):
     AGENT_TYPE_FIELD_NUMBER: _ClassVar[int]
     REPLACES_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     START_REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
     tmux_name: str
     workspace_dir: str
     agent_type: str
     replaces_session_id: str
     start_request_id: str
-    def __init__(self, tmux_name: _Optional[str] = ..., workspace_dir: _Optional[str] = ..., agent_type: _Optional[str] = ..., replaces_session_id: _Optional[str] = ..., start_request_id: _Optional[str] = ...) -> None: ...
+    role: SessionRole
+    def __init__(self, tmux_name: _Optional[str] = ..., workspace_dir: _Optional[str] = ..., agent_type: _Optional[str] = ..., replaces_session_id: _Optional[str] = ..., start_request_id: _Optional[str] = ..., role: _Optional[_Union[SessionRole, str]] = ...) -> None: ...
 
 class SessionAssigned(_message.Message):
     __slots__ = ()
@@ -291,12 +304,14 @@ class SessionStart(_message.Message):
     TMUX_NAME_FIELD_NUMBER: _ClassVar[int]
     REPLACES_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     DIRECTORY_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     agent_type: str
     tmux_name: str
     replaces_session_id: str
     directory: str
-    def __init__(self, request_id: _Optional[str] = ..., agent_type: _Optional[str] = ..., tmux_name: _Optional[str] = ..., replaces_session_id: _Optional[str] = ..., directory: _Optional[str] = ...) -> None: ...
+    role: SessionRole
+    def __init__(self, request_id: _Optional[str] = ..., agent_type: _Optional[str] = ..., tmux_name: _Optional[str] = ..., replaces_session_id: _Optional[str] = ..., directory: _Optional[str] = ..., role: _Optional[_Union[SessionRole, str]] = ...) -> None: ...
 
 class SessionEnd(_message.Message):
     __slots__ = ()
@@ -680,3 +695,63 @@ class UsageReport(_message.Message):
     agents: _containers.RepeatedCompositeFieldContainer[UsageReport.AgentUsage]
     detail: str
     def __init__(self, status: _Optional[_Union[UsageReport.Status, str]] = ..., reader: _Optional[str] = ..., reader_version: _Optional[str] = ..., collected_unix_ms: _Optional[int] = ..., day: _Optional[str] = ..., agents: _Optional[_Iterable[_Union[UsageReport.AgentUsage, _Mapping]]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class HomeCommand(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    HOME_SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    OPEN_FIELD_NUMBER: _ClassVar[int]
+    END_FIELD_NUMBER: _ClassVar[int]
+    STATUS_OF_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    home_session_id: str
+    open: OpenAgent
+    end: EndAgent
+    status_of: str
+    def __init__(self, request_id: _Optional[str] = ..., home_session_id: _Optional[str] = ..., open: _Optional[_Union[OpenAgent, _Mapping]] = ..., end: _Optional[_Union[EndAgent, _Mapping]] = ..., status_of: _Optional[str] = ...) -> None: ...
+
+class OpenAgent(_message.Message):
+    __slots__ = ()
+    AGENT_TYPE_FIELD_NUMBER: _ClassVar[int]
+    DIRECTORY_FIELD_NUMBER: _ClassVar[int]
+    agent_type: str
+    directory: str
+    def __init__(self, agent_type: _Optional[str] = ..., directory: _Optional[str] = ...) -> None: ...
+
+class EndAgent(_message.Message):
+    __slots__ = ()
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    reason: str
+    def __init__(self, session_id: _Optional[str] = ..., reason: _Optional[str] = ...) -> None: ...
+
+class HomeCommandResult(_message.Message):
+    __slots__ = ()
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[HomeCommandResult.State]
+        STATE_PENDING: _ClassVar[HomeCommandResult.State]
+        STATE_AWAITING_OWNER: _ClassVar[HomeCommandResult.State]
+        STATE_DONE: _ClassVar[HomeCommandResult.State]
+        STATE_REFUSED: _ClassVar[HomeCommandResult.State]
+        STATE_DENIED: _ClassVar[HomeCommandResult.State]
+        STATE_EXPIRED: _ClassVar[HomeCommandResult.State]
+    STATE_UNSPECIFIED: HomeCommandResult.State
+    STATE_PENDING: HomeCommandResult.State
+    STATE_AWAITING_OWNER: HomeCommandResult.State
+    STATE_DONE: HomeCommandResult.State
+    STATE_REFUSED: HomeCommandResult.State
+    STATE_DENIED: HomeCommandResult.State
+    STATE_EXPIRED: HomeCommandResult.State
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    state: HomeCommandResult.State
+    reason: str
+    detail: str
+    session_id: str
+    def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[HomeCommandResult.State, str]] = ..., reason: _Optional[str] = ..., detail: _Optional[str] = ..., session_id: _Optional[str] = ...) -> None: ...

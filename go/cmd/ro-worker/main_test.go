@@ -3,6 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -27,5 +30,26 @@ func TestJoinNeedsAServer(t *testing.T) {
 		if err := run(args); err == nil || !strings.Contains(err.Error(), "usage: ro-worker join") {
 			t.Errorf("%v: err = %v, want the usage", args, err)
 		}
+	}
+}
+
+// mcp needs the worker's state directory, absolute: the Home tab passes it.
+func TestMCPNeedsAnAbsoluteStateDir(t *testing.T) {
+	for _, args := range [][]string{{"mcp"}, {"mcp", "--state-dir", "state"}, {"mcp", "--state-dir", "/s", "extra"}} {
+		if err := run(args); err == nil || !strings.Contains(err.Error(), "usage: ro-worker mcp") {
+			t.Errorf("%v: err = %v, want the usage", args, err)
+		}
+	}
+}
+
+func TestSetupRunUserNeedsRootAndNoStrayArguments(t *testing.T) {
+	if err := setupRunUser([]string{"ro-agent"}, io.Discard); err == nil || !strings.Contains(err.Error(), "usage") {
+		t.Fatalf("a stray argument: %v", err)
+	}
+	if runtime.GOOS != "linux" || os.Geteuid() == 0 {
+		t.Skip("checks the refusal of a non-root user on Linux")
+	}
+	if err := setupRunUser([]string{"--worker-user", "ro-agent"}, io.Discard); err == nil || !strings.Contains(err.Error(), "as root") {
+		t.Fatalf("not root: %v", err)
 	}
 }

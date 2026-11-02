@@ -35,6 +35,8 @@ const request = (over: Partial<TerminalRequest>): TerminalRequest => ({
   reason: "",
   detail: "",
   at: "2026-10-24T10:05:00Z",
+  requested_by: "owner",
+  end_reason: "",
   ...over,
 });
 
@@ -125,6 +127,12 @@ describe("folderInUse", () => {
   it("ignores ended sessions and the session being changed", () => {
     expect(folderInUse("/home/me/projects/shop-api", [session({ status: "exited" })])).toBeNull();
     expect(folderInUse("/home/me/projects/shop-api", live, "tsess_a")).toBeNull();
+  });
+
+  it("ignores the Home tab, which runs around every folder (D-046)", () => {
+    const home = session({ id: "tsess_h", slot: "home", workspace_dir: "/home/me/projects" });
+    expect(folderInUse("/home/me/projects/website", [home])).toBeNull();
+    expect(folderInUse("/home/me/projects", [home])).toBeNull();
   });
 });
 

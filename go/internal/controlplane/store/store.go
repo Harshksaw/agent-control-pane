@@ -177,9 +177,15 @@ type TerminalSessionRecord struct {
 	// announce created the row, or "" for a main session, one found on
 	// reconnect, or a row older than D-051. Fixed when the row is created.
 	StartRequestID string
-	StartedAt      time.Time
-	EndedAt        *time.Time
+	// Role is RoleHome for the Home slot (D-046), else "": a main or extra
+	// slot, which TmuxName tells apart. Fixed when the row is created.
+	Role      string
+	StartedAt time.Time
+	EndedAt   *time.Time
 }
+
+// RoleHome is TerminalSessionRecord.Role for the Home slot.
+const RoleHome = "home"
 
 // Live reports whether the session has not ended.
 func (r TerminalSessionRecord) Live() bool { return r.EndedAt == nil }
@@ -242,9 +248,9 @@ type Tx interface {
 	// EnsureTerminalSession returns the live session for cs.WorkerID and
 	// cs.TmuxName if one exists, otherwise inserts cs. It reports whether a
 	// row was created. A live row is returned as stored and cs never changes
-	// it, so its StartRequestID stays the one that created it (D-051). The
-	// worker must exist. Implementations must serialise concurrent calls for
-	// the same (worker, tmux name) until the transaction ends.
+	// it, so its StartRequestID (D-051) and Role stay the ones that created
+	// it. The worker must exist. Implementations must serialise concurrent
+	// calls for the same (worker, tmux name) until the transaction ends.
 	EnsureTerminalSession(ctx context.Context, cs TerminalSessionRecord) (TerminalSessionRecord, bool, error)
 	// EndTerminalSession marks a live terminal session ended. Ending an ended
 	// or unknown session is an error wrapping ErrNotFound.

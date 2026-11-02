@@ -56,6 +56,8 @@ export function AgentTabMenu({
 }: AgentTabMenuProps) {
   const busy = tab.pending ? "A request for this tab is in progress" : null;
   const live = tab.state === "live";
+  // The Home tab always runs in the projects root (D-046).
+  const home = tab.slot === "home";
   return (
     <Menu
       label={`${tabLabel(tab)} actions`}
@@ -100,14 +102,16 @@ export function AgentTabMenu({
               </MenuItem>
             ))}
           </MenuSub>
-          <MenuItem
-            icon={<FolderOpen />}
-            disabledReason={busy}
-            data-testid="agent-menu-change-folder"
-            onSelect={onChangeFolder}
-          >
-            Change folder…
-          </MenuItem>
+          {!home && (
+            <MenuItem
+              icon={<FolderOpen />}
+              disabledReason={busy}
+              data-testid="agent-menu-change-folder"
+              onSelect={onChangeFolder}
+            >
+              Change folder…
+            </MenuItem>
+          )}
           <MenuItem
             icon={<RotateCcw />}
             disabledReason={busy}
@@ -134,19 +138,21 @@ export function AgentTabMenu({
             disabledReason={busy ?? startAgainBlocked}
             data-testid="agent-menu-start-again"
             onSelect={onStartAgain}
-            hint={`${formatAgentLabel(tab.agentType)}, same folder`}
+            hint={`${formatAgentLabel(tab.agentType)}${home ? "" : ", same folder"}`}
           >
             Start again
           </MenuItem>
-          <MenuItem
-            icon={<ArrowLeftRight />}
-            disabledReason={busy}
-            data-testid="agent-menu-choose"
-            onSelect={onChoose}
-          >
-            Choose agent and folder…
-          </MenuItem>
-          {tab.slot === "extra" && (
+          {!home && (
+            <MenuItem
+              icon={<ArrowLeftRight />}
+              disabledReason={busy}
+              data-testid="agent-menu-choose"
+              onSelect={onChoose}
+            >
+              Choose agent and folder…
+            </MenuItem>
+          )}
+          {tab.slot !== "main" && (
             <>
               <MenuSeparator />
               <MenuItem icon={<X />} data-testid="agent-menu-close" onSelect={onClose}>

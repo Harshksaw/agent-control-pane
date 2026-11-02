@@ -125,6 +125,8 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
 		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
 		a.Handle("POST /api/v1/workers/{id}/terminals/end-all", need(d.Terminals.EndAll))
+		a.Handle("POST /api/v1/terminal-requests/{id}/allow", need(d.Terminals.AllowRequest))
+		a.Handle("POST /api/v1/terminal-requests/{id}/deny", need(d.Terminals.DenyRequest))
 	}
 	if d.Updates != nil {
 		a.Handle("POST /api/v1/workers/{id}/update/check", need(d.Updates.Check))

@@ -2,6 +2,6 @@
 // state is reported by commit, never by copying files into the control plane.
 //
 // worktree.go gives each execution its own worktree on its own branch
-// (design §7, host isolation). Clone (container isolation), commit and diff
-// are not implemented yet.
+// (design §7, host isolation). clone.go prepares the run user's clone and
+// fetches its branch back (D-049). Commit and diff are not implemented yet.
 package git

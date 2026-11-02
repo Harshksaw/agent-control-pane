@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
@@ -53,6 +54,9 @@ type Outbound struct {
 	// Set before the connection is admitted, and never changed after.
 	instanceID  string // the hello's instance_id; "" from older workers
 	managedRuns bool   // both sides listed managed_runs
+	// runUser: managed runs, and the worker listed isolation_run_user
+	// (D-049).
+	runUser bool
 	// parallel: both sides listed parallel_terminals (D-035), with the
 	// worker's max_terminal_sessions.
 	parallel     bool
@@ -64,6 +68,8 @@ type Outbound struct {
 	autoUpdateSetting bool
 	restart           bool
 	usage             bool // both sides listed usage (D-053)
+	// home: both listed parallel_terminals and home_agent (D-046).
+	home bool
 	// agents are the agent_type values the hello listed, which a usage
 	// report may be about.
 	agents []string
@@ -280,8 +286,22 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		return 0, ErrFeatureNotNegotiated
 	}
 	switch msg.GetBody().(type) {
+	case *workerv1.ControlPlaneMessage_ExecutionDispatch:
+		// Only a worker whose run user's self-check passed runs an agent as
+		// it; any other would refuse, or not know the value (D-049).
+		if msg.GetExecutionDispatch().GetIsolation() == executionv1.Isolation_ISOLATION_RUN_USER && !o.runUser {
+			return 0, ErrFeatureNotNegotiated
+		}
 	case *workerv1.ControlPlaneMessage_SessionStart, *workerv1.ControlPlaneMessage_SessionEnd:
 		if !o.parallel {
+			return 0, ErrFeatureNotNegotiated
+		}
+		// An older worker would start an extra slot (D-046).
+		if msg.GetSessionStart().GetRole() != workerv1.SessionRole_SESSION_ROLE_UNSPECIFIED && !o.home {
+			return 0, ErrFeatureNotNegotiated
+		}
+	case *workerv1.ControlPlaneMessage_HomeCommandResult:
+		if !o.home {
 			return 0, ErrFeatureNotNegotiated
 		}
 	case *workerv1.ControlPlaneMessage_FilesRequest:
@@ -320,6 +340,31 @@ func (r *Registry) Terminals(workerID string) (connected, parallel bool, max uin
 		return false, false, 0
 	}
 	return true, o.parallel, o.maxTerminals
+}
+
+// RunUser reports whether the worker is connected and can run supervised
+// agents as its run user: it negotiated managed_runs and listed
+// isolation_run_user (D-049).
+func (r *Registry) RunUser(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.runUser
+}
+
+// Home reports whether the worker is connected and negotiated home_agent
+// (D-046).
+func (r *Registry) Home(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.home
 }
 
 // Files reports whether the worker is connected and negotiated the file

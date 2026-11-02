@@ -126,6 +126,8 @@ export interface ApiClient {
    * listWorkerSessions, or a refusal in the worker's terminal_requests.
    * ApiError 409/422 carry problem.code (worker_offline, not_supported, busy,
    * limit_reached, folder_in_use, agent_not_installed, invalid_directory).
+   * With role "home" it starts the worker's Home tab (D-046) in its projects
+   * root, ignoring directory; a second one is 409 home_exists.
    */
   startTerminal(workerId: string, req: TerminalStart, init?: RequestInit): Promise<TerminalRequest>;
   /** Changes, restarts or starts again a tab's agent; the conversation ends, the files stay. */
@@ -200,6 +202,15 @@ export interface ApiClient {
    * nothing.
    */
   endAllTerminals(workerId: string, init?: RequestInit): Promise<EndAllResult>;
+  /**
+   * Allows the Home agent's request to end an agent (D-046), one in the
+   * worker's terminal_requests with state awaiting_owner. Resolves once the
+   * end is sent, with the request, now pending. ApiError 409 not_awaiting:
+   * it was answered, expired after 5 minutes, or its agent ended first.
+   */
+  allowTerminalRequest(requestId: string, init?: RequestInit): Promise<TerminalRequest>;
+  /** Keeps the agent instead; resolves with the request, now denied. */
+  denyTerminalRequest(requestId: string, init?: RequestInit): Promise<TerminalRequest>;
 }
 
 export function createApiClient({
@@ -367,5 +378,21 @@ export function createApiClient({
         undefined,
         init,
       ),
+    allowTerminalRequest: async (requestId, init) =>
+      (
+        await post<{ request: TerminalRequest }>(
+          `/api/v1/terminal-requests/${encodeURIComponent(requestId)}/allow`,
+          undefined,
+          init,
+        )
+      ).request,
+    denyTerminalRequest: async (requestId, init) =>
+      (
+        await post<{ request: TerminalRequest }>(
+          `/api/v1/terminal-requests/${encodeURIComponent(requestId)}/deny`,
+          undefined,
+          init,
+        )
+      ).request,
   };
 }

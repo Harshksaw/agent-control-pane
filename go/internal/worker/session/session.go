@@ -94,6 +94,10 @@ type Config struct {
 	// runs (D-035). Off only for a running session that recorded nothing,
 	// whose agent the worker cannot know.
 	Record bool
+	// Home makes this the Home slot (D-046): the agent starts with the Home
+	// tools and brief, the session records slots.OptionRole, and the
+	// announce carries SESSION_ROLE_HOME. Nil for main and extra slots.
+	Home *agents.HomeLaunch
 }
 
 // Terminal is one client attached to the session: in production a pty whose
@@ -196,16 +200,21 @@ func New(cfg Config, log *slog.Logger) (*Runtime, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	adapter, _ := agents.Get(cfg.Agent)
-	prog, args := adapter.AgentCommand()
+	prog, args, env, err := cfg.command()
+	if err != nil {
+		return nil, err
+	}
 	b := &TmuxBackend{
-		Tmux: pty.Tmux{Session: cfg.TmuxSession, HistoryLimit: cfg.HistoryLimit},
+		Tmux: pty.Tmux{Session: cfg.TmuxSession, HistoryLimit: cfg.HistoryLimit, Env: env},
 		Dir:  cfg.WorkspaceDir, Prog: prog, Args: args, Log: log,
 	}
 	if cfg.Record {
 		b.Options = []pty.UserOption{
 			{Name: slots.OptionAgent, Value: cfg.Agent},
 			{Name: slots.OptionDir, Value: cfg.WorkspaceDir},
+		}
+		if cfg.Home != nil {
+			b.Options = append(b.Options, pty.UserOption{Name: slots.OptionRole, Value: slots.RoleHome})
 		}
 	}
 	return NewWithBackend(cfg, log, b), nil
@@ -236,7 +245,36 @@ func (cfg Config) Validate() error {
 	if cfg.HistoryLimit < 0 || cfg.SnapshotLines < 0 {
 		return errors.New("RO_TMUX_HISTORY_LIMIT and RO_SNAPSHOT_LINES must not be negative")
 	}
+	if cfg.Home != nil {
+		if _, _, _, err := cfg.command(); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+// command is what the slot's tmux session runs: the adapter's program, or
+// for the Home slot its Home command (D-046).
+func (cfg Config) command() (prog string, args, env []string, err error) {
+	adapter, err := agents.Get(cfg.Agent)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	if cfg.Home == nil {
+		prog, args = adapter.AgentCommand()
+		return prog, args, nil, nil
+	}
+	launcher, ok := adapter.(agents.HomeLauncher)
+	if !ok {
+		return "", nil, nil, fmt.Errorf("%s cannot run as the Home agent", cfg.Agent)
+	}
+	if prog, args, env, err = launcher.HomeCommand(*cfg.Home); err != nil {
+		return "", nil, nil, err
+	}
+	if !pty.CommandSafe(args) || !pty.CommandSafe(env) {
+		return "", nil, nil, errors.New("the Home command has an argument ending in \";\", which tmux would cut")
+	}
+	return prog, args, env, nil
 }
 
 // NewWithBackend returns a runtime on any backend. cfg is used as given: the
@@ -306,6 +344,18 @@ func (b *TmuxBackend) Alive(ctx context.Context) bool { return b.Tmux.Exists(ctx
 
 // Kill ends the tmux session.
 func (b *TmuxBackend) Kill(ctx context.Context) error { return b.Tmux.Kill(ctx) }
+
+// Pane names the process tmux runs in the session's pane (PaneBackend).
+func (b *TmuxBackend) Pane(ctx context.Context) (pty.Pane, error) { return b.Tmux.Pane(ctx) }
+
+// PaneBackend is a Backend that can name the process running in its pane:
+// tmux can, a test's fake may.
+type PaneBackend interface {
+	Pane(ctx context.Context) (pty.Pane, error)
+}
+
+// ErrNoPane means the backend cannot name the process in its pane.
+var ErrNoPane = errors.New("this terminal cannot name the process in its pane")
 
 // Start attaches to the session (creating it if needed) and starts
 // streaming. Call it once, before connection.Run. ctx bounds startup only;
@@ -518,6 +568,30 @@ func (r *Runtime) Live() bool {
 	return r.started && r.state != workerv1.SessionStatus_STATE_EXITED
 }
 
+// Pane names the process running in the slot's pane, and when its session
+// was created.
+func (r *Runtime) Pane(ctx context.Context) (pty.Pane, error) {
+	if b, ok := r.backend.(PaneBackend); ok {
+		return b.Pane(ctx)
+	}
+	return pty.Pane{}, ErrNoPane
+}
+
+// Activity is the agent's state and when it last wrote to its terminal
+// (zero before it has).
+func (r *Runtime) Activity() (workerv1.SessionStatus_State, time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.state, r.lastOutput
+}
+
+func (cfg Config) role() workerv1.SessionRole {
+	if cfg.Home != nil {
+		return workerv1.SessionRole_SESSION_ROLE_HOME
+	}
+	return workerv1.SessionRole_SESSION_ROLE_UNSPECIFIED
+}
+
 // Slot is the agent and folder this runtime runs.
 func (r *Runtime) Slot() slots.Slot {
 	return slots.Slot{Agent: r.cfg.Agent, Dir: r.cfg.WorkspaceDir}
@@ -590,7 +664,7 @@ func (r *Runtime) Connected(features []string, send func(*workerv1.WorkerMessage
 	}
 	if !send(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_SessionAnnounce{SessionAnnounce: &workerv1.SessionAnnounce{
 		TmuxName: r.cfg.TmuxSession, WorkspaceDir: r.cfg.WorkspaceDir, AgentType: r.cfg.Agent,
-		ReplacesSessionId: r.replaces, StartRequestId: r.startRequest,
+		ReplacesSessionId: r.replaces, StartRequestId: r.startRequest, Role: r.cfg.role(),
 	}}}) {
 		r.log.Warn("control queue full; session announce not sent")
 	}

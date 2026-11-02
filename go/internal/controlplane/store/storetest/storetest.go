@@ -39,6 +39,7 @@ func Run(t *testing.T, newStore func(t *testing.T) store.Store) {
 		"TerminalSessionKeepsTheRequestThatStartedIt":  testTerminalSessionStartRequest,
 		"TerminalSessionMainHasNoStartRequest":         testTerminalSessionNoStartRequest,
 		"TerminalSessionStartRequestIsWellFormed":      testTerminalSessionBadStartRequest,
+		"TerminalSessionKeepsItsRole":                  testTerminalSessionRole,
 		"WorkerNameAndIconBelongToTheOwner":            testWorkerNameAndIcon,
 		"SetWorkerNameOrIconNeedsAKnownWorker":         testSetWorkerAppearanceUnknown,
 		"WorkerTagsAndNotesBelongToTheOwner":           testWorkerTagsAndNotes,
@@ -682,5 +683,53 @@ func testTerminalSessionBadStartRequest(t *testing.T, s store.Store) {
 	}
 	if list, err := s.ListTerminalSessions(ctx, w.ID); err != nil || len(list) != 0 {
 		t.Fatalf("list = %+v, %v; want no rows", list, err)
+	}
+}
+
+// A session keeps the role it was created with (D-046): "home" or "", and
+// nothing else.
+func testTerminalSessionRole(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	w := newWorker(t0)
+	tx(t, s, func(tx store.Tx) error { _, err := tx.UpsertWorker(ctx, w); return err })
+
+	home := newTerminalSession(w.ID, t0)
+	home.TmuxName, home.Role = "ro-home", store.RoleHome
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, home)
+		if err == nil && (!created || got.Role != store.RoleHome) {
+			t.Errorf("create = %+v, created %v; want role home", got, created)
+		}
+		return err
+	})
+	again := newTerminalSession(w.ID, t0.Add(time.Minute))
+	again.TmuxName = "ro-home"
+	tx(t, s, func(tx store.Tx) error {
+		got, created, err := tx.EnsureTerminalSession(ctx, again)
+		if err == nil && (created || got.ID != home.ID || got.Role != store.RoleHome) {
+			t.Errorf("ensure with no role = %+v, created %v; want row %s, still home", got, created, home.ID)
+		}
+		return err
+	})
+	main := newTerminalSession(w.ID, t0)
+	tx(t, s, func(tx store.Tx) error { _, _, err := tx.EnsureTerminalSession(ctx, main); return err })
+
+	if got, err := s.GetTerminalSession(ctx, home.ID); err != nil || got.Role != store.RoleHome {
+		t.Fatalf("get = %+v, %v; want role home", got, err)
+	}
+	list, err := s.ListTerminalSessions(ctx, w.ID)
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	for _, r := range list {
+		if want := map[string]string{home.ID: store.RoleHome, main.ID: ""}[r.ID]; r.Role != want {
+			t.Errorf("listed %s with role %q, want %q", r.ID, r.Role, want)
+		}
+	}
+
+	bad := newTerminalSession(w.ID, t0)
+	bad.TmuxName, bad.Role = "ro-abcd", "main"
+	if err := s.InTx(ctx, func(tx store.Tx) error { _, _, err := tx.EnsureTerminalSession(ctx, bad); return err }); err == nil {
+		t.Fatal("ensure with role \"main\": err = nil")
 	}
 }

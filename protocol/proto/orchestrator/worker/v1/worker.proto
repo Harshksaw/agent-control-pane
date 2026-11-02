@@ -47,6 +47,9 @@ message WorkerMessage {
     // Worker restart (D-057). Sent only on a connection where the hello and
     // the welcome both listed "worker_restart".
     WorkerRestartReply worker_restart_reply = 18;
+    // Home agent (D-046). Sent only on a connection where the hello and the
+    // welcome both listed "home_agent".
+    HomeCommand home_command = 19;
   }
 }
 
@@ -80,6 +83,9 @@ message ControlPlaneMessage {
     // Worker restart (D-057). Sent only on a connection where the hello and
     // the welcome both listed "worker_restart".
     WorkerRestart worker_restart = 17;
+    // Home agent (D-046). Sent only on a connection where the hello and the
+    // welcome both listed "home_agent".
+    HomeCommandResult home_command_result = 18;
   }
 }
 
@@ -205,6 +211,10 @@ message SessionAnnounce {
   string replaces_session_id = 4;
   // The SessionStart that started this session, if any.
   string start_request_id = 5;
+  // SESSION_ROLE_HOME for the Home slot (D-046), which the worker records in
+  // tmux as @ro_role. Unspecified for main and extra slots, told apart by
+  // tmux_name as before.
+  SessionRole role = 6;
 }
 
 // Reply to SessionAnnounce. Either session_id is set, or refusal says why the
@@ -300,6 +310,21 @@ message SessionStart {
   // The folder: absolute, or starting "~/". Empty keeps the slot's folder,
   // and is invalid for a new slot.
   string directory = 5;
+  // SESSION_ROLE_HOME starts the Home slot (D-046): one per worker, always
+  // in the projects root, so directory is ignored, and tmux_name is empty or
+  // the Home slot's own. Sent only on a connection where the hello and the
+  // welcome both listed "home_agent"; a worker without it starts a main or
+  // extra slot, as before.
+  SessionRole role = 6;
+}
+
+// Which kind of slot a session runs in.
+enum SessionRole {
+  // A main or extra slot, told apart by tmux name, as before D-046.
+  SESSION_ROLE_UNSPECIFIED = 0;
+  // The Home slot (D-046): the owner's agent in the projects root, with Run
+  // Control's Home tools. Exempt from one agent per folder.
+  SESSION_ROLE_HOME = 1;
 }
 
 // Ends a slot's live session. Files are not touched.
@@ -715,5 +740,75 @@ message UsageReport {
     double used_pct = 2;
     // 0 when the reader gives no reset time.
     int64 resets_at_unix_ms = 3;
+  }
+}
+
+// Home agent (D-046): the Home agent asks, through the tools `ro-worker mcp`
+// gives it, to open an agent or to end one. The worker sends each ask here;
+// the control plane checks it as it checks the owner's own requests
+// (ownership, the agent limit, one agent per folder, installed agents),
+// records it as made by the Home agent, and answers with a
+// HomeCommandResult carrying the same request_id. Ending an agent waits for
+// the owner's click in the dashboard; opening one does not. At most one
+// command is pending per worker, and at most 10 a minute. Listed as the
+// feature "home_agent" in the hello and the welcome.
+message HomeCommand {
+  // Made by the worker, unique on the connection. The answer carries it.
+  string request_id = 1;
+  // The Home slot's session, as announced. The control plane refuses a
+  // command from any other session.
+  string home_session_id = 2;
+  oneof kind {
+    OpenAgent open = 3;
+    EndAgent end = 4;
+    // The request_id of an earlier open or end: its state now.
+    string status_of = 5;
+  }
+}
+
+// Open an agent in a project: a new tab appears in the dashboard, with no
+// prompt typed into it.
+message OpenAgent {
+  // Adapter name, e.g. "codex".
+  string agent_type = 1;
+  // The folder: absolute, or starting "~/", as in SessionStart.
+  string directory = 2;
+}
+
+// End an agent's session. Waits for the owner's click.
+message EndAgent {
+  string session_id = 1;
+  // Why, in the Home agent's words, shown to the owner. At most 200
+  // characters; the control plane cuts a longer one.
+  string reason = 2;
+}
+
+// The control plane's answer to a HomeCommand: for open and end, the state
+// the request is now in; for status_of, the state of that earlier request.
+message HomeCommandResult {
+  // The HomeCommand's request_id.
+  string request_id = 1;
+  State state = 2;
+  // When refused: a D-035 error code, such as "folder_in_use", "limit" or
+  // "busy".
+  string reason = 3;
+  // Words for the Home agent to relay, such as why it was refused.
+  string detail = 4;
+  // When done: the session the open started, or the session the end ended.
+  string session_id = 5;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // Accepted; the control plane is carrying it out.
+    STATE_PENDING = 1;
+    // An end that waits for the owner's click.
+    STATE_AWAITING_OWNER = 2;
+    STATE_DONE = 3;
+    // Refused by a check; reason says which.
+    STATE_REFUSED = 4;
+    // The owner chose to keep the agent.
+    STATE_DENIED = 5;
+    // The owner did not answer within 5 minutes; nothing ended.
+    STATE_EXPIRED = 6;
   }
 }

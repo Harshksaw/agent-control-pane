@@ -236,6 +236,11 @@ export interface paths {
          *     terminal_requests. One agent per folder: a folder equal to, inside
          *     or around a live agent's is refused. Recorded in the ledger
          *     (terminal_session.start_requested, with the account).
+         *
+         *     With role home it starts the worker's Home tab (D-046): the agent
+         *     with Run Control's tools, in the tab ro-home, always in the projects
+         *     root, so directory is ignored. One per worker (409 home_exists); the
+         *     worker's connection must list home_agent (409 not_supported).
          */
         post: operations["startTerminal"];
         delete?: never;
@@ -475,6 +480,55 @@ export interface paths {
          *     (terminal_session.end_requested, with the account).
          */
         post: operations["endTerminal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/terminal-requests/{id}/allow": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow the Home agent's request to end an agent (D-046).
+         * @description Answers a request in the worker's terminal_requests with state
+         *     awaiting_owner: sends SessionEnd exactly as endTerminal does, and
+         *     answers 202 with the request, now pending. Recorded in the ledger
+         *     (terminal_session.end_confirmed, with the account). A request that
+         *     is no longer waiting, because it was answered, expired after 5
+         *     minutes or its agent ended first, is 409 not_awaiting.
+         */
+        post: operations["allowTerminalRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/terminal-requests/{id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep the agent the Home agent asked to end (D-046).
+         * @description Answers a request with state awaiting_owner: the agent keeps
+         *     running, and the Home agent is told denied. Done at once: 200 with
+         *     the request, state denied; it leaves terminal_requests. Recorded in
+         *     the ledger (terminal_session.end_declined, with the account). A
+         *     request that is no longer waiting is 409 not_awaiting.
+         */
+        post: operations["denyTerminalRequest"];
         delete?: never;
         options?: never;
         head?: never;
@@ -799,9 +853,10 @@ export interface components {
             session: components["schemas"]["WorkerSession"] | null;
             /**
              * @description Only on GET /api/v1/workers/{id}. Requests to start or end agents
-             *     still pending (30 s at most), and the worker's refusals of the
-             *     last 5 minutes. Held in memory; a control plane restart clears
-             *     them.
+             *     still pending (30 s at most), the Home agent's end requests
+             *     awaiting the owner's answer (5 minutes at most, D-046), and the
+             *     worker's refusals of the last 5 minutes. Held in memory; a
+             *     control plane restart clears them.
              */
             terminal_requests?: components["schemas"]["TerminalRequest"][];
             /**
@@ -818,6 +873,12 @@ export interface components {
              *     does not list parallel_terminals in capabilities.features.
              */
             max_terminal_sessions?: number | null;
+            /**
+             * @description Only on GET /api/v1/workers/{id}. Whether the worker's connection
+             *     can run a Home tab (D-046, startTerminal with role home): null
+             *     while the worker is offline, false for a worker that predates it.
+             */
+            home_agent?: boolean | null;
             /**
              * @description Only on GET /api/v1/workers/{id}. Whether the worker's connection
              *     serves the file browser (D-047, listFiles and readFile): null while
@@ -1005,9 +1066,10 @@ export interface components {
             /**
              * @description main: the agent the worker starts by itself (RO_TMUX_SESSION).
              *     extra: one started from the dashboard (D-035).
+             *     home: the Home agent (D-046), at most one live per worker.
              * @enum {string}
              */
-            slot: "main" | "extra";
+            slot: "main" | "extra" | "home";
             /** @description Adapter name: claude-code, codex, opencode. */
             agent_type: string;
             /** @description The folder the agent runs in, as the worker resolved it. */
@@ -1028,8 +1090,13 @@ export interface components {
         TerminalStart: {
             /** @description One of the worker's capabilities.agents. */
             agent_type: string;
-            /** @description Absolute, or starting ~/ (the worker user's home). Must be under the worker's RO_PROJECTS_DIR, or be its RO_WORKSPACE_DIR. */
-            directory: string;
+            /** @description Absolute, or starting ~/ (the worker user's home). Must be under the worker's RO_PROJECTS_DIR, or be its RO_WORKSPACE_DIR. Required unless role is home, which ignores it. */
+            directory?: string;
+            /**
+             * @description home starts the worker's Home tab (D-046) in its projects root. Omitted: a new tab in directory.
+             * @enum {string}
+             */
+            role?: "home";
         };
         TerminalRestart: {
             /** @description One of the worker's capabilities.agents. The session's own agent restarts it. */
@@ -1049,8 +1116,13 @@ export interface components {
             session_id: string;
             /** @description The tab; empty for a new one. */
             tmux_name: string;
-            /** @enum {string} */
-            state: "pending" | "refused";
+            /**
+             * @description awaiting_owner: the Home agent's end request, waiting for
+             *     allowTerminalRequest or denyTerminalRequest. denied appears only
+             *     in denyTerminalRequest's answer.
+             * @enum {string}
+             */
+            state: "pending" | "refused" | "awaiting_owner" | "denied";
             /**
              * @description Set when refused: unknown_agent, not_installed, stale, busy, limit,
              *     bad_directory, folder_in_use or failed.
@@ -1060,9 +1132,16 @@ export interface components {
             detail: string;
             /**
              * Format: date-time
-             * @description When it was sent, or refused.
+             * @description When it was sent, or refused, or asked of the owner.
              */
             at: string;
+            /**
+             * @description owner: from the dashboard. home: the Home agent asked (D-046).
+             * @enum {string}
+             */
+            requested_by: "owner" | "home";
+            /** @description The Home agent's reason for an end, shown to the owner; empty otherwise. */
+            end_reason: string;
         };
         Projects: {
             /** @description The worker's RO_PROJECTS_DIR, resolved. */
@@ -1205,7 +1284,7 @@ export interface components {
                 };
             };
         };
-        /** @description code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live. */
+        /** @description code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals, or for role home the Home agent; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live, home_exists (the worker runs a Home tab already), not_awaiting (the request is not waiting for the owner's answer). */
         TerminalConflict: {
             headers: {
                 [name: string]: unknown;
@@ -1215,8 +1294,10 @@ export interface components {
             };
         };
         /**
-         * @description code is agent_not_installed (not in the worker's capabilities.agents)
-         *     or invalid_directory (not absolute and not starting with ~/).
+         * @description code is agent_not_installed (not in the worker's capabilities.agents),
+         *     invalid_directory (not absolute and not starting with ~/) or
+         *     home_folder (a directory for the Home tab, which always runs in the
+         *     projects root).
          */
         TerminalUnprocessable: {
             headers: {
@@ -2127,6 +2208,68 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenOrigin"];
             /** @description No such session, or one on another account's worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
+        };
+    };
+    allowTerminalRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            202: components["responses"]["TerminalAccepted"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such request, one on another account's worker, or one over an hour old (code not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["TerminalConflict"];
+        };
+    };
+    denyTerminalRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        request: components["schemas"]["TerminalRequest"];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such request, one on another account's worker, or one over an hour old (code not_found) */
             404: {
                 headers: {
                     [name: string]: unknown;

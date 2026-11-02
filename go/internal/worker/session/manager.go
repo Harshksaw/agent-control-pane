@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -20,6 +21,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/home"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/slots"
@@ -66,7 +68,18 @@ type ManagerConfig struct {
 	List func(ctx context.Context) ([]pty.SessionInfo, error)
 	// Now is the clock for the choice file; nil means time.Now.
 	Now func() time.Time
+	// HomeWorker is the absolute path of the running ro-worker binary, which
+	// the Home agent runs as its tools' server (`ro-worker mcp`, D-046).
+	// Empty, or without Roots, the worker runs no Home slot.
+	HomeWorker string
+	// HomeStarting, if set, runs before each Home agent starts, and the
+	// start fails if it does: the Home socket renews its token there.
+	HomeStarting func() error
 }
+
+// BriefFile, in the worker's state directory, holds the Home brief for an
+// agent that reads it from a file (OpenCode). Written 0600 at each Home start.
+const BriefFile = "home-brief.md"
 
 // Manager runs the worker's terminal slots (D-035): the main one, and extra
 // ones started from the browser, each a Runtime with one agent in one folder.
@@ -93,8 +106,11 @@ type Manager struct {
 	features []string
 	send     func(*workerv1.WorkerMessage) bool
 	parallel bool
-	projects *workerv1.ProjectsReport
-	closed   bool
+	// homeAgent is set on a connection whose welcome lists "home_agent":
+	// only there is the Home slot announced or started.
+	homeAgent bool
+	projects  *workerv1.ProjectsReport
+	closed    bool
 }
 
 // slot is one tmux name. rt is nil only while a new slot is starting.
@@ -107,6 +123,8 @@ type slot struct {
 	rt  *Runtime
 	// busy is set while a start or end runs on this slot.
 	busy bool
+	// home marks the Home slot (D-046).
+	home bool
 }
 
 func (s *slot) live() bool { return s.rt != nil && s.rt.Live() }
@@ -127,6 +145,9 @@ func NewManager(cfg ManagerConfig, log *slog.Logger) *Manager {
 // from before this worker started. An error starting the main slot is
 // returned; an extra slot that cannot be adopted is logged and left alone.
 func (m *Manager) Start(ctx context.Context) error {
+	if m.cfg.Main.TmuxSession == slots.HomeSession {
+		return fmt.Errorf("RO_TMUX_SESSION must not be %q, the Home slot's name", slots.HomeSession)
+	}
 	rt, err := m.newRuntime(m.cfg.Main)
 	if err != nil {
 		return err
@@ -158,7 +179,12 @@ func (m *Manager) adopt(ctx context.Context) {
 		return
 	}
 	for _, in := range infos {
-		if in.Name == m.cfg.Main.TmuxSession || !extraName.MatchString(in.Name) {
+		home := in.Name == slots.HomeSession && in.Options[slots.OptionRole] == slots.RoleHome
+		if in.Name == m.cfg.Main.TmuxSession || !home && !extraName.MatchString(in.Name) {
+			continue
+		}
+		if home && !m.homeEnabled() {
+			m.log.Warn("not adopting the Home tab: this worker runs no Home slot (it needs RO_PROJECTS_DIR and its own path)")
 			continue
 		}
 		agent, dir := in.Options[slots.OptionAgent], in.Options[slots.OptionDir]
@@ -167,7 +193,11 @@ func (m *Manager) adopt(ctx context.Context) {
 				slog.String("tmux_session", in.Name), slog.String("agent_type", agent), slog.String("workspace_dir", dir))
 			continue
 		}
-		rt, err := m.newRuntime(m.slotConfig(in.Name, agent, dir))
+		c := m.slotConfig(in.Name, agent, dir)
+		if home {
+			c = m.homeConfig(agent, dir)
+		}
+		rt, err := m.newRuntime(c)
 		if err == nil {
 			err = rt.Start(ctx)
 		}
@@ -176,7 +206,7 @@ func (m *Manager) adopt(ctx context.Context) {
 			continue
 		}
 		m.mu.Lock()
-		m.slots[in.Name] = &slot{name: in.Name, agent: agent, dir: canonicalDir(dir), rt: rt}
+		m.slots[in.Name] = &slot{name: in.Name, agent: agent, dir: canonicalDir(dir), rt: rt, home: home}
 		m.mu.Unlock()
 		m.log.Info("adopted a running agent", slog.String("tmux_session", in.Name),
 			slog.String("agent_type", agent), slog.String("workspace_dir", dir))
@@ -210,9 +240,10 @@ func (m *Manager) Connected(features []string, send func(*workerv1.WorkerMessage
 	defer m.mu.Unlock()
 	m.features, m.send = features, send
 	m.parallel = slices.Contains(features, workerws.FeatureParallelTerminals)
+	m.homeAgent = m.parallel && slices.Contains(features, workerws.FeatureHomeAgent)
 	m.projects = nil
 	for _, s := range m.slots {
-		if s.rt != nil && (m.parallel || s.name == m.cfg.Main.TmuxSession) {
+		if s.rt != nil && m.announces(s) {
 			s.rt.Connected(features, send)
 		}
 	}
@@ -235,7 +266,7 @@ func (m *Manager) Connected(features []string, send func(*workerv1.WorkerMessage
 func (m *Manager) Disconnected() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.features, m.send, m.parallel = nil, nil, false
+	m.features, m.send, m.parallel, m.homeAgent = nil, nil, false, false
 	for _, s := range m.slots {
 		if s.rt != nil {
 			s.rt.Disconnected()
@@ -321,8 +352,18 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 			fmt.Sprintf("%s is not installed on this machine (%s was not found on PATH)", req.GetAgentType(), prog))
 		return
 	}
+	home := req.GetRole() == workerv1.SessionRole_SESSION_ROLE_HOME
+	if _, ok := adapter.(agents.HomeLauncher); home && !ok {
+		m.refuse(req.GetRequestId(), workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT,
+			req.GetAgentType()+" cannot run as the Home agent")
+		return
+	}
 
-	s, old, reason, detail := m.claim(req)
+	claim := m.claim
+	if home {
+		claim = m.claimHome
+	}
+	s, old, reason, detail := claim(req)
 	if reason != workerv1.SessionCommandRefused_REASON_UNSPECIFIED {
 		m.refuse(req.GetRequestId(), reason, detail)
 		return
@@ -354,7 +395,21 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 		m.mu.Unlock()
 	}
 
-	rt, err := m.newRuntime(m.slotConfig(s.name, req.GetAgentType(), s.dir))
+	c := m.slotConfig(s.name, req.GetAgentType(), s.dir)
+	if home {
+		c = m.homeConfig(req.GetAgentType(), s.dir)
+		if err := m.writeBrief(c.Home.Brief); err != nil {
+			failed(err.Error())
+			return
+		}
+		if m.cfg.HomeStarting != nil {
+			if err := m.cfg.HomeStarting(); err != nil {
+				failed(err.Error())
+				return
+			}
+		}
+	}
+	rt, err := m.newRuntime(c)
 	if err == nil {
 		err = rt.Start(m.ctx)
 	}
@@ -373,7 +428,7 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 	if m.closed {
 		return // Close detaches it
 	}
-	if m.send != nil && m.parallel {
+	if m.send != nil && m.announces(s) {
 		rt.Connected(m.features, m.send)
 	}
 	log.Info("agent started", slog.String("tmux_session", s.name), slog.String("workspace_dir", s.dir),
@@ -405,6 +460,8 @@ func (m *Manager) claim(req *workerv1.SessionStart) (s *slot, old *Runtime, reas
 		s = &slot{name: name}
 	case s == nil:
 		return nil, nil, workerv1.SessionCommandRefused_REASON_STALE, fmt.Sprintf("no terminal slot %q on this worker", name)
+	case s.home:
+		return nil, nil, workerv1.SessionCommandRefused_REASON_STALE, "that is the Home tab; start it as Home"
 	case s.busy:
 		return nil, nil, workerv1.SessionCommandRefused_REASON_BUSY, "this agent is already starting or ending"
 	default:
@@ -433,7 +490,7 @@ func (m *Manager) claim(req *workerv1.SessionStart) (s *slot, old *Runtime, reas
 		}
 	}
 	for _, o := range m.slots {
-		if o != s && (o.live() || o.busy) && projects.Overlaps(o.dir, dir) {
+		if o != s && (o.live() || o.busy) && !m.exempt(o) && projects.Overlaps(o.dir, dir) {
 			return nil, nil, workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE,
 				fmt.Sprintf("%s is already running in %s", o.agent, o.dir)
 		}
@@ -441,6 +498,187 @@ func (m *Manager) claim(req *workerv1.SessionStart) (s *slot, old *Runtime, reas
 	s.busy, s.dir = true, dir
 	m.slots[s.name] = s
 	return s, s.rt, workerv1.SessionCommandRefused_REASON_UNSPECIFIED, ""
+}
+
+// claimHome is claim for the Home slot (D-046): one per worker, always in
+// the projects root, and exempt from one agent per folder in both
+// directions. It counts towards the limit like any agent.
+func (m *Manager) claimHome(req *workerv1.SessionStart) (s *slot, old *Runtime, reason workerv1.SessionCommandRefused_Reason, detail string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.homeAgent || !m.homeEnabled() {
+		return nil, nil, workerv1.SessionCommandRefused_REASON_BAD_DIRECTORY,
+			"this worker runs no Home tab: it needs RO_PROJECTS_DIR"
+	}
+	if name := req.GetTmuxName(); name != "" && name != slots.HomeSession {
+		return nil, nil, workerv1.SessionCommandRefused_REASON_STALE, fmt.Sprintf("%q is not the Home tab", name)
+	}
+	limit := fmt.Sprintf("%d agents are already running on this machine, the most it allows (RO_MAX_TERMINALS)", m.cfg.Max)
+	s = m.slots[slots.HomeSession]
+	switch {
+	case s == nil:
+		if m.running() >= m.cfg.Max {
+			return nil, nil, workerv1.SessionCommandRefused_REASON_LIMIT, limit
+		}
+		s = &slot{name: slots.HomeSession, home: true}
+	case !s.home:
+		// An extra slot an older worker happened to name ro-home.
+		return nil, nil, workerv1.SessionCommandRefused_REASON_FOLDER_IN_USE,
+			fmt.Sprintf("an extra %s tab named %s is running; end it to start Home", s.agent, slots.HomeSession)
+	case s.busy:
+		return nil, nil, workerv1.SessionCommandRefused_REASON_BUSY, "the Home tab is already starting or ending"
+	default:
+		current := ""
+		if s.live() {
+			current = s.rt.SessionID()
+		}
+		if req.GetTmuxName() == "" && current != "" {
+			return nil, nil, workerv1.SessionCommandRefused_REASON_STALE, "the Home tab is already running"
+		}
+		if current != req.GetReplacesSessionId() {
+			return nil, nil, workerv1.SessionCommandRefused_REASON_STALE,
+				"the session shown is no longer the one running here; refresh and try again"
+		}
+		if !s.live() && m.running() >= m.cfg.Max {
+			return nil, nil, workerv1.SessionCommandRefused_REASON_LIMIT, limit
+		}
+	}
+	// The folder is always the root: a directory in the request is ignored.
+	s.busy, s.dir = true, canonicalDir(m.cfg.Roots.Root())
+	m.slots[s.name] = s
+	return s, s.rt, workerv1.SessionCommandRefused_REASON_UNSPECIFIED, ""
+}
+
+// exempt reports whether o is left out of the one-agent-per-folder check:
+// the Home slot, while it runs in the projects root.
+func (m *Manager) exempt(o *slot) bool {
+	return o.home && m.cfg.Roots != nil && o.dir == canonicalDir(m.cfg.Roots.Root())
+}
+
+// announces reports whether s is announced on the current connection: the
+// main slot always, others with parallel terminals, and the Home slot only
+// where the welcome lists "home_agent".
+func (m *Manager) announces(s *slot) bool {
+	switch {
+	case s.name == m.cfg.Main.TmuxSession:
+		return true
+	case s.home:
+		return m.homeAgent
+	}
+	return m.parallel
+}
+
+func (m *Manager) homeEnabled() bool { return m.cfg.HomeWorker != "" && m.cfg.Roots != nil }
+
+// homeConfig is the Home slot's settings for agent in dir.
+func (m *Manager) homeConfig(agent, dir string) Config {
+	c := m.slotConfig(slots.HomeSession, agent, dir)
+	state, err := filepath.Abs(m.cfg.StateDir)
+	if err != nil {
+		state = m.cfg.StateDir // HomeCommand refuses it
+	}
+	c.Home = &agents.HomeLaunch{
+		Worker: m.cfg.HomeWorker, StateDir: state,
+		Brief: home.Brief(dir), BriefFile: filepath.Join(state, BriefFile),
+	}
+	return c
+}
+
+// writeBrief writes the brief to BriefFile, 0600, replacing it whole.
+func (m *Manager) writeBrief(brief string) error {
+	path := filepath.Join(m.cfg.StateDir, BriefFile)
+	tmp, err := os.CreateTemp(m.cfg.StateDir, BriefFile+".*")
+	if err != nil {
+		return fmt.Errorf("write the Home brief: %w", err)
+	}
+	_, err = tmp.WriteString(brief)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	if err != nil {
+		_ = os.Remove(tmp.Name())
+		return fmt.Errorf("write the Home brief: %w", err)
+	}
+	return nil
+}
+
+// Agent is one running agent, as the Home agent's list_agents tells it
+// (D-046).
+type Agent struct {
+	// SessionID is "" until the control plane has assigned one.
+	SessionID string
+	Agent     string
+	Dir       string
+	// Slot is "main", "extra" or "home".
+	Slot       string
+	State      workerv1.SessionStatus_State
+	LastOutput time.Time
+	// Started is when its tmux session was created; zero when tmux cannot
+	// say.
+	Started time.Time
+}
+
+// Agents lists the slots whose agent is running, main first, then by
+// folder.
+func (m *Manager) Agents(ctx context.Context) []Agent {
+	type live struct {
+		s  slot
+		rt *Runtime
+	}
+	m.mu.Lock()
+	var list []live
+	for _, s := range m.slots {
+		if s.live() {
+			list = append(list, live{*s, s.rt})
+		}
+	}
+	m.mu.Unlock()
+	out := make([]Agent, 0, len(list))
+	for _, l := range list {
+		a := Agent{SessionID: l.rt.SessionID(), Agent: l.s.agent, Dir: l.s.dir, Slot: "extra"}
+		switch {
+		case l.s.home:
+			a.Slot = "home"
+		case l.s.name == m.cfg.Main.TmuxSession:
+			a.Slot = "main"
+		}
+		a.State, a.LastOutput = l.rt.Activity()
+		if p, err := l.rt.Pane(ctx); err == nil {
+			a.Started = p.Created
+		}
+		out = append(out, a)
+	}
+	slices.SortFunc(out, func(a, b Agent) int {
+		if (a.Slot == "main") != (b.Slot == "main") {
+			if a.Slot == "main" {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.Dir, b.Dir)
+	})
+	return out
+}
+
+// ErrNoHome means no Home agent is running on this worker.
+var ErrNoHome = errors.New("the Home tab is not running on this worker")
+
+// Home returns the running Home slot's session id ("" before the control
+// plane assigns one) and the process in its pane, which every process of
+// the Home agent descends from. It answers whether or not the connection
+// lists "home_agent": the Home tools that read the worker work offline.
+func (m *Manager) Home(ctx context.Context) (sessionID string, pane pty.Pane, err error) {
+	rt := m.runtime(func(s *slot) bool { return s.home && s.rt.Live() })
+	if rt == nil {
+		return "", pty.Pane{}, ErrNoHome
+	}
+	if pane, err = rt.Pane(ctx); err != nil {
+		return "", pty.Pane{}, err
+	}
+	return rt.SessionID(), pane, nil
 }
 
 // running counts slots with a live agent or a start in progress.
@@ -462,7 +700,8 @@ func (m *Manager) newNameLocked() string {
 		for _, c := range b {
 			name = append(name, nameAlphabet[int(c)%len(nameAlphabet)])
 		}
-		if _, taken := m.slots[string(name)]; !taken {
+		// "ro-home" fits the pattern, and is the Home slot's.
+		if _, taken := m.slots[string(name)]; !taken && string(name) != slots.HomeSession {
 			return string(name)
 		}
 	}
@@ -586,6 +825,12 @@ func (m *Manager) slotConfig(name, agent, dir string) Config {
 }
 
 func (m *Manager) newRuntime(c Config) (*Runtime, error) {
+	if c.Home != nil {
+		// On every backend, so tests see a Home command New would refuse.
+		if _, _, _, err := c.command(); err != nil {
+			return nil, err
+		}
+	}
 	if m.cfg.NewBackend != nil {
 		return NewWithBackend(c, m.log, m.cfg.NewBackend(c)), nil
 	}

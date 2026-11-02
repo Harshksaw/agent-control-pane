@@ -332,6 +332,10 @@ func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRe
 	if cs.StartRequestID != "" && !startRequestID.MatchString(cs.StartRequestID) {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: malformed start request id %q", cs.ID, cs.StartRequestID)
 	}
+	// Mirrors the CHECK on terminal_sessions.role (00008).
+	if cs.Role != "" && cs.Role != store.RoleHome {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: unknown role %q", cs.ID, cs.Role)
+	}
 	// Keep times as store/postgres does: UTC, truncated to the microsecond.
 	cs.StartedAt = pgTime(cs.StartedAt)
 	t.state.terms[cs.ID] = cs

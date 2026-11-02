@@ -62,6 +62,10 @@ type Config struct {
 	// as https://cockpit.harshsaw.ca/downloads (D-020). When set, Add worker
 	// shows the one-command installer instead of `ro-worker join`.
 	DownloadURL string
+	// TerminalClock, if set, is the clock of terminal sessions and their
+	// requests, such as the Home agent's end waiting for the owner. Nil is
+	// the real clock. For tests.
+	TerminalClock clock.Clock
 }
 
 // LoadConfig reads configuration from env.
@@ -272,7 +276,11 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 
 	// Terminal sessions: the bridge is the gateway's session handler, which
 	// turns on the terminal_sessions feature in every welcome.
-	terms := terminals.New(db, clock.Real{}, log)
+	var termClock clock.Clock = clock.Real{}
+	if cfg.TerminalClock != nil {
+		termClock = cfg.TerminalClock
+	}
+	terms := terminals.New(db, termClock, log)
 	hub := terminals.NewHub()
 	reg := gateway.NewRegistry()
 	bridge := terminals.NewBridge(terms, hub, reg, log)

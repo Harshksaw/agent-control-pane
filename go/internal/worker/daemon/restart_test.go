@@ -142,8 +142,8 @@ func TestRestartForgetsAnAcceptanceThatWasNotSent(t *testing.T) {
 }
 
 func TestHelloListsWorkerRestartOnlyWhereItCanReexec(t *testing.T) {
-	if slices.Contains(helloFeatures(false, false, true, false), workerws.FeatureWorkerRestart) ||
-		!slices.Contains(helloFeatures(false, false, false, true), workerws.FeatureWorkerRestart) {
+	if slices.Contains(helloFeatures(can{updateControl: true}), workerws.FeatureWorkerRestart) ||
+		!slices.Contains(helloFeatures(can{restart: true}), workerws.FeatureWorkerRestart) {
 		t.Fatal("worker_restart must be listed exactly when the worker can restart")
 	}
 	if canRestart(Config{}) {
@@ -155,8 +155,8 @@ func TestHelloListsWorkerRestartOnlyWhereItCanReexec(t *testing.T) {
 }
 
 func TestHelloListsAutoUpdateSettingWithUpdateControl(t *testing.T) {
-	if slices.Contains(helloFeatures(false, false, false, false), workerws.FeatureAutoUpdateSetting) ||
-		!slices.Contains(helloFeatures(false, false, true, false), workerws.FeatureAutoUpdateSetting) {
+	if slices.Contains(helloFeatures(can{}), workerws.FeatureAutoUpdateSetting) ||
+		!slices.Contains(helloFeatures(can{updateControl: true}), workerws.FeatureAutoUpdateSetting) {
 		t.Fatal("auto_update_setting must be listed exactly with update_control")
 	}
 }
@@ -192,5 +192,12 @@ func TestAutoUpdatePrecedence(t *testing.T) {
 				t.Fatalf("autoUpdateOff = %v, %v; want %v, %v", off, unreadable, tc.wantOff, tc.wantUnreadable)
 			}
 		})
+	}
+}
+
+func TestHelloListsHomeAgentOnlyWithItsSocket(t *testing.T) {
+	if slices.Contains(helloFeatures(can{}), workerws.FeatureHomeAgent) ||
+		!slices.Contains(helloFeatures(can{home: true}), workerws.FeatureHomeAgent) {
+		t.Fatal("home_agent must be listed exactly when the Home socket listens")
 	}
 }

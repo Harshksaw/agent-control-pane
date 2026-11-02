@@ -74,6 +74,8 @@ describe("agentActivity", () => {
       reason: "bad_directory",
       detail: "no such folder",
       at: iso(50),
+      requested_by: "owner",
+      end_reason: "",
     };
     const pending = { ...refused, id: "treq_2", state: "pending" as const, at: iso(60) };
     const lines = agentActivity([s({})], [refused, pending]);
@@ -99,5 +101,55 @@ describe("agentActivity", () => {
       "Worker connected",
       "Codex started in website by you",
     ]);
+  });
+
+  it("says which agents Home opened, and what it asks to end (D-046)", () => {
+    const home = s({
+      id: "tsess_h",
+      tmux_name: "ro-home",
+      slot: "home",
+      agent_type: "claude-code",
+      workspace_dir: "/home/me/projects",
+      start_request_id: "treq_h",
+      started_at: iso(0),
+    });
+    const opened = s({ id: "tsess_2", start_request_id: "treq_o", started_at: iso(20) });
+    const asked: TerminalRequest = {
+      id: "treq_ask",
+      kind: "end",
+      agent_type: "",
+      directory: "",
+      session_id: "tsess_2",
+      tmux_name: "ro-k3f9",
+      state: "awaiting_owner",
+      reason: "",
+      detail: "",
+      at: iso(40),
+      requested_by: "home",
+      end_reason: "it has finished",
+    };
+    const refused: TerminalRequest = {
+      ...asked,
+      id: "treq_r",
+      kind: "start",
+      agent_type: "codex",
+      directory: "/home/me/projects/blog",
+      session_id: "",
+      tmux_name: "",
+      state: "refused",
+      reason: "folder_in_use",
+      end_reason: "",
+      at: iso(30),
+    };
+    const lines = agentActivity([home, opened], [asked, refused], null, new Set(["treq_o"]));
+    expect(lines.map((l) => l.text)).toEqual([
+      "Home asks to end Codex in website",
+      "Codex could not start in blog, asked by Home",
+      "Codex started in website by Home",
+      "Home · Claude Code started by you",
+    ]);
+    expect(lines[0]).toMatchObject({ detail: "it has finished", tone: "warning" });
+    // Without the request on record, the start is the owner's.
+    expect(texts([opened])).toEqual(["Codex started in website by you"]);
   });
 });

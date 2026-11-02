@@ -99,13 +99,13 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 		}
 		return false
 	}
-	if has(helloFeatures(false, false, false, false)) || !has(helloFeatures(false, false, true, false)) {
+	if has(helloFeatures(can{})) || !has(helloFeatures(can{updateControl: true})) {
 		t.Fatal("update_control must be listed exactly when the worker has a binary to replace")
 	}
 }
 
 func TestHelloAlwaysListsUsage(t *testing.T) {
-	for _, f := range [][]string{helloFeatures(false, false, false, false), helloFeatures(true, true, true, true)} {
+	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true})} {
 		found := false
 		for _, x := range f {
 			found = found || x == "usage"

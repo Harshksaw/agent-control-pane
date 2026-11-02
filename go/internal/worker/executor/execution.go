@@ -270,30 +270,50 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 
 	defer x.promptOnce.Do(func() { close(x.promptDone) })
 
-	wsDir := e.workspaceDir(x.id)
-	wt, err := git.AddWorktree(ctx, d.Workspace.RepoPath, filepath.Join(wsDir, "worktree"), git.BranchName(x.id), d.Workspace.BaseRef)
-	if err != nil {
-		return notStarted(StopWorkspaceFailed, err)
-	}
-	end.Worktree, end.Branch, end.BaseCommit = wt.Dir, wt.Branch, wt.BaseCommit
-	if err := x.update(func(r *Record) { r.Worktree, r.Branch, r.BaseCommit = wt.Dir, wt.Branch, wt.BaseCommit }); err != nil {
-		return notStarted(StopWorkspaceFailed, err)
-	}
-
-	// The agent's own config directory holds only what Credentials copies
-	// into it, and is deleted when the execution ends (design §8).
-	configDir := filepath.Join(wsDir, "agent-config")
-	if err := os.RemoveAll(configDir); err != nil {
-		return notStarted(StopAgentFailed, err)
-	}
-	if err := os.MkdirAll(configDir, 0o700); err != nil {
-		return notStarted(StopAgentFailed, err)
-	}
-	defer func() {
-		if err := os.RemoveAll(configDir); err != nil {
-			e.log.Error("cannot delete the agent config directory", "execution_id", x.id, "err", err)
+	var cwd, configDir string
+	var run *runDirs
+	if d.Isolation == IsolationRunUser {
+		// The branch comes back and the run's folder goes, however the
+		// execution ends.
+		defer e.collect(ctx, x, &end)
+		dirs, base, err := e.cfg.RunUser.prepare(ctx, x, d)
+		if base != "" {
+			end.Branch, end.BaseCommit = git.BranchName(x.id), base
 		}
-	}()
+		if err != nil {
+			return notStarted(StopWorkspaceFailed, err)
+		}
+		cwd, configDir, run = dirs.repo, dirs.config, &dirs
+	} else {
+		wsDir := e.workspaceDir(x.id)
+		wt, err := git.AddWorktree(ctx, d.Workspace.RepoPath, filepath.Join(wsDir, "worktree"), git.BranchName(x.id), d.Workspace.BaseRef)
+		if err != nil {
+			return notStarted(StopWorkspaceFailed, err)
+		}
+		end.Worktree, end.Branch, end.BaseCommit = wt.Dir, wt.Branch, wt.BaseCommit
+		if err := x.update(func(r *Record) { r.Worktree, r.Branch, r.BaseCommit = wt.Dir, wt.Branch, wt.BaseCommit }); err != nil {
+			return notStarted(StopWorkspaceFailed, err)
+		}
+		cwd = wt.Dir
+
+		// The agent's own config directory holds only what Credentials
+		// copies into it, and is deleted when the execution ends (design
+		// §8). The run user's is in its run's folder.
+		configDir = filepath.Join(wsDir, "agent-config")
+		if err := os.RemoveAll(configDir); err != nil {
+			return notStarted(StopAgentFailed, err)
+		}
+		if err := os.MkdirAll(configDir, 0o700); err != nil {
+			return notStarted(StopAgentFailed, err)
+		}
+		defer func() {
+			if err := os.RemoveAll(configDir); err != nil {
+				e.log.Error("cannot delete the agent config directory", "execution_id", x.id, "err", err)
+			}
+		}()
+	}
+	// TODO(A0): the run user's copy must be readable by its group (spec
+	// §5.3: files 0640).
 	if e.cfg.Credentials != nil {
 		if err := e.cfg.Credentials.Populate(d.AgentType, configDir); err != nil {
 			return notStarted(StopAgentFailed, fmt.Errorf("prepare agent config: %w", err))
@@ -310,16 +330,28 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 		end.Outcome, end.StopReason, end.Termination = outcomeFor(r), r, TerminationVerified
 		return end, false
 	}
-	proc, err := e.cfg.Containment.Start(supervisor.Spec{
+	pspec := supervisor.Spec{
 		ExecutionID: x.id,
 		Path:        spec.Path,
 		Args:        spec.Args,
-		Dir:         wt.Dir,
+		Dir:         cwd,
 		Env:         agentEnv(os.Environ(), spec, configDir),
 		Stderr:      stderr,
 		// The backstop that holds without the worker (design §5).
 		RuntimeMax: d.Limits.Duration + e.cfg.BackstopGrace,
-	})
+	}
+	if run != nil {
+		r := e.cfg.RunUser
+		prog, args, env, err := r.command(os.Environ(), spec, *run, x.id)
+		if err == nil {
+			err = r.canRun(ctx, prog)
+		}
+		if err != nil {
+			return notStarted(StopAgentFailed, err)
+		}
+		pspec.Path, pspec.Args, pspec.Env = r.Sudo, args, env
+	}
+	proc, err := e.cfg.Containment.Start(pspec)
 	if err != nil {
 		// Something may have run before the start failed: only the
 		// containment can say that nothing is left.
@@ -357,7 +389,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 
 	result := turnResult{}
 	if x.stopped() == "" {
-		result = e.converse(ctx, x, spec, proc, wt.Dir)
+		result = e.converse(ctx, x, spec, proc, cwd)
 	}
 	x.promptOnce.Do(func() { close(x.promptDone) })
 	end.Outcome, end.StopReason, end.AgentStopReason, end.Error = result.Outcome, result.StopReason, result.AgentStopReason, result.Error
@@ -367,7 +399,10 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 
 	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified
-	if term.Verified {
+	switch {
+	case term.Verified && sameUser(d):
+		end.TerminationNote = sameUserNote
+	case term.Verified:
 		end.Termination = TerminationVerified
 	}
 	end.LeftoverPIDs = term.Leftover
@@ -443,7 +478,7 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 	if err := x.update(func(r *Record) { r.SessionID = string(sess.SessionId) }); err != nil {
 		e.log.Error("cannot record the session", "execution_id", x.id, "err", err)
 	}
-	st := &Started{SessionID: string(sess.SessionId), Mode: mode, Containment: string(e.cfg.Containment.Kind())}
+	st := &Started{SessionID: string(sess.SessionId), Mode: mode, Containment: string(e.cfg.Containment.Kind()), Isolation: isolationOf(x.record().Dispatch)}
 	if init.AgentInfo != nil {
 		st.AgentName, st.AgentVersion = init.AgentInfo.Name, init.AgentInfo.Version
 	}

@@ -27,6 +27,9 @@ type Tmux struct {
 	// its other clients are left alone. Set it only when
 	// SupportsViewerFeatures says so; older tmux refuses the whole command.
 	ViewerFeatures bool
+	// Env holds NAME=value pairs for the program in a session this command
+	// creates (new-session -e). A session that already exists keeps its own.
+	Env []string
 }
 
 // Available reports whether tmux is installed, so the worker can fail at
@@ -58,8 +61,9 @@ func (t Tmux) base() []string {
 // Each UserOption is set on the session after new-session, in the same
 // invocation, so a session the worker creates carries them from the start.
 // With -A attaching to an existing session they are set again, so pass them
-// only when their values describe that session too. args must not contain
-// a lone ";", which tmux reads as the end of the command.
+// only when their values describe that session too. No argument may be a
+// lone ";" or end in one: tmux reads either as the end of the command
+// (CommandSafe).
 func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption) (string, []string) {
 	out := t.base()
 	if t.ViewerFeatures {
@@ -69,12 +73,28 @@ func (t Tmux) NewSessionArgs(dir, prog string, args []string, opts ...UserOption
 		out = append(out, "start-server", ";",
 			"set-option", "-g", "history-limit", strconv.Itoa(t.HistoryLimit), ";")
 	}
-	out = append(out, "new-session", "-A", "-s", t.Session, "-c", dir, prog)
+	out = append(out, "new-session", "-A", "-s", t.Session, "-c", dir)
+	for _, e := range t.Env {
+		out = append(out, "-e", e)
+	}
+	out = append(out, prog)
 	out = append(out, args...)
 	for _, o := range opts {
 		out = append(out, ";", "set-option", "-t", t.exact(), o.Name, o.Value)
 	}
 	return "tmux", out
+}
+
+// CommandSafe reports whether args can be passed to tmux as a program's
+// arguments: tmux ends a command at an argument that is a lone ";" or ends
+// in one, and runs the rest as a command of its own.
+func CommandSafe(args []string) bool {
+	for _, a := range args {
+		if strings.HasSuffix(a, ";") {
+			return false
+		}
+	}
+	return true
 }
 
 // viewerFeatures are the terminal features the worker's client declares.
@@ -185,6 +205,32 @@ func (t Tmux) ListSessions(ctx context.Context, options ...string) ([]SessionInf
 		list = append(list, info)
 	}
 	return list, nil
+}
+
+// Pane is what tmux knows about a session's first pane.
+type Pane struct {
+	// PID is the process tmux started in the pane: the agent itself, as
+	// tmux runs its program with no shell.
+	PID int
+	// Created is when the session was created.
+	Created time.Time
+}
+
+// Pane returns the session's first pane: its process and when the session
+// was created.
+func (t Tmux) Pane(ctx context.Context) (Pane, error) {
+	args := append(t.base(), "display-message", "-p", "-t", t.exact(), "#{pane_pid} #{session_created}")
+	out, err := exec.CommandContext(ctx, "tmux", args...).Output()
+	if err != nil {
+		return Pane{}, fmt.Errorf("tmux display-message on %q: %w", t.Session, err)
+	}
+	pid, created, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	p, perr := strconv.Atoi(pid)
+	c, cerr := strconv.ParseInt(created, 10, 64)
+	if perr != nil || cerr != nil || p <= 0 {
+		return Pane{}, fmt.Errorf("tmux display-message on %q: unexpected answer %q", t.Session, out)
+	}
+	return Pane{PID: p, Created: time.Unix(c, 0)}, nil
 }
 
 // Kill ends the session and every process in it: tmux closes the pane, and

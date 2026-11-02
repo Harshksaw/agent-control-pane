@@ -39,6 +39,17 @@ type parallelFixture struct {
 
 func newParallelFixture(t *testing.T, max uint32, parallel bool) *parallelFixture {
 	t.Helper()
+	if parallel {
+		return newConnFixture(t, func() (*gateway.Outbound, <-chan *workerv1.ControlPlaneMessage) {
+			return gateway.NewTestParallelOutbound(64, max)
+		})
+	}
+	return newConnFixture(t, func() (*gateway.Outbound, <-chan *workerv1.ControlPlaneMessage) { return gateway.NewTestOutbound(64) })
+}
+
+// newConnFixture is the parallel fixture on the connection conn makes.
+func newConnFixture(t *testing.T, conn func() (*gateway.Outbound, <-chan *workerv1.ControlPlaneMessage)) *parallelFixture {
+	t.Helper()
 	ctx := context.Background()
 	f := &parallelFixture{st: memory.New(), clk: clock.NewFake(time.Date(2026, 10, 18, 21, 0, 0, 0, time.UTC)),
 		reg: gateway.NewRegistry(), workerID: "worker_p"}
@@ -58,11 +69,7 @@ func newParallelFixture(t *testing.T, max uint32, parallel bool) *parallelFixtur
 	}
 	f.svc = terminals.New(f.st, f.clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	var out *gateway.Outbound
-	if parallel {
-		out, f.toWorker = gateway.NewTestParallelOutbound(64, max)
-	} else {
-		out, f.toWorker = gateway.NewTestOutbound(64)
-	}
+	out, f.toWorker = conn()
 	f.unregister = f.reg.Register(f.workerID, out)
 	f.bridge = terminals.NewBridge(f.svc, terminals.NewHub(), f.reg, quiet)
 	f.cmd = f.bridge.Commands()

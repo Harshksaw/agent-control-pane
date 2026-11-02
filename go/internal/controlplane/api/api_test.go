@@ -316,6 +316,13 @@ func TestTerminalRoutesAreRegistered(t *testing.T) {
 	if resp.StatusCode != 404 || p["code"] != "not_found" {
 		t.Fatalf("end of an unknown session = %d %v, want 404 not_found", resp.StatusCode, p)
 	}
+	for _, answer := range []string{"allow", "deny"} {
+		resp = send(t, http.DefaultClient, "POST", e.srv.URL+"/api/v1/terminal-requests/treq_00000000000000000000000000/"+answer, e.srv.URL,
+			nil, &p, "Cookie", "ro_session="+tok)
+		if resp.StatusCode != 404 || p["code"] != "not_found" {
+			t.Fatalf("%s of an unknown request = %d %v, want 404 not_found", answer, resp.StatusCode, p)
+		}
+	}
 }
 
 // TestAnotherAccountsWorkersAreHidden checks ownership on every read: a
