@@ -399,7 +399,10 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 
 	term := e.terminate(x, false)
 	end.Termination = TerminationUnverified
-	if term.Verified {
+	switch {
+	case term.Verified && sameUser(d):
+		end.TerminationNote = sameUserNote
+	case term.Verified:
 		end.Termination = TerminationVerified
 	}
 	end.LeftoverPIDs = term.Leftover

@@ -24,6 +24,10 @@ type childWorker struct {
 	BackstopGrace time.Duration
 	Host          executor.HostIDs
 	Dispatch      executor.Dispatch
+	// RunsDir and Agent, if set, run the dispatch as the real run user,
+	// with the mock agent at Agent (runuser_linux_test.go).
+	RunsDir string
+	Agent   string
 }
 
 // maybeRunChildWorker dispatches one execution and then waits to be killed.
@@ -37,12 +41,17 @@ func maybeRunChildWorker() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
 	}
-	self, _ := os.Executable()
+	agent, _ := os.Executable()
+	var runUser *executor.RunUser
+	if c.RunsDir != "" {
+		agent, runUser = c.Agent, &executor.RunUser{RunsDir: c.RunsDir}
+	}
 	ex, err := executor.New(executor.Config{
 		StateDir:      c.StateDir,
 		WorkspaceRoot: c.WorkspaceRoot,
 		InstanceID:    "instance-killed",
-		Agents:        mockAgents(self, nil),
+		Agents:        mockAgents(agent, nil),
+		RunUser:       runUser,
 		Containment:   supervisor.NewSystemdScope(c.Prefix, c.TimeoutStop, supervisor.StopTimings{}),
 		Host:          c.Host,
 		BackstopGrace: c.BackstopGrace,

@@ -87,11 +87,18 @@ func copyFile(t *testing.T, from, to string, mode os.FileMode) {
 
 func realHarness(t *testing.T) (*harness, *executor.RunUser) {
 	t.Helper()
+	h, ru, _, _ := realHarnessWith(t)
+	return h, ru
+}
+
+// realHarnessWith is realHarness, with its scope and the agent's path.
+func realHarnessWith(t *testing.T) (*harness, *executor.RunUser, *supervisor.SystemdScope, string) {
+	t.Helper()
 	ru, scope, agent := realRunUser(t)
 	h := newHarness(t, withRunUser(ru), withContainment(scope), withTimings(500*time.Millisecond, 0))
 	h.cfg.Agents = mockAgents(agent, nil)
 	h.restart()
-	return h, ru
+	return h, ru, scope, agent
 }
 
 // cgroupOf returns pid's cgroup v2 path.
@@ -177,4 +184,23 @@ func TestRealRunUserStopIsVerified(t *testing.T) {
 	if b := gittest.Run(t, h.repo, "rev-parse", e.Branch); b != e.BaseCommit {
 		t.Fatalf("branch at %s, want the base %s", b, e.BaseCommit)
 	}
+}
+
+// A worker SIGKILLed mid-run, restarted before the deadline: it stops the
+// run user's agent and reports worker_restarted, verified, since the agent
+// could not leave its scope (S4); and it collects the run.
+func TestRealRunUserRestartedWorkerReportsAVerifiedEnd(t *testing.T) {
+	h, ru, scope, agent := realHarnessWith(t)
+	d, children := killMidRunAs(t, h, scope, time.Minute, time.Minute, ru, agent)
+	h.restart()
+	e := h.sender.waitEnds(t, 1)[0]
+	if !e.Recovery || e.StopReason != executor.StopWorkerRestarted || e.Termination != executor.TerminationVerified || e.TerminationNote != "" {
+		t.Fatalf("recovery end = %+v", e)
+	}
+	for _, pid := range children {
+		if supervisortest.Alive(pid) {
+			t.Fatalf("pid %d survived recovery", pid)
+		}
+	}
+	gone(t, filepath.Join(ru.RunsDir, d.ExecutionID))
 }

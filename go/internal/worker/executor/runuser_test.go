@@ -298,3 +298,17 @@ func TestProbeRunUserNeedsAScope(t *testing.T) {
 		}
 	}
 }
+
+// No real agent runs as the worker's own user (D-049, question 1): a host
+// dispatch, said or left empty, is refused for any agent but the mock.
+func TestHostIsolationIsOnlyForTheMockAgent(t *testing.T) {
+	ru, _ := fakeSudo(t)
+	h := newHarness(t, withRunUser(ru))
+	for _, iso := range []executor.Isolation{"", executor.IsolationHost} {
+		d := h.dispatch("scenario:reply")
+		d.AgentType, d.Isolation = "claude-code", iso
+		if r := h.ex.Dispatch(d); r.State != "" || !strings.Contains(r.Refused, "runs only as the run user") {
+			t.Fatalf("isolation %q: reply = %+v", iso, r)
+		}
+	}
+}

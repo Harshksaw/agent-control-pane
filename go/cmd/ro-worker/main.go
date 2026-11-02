@@ -87,6 +87,10 @@ func run(args []string) error {
 			fmt.Printf("ro-worker %s (%s)\n", version.Version, version.Commit)
 			return nil
 		case "join":
+			// It holds the worker's secret while it writes it.
+			if err := notDumpable(); err != nil {
+				return fmt.Errorf("make the worker's memory private: %w", err)
+			}
 			return join(args[1:])
 		case "ui":
 			return ui(args[1:], os.Stdout)
@@ -98,6 +102,11 @@ func run(args []string) error {
 			return setupRunUser(args[1:], os.Stdout)
 		}
 		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|mcp|setup-run-user|ui]", args[0])
+	}
+	// Before the secret is read: no agent of this user may read it from
+	// the worker's environment or memory.
+	if err := notDumpable(); err != nil {
+		return fmt.Errorf("make the worker's memory private: %w", err)
 	}
 	cfg, err := daemon.LoadConfig(config.FromOS())
 	if err != nil {
