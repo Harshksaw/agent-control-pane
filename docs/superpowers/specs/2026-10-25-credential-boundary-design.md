@@ -4,9 +4,9 @@ Status: **approved 25 Oct (D-049),** with question 1 answered "run user
 only". CB1's spike is done but for its real-`ro-run` repeat on the VPS;
 CB2 (the run user, `ro-worker setup-run-user`) merged in #146 (1 Nov); CB3
 (the executor runs agents as `ro-run`) merged in #147; CB4 (the protocol
-value and the control plane's choice) merged in #148; CB5 is built (1 Nov).
-**Open, found while testing CB5:** the run user's backstop does not hold
-(below, under CB5). Next: its fix, then CB6.
+value and the control plane's choice) merged in #148; CB5 merged in #149
+(2 Nov). The run user's backstop, found not to hold while testing CB5, is
+fixed by a kill timer per execution (below, under CB5). Next: CB6.
 
 ## 1. Goal
 
@@ -400,10 +400,26 @@ Owner tasks (host), with Claude Code writing the units and
       (systemd 252), and on the VPS (systemd 255) with `sudo -n -u nobody`
       in a user scope. S2 still holds: a stop the worker makes reaches them,
       through `cgroup.kill`, which the worker's user may write for its own
-      scopes (checked on the VPS). The fix, a backstop of the worker's that
-      needs no worker process (a transient timer writing the scope's
-      `cgroup.kill`), is the next task; no worker runs supervised agents
-      yet (A4).
+      scopes (checked on the VPS).
+
+      **Fixed (2 Nov): a kill timer per execution.** Once the scope has
+      started, the worker starts a transient user timer,
+      `<prefix><execution id>-kill`, that fires at `RuntimeMaxSec` plus
+      `TimeoutStopSec` and writes the scope's `cgroup.kill`, which reaches
+      every process in it, whoever it runs as. It needs no worker process.
+      A transient timer unloads itself once fired, and
+      `CollectMode=inactive-or-failed` unloads its service even when the
+      cgroup was already gone. `Release` disarms it sooner. A timer that
+      cannot be started fails the start, like a scope that cannot. The run
+      user also needs `cgroup.kill` itself (Linux 5.14 or later):
+      `Capability.CgroupKill`, which `ProbeRunUser` requires. The one gap
+      left: a worker that dies between the scope's start and the timer's
+      start leaves only systemd's backstop, until it is restarted and
+      recovers the scope. `TestRealRunUserBackstopEndIsReported` (a worker
+      SIGKILLed, nobody restarting it before the deadline: the agent and
+      its children are dead, the scope failed with `Result=timeout`, then a
+      restarted worker reports `limit_reached` / `wall_clock`, verified)
+      passed in the Debian 12 container as the real `ro-run`.
 - [ ] CB6 Part B units and `infra/deploy/install.sh`; owner applies them.
 - [ ] CB7 Docs: "What this does not protect you from", the install page.
 

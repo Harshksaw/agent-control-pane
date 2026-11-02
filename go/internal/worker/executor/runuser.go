@@ -109,6 +109,9 @@ func ProbeRunUser(ctx context.Context, c supervisor.Capability, r RunUser) (*Run
 		}
 		return nil, fmt.Errorf("the run user needs a systemd scope per execution: %s", reason)
 	}
+	if !c.CgroupKill {
+		return nil, errors.New("the run user needs cgroup.kill (Linux 5.14 or later): the worker cannot signal the run user's processes otherwise")
+	}
 	r, err := r.withDefaults()
 	if err != nil {
 		return nil, err

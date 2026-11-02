@@ -285,13 +285,15 @@ func TestRunUserStartedNamesTheIsolation(t *testing.T) {
 	}
 }
 
-// The run user needs a scope per execution: the worker cannot signal the
-// run user's processes, so without one their stop could not be verified.
+// The run user needs a scope per execution, and cgroup.kill to empty it:
+// the worker cannot signal the run user's processes, so without them their
+// stop could not be verified.
 func TestProbeRunUserNeedsAScope(t *testing.T) {
 	ru, _ := fakeSudo(t)
 	for _, c := range []supervisor.Capability{
 		{ManagedRuns: true, Containment: supervisor.KindProcessGroup, Reason: "no systemd"},
 		{Reason: "enable lingering"},
+		{ManagedRuns: true, VerifiedStops: true, Containment: supervisor.KindSystemdScope},
 	} {
 		if r, err := executor.ProbeRunUser(context.Background(), c, *ru); r != nil || err == nil {
 			t.Fatalf("ProbeRunUser(%+v) = %v, %v", c, r, err)
