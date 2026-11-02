@@ -1,8 +1,9 @@
 # Remove a worker — Design
 
-Date: 2026-11-02. Status: **proposal**, asked for by the owner on 2 Nov
-("spec the remove action"). Needs the owner's approval, and a `state-model.md`
-amendment, before any code. The decision to record on approval: D-060 (§9).
+Date: 2026-11-02. Decision: D-060. Status: **approved 2 Nov**; the owner
+answered §8: soft delete, refuse for now when a run has not ended, offline
+only. R1–R3 and R5 built (backend, API, e2e, docs); R4 (the UI) is for
+Gemini or Codex.
 
 ## 1. Why
 
@@ -45,8 +46,9 @@ joined by mistake clutters the fleet forever.
    - `workers.removed_at` is set to now;
    - a `worker.removed` event is appended (payload: `account_id`).
 2. After the commit, as for Revoke: `Connections.Disconnect(id)` (in case a
-   connection raced in, see §5), `Usage.Forget(id)`, and the same forget for
-   the update and terminal-command state kept in memory per worker.
+   connection raced in, see §5) and `Usage.Forget(id)`. The terminal and
+   update state kept in memory per worker is already dropped when its
+   connection goes.
 
 A removed worker:
 
@@ -108,7 +110,7 @@ DELETE answers 404, which the UI treats as done.
 Under **Worker**, after the owner columns:
 
 > `removed_at`, nullable, set when the owner removes the worker and cleared
-> when it joins again (approved <date>, D-060). A removed worker is hidden
+> when it joins again (approved 2 Nov, D-060). A removed worker is hidden
 > from every owner-scoped read and cannot connect; its rows and events are
 > kept. No row is ever deleted.
 
@@ -131,7 +133,7 @@ removed_at timestamptz;`. No new table.
 - Playwright: an offline worker is removed and leaves the fleet; the button
   is disabled for an online one.
 
-## 8. Questions for the owner
+## 8. Questions the owner answered (2 Nov)
 
 1. **Soft delete (this proposal) or hard delete?** A hard delete would also
    erase the worker's sessions, terminal sessions, runs and events, losing
@@ -146,18 +148,40 @@ removed_at timestamptz;`. No new table.
    Remove to revoke and disconnect an online worker itself, leaving its tmux
    sessions running on a machine nobody can see.
 
+Answers: soft delete; refuse for now; offline only. All three as
+recommended.
+
 ## 9. Tasks
 
 | # | Task | Who | Done |
 |---|---|---|---|
-| R1 | `state-model.md` amendment, D-060, migration 00009, `removed_at` in the memory and Postgres stores, owner-scoped reads skip removed workers, storetest contracts | Claude Code | [ ] |
-| R2 | `workers.Service.Remove` with the three checks, `worker.removed`, `Open` refusing a removed worker, `Join` restoring one; tests for every row of §4 and both races in §5 | Claude Code | [ ] |
-| R3 | `DELETE /api/v1/workers/{id}`, OpenAPI, `@ro/api-client` `removeWorker`; e2e: remove an offline worker, it cannot connect, join it again and it returns with its name | Claude Code | [ ] |
+| R1 | `state-model.md` amendment, D-060, migration 00009, `removed_at` in the memory and Postgres stores, owner-scoped reads skip removed workers, storetest contracts | Claude Code | [x] |
+| R2 | `workers.Service.Remove` with the three checks, `worker.removed`, `Open` refusing a removed worker, `Join` restoring one; tests for every row of §4 and both races in §5 | Claude Code | [x] |
+| R3 | `DELETE /api/v1/workers/{id}`, OpenAPI, `@ro/api-client` `removeWorker`; e2e: remove an offline worker, it cannot connect, join it again and it returns with its name | Claude Code | [x] |
 | R4 | Details tab button, dialog, states of §7; vitest and Playwright | Gemini or Codex | [ ] |
-| R5 | `docs/install.md`: "Removing a worker", beside revoking | Claude Code | [ ] |
+| R5 | `docs/install.md`: "Removing a worker", beside revoking | Claude Code | [x] |
 
 R1 to R3 in one PR, R5 with them. R4 builds against the contract once R3
 merges.
+
+As built (R1–R3, R5), beyond the text above:
+
+- The store gained three transaction methods: `GetWorkerForUpdate`
+  (unscoped, removed workers included, row lock), `SetWorkerRemoved`
+  (sets or clears, and says whether it was removed) and
+  `HasUnendedExecutions`. `store.WorkerRecord.RemovedAt` carries the column.
+- "Offline" is the dashboard's: a worker whose open session has not
+  heartbeated within the session timeout can be removed, and that session
+  is ended first with `heartbeat_timeout`, as expiry would end it.
+- `Open` checks `removed_at` only for a worker that already existed, after
+  the upsert has taken the row lock; the gateway answers `worker.ErrRemoved`
+  with `REASON_UNAUTHORIZED`, as a revoked credential.
+- Tests: the store contract (memory and PostgreSQL) for hidden reads,
+  restore and unended executions; the service for every row of §4, a stale
+  session, a hello after removal and a re-join; the API's 204, 404, 409 and
+  401; and an e2e test with the real worker (refused while connected,
+  removed once stopped, its old secret refused, back with its name after
+  `ro-worker join`).
 
 ## 10. Out of scope
 

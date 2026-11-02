@@ -1487,3 +1487,35 @@ would be lost for ended sessions at each control plane restart. A column
 fixed at creation is the smallest durable answer, as D-051's was.
 **Rules out:** a table for Home requests or confirmations; recognising the
 Home slot by tmux name; a ledger scan to find it.
+
+## D-060 · 2026-11-02 · Removing a worker is a soft delete, for offline workers only
+
+The owner asked for a way to delete a worker that is no longer connected,
+and answered the spec's three questions
+(`docs/superpowers/specs/2026-11-02-remove-worker-design.md`, §8): soft
+delete, refuse for now when a run has not ended, offline only.
+
+- **`workers.removed_at`** (migration 00009, nullable). `DELETE
+  /api/v1/workers/{id}` sets it, revokes the worker's credentials and
+  records `worker.removed`, in one transaction under the worker's row lock.
+- **Offline only:** `409 worker_online` while the worker counts as online on
+  the dashboard (an open session that heartbeated within the timeout). A
+  stale open session is ended first, as expiry would end it.
+- **Unended executions:** `409 executions_unended`. Revisit in A8, when
+  runs exist, whether removing should end them instead.
+- **Hidden, not deleted:** owner-scoped reads (`ListWorkers` and
+  `GetWorker` with an account) skip a removed worker, so every
+  worker-scoped route answers 404. Unscoped internal reads still see it.
+  Its sessions, terminal sessions, runs and events are kept.
+- **A re-join restores it.** `Join` clears `removed_at` in the transaction
+  that claims the worker, and `worker.joined` carries `was_removed`. A hello
+  from a removed worker (possible only in a race with the removal) is
+  refused with `worker.ErrRemoved`, as unauthorised.
+
+**Why:** a hard delete would erase the audit trail and need every foreign
+key to `workers` to cascade. Removing an online worker would leave its tmux
+sessions running on a machine nobody can see.
+**Rules out:** hard-deleting worker rows; removing a connected worker;
+purging removed workers (out of scope until a retention policy is asked
+for).
+

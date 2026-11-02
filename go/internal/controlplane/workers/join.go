@@ -153,6 +153,12 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 		case err != nil:
 			return err
 		}
+		// Joining is the owner's own act, so it brings back a worker they
+		// removed, with its history (D-060).
+		wasRemoved, err := tx.SetWorkerRemoved(ctx, w.ID, nil)
+		if err != nil {
+			return err
+		}
 		if err := tx.RevokeWorkerCredentials(ctx, w.ID, now); err != nil {
 			return err
 		}
@@ -166,9 +172,11 @@ func (s *Service) Join(ctx context.Context, req JoinRequest, ip string) (Joined,
 				"os": w.OS, "architecture": w.Architecture, "worker_version": w.WorkerVersion,
 			}))
 		}
-		evts = append(evts, events.New(events.WorkerJoined, events.SubjectWorker, w.ID, now, map[string]any{
-			"account_id": jc.AccountID, "join_code_id": jc.ID, "worker_credential_id": cred.ID,
-		}))
+		joined := map[string]any{"account_id": jc.AccountID, "join_code_id": jc.ID, "worker_credential_id": cred.ID}
+		if wasRemoved {
+			joined["was_removed"] = true
+		}
+		evts = append(evts, events.New(events.WorkerJoined, events.SubjectWorker, w.ID, now, joined))
 		return tx.AppendEvents(ctx, evts...)
 	})
 	if !errors.Is(err, ErrInvalidJoinCode) {

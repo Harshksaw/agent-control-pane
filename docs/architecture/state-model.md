@@ -37,6 +37,12 @@ by default), and `notes`, nullable plain text up to 4000 characters. There
 is no tag table: the tags in use are the union of an account's workers'
 tags.
 
+`removed_at`, nullable, is set when the owner removes an offline worker and
+cleared when it joins again (approved 2 Nov, D-060; migration 00009). A
+removed worker is hidden from every owner-scoped read and cannot connect,
+since removing it also revokes its credentials. Its rows and events are
+kept: no worker row is ever deleted.
+
 ### WorkerSession
 
 One connection from a worker, `wsess_...`. A worker has at most one open

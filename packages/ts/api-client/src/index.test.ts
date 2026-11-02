@@ -198,6 +198,27 @@ describe("api client", () => {
     expect(seen).toEqual([{ url: "/api/v1/workers/worker_a%2Fb/revoke", method: "POST" }]);
   });
 
+  it("removes a worker with DELETE, and a 409 carries its code", async () => {
+    const seen: { url: string; method: string | undefined }[] = [];
+    let status = 204;
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method });
+      if (status === 204) return new Response(null, { status });
+      const problem = { type: "about:blank", title: "Conflict", status, code: "worker_online" };
+      return new Response(JSON.stringify(problem), {
+        status,
+        headers: { "content-type": "application/problem+json" },
+      });
+    };
+    const api = createApiClient({ baseUrl: "", fetch: f });
+    await expect(api.removeWorker("worker_a/b")).resolves.toBeUndefined();
+    expect(seen).toEqual([{ url: "/api/v1/workers/worker_a%2Fb", method: "DELETE" }]);
+    status = 409;
+    const err = await api.removeWorker("worker_x").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("worker_online");
+  });
+
   it("patches a worker's name and icon, sending null to clear", async () => {
     const seen: { url: string; method: string | undefined; body: unknown }[] = [];
     const f: typeof fetch = async (input, init) => {

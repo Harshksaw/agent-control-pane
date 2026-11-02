@@ -117,12 +117,73 @@ func TestJoinAndRevoke(t *testing.T) {
 	}
 }
 
+func (e *env) remove(t *testing.T, token, workerID string, into any) int {
+	t.Helper()
+	return send(t, http.DefaultClient, "DELETE", e.srv.URL+"/api/v1/workers/"+workerID, e.srv.URL, nil, into,
+		"Cookie", "ro_session="+token).StatusCode
+}
+
+func TestRemoveWorker(t *testing.T) {
+	e := newEnv(t, envOptions{})
+	a := e.signIn(t)
+	b, _ := e.addAccount(t, "second@example.com")
+
+	// Joined but never connected: offline.
+	id := ids.New(ids.Worker)
+	if got := e.join(t, e.newCode(t, a).Code, id, nil); got != http.StatusOK {
+		t.Fatalf("join = %d", got)
+	}
+	if got := e.remove(t, b, id, nil); got != http.StatusNotFound {
+		t.Errorf("B removing A's worker = %d, want 404", got)
+	}
+	if got := e.remove(t, a, ids.New(ids.Worker), nil); got != http.StatusNotFound {
+		t.Errorf("removing an unknown worker = %d, want 404", got)
+	}
+	if got := e.remove(t, a, id, nil); got != http.StatusNoContent {
+		t.Fatalf("A removing its offline worker = %d, want 204", got)
+	}
+	if got := e.get(t, a, "/api/v1/workers/"+id, nil); got != http.StatusNotFound {
+		t.Errorf("GET a removed worker = %d, want 404", got)
+	}
+	var list struct {
+		Workers []struct {
+			ID string `json:"id"`
+		} `json:"workers"`
+	}
+	if got := e.get(t, a, "/api/v1/workers", &list); got != http.StatusOK || len(list.Workers) != 0 {
+		t.Errorf("GET /workers = %d %+v, want no workers", got, list)
+	}
+	if got := e.conns.list(); !slices.Contains(got, id) {
+		t.Errorf("disconnected = %v, want %s", got, id)
+	}
+	if got := e.remove(t, a, id, nil); got != http.StatusNotFound {
+		t.Errorf("removing twice = %d, want 404", got)
+	}
+
+	// Joining again brings it back.
+	if got := e.join(t, e.newCode(t, a).Code, id, nil); got != http.StatusOK {
+		t.Fatalf("re-join = %d", got)
+	}
+	if got := e.get(t, a, "/api/v1/workers/"+id, nil); got != http.StatusOK {
+		t.Errorf("GET a re-joined worker = %d, want 200", got)
+	}
+
+	online := e.openWorker(t, e.ownerID)
+	var p map[string]any
+	if got := e.remove(t, a, online, &p); got != http.StatusConflict || p["code"] != "worker_online" {
+		t.Errorf("removing an online worker = %d %v, want 409 worker_online", got, p)
+	}
+}
+
 func TestJoinRoutesNeedASessionExceptTheExchange(t *testing.T) {
 	e := newEnv(t, envOptions{})
 	for _, path := range []string{"/api/v1/join-codes", "/api/v1/workers/" + ids.New(ids.Worker) + "/revoke"} {
 		if resp := send(t, http.DefaultClient, "POST", e.srv.URL+path, e.srv.URL, nil, nil); resp.StatusCode != http.StatusUnauthorized {
 			t.Errorf("POST %s without a session = %d, want 401", path, resp.StatusCode)
 		}
+	}
+	if resp := send(t, http.DefaultClient, "DELETE", e.srv.URL+"/api/v1/workers/"+ids.New(ids.Worker), e.srv.URL, nil, nil); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("DELETE a worker without a session = %d, want 401", resp.StatusCode)
 	}
 	// No session and no Origin: an unknown code is a 404, not a 401 or 403.
 	if got := e.join(t, "AAAA-AAAA", ids.New(ids.Worker), nil); got != http.StatusNotFound {

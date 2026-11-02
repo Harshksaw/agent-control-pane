@@ -260,6 +260,34 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+    delete:
+      operationId: removeWorker
+      summary: Remove an offline worker (D-060).
+      description: |
+        For the owner only, and only while the worker is offline. Its
+        credential is revoked and it leaves every read: the fleet, the
+        worker page and everything under it answer as for an unknown worker.
+        Its sessions, terminal sessions, runs and events are kept, and
+        recorded in the ledger as worker.removed. If the machine joins
+        again, the worker comes back with its name, icon, tags, notes and
+        history. A worker whose heartbeats stopped counts as offline; its
+        session is ended as expiry would.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "204":
+          description: Removed
+        "404":
+          description: No such worker, another account's, or one already removed
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409": { $ref: "#/components/responses/RemoveConflict" }
     patch:
       operationId: updateWorker
       summary: Rename the worker, change its icon, or set its tags and notes (D-032, D-034).
@@ -1000,6 +1028,12 @@ components:
     TerminalConflict:
       description: |
         code is one of: worker_offline (no live connection), not_supported (the worker predates parallel terminals, or for role home the Home agent; update it), busy (a request for that tab, or a new tab, is still pending), limit_reached (max_terminal_sessions agents run already), folder_in_use (a live agent's folder equals, contains or is inside it), not_live, home_exists (the worker runs a Home tab already), not_awaiting (the request is not waiting for the owner's answer).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RemoveConflict:
+      description: |
+        code is worker_online (the worker is connected: stop ro-worker on the machine, or revoke it, first) or executions_unended (a run on the worker has not ended).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }

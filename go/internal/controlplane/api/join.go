@@ -100,6 +100,37 @@ func (h *handlers) revokeWorker(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// removeWorker removes an offline worker (D-060): it leaves the fleet,
+// cannot connect, and comes back if it joins again.
+func (h *handlers) removeWorker(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	err := h.Workers.Remove(r.Context(), id, accountID(r))
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
+		return
+	case errors.Is(err, workers.ErrWorkerOnline):
+		problemCode(w, http.StatusConflict, "Conflict", "worker_online",
+			"the worker is connected: stop ro-worker on the machine, or revoke it, to remove it")
+		return
+	case errors.Is(err, workers.ErrExecutionsUnended):
+		problemCode(w, http.StatusConflict, "Conflict", "executions_unended", "a run on the worker has not ended")
+		return
+	case err != nil:
+		h.internalError(w, "remove worker", err)
+		return
+	}
+	// A connection that raced the removal is refused by its hello; one
+	// that got in first was seen as online. Disconnect anyway, as Revoke.
+	if h.Connections != nil {
+		h.Connections.Disconnect(id)
+	}
+	if h.Usage != nil {
+		h.Usage.Forget(id)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // publicHost is the host the browser used, for the join command. Behind the
 // dashboard's proxy (a loopback peer, as in clientIP) that is the
 // X-Forwarded-Host the proxy set, if it is a plain host[:port] that

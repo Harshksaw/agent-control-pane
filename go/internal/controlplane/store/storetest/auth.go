@@ -27,6 +27,7 @@ var authTests = map[string]func(*testing.T, store.Store){
 	"JoinCodeConcurrentUseOneWins":       testJoinCodeConcurrent,
 	"ClaimWorkerRefusesAnotherAccount":   testClaimWorker,
 	"ListWorkersFiltersByAccount":        testWorkersByAccount,
+	"RemovedWorkerHiddenFromItsOwner":    testRemovedWorker,
 	"WorkerCredentialOneLivePerWorker":   testWorkerCredentials,
 	"WorkerCredentialNeedsAKnownWorker":  testWorkerCredentialUnknownWorker,
 	"LoginSessionAndJoinCodeNeedAccount": testNeedAccount,
@@ -483,4 +484,72 @@ func testGetAccountForUpdate(t *testing.T, s store.Store) {
 		}
 		return nil
 	})
+}
+
+// A removed worker is hidden from its owner's reads but not from the
+// control plane's own, and keeps its row (D-060).
+func testRemovedWorker(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	a := createAccount(t, s, "a@example.com")
+	w, kept := createWorker(t, s), createWorker(t, s)
+	for _, id := range []string{w, kept} {
+		if err := claim(s, id, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := t0.Add(time.Hour)
+	tx(t, s, func(tx store.Tx) error {
+		was, err := tx.SetWorkerRemoved(ctx, w, &at)
+		if err == nil && was {
+			t.Error("a worker never removed was reported removed")
+		}
+		return err
+	})
+	if _, err := s.GetWorker(ctx, w, a.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("owner's GetWorker of a removed worker: %v, want ErrNotFound", err)
+	}
+	if list, err := s.ListWorkers(ctx, a.ID); err != nil || len(list) != 1 || list[0].Worker.ID != kept || list[0].RemovedAt != nil {
+		t.Fatalf("owner's ListWorkers = %+v, %v; want only %s", list, err, kept)
+	}
+	got, err := s.GetWorker(ctx, w, "")
+	if err != nil || got.RemovedAt == nil || !got.RemovedAt.Equal(at) || got.AccountID != a.ID {
+		t.Fatalf("unscoped GetWorker = %+v, %v; want removed at %s", got, err, at)
+	}
+	if list, err := s.ListWorkers(ctx, ""); err != nil || len(list) != 2 {
+		t.Fatalf("unscoped ListWorkers = %d workers, %v; want 2", len(list), err)
+	}
+	tx(t, s, func(tx store.Tx) error {
+		r, err := tx.GetWorkerForUpdate(ctx, w)
+		if err != nil {
+			return err
+		}
+		if r.RemovedAt == nil || !r.RemovedAt.Equal(at) || r.AccountID != a.ID {
+			t.Errorf("GetWorkerForUpdate = %+v", r)
+		}
+		return nil
+	})
+	tx(t, s, func(tx store.Tx) error {
+		was, err := tx.SetWorkerRemoved(ctx, w, nil)
+		if err == nil && !was {
+			t.Error("restoring a removed worker reported it was not removed")
+		}
+		return err
+	})
+	if got, err := s.GetWorker(ctx, w, a.ID); err != nil || got.RemovedAt != nil {
+		t.Fatalf("restored worker = %+v, %v", got, err)
+	}
+	err = s.InTx(ctx, func(tx store.Tx) error {
+		_, err := tx.SetWorkerRemoved(ctx, ids.New(ids.Worker), &at)
+		return err
+	})
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("removing an unknown worker: %v, want ErrNotFound", err)
+	}
+	err = s.InTx(ctx, func(tx store.Tx) error {
+		_, err := tx.GetWorkerForUpdate(ctx, ids.New(ids.Worker))
+		return err
+	})
+	if !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("GetWorkerForUpdate of an unknown worker: %v, want ErrNotFound", err)
+	}
 }

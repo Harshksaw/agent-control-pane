@@ -175,7 +175,18 @@ export interface paths {
         get: operations["getWorker"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove an offline worker (D-060).
+         * @description For the owner only, and only while the worker is offline. Its
+         *     credential is revoked and it leaves every read: the fleet, the
+         *     worker page and everything under it answer as for an unknown worker.
+         *     Its sessions, terminal sessions, runs and events are kept, and
+         *     recorded in the ledger as worker.removed. If the machine joins
+         *     again, the worker comes back with its name, icon, tags, notes and
+         *     history. A worker whose heartbeats stopped counts as offline; its
+         *     session is ended as expiry would.
+         */
+        delete: operations["removeWorker"];
         options?: never;
         head?: never;
         /**
@@ -1293,6 +1304,15 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
+        /** @description code is worker_online (the worker is connected: stop ro-worker on the machine, or revoke it, first) or executions_unended (a run on the worker has not ended). */
+        RemoveConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
         /**
          * @description code is agent_not_installed (not in the worker's capabilities.agents),
          *     invalid_directory (not absolute and not starting with ~/) or
@@ -1804,6 +1824,38 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+        };
+    };
+    removeWorker: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such worker, another account's, or one already removed */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["RemoveConflict"];
         };
     };
     updateWorker: {

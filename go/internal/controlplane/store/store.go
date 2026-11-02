@@ -41,12 +41,14 @@ type Store interface {
 	InTx(ctx context.Context, fn func(Tx) error) error
 
 	// ListWorkers returns the workers owned by accountID, each with its most
-	// recent session, if any, ordered by worker ID. An empty accountID lists
-	// every worker; only internal callers, such as expiry, pass it.
+	// recent session, if any, ordered by worker ID. A removed worker is not
+	// listed. An empty accountID lists every worker, removed ones included;
+	// only internal callers, such as expiry, pass it.
 	ListWorkers(ctx context.Context, accountID string) ([]WorkerRecord, error)
 	// GetWorker returns one worker with its most recent session. A worker
-	// that accountID does not own is ErrNotFound, so its existence is not
-	// revealed. An empty accountID matches any worker.
+	// that accountID does not own, or that was removed, is ErrNotFound, so
+	// its existence is not revealed. An empty accountID matches any worker,
+	// removed ones included.
 	GetWorker(ctx context.Context, id, accountID string) (WorkerRecord, error)
 
 	// GetAccount returns one account by id.
@@ -118,6 +120,9 @@ type WorkerRecord struct {
 	Worker        worker.Worker
 	AccountID     string // owning account; empty for a worker that never joined
 	LatestSession *worker.Session
+	// RemovedAt is when the owner removed the worker; nil if it was not,
+	// or joined again since (D-060).
+	RemovedAt *time.Time
 }
 
 // Account is a person who signs in. See docs/architecture/state-model.md.
@@ -294,6 +299,18 @@ type Tx interface {
 	// worker the account already owns succeeds and changes nothing; another
 	// account's worker is ErrForbidden, an unknown one ErrNotFound.
 	ClaimWorker(ctx context.Context, workerID, accountID string) error
+
+	// GetWorkerForUpdate returns one worker with its most recent session,
+	// whoever owns it and removed or not, and locks its row until the
+	// transaction ends. An unknown worker is ErrNotFound.
+	GetWorkerForUpdate(ctx context.Context, id string) (WorkerRecord, error)
+	// SetWorkerRemoved marks a worker removed at *at, or, with nil, no
+	// longer removed, and reports whether it was removed before. An unknown
+	// worker is ErrNotFound.
+	SetWorkerRemoved(ctx context.Context, id string, at *time.Time) (bool, error)
+	// HasUnendedExecutions reports whether any execution on the worker has
+	// not ended.
+	HasUnendedExecutions(ctx context.Context, workerID string) (bool, error)
 
 	// RevokeWorkerCredentials revokes every live credential of the worker.
 	RevokeWorkerCredentials(ctx context.Context, workerID string, at time.Time) error
