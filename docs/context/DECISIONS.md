@@ -1712,7 +1712,14 @@ From #157 (A7):
 - **The first click per request counts.** A person's decision applies only
   while the request is pending; a later different click is recorded once
   as `APPROVAL_OUTCOME_TOO_LATE` (additive) and leaves the request as it
-  was.
+  was. On the API, a second click that differs from the first stored one
+  answers `409 already_decided` (an identical repeat stays 202), and the
+  control plane only ever sends the first stored intent, even after a
+  full queue (from #157's challenge).
+- **The person's window is timed on the control plane's clock:** a
+  request's `expires_at` is the control plane's receive time plus the
+  worker's `expires_after`, so a skewed worker clock cannot shorten it;
+  the worker still denies at its own expiry.
 - **The control plane closes requests nobody can answer any more,** as
   `cancelled`: the execution recorded lost, ended by a recovery end, or
   ended with its whole timeline stored.
