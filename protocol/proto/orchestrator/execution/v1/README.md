@@ -23,5 +23,11 @@ including the one recovery end report a restarted instance may send
 A generation comes if executions ever move between workers (see
 `docs/architecture/failure-model.md`).
 
-Not here yet: diff streaming (design §10) and `CheckpointPublished`, which
-waits for checkpoints.
+The diff itself (design §10, plan task A10) is not an execution message:
+`DiffRequest` and `DiffReply` are `orchestrator.worker.v1` bodies, routed
+like the file browser's request and reply, and used only on a connection
+where both sides listed `managed_runs` and `run_diffs`. `DiffReply`'s last
+part carries this package's `DiffSummary`, which `ExecutionEnded.diff`
+records at the end: the control plane compares the two.
+
+Not here yet: `CheckpointPublished`, which waits for checkpoints.

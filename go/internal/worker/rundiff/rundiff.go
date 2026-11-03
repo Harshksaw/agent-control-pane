@@ -55,8 +55,10 @@ type Lookup func(executionID string) (Target, error)
 const (
 	// MaxInFlight bounds the diffs computed at once.
 	MaxInFlight = 2
-	// Timeout bounds computing one diff and sending it.
-	Timeout = 5 * time.Minute
+	// Timeout bounds computing one diff and sending it: the control
+	// plane waits as long (runs.DiffConfig.Timeout), so a diff it gave up
+	// on stops soon after.
+	Timeout = 2 * time.Minute
 	// maxRequestID bounds the request id echoed back.
 	maxRequestID = 128
 	// maxDetail bounds an error's detail, in bytes.

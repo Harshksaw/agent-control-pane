@@ -243,7 +243,7 @@ func numstat(ctx context.Context, repo, base, head string) (files int, added, de
 		var rec string
 		rec, perr = r.ReadString(0)
 		if perr != nil {
-			if perr == io.EOF && rec == "" {
+			if errors.Is(perr, io.EOF) && rec == "" {
 				perr = nil
 				break
 			}
