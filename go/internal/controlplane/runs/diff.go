@@ -79,6 +79,19 @@ type Diff struct {
 	// Recorded is the end report's summary.
 	Recorded execution.DiffSummary
 	Check    DiffCheck
+
+	// release gives back the diff's slot and its share of the byte
+	// budget; Done calls it.
+	release func()
+}
+
+// Done gives back what the diff holds: its in-flight slot and its share of
+// the byte budget. Call it once Data is written out, or dropped; again is
+// harmless.
+func (d Diff) Done() {
+	if d.release != nil {
+		d.release()
+	}
 }
 
 // DiffConns reaches workers' connections for diffs: *gateway.Registry.
@@ -99,6 +112,14 @@ type DiffConfig struct {
 	// MaxInFlight bounds one worker's diffs at once. Default 2, which is
 	// also what a worker computes at once.
 	MaxInFlight int
+	// Budget bounds the bytes all diffs in flight may hold at once, each
+	// counted at the most it may hold (MaxBytes and its parts' room) from
+	// its request until its answer is written. Default 64 MiB: three
+	// diffs of the full cap. Over it, a request answers busy.
+	Budget int64
+	// WriteTimeout bounds writing one diff to its reader. Default 2
+	// minutes.
+	WriteTimeout time.Duration
 }
 
 // diffPartRoom is what a part may carry besides its data: the request id,
@@ -115,6 +136,13 @@ type Diffs struct {
 	mu       sync.Mutex
 	calls    map[string]*diffCall // request id -> call
 	inFlight map[string]int       // worker id -> calls
+	used     int64                // bytes reserved by calls, against cfg.Budget
+}
+
+// reserve is what one call holds against the budget: the most data it may
+// keep (a part is not kept once its data is appended), and the last part.
+func (d *Diffs) reserve() int64 {
+	return int64(d.cfg.MaxBytes) + workerws.MaxFilesPartBytes
 }
 
 type diffCall struct {
@@ -141,6 +169,12 @@ func NewDiffs(runs *Service, conns DiffConns, cfg DiffConfig, log *slog.Logger) 
 	if cfg.MaxInFlight <= 0 {
 		cfg.MaxInFlight = 2
 	}
+	if cfg.Budget <= 0 {
+		cfg.Budget = 64 << 20
+	}
+	if cfg.WriteTimeout <= 0 {
+		cfg.WriteTimeout = 2 * time.Minute
+	}
 	return &Diffs{runs: runs, conns: conns, cfg: cfg, log: log, calls: map[string]*diffCall{}, inFlight: map[string]int{}}
 }
 
@@ -163,14 +197,22 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	}
 
 	id := ids.New(ids.DiffRequest)
-	c := &diffCall{workerID: e.WorkerID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{})}
+	// The recorded size is a fair guess at what comes: room for it at once,
+	// and never more than the cap.
+	hint := int(min(max(recorded.Bytes, 0), int64(d.cfg.MaxBytes)))
+	c := &diffCall{workerID: e.WorkerID, maxBytes: d.cfg.MaxBytes, data: make([]byte, 0, hint), done: make(chan struct{})}
 	d.mu.Lock()
-	if d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight {
+	switch {
+	case d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight:
 		d.mu.Unlock()
 		return Diff{}, ErrDiffBusy
+	case d.used+d.reserve() > d.cfg.Budget:
+		d.mu.Unlock()
+		return Diff{}, fmt.Errorf("%w: the control plane holds as many diffs as it allows", ErrDiffBusy)
 	}
 	d.calls[id] = c
 	d.inFlight[e.WorkerID]++
+	d.used += d.reserve()
 	// Sent under the lock, so no part is matched before the call knows the
 	// connection it went on. SendConn never blocks.
 	conn, err := d.conns.SendConn(e.WorkerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
@@ -178,7 +220,15 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	}})
 	c.conn = conn
 	d.mu.Unlock()
-	defer d.forget(id)
+	// The slot and the budget are held until the caller has written the
+	// diff out (Diff.Done), or until here on any error.
+	release := sync.OnceFunc(func() { d.forget(id) })
+	ok := false
+	defer func() {
+		if !ok {
+			release()
+		}
+	}()
 	if err != nil {
 		switch {
 		case errors.Is(err, gateway.ErrWorkerOffline):
@@ -204,10 +254,23 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	data, last, err := c.data, c.last, c.err
 	d.mu.Unlock()
 	if err != nil {
+		if !errors.Is(err, ErrWorkerOffline) && last == nil {
+			// The worker may still be computing or sending it: tell it to
+			// stop. Best effort: a full queue or a gone connection drops it.
+			_, _ = d.conns.SendConn(e.WorkerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
+				DiffRequest: &workerv1.DiffRequest{RequestId: id, Cancel: true},
+			}})
+		}
 		d.log.Info("run diff failed", slog.String("request_id", id), slog.String("run_id", runID), slog.String("error", diffErrorCode(err)))
 		return Diff{}, err
 	}
-	return d.check(data, last, recorded)
+	out, err := d.check(data, last, recorded)
+	if err != nil {
+		return Diff{}, err
+	}
+	ok = true
+	out.release = release
+	return out, nil
 }
 
 // check reads the last part's summary and compares the diff with the
@@ -275,6 +338,12 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 		d.finishLocked(c, fmt.Errorf("%w: more than the %d bytes asked", ErrDiffBadReply, c.maxBytes))
 		return
 	}
+	if need := len(c.data) + len(reply.GetData()); need > cap(c.data) {
+		// Grow by doubling, never past the cap.
+		grown := make([]byte, len(c.data), min(max(2*cap(c.data), need), c.maxBytes))
+		copy(grown, c.data)
+		c.data = grown
+	}
 	c.data = append(c.data, reply.GetData()...)
 	if reply.GetLast() {
 		c.last = reply
@@ -324,6 +393,8 @@ func (d *Diffs) forget(id string) {
 		return
 	}
 	delete(d.calls, id)
+	d.used -= d.reserve()
+	c.data, c.last = nil, nil
 	if d.inFlight[c.workerID]--; d.inFlight[c.workerID] <= 0 {
 		delete(d.inFlight, c.workerID)
 	}

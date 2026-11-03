@@ -83,8 +83,8 @@ type Server struct {
 
 	mu     sync.Mutex
 	send   func(*workerv1.WorkerMessage) bool
-	room   <-chan struct{}  // the current connection's bulk room signal; nil without one
-	ctx    context.Context  // the current connection's; cancelled when it ends
+	room   <-chan struct{} // the current connection's bulk room signal; nil without one
+	ctx    context.Context // the current connection's; cancelled when it ends
 	cancel context.CancelFunc
 	// running are the diffs in progress, by request id, with what stops
 	// each: a DiffRequest with cancel set, or its connection ending.

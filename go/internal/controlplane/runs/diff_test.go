@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -122,8 +123,12 @@ func newDiffFixture(t *testing.T, cfg runs.DiffConfig) *diffFixture {
 	return f
 }
 
+// diff fetches the run's diff and gives its slot back at once, as a
+// written response does.
 func (f *diffFixture) diff() (runs.Diff, error) {
-	return f.diffs.Diff(context.Background(), f.runID, f.account)
+	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+	d.Done()
+	return d, err
 }
 
 func TestDiffRelaysTheRecordedDiff(t *testing.T) {
@@ -293,6 +298,145 @@ func TestDiffBusy(t *testing.T) {
 	}
 }
 
+// A diff holds its slot, and its share of the byte budget, until Done:
+// until its response is written, not only until it arrived.
+func TestDiffHoldsItsSlotUntilDone(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 1})
+	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBusy) {
+		t.Fatalf("a second diff before the first was written: err = %v, want busy", err)
+	}
+	d.Done()
+	d.Done() // harmless
+	if _, err := f.diff(); err != nil {
+		t.Fatalf("after Done: %v", err)
+	}
+}
+
+// All diffs in flight share one byte budget, whichever worker they are
+// from: over it, a request is busy.
+func TestDiffByteBudget(t *testing.T) {
+	const capBytes = 1000
+	// Room for one diff of the cap and its last part, not two.
+	f := newDiffFixture(t, runs.DiffConfig{MaxBytes: capBytes, MaxInFlight: 10, Budget: capBytes + workerws.MaxFilesPartBytes + 1})
+	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBusy) {
+		t.Fatalf("over the budget: err = %v, want busy", err)
+	}
+	d.Done()
+	if _, err := f.diff(); err != nil {
+		t.Fatalf("within the budget again: %v", err)
+	}
+}
+
+// A reader that goes away, or a timeout, tells the worker to stop the
+// diff, and frees the slot.
+func TestDiffCancelsTheWorkersDiffWhenTheReaderGoes(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 1})
+	f.worker.reply = nil // never answers
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		d, err := f.diffs.Diff(ctx, f.runID, f.account)
+		d.Done()
+		done <- err
+	}()
+	waitFor(t, func() bool {
+		f.worker.mu.Lock()
+		defer f.worker.mu.Unlock()
+		return len(f.worker.requests) == 1
+	})
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v", err)
+	}
+	f.worker.mu.Lock()
+	reqs := slices.Clone(f.worker.requests)
+	f.worker.mu.Unlock()
+	if len(reqs) != 2 || !reqs[1].GetCancel() || reqs[1].GetRequestId() != reqs[0].GetRequestId() {
+		t.Fatalf("requests = %v, want the diff and its cancel", reqs)
+	}
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), f.data, 10, summaryOf(f.data, "def"), false)
+	}
+	if _, err := f.diff(); err != nil {
+		t.Fatalf("the slot was not freed: %v", err)
+	}
+}
+
+// Busy, by the worker's slots or the byte budget, is 503 with Retry-After.
+func TestDiffRouteBusy(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 1})
+	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Done()
+	if w := f.get(t, f.account, ""); w.Code != http.StatusServiceUnavailable || problemCode(t, w) != "busy" || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("busy: %d %v %s", w.Code, w.Header(), w.Body.String())
+	}
+}
+
+// A reader that stops reading cannot hold a diff's slot and memory past
+// the write deadline.
+func TestDiffRouteWriteDeadline(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 1, WriteTimeout: 100 * time.Millisecond})
+	big := []byte("diff --git a/x b/x\n" + strings.Repeat("+a line nobody reads\n", (8<<20)/21))
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), big, 40<<10, summaryOf(big, "fed"), false)
+	}
+	e := runs.NewEndpoints(f.svc, quiet).WithDiffs(f.diffs)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.SetPathValue("id", f.runID)
+		e.Diff(w, r.WithContext(accounts.WithAccount(r.Context(), accounts.Account{ID: f.account})))
+	}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/?allow_changed=true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close() // never read
+	waitFor(t, func() bool {
+		d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+		d.Done()
+		return !errors.Is(err, runs.ErrDiffBusy)
+	})
+}
+
+// Integrity: a byte changed in transit (same length), a part missing from
+// a truncated diff, and the same head with another sha256.
+func TestDiffIntegrity(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		bad := slices.Clone(f.data)
+		bad[5] ^= 1
+		return partsOf(req.GetRequestId(), bad, 10, summaryOf(f.data, "def"), false)
+	}
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBadReply) {
+		t.Fatalf("a changed byte: err = %v, want a bad reply", err)
+	}
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		p := partsOf(req.GetRequestId(), f.data[:30], 10, summaryOf(f.data, "def"), true)
+		return append(p[:1], p[2:]...)
+	}
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBadReply) {
+		t.Fatalf("a gap in a truncated diff: err = %v, want a bad reply", err)
+	}
+	other := []byte("diff --git a/x b/x\n+same head, other bytes\n")
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), other, 1000, summaryOf(other, "def"), false)
+	}
+	if d, err := f.diff(); err != nil || d.Check != runs.DiffChanged {
+		t.Fatalf("same head, other sha256: %+v, %v; want changed", d, err)
+	}
+}
+
 func waitFor(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -338,7 +482,8 @@ func TestDiffRoute(t *testing.T) {
 		h.Get(runs.HeaderDiffCheck) != "matches" || h.Get(runs.HeaderDiffTruncated) != "false" ||
 		h.Get(runs.HeaderDiffSHA256) != sum(f.data) || h.Get(runs.HeaderDiffBytes) != strconv.Itoa(len(f.data)) ||
 		h.Get(runs.HeaderDiffBaseCommit) != "abc" || h.Get(runs.HeaderDiffHeadCommit) != "def" ||
-		h.Get(runs.HeaderDiffFilesChanged) != "1" || h.Get(runs.HeaderDiffLinesAdded) != "2" || h.Get("Cache-Control") != "no-store" {
+		h.Get(runs.HeaderDiffFilesChanged) != "1" || h.Get(runs.HeaderDiffLinesAdded) != "2" || h.Get("Cache-Control") != "no-store" ||
+		h.Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
 		t.Fatalf("%d %v %q", w.Code, h, w.Body.String())
 	}
 

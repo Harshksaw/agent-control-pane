@@ -116,6 +116,24 @@ func TestDiffsFlowOnlyWhereNegotiated(t *testing.T) {
 	default:
 	}
 
+	// managed_runs without run_diffs (a worker older than A10): nothing
+	// either.
+	older := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureManagedRuns)
+	registered(t, older)
+	if _, err := reg.SendConn(older.id, diffRequest()); !errors.Is(err, gateway.ErrFeatureNotNegotiated) {
+		t.Fatalf("send to a worker without run_diffs: %v", err)
+	}
+	if c, s := reg.RunDiffs(older.id); !c || s {
+		t.Fatalf("RunDiffs(older) = %v, %v", c, s)
+	}
+	older.write(diffReply("dreq_older"))
+	registered(t, older)
+	select {
+	case r := <-diffs.replies:
+		t.Fatalf("a reply was routed from a worker without run_diffs: %v", r)
+	default:
+	}
+
 	w := dialInstance(t, tg, ids.New(ids.Worker), "", workerws.FeatureManagedRuns, workerws.FeatureRunDiffs)
 	registered(t, w)
 	if c, s := reg.RunDiffs(w.id); !c || !s {

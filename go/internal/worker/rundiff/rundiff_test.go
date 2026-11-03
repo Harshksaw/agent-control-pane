@@ -58,9 +58,9 @@ func target(repo, base string) rundiff.Lookup {
 
 // collector is a connection's send that keeps every message.
 type collector struct {
-	mu   sync.Mutex
-	msgs []*workerv1.WorkerMessage
-	last chan struct{}
+	mu      sync.Mutex
+	msgs    []*workerv1.WorkerMessage
+	last    chan struct{}
 	full    bool // refuse everything
 	refused int
 }
