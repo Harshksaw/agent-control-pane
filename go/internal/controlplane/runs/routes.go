@@ -493,6 +493,7 @@ func (e *Endpoints) fail(w http.ResponseWriter, op, notFound string, err error) 
 			"the worker does not take supervised runs: start it with RO_MANAGED_RUNS=on, or update it"},
 		{execution.ErrIsolationUnavailable, http.StatusConflict, "isolation_unavailable", ""},
 		{ErrNotPending, http.StatusConflict, "not_pending", ""},
+		{ErrAlreadyDecided, http.StatusConflict, "already_decided", ""},
 	} {
 		if errors.Is(err, m.err) {
 			detail := m.detail

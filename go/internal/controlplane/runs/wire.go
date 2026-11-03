@@ -179,8 +179,14 @@ var approvalOutcomes = map[executionv1.ApprovalOutcome]approval.Outcome{
 	executionv1.ApprovalOutcome_APPROVAL_OUTCOME_CANCELLED: approval.OutcomeCancelled,
 }
 
+// tooLate is the approval_answered outcome the ledger records for a
+// person's decision that reached the worker after the request was answered
+// (APPROVAL_OUTCOME_TOO_LATE). The request keeps its own outcome.
+const tooLate = "too_late"
+
 // answer translates an ApprovalAnswered into what the store records. ok is
-// false when it cannot be recorded as reported.
+// false when it cannot be recorded as reported, a too-late decision
+// included: that changes no request.
 func answer(a *executionv1.ApprovalAnswered) (o approval.Outcome, by approval.Decider, ok bool) {
 	o, ok = approvalOutcomes[a.GetOutcome()]
 	if !ok {
@@ -199,19 +205,29 @@ func answer(a *executionv1.ApprovalAnswered) (o approval.Outcome, by approval.De
 	return "", approval.Decider{}, false
 }
 
-// request translates an ApprovalAsked into a pending request. Its times
-// are the worker's clock, for display; the worker enforces the expiry
-// itself. One without a valid approval id or a positive expiry (the worker
-// sends neither until plan task A7) is not a request the store can hold.
+// request translates an ApprovalAsked, received at received on the control
+// plane's clock, into a pending request. The worker enforces the expiry on
+// its own clock; expires_at is the control plane's estimate of it, so it is
+// timed from received, never from the worker's asked_unix_ms: a worker
+// clock that is off would otherwise move it (Decide refuses a click after
+// it). asked_at is the worker's time, for display, but never later than
+// received. One without a valid approval id or a positive expiry is not a
+// request the store can hold.
 func request(m *executionv1.ApprovalAsked, received time.Time) (approval.Request, error) {
+	received = received.UTC()
 	asked := received
 	if ms := m.GetAskedUnixMs(); ms > 0 {
-		asked = time.UnixMilli(ms).UTC()
+		if w := time.UnixMilli(ms).UTC(); w.Before(received) {
+			asked = w
+		}
 	}
 	tc := m.GetToolCall()
 	call := approval.ToolCall{Title: tc.GetTitle(), Kind: approval.ToolKind(tc.GetKind()), Paths: slices.Clone(tc.GetPaths())}
 	expires := time.Duration(min(m.GetExpiresAfterMs(), uint64(24*time.Hour/time.Millisecond))) * time.Millisecond
-	return approval.NewRequest(m.GetApprovalId(), m.GetExecutionId(), call, asked, asked.Add(expires))
+	if expires <= 0 {
+		return approval.Request{}, fmt.Errorf("%w: no expiry", approval.ErrInvalidRequest)
+	}
+	return approval.NewRequest(m.GetApprovalId(), m.GetExecutionId(), call, asked, received.Add(expires))
 }
 
 // storedEvent translates one ExecutionEvent into the ledger entry the store
@@ -264,8 +280,12 @@ func storedEvent(m *executionv1.ExecutionEvent) store.ExecutionEvent {
 	case *executionv1.ExecutionEvent_ApprovalAnswered:
 		a := k.ApprovalAnswered
 		o, _, _ := answer(a)
+		outcome := string(o)
+		if a.GetOutcome() == executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE {
+			outcome = tooLate
+		}
 		t, payload = events.ExecutionApprovalAnswered, map[string]any{
-			"approval_request_id": a.GetApprovalId(), "outcome": string(o), "decided_by": a.GetDecidedBy(),
+			"approval_request_id": a.GetApprovalId(), "outcome": outcome, "decided_by": a.GetDecidedBy(),
 		}
 	case *executionv1.ExecutionEvent_LimitReached:
 		t, payload = events.ExecutionLimitReached, map[string]any{"reason": string(stopReasons[k.LimitReached.GetReason()])}

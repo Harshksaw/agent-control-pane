@@ -13,7 +13,11 @@
 //     its worktree kept, released once ended, never reported);
 //   - answers each ExecutionDispatch with ExecutionAccepted or a typed
 //     ExecutionRefused, or not at all for an execution it may not report
-//     on (D-063), and applies acks, end_recorded and cancels.
+//     on (D-063), and applies acks, end_recorded and cancels;
+//   - applies a person's ApprovalDecision (the executor applies it only to
+//     a pending request), and sends each request waiting for a person as
+//     an ApprovalAsked of its own, again after every take-up (plan task
+//     A7).
 //
 // An execution's events and end report go out only once the execution is
 // taken up on the current connection, by an answer or an acceptance. On
@@ -397,11 +401,55 @@ func (b *Bridge) apply(msg *workerv1.ControlPlaneMessage, gen uint64) {
 		id := body.ExecutionCancel.GetExecutionId()
 		b.logErr("cancel", id, b.ex.Cancel(id))
 	case *workerv1.ControlPlaneMessage_ApprovalDecision:
-		// TODO(A7): apply it to the pending request.
-		b.log.Info("ignoring an approval decision: approvals are not wired yet (plan task A7)",
-			"execution_id", body.ApprovalDecision.GetExecutionId(), "approval_id", body.ApprovalDecision.GetApprovalId())
+		b.decide(body.ApprovalDecision)
 	default:
 		b.log.Debug("ignoring an unknown execution message", "body", fmt.Sprintf("%T", msg.GetBody()))
+	}
+}
+
+// decide applies a person's decision. It is an intent from whichever
+// connection carried it: the executor applies it only if the request is
+// still pending, and records it as too late otherwise.
+func (b *Bridge) decide(m *executionv1.ApprovalDecision) {
+	id, apprID := m.GetExecutionId(), m.GetApprovalId()
+	c, ok := choice(m.GetDecision())
+	if !ok {
+		b.log.Warn("ignoring an approval decision without a decision", "execution_id", id, "approval_id", apprID,
+			"decision", m.GetDecision().String())
+		return
+	}
+	err := b.ex.Decide(id, apprID, c, m.GetDecidedBy())
+	switch {
+	case err == nil:
+		b.log.Info("applied an approval decision, if still pending", "execution_id", id, "approval_id", apprID, "decision", string(c))
+	case errors.Is(err, executor.ErrUnknownApproval):
+		// Asked by an earlier worker process, whose execution this one
+		// stopped: the control plane closes it with the recovery end.
+		b.log.Info("approval decision for a request this worker process did not ask", "execution_id", id, "approval_id", apprID)
+	default:
+		b.logErr("approval decision", id, err)
+	}
+}
+
+// askPending sends again, on connection gen, the requests of an execution
+// taken up on it that wait for a person and whose events are at or below
+// replayedAfter, the seq its replay starts after: the control plane may
+// have missed them while it was away, or failed to store them. The replay
+// itself sends the later ones again, each after its event.
+func (b *Bridge) askPending(id string, gen, replayedAfter uint64) {
+	pending, err := b.ex.PendingApprovals(id)
+	if err != nil || len(pending) == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.gen != gen {
+		return
+	}
+	for _, ev := range pending {
+		if ev.Seq <= replayedAfter {
+			b.sendAskedLocked(id, ev)
+		}
 	}
 }
 
@@ -485,6 +533,7 @@ func (b *Bridge) dispatch(m *executionv1.ExecutionDispatch, gen uint64) {
 	b.takeUpLocked(id, acked+1, acked, r.InstanceID != b.instance)
 	b.mu.Unlock()
 	b.rewound(id, gen, "dispatch", b.ex.Replay(id))
+	b.askPending(id, gen, acked)
 }
 
 func (b *Bridge) refuse(m *executionv1.ExecutionDispatch, gen uint64, reason executionv1.ExecutionRefused_Reason, detail string) {
@@ -529,6 +578,7 @@ func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer, gen uint64) {
 			return
 		}
 		b.rewound(id, gen, "continue", b.ex.Resume(id, lc))
+		b.askPending(id, gen, max(lc, acked))
 	case executionv1.HeldExecutionsReply_ACTION_CANCEL:
 		if err := b.ex.Cancel(id); err != nil && !errors.Is(err, executor.ErrRecovering) {
 			b.logErr("cancel", id, err)
@@ -543,6 +593,7 @@ func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer, gen uint64) {
 			return
 		}
 		b.rewound(id, gen, "cancel", b.ex.Replay(id))
+		b.askPending(id, gen, acked)
 	case executionv1.HeldExecutionsReply_ACTION_UNKNOWN:
 		b.logErr("unknown", id, b.ex.Forget(id))
 	default:
@@ -679,6 +730,30 @@ func (b *Bridge) SendEnded(id string, end executor.EndReport) {
 	st.endSent = true
 }
 
+// SendApprovalAsked forwards a request waiting for a person, as a message
+// of its own, for an execution taken up on this connection. The pump calls
+// it right after the request's event; a new connection's take-up sends the
+// pending ones again (askPending).
+func (b *Bridge) SendApprovalAsked(id string, ev executor.Event) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.sendAskedLocked(id, ev)
+}
+
+// sendAskedLocked sends a pending request, once its execution is active on
+// this connection. One the queue refuses is not retried on its own: its
+// event carries it too, and the next take-up asks again.
+func (b *Bridge) sendAskedLocked(id string, ev executor.Event) {
+	st := b.streams[id]
+	if st == nil || st.mode != active || st.endOnly || ev.Approval == nil {
+		return
+	}
+	if !b.sendLocked(askedMessage(id, ev)) {
+		b.log.Warn("the connection's queue refused an approval request; its event carries it, and the next connection asks again",
+			"execution_id", id, "approval_id", ev.Approval.ID)
+	}
+}
+
 // stallLocked stops sending the execution's events until the retry, which
 // replays them from the acknowledged seq.
 func (b *Bridge) stallLocked(id string, st *stream) {
@@ -696,7 +771,9 @@ func (b *Bridge) stallLocked(id string, st *stream) {
 		}
 		b.mu.Unlock()
 		if resume {
+			acked, _ := b.ex.Acked(id)
 			b.rewound(id, gen, "replay", b.ex.Replay(id))
+			b.askPending(id, gen, acked)
 		}
 	})
 }

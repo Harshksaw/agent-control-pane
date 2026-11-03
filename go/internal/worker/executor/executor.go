@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -27,6 +28,11 @@ import (
 type Sender interface {
 	SendEvent(executionID string, ev Event)
 	SendEnded(executionID string, end EndReport)
+	// SendApprovalAsked hands a request waiting for a person, as its
+	// approval_asked event, right after that event (approvals.go). It is
+	// a request of its own on the wire, so the control plane can show it
+	// even if it could not store it from the event.
+	SendApprovalAsked(executionID string, asked Event)
 }
 
 // AgentSpec is how to run one agent adapter over ACP.
@@ -42,6 +48,21 @@ type AgentSpec struct {
 	// Mode is the value the session's mode option is pinned to. A session
 	// that cannot be pinned to it fails before any prompt (design §6).
 	Mode string
+	// SessionMeta is session/new's _meta: options the adapter reads there,
+	// such as the setting sources that keep a repository's own agent
+	// settings out (design §6).
+	SessionMeta map[string]json.RawMessage
+	// RefuseRepoPaths are paths, from the repository's root, of agent
+	// settings the adapter would load and cannot be told to ignore. A
+	// dispatch whose base ref carries one is refused
+	// (RefusedAgentSettings): such settings could pre-allow what the
+	// approval policy would ask about (design §6).
+	RefuseRepoPaths []string
+	// BaseCommit is what the base ref resolved to when the dispatch was
+	// checked for agent settings: the workspace starts from that commit,
+	// so a ref moved in between cannot bring settings in. Set by the
+	// executor, empty when there was nothing to check.
+	BaseCommit string `json:"-"`
 }
 
 // AgentResolver returns how to run the dispatch's agent, or an error that
@@ -63,7 +84,13 @@ func AdapterAgents(d Dispatch) (AgentSpec, error) {
 		return AgentSpec{}, refuse(RefusedInvalid, "unknown approval policy %q", d.Policy)
 	}
 	s := acpAdapter.ACP(d.Policy)
-	return AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode}, nil
+	spec := AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode, RefuseRepoPaths: s.RefuseRepoPaths}
+	if len(s.SessionMeta) > 0 {
+		if err := json.Unmarshal([]byte(s.SessionMeta), &spec.SessionMeta); err != nil {
+			return AgentSpec{}, fmt.Errorf("agent %q: session meta: %w", d.AgentType, err)
+		}
+	}
+	return spec, nil
 }
 
 // Credentials fills an execution's isolated agent config directory.
@@ -88,9 +115,8 @@ type Config struct {
 	Containment supervisor.Containment
 	// RunUser, if set, runs executions that ask for IsolationRunUser as
 	// the run user (ProbeRunUser). Nil refuses them.
-	RunUser  *RunUser
-	Sender   Sender
-	Approver Approver
+	RunUser *RunUser
+	Sender  Sender
 	// Credentials fills the agent config directory. Nil copies nothing.
 	//
 	// TODO(A0): copy the owner's provider credentials per agent (design
@@ -100,6 +126,12 @@ type Config struct {
 	Credentials Credentials
 
 	Buffer BufferLimits
+	// ApprovalExpiry is how long a request waits for a person before it is
+	// denied (approvals.go). Zero is DefaultApprovalExpiry.
+	ApprovalExpiry time.Duration
+	// AfterFunc runs f in its own goroutine after d and returns what stops
+	// it; nil is time.AfterFunc. Approval expiries use it. For tests.
+	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 	// Host is this machine's ids. The zero value reads them.
 	Host HostIDs
 
@@ -172,8 +204,11 @@ func New(cfg Config) (*Executor, error) {
 	if cfg.Sender == nil {
 		cfg.Sender = discard{}
 	}
-	if cfg.Approver == nil {
-		cfg.Approver = DenyAll{}
+	if cfg.ApprovalExpiry <= 0 {
+		cfg.ApprovalExpiry = DefaultApprovalExpiry
+	}
+	if cfg.AfterFunc == nil {
+		cfg.AfterFunc = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	}
 	if cfg.Host == (HostIDs{}) {
 		cfg.Host = ReadHostIDs()
@@ -565,6 +600,9 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	default:
 		return AgentSpec{}, refuse(RefusedInvalid, "unknown isolation %q", d.Isolation)
 	}
+	if !agents.KnownPolicy(d.Policy) {
+		return AgentSpec{}, refuse(RefusedInvalid, "unknown approval policy %q", d.Policy)
+	}
 	if err := git.CheckRepository(d.Workspace.RepoPath); err != nil {
 		return AgentSpec{}, refuse(RefusedNoSuchRepo, "no such repository: %w", err)
 	}
@@ -575,7 +613,37 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	if spec.Path == "" || spec.Mode == "" {
 		return AgentSpec{}, refuse(RefusedUnknownAgent, "agent %q has no ACP command or pinned mode", d.AgentType)
 	}
+	base, err := refuseAgentSettings(d, spec)
+	if err != nil {
+		return AgentSpec{}, err
+	}
+	spec.BaseCommit = base
 	return spec, nil
+}
+
+// settingsCheckTimeout bounds the look into the base ref's tree.
+const settingsCheckTimeout = 10 * time.Second
+
+// refuseAgentSettings refuses a dispatch whose base ref carries agent
+// settings the adapter would load and cannot be told to ignore
+// (AgentSpec.RefuseRepoPaths; design §6, plan task A7), and returns the
+// commit it checked, which the workspace then starts from. A base ref that
+// cannot be read is refused too: the check fails closed.
+func refuseAgentSettings(d Dispatch, spec AgentSpec) (string, error) {
+	if len(spec.RefuseRepoPaths) == 0 {
+		return "", nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), settingsCheckTimeout)
+	defer cancel()
+	commit, found, err := git.TreeHas(ctx, d.Workspace.RepoPath, d.Workspace.BaseRef, spec.RefuseRepoPaths)
+	if err != nil {
+		return "", refuse(RefusedNoSuchRepo, "cannot look for agent settings at %q: %w", d.Workspace.BaseRef, err)
+	}
+	if len(found) > 0 {
+		return "", refuse(RefusedAgentSettings, "the repository carries agent settings that %s would load and the worker cannot keep out (%s): supervised runs refuse it until they can be ignored (design §6)",
+			d.AgentType, strings.Join(found, ", "))
+	}
+	return commit, nil
 }
 
 // Ack records the control plane's last_contiguous seq for an execution and
@@ -875,8 +943,9 @@ func (e *Executor) workspaceDir(id string) string { return filepath.Join(e.cfg.W
 
 type discard struct{}
 
-func (discard) SendEvent(string, Event)     {}
-func (discard) SendEnded(string, EndReport) {}
+func (discard) SendEvent(string, Event)         {}
+func (discard) SendEnded(string, EndReport)     {}
+func (discard) SendApprovalAsked(string, Event) {}
 
 // writeCapped keeps the first max bytes written to it in a file and drops
 // the rest, so a noisy agent cannot fill the disk through stderr.

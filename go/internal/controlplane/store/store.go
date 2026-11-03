@@ -386,11 +386,26 @@ type Tx interface {
 	// like events. The request must be pending: one with an outcome, a
 	// decider or a decision time is approval.ErrInvalidRequest, since only
 	// DecideApprovalRequest records an answer. A request with an id already
-	// stored is ErrConflict.
+	// stored is ErrConflict, and leaves the transaction usable.
 	InsertApprovalRequest(ctx context.Context, rep Reporter, r approval.Request) error
 	// DecideApprovalRequest records the worker's answer to a request
 	// (approval.Request.Decide). It is fenced like events. An answer
 	// decided by an account other than the one that created the run is
 	// ErrForbidden, and changes nothing.
 	DecideApprovalRequest(ctx context.Context, rep Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error)
+	// CloseApprovalRequests records every request of the execution still
+	// pending as cancelled at at, with no decider, and returns them as
+	// stored, oldest first. It is the control plane's own write, for an
+	// execution whose worker can no longer answer them: one recorded lost,
+	// one ended by a recovery end report, or one whose whole timeline is
+	// stored with requests the worker never answered. It locks the
+	// execution first (lock order), so the caller may already hold that
+	// lock. An unknown execution is ErrNotFound.
+	CloseApprovalRequests(ctx context.Context, executionID string, at time.Time) ([]approval.Request, error)
+	// ListSubjectEvents returns the ledger entries about one subject as
+	// this transaction sees them, its own appends included, oldest first.
+	// Only the control plane's own paths call it, with an id they already
+	// hold; under the subject's row lock (GetExecutionForUpdate) it sees
+	// every committed entry about it.
+	ListSubjectEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error)
 }

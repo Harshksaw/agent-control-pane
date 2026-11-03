@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -12,6 +13,7 @@ import (
 
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
@@ -134,6 +136,8 @@ func refusedReason(r executor.RefusalReason) executionv1.ExecutionRefused_Reason
 		return executionv1.ExecutionRefused_REASON_ISOLATION_UNAVAILABLE
 	case executor.RefusedLingeringUnavailable:
 		return executionv1.ExecutionRefused_REASON_LINGERING_UNAVAILABLE
+	case executor.RefusedAgentSettings:
+		return executionv1.ExecutionRefused_REASON_AGENT_SETTINGS
 	}
 	return executionv1.ExecutionRefused_REASON_UNSPECIFIED
 }
@@ -152,6 +156,8 @@ func wrap(body any) *workerv1.WorkerMessage {
 		return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEvent{ExecutionEvent: b}}
 	case *executionv1.ExecutionEnded:
 		return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEnded{ExecutionEnded: b}}
+	case *executionv1.ApprovalAsked:
+		return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ApprovalAsked{ApprovalAsked: b}}
 	}
 	panic(fmt.Sprintf("runbridge: no WorkerMessage body for %T", body))
 }
@@ -341,28 +347,68 @@ func toolStatus(s string) executionv1.ToolCallStatus {
 	return executionv1.ToolCallStatus_TOOL_CALL_STATUS_UNSPECIFIED
 }
 
-// decision is the protocol's answer for an ACP permission option kind.
-// "Always" options are never offered (v1 answers this once only).
-func decision(kind string) (executionv1.Decision, bool) {
-	switch kind {
-	case "allow_once":
-		return executionv1.Decision_DECISION_ALLOW_ONCE, true
-	case "reject_once":
-		return executionv1.Decision_DECISION_DENY, true
+// decisions are the answers a person may give a request whose agent
+// offered these option kinds: allow once if it offers allow_once, and deny
+// always (the worker can always refuse: reject_once, or cancelled if the
+// agent offers no such option). "Always" options are never offered (v1
+// answers this once only).
+func decisions(kinds []string) []executionv1.Decision {
+	var out []executionv1.Decision
+	if slices.Contains(kinds, "allow_once") {
+		out = append(out, executionv1.Decision_DECISION_ALLOW_ONCE)
 	}
-	return executionv1.Decision_DECISION_UNSPECIFIED, false
+	return append(out, executionv1.Decision_DECISION_DENY)
 }
 
 func approvalOutcome(d string) executionv1.ApprovalOutcome {
 	switch d {
-	case "allow":
+	case executor.DecisionAllow:
 		return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_ALLOWED
-	case "deny":
+	case executor.DecisionDeny:
 		return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_DENIED
-	case "cancelled":
+	case executor.DecisionExpired:
+		return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_EXPIRED
+	case executor.DecisionCancelled:
 		return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_CANCELLED
+	case executor.DecisionTooLate:
+		return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE
 	}
 	return executionv1.ApprovalOutcome_APPROVAL_OUTCOME_UNSPECIFIED
+}
+
+// choice is the executor's choice for a person's decision; ok is false for
+// DECISION_UNSPECIFIED or one this worker does not know, which is ignored.
+func choice(d executionv1.Decision) (approval.Choice, bool) {
+	switch d {
+	case executionv1.Decision_DECISION_ALLOW_ONCE:
+		return approval.AllowOnce, true
+	case executionv1.Decision_DECISION_DENY:
+		return approval.Deny, true
+	}
+	return "", false
+}
+
+// asked is the ApprovalAsked of an approval_asked event, for the event and
+// for the request sent on its own.
+func asked(id string, ev executor.Event) *executionv1.ApprovalAsked {
+	a := ev.Approval
+	return &executionv1.ApprovalAsked{
+		ApprovalId:     clean(a.ID, maxTitle),
+		ExecutionId:    id,
+		ToolCall:       toolCall(a.ToolCallID, a.Title, a.Kind, "", a.Paths),
+		Options:        decisions(a.Options),
+		AskedUnixMs:    unixMS(ev.Time),
+		ExpiresAfterMs: uint64(max(a.Expires.Milliseconds(), 0)),
+	}
+}
+
+// askedMessage is a request waiting for a person, sent on its own.
+func askedMessage(id string, ev executor.Event) *workerv1.WorkerMessage {
+	m := asked(id, ev)
+	if proto.Size(m) > maxFrame {
+		m.ToolCall.Paths = nil // only paths can grow this far
+	}
+	return wrap(m)
 }
 
 // eventMessage translates one buffered event. A kind the protocol has no
@@ -396,25 +442,13 @@ func eventMessage(id string, ev executor.Event) *workerv1.WorkerMessage {
 			m.Kind = &executionv1.ExecutionEvent_Usage{Usage: &executionv1.Usage{}}
 		}
 	case executor.KindApprovalAsked:
-		if a := ev.Approval; a != nil {
-			// TODO(A7): the approval id and its expiry, once approvals
-			// reach the control plane.
-			asked := &executionv1.ApprovalAsked{
-				ExecutionId: id,
-				ToolCall:    toolCall(a.ToolCallID, a.Title, a.Kind, "", a.Paths),
-				AskedUnixMs: unixMS(ev.Time),
-			}
-			for _, o := range a.Options {
-				if d, ok := decision(o); ok {
-					asked.Options = append(asked.Options, d)
-				}
-			}
-			m.Kind = &executionv1.ExecutionEvent_ApprovalAsked{ApprovalAsked: asked}
+		if ev.Approval != nil {
+			m.Kind = &executionv1.ExecutionEvent_ApprovalAsked{ApprovalAsked: asked(id, ev)}
 		}
 	case executor.KindApprovalAnswered:
 		if a := ev.Approval; a != nil {
 			m.Kind = &executionv1.ExecutionEvent_ApprovalAnswered{ApprovalAnswered: &executionv1.ApprovalAnswered{
-				Outcome: approvalOutcome(a.Decision), DecidedBy: clean(a.By, maxTitle),
+				ApprovalId: clean(a.ID, maxTitle), Outcome: approvalOutcome(a.Decision), DecidedBy: clean(a.By, maxTitle),
 			}}
 		}
 	case executor.KindLimitReached:

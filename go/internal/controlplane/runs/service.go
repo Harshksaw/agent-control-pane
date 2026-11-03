@@ -31,11 +31,17 @@
 // is stored. An end identical to the stored one is acknowledged again and
 // changes nothing (D-064).
 //
-// Approvals are routed only as far as plan task A8 needs before A7: a
-// request the worker sends is stored, the worker's answer recorded, and a
-// person's decision recorded as an intent and forwarded. Re-sending an
-// undelivered decision, and closing requests a lost or recovered execution
-// can no longer answer, wait for A7.
+// Approvals (plan task A7): the worker decides every request by the run's
+// policy and sends the ones it cannot place to a person. A request it
+// sends (on its own, or in its approval_asked event) is stored pending; a
+// person's decision is recorded as an intent in the ledger and sent to the
+// worker, and sent again after every reconnect (and at the next check if
+// the connection's queue refused it) while the request is pending here;
+// the worker's approval_answered event records the outcome, a decision it
+// got too late included. Requests the worker can no longer answer are
+// closed as cancelled: when the execution is recorded lost, when a
+// recovery end report ends it, and when its whole timeline is stored with
+// a request still pending.
 //
 // The HTTP routes (plan task A9) are in routes.go; they page lists with
 // ListPage and EventsPage (pages.go).
@@ -79,6 +85,9 @@ var (
 	// ErrNotPending: the approval request was already answered, or its
 	// execution has ended.
 	ErrNotPending = errors.New("the approval request is no longer pending")
+	// ErrAlreadyDecided: a different decision was already recorded for the
+	// request. The first one is what the worker gets.
+	ErrAlreadyDecided = errors.New("a different decision was already made for this approval request")
 )
 
 // Config tunes the service. Zero fields take the defaults below.
@@ -146,6 +155,10 @@ type Service struct {
 	// replay holds executions, by id, whose worker is to be asked to send
 	// their events again (continueMsg), with the worker's id.
 	replay map[string]string
+	// redecide holds executions, by id, with a person's decision the
+	// worker's queue refused, with the worker's id: sent again at the next
+	// check.
+	redecide map[string]string
 
 	bg sync.WaitGroup
 }
@@ -155,6 +168,7 @@ func New(st store.Store, conns Connections, clk clock.Clock, cfg Config, log *sl
 	return &Service{
 		store: st, conns: conns, clock: clk, cfg: cfg.withDefaults(), log: log,
 		execs: map[string]*tracked{}, retry: map[string]heldRetry{}, ends: map[string]uint64{}, replay: map[string]string{},
+		redecide: map[string]string{},
 	}
 }
 
@@ -241,6 +255,7 @@ func (s *Service) Check(ctx context.Context) {
 		s.dispatch(run, e)
 	}
 	s.replayDue(ctx)
+	s.redecideDue(ctx)
 }
 
 // markLost records an execution lost: nothing was heard from it by its
@@ -265,7 +280,13 @@ func (s *Service) markLost(ctx context.Context, id string, now time.Time) error 
 				return err
 			}
 		}
-		return tx.AppendEvents(ctx, endedEvent(e, now, endExtra{}))
+		if err := tx.AppendEvents(ctx, endedEvent(e, now, endExtra{})); err != nil {
+			return err
+		}
+		// Nobody can answer its requests now: a late report from its
+		// worker is still stored, but does not reopen them.
+		_, err = tx.CloseApprovalRequests(ctx, id, now)
+		return err
 	})
 	if errors.Is(err, execution.ErrIllegalTransition) {
 		s.untrack(id) // it ended meanwhile
@@ -332,6 +353,111 @@ func (s *Service) dispatch(run execution.AgentRun, e execution.Execution) {
 	case errors.Is(err, errOffline):
 	default:
 		s.resendLater(e.ID)
+	}
+}
+
+// undecided returns the decisions to send again for an execution: the
+// latest decision intent in the ledger for each of its requests still
+// pending in the store, oldest request first. The worker applies only the
+// first that reaches a pending request, ignores a repeat of it, and
+// records any other as too late.
+func (s *Service) undecided(ctx context.Context, e execution.Execution, run execution.AgentRun) ([]*workerv1.ControlPlaneMessage, error) {
+	reqs, err := s.store.ListApprovalRequests(ctx, e.ID, run.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	pending := map[string]bool{}
+	for _, r := range reqs {
+		if r.Pending() {
+			pending[r.ID] = true
+		}
+	}
+	if len(pending) == 0 {
+		return nil, nil
+	}
+	evts, err := s.store.ListEventsUnscoped(ctx, events.SubjectExecution, e.ID)
+	if err != nil {
+		return nil, err
+	}
+	var msgs []*workerv1.ControlPlaneMessage
+	for _, in := range firstIntents(evts) {
+		if pending[in.approvalID] {
+			msgs = append(msgs, decisionMsg(e.ID, in.approvalID, in.choice, in.account))
+		}
+	}
+	return msgs, nil
+}
+
+// intent is a person's decision as the ledger recorded it.
+type intent struct {
+	approvalID string
+	choice     approval.Choice
+	account    string
+}
+
+// firstIntents returns the first decision intent recorded for each
+// approval request among evts, in ledger order. Only the first counts:
+// Decide refuses a different one, and it is the one sent to the worker.
+func firstIntents(evts []events.Event) []intent {
+	seen := map[string]bool{}
+	var out []intent
+	for _, ev := range evts {
+		if ev.Type != events.ExecutionApprovalDecisionRequested {
+			continue
+		}
+		id, _ := ev.Payload["approval_request_id"].(string)
+		choice, _ := ev.Payload["decision"].(string)
+		account, _ := ev.Payload["account_id"].(string)
+		c, err := approval.ParseChoice(choice)
+		if err != nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, intent{id, c, account})
+	}
+	return out
+}
+
+// redecideDue sends again the decisions the worker's queue refused, once
+// the store can say which requests are still pending.
+func (s *Service) redecideDue(ctx context.Context) {
+	s.mu.Lock()
+	due := make(map[string]string, len(s.redecide))
+	for id, w := range s.redecide {
+		due[id] = w
+	}
+	s.mu.Unlock()
+	for id, workerID := range due {
+		e, err := s.store.GetExecutionUnscoped(ctx, id)
+		if err != nil {
+			continue
+		}
+		var msgs []*workerv1.ControlPlaneMessage
+		if e.State != execution.StateEnded {
+			run, err := s.store.GetAgentRunUnscoped(ctx, e.RunID)
+			if err != nil {
+				continue
+			}
+			if msgs, err = s.undecided(ctx, e, run); err != nil {
+				continue
+			}
+		}
+		sent := true
+		for _, m := range msgs {
+			if err := s.send(workerID, m); err != nil {
+				// Offline: the next hello sends them again.
+				sent = errors.Is(err, errOffline)
+				break
+			}
+		}
+		if !sent {
+			continue
+		}
+		s.mu.Lock()
+		if s.redecide[id] == workerID {
+			delete(s.redecide, id)
+		}
+		s.mu.Unlock()
 	}
 }
 
@@ -529,8 +655,13 @@ func (s *Service) Cancel(ctx context.Context, runID, accountID string) (RunView,
 // Decide records a person's answer to a pending approval request as an
 // intent in the ledger and sends it to the worker, which applies it only if
 // the request is still pending there; the worker's answer is the record
-// (design §6). It reports whether the decision reached the worker's queue:
-// one that did not is not sent again before plan task A7.
+// (design §6). Only the first decision counts: a different one afterwards
+// is ErrAlreadyDecided and records nothing, and the same one again records
+// nothing and sends the first again. It reports whether the decision
+// reached the worker's queue. One that did not is sent again: at the
+// worker's next hello if it is offline, at the next check if its queue was
+// full. A decision the worker gets after the request's expiry is recorded
+// as too late.
 func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice string) (sent bool, err error) {
 	c, err := approval.ParseChoice(choice)
 	if err != nil {
@@ -548,9 +679,11 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 	if !req.Pending() || e.State == execution.StateEnded || req.TooLate(now) {
 		return false, ErrNotPending
 	}
+	first := intent{req.ID, c, accountID}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		// Under the execution's lock, like every event about it (see
 		// Cancel), and checked again there: it may have ended meanwhile.
+		// The lock also orders two clicks: the second sees the first.
 		locked, err := tx.GetExecutionForUpdate(ctx, e.ID)
 		if err != nil {
 			return err
@@ -558,16 +691,38 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 		if locked.State == execution.StateEnded {
 			return ErrNotPending
 		}
+		evts, err := tx.ListSubjectEvents(ctx, events.SubjectExecution, e.ID)
+		if err != nil {
+			return err
+		}
+		for _, in := range firstIntents(evts) {
+			if in.approvalID != req.ID {
+				continue
+			}
+			if in.choice != c {
+				return ErrAlreadyDecided
+			}
+			first = in // the same decision again: nothing new to record
+			return nil
+		}
 		return tx.AppendEvents(ctx, events.New(events.ExecutionApprovalDecisionRequested, events.SubjectExecution, e.ID, now,
 			map[string]any{"approval_request_id": req.ID, "decision": string(c), "account_id": accountID}))
 	})
-	if errors.Is(err, ErrNotPending) {
+	if errors.Is(err, ErrNotPending) || errors.Is(err, ErrAlreadyDecided) {
 		return false, err
 	}
 	if err != nil {
 		return false, fmt.Errorf("record approval decision: %w", err)
 	}
-	return s.send(e.WorkerID, decisionMsg(e.ID, req.ID, c, accountID)) == nil, nil
+	switch err := s.send(e.WorkerID, decisionMsg(e.ID, req.ID, first.choice, first.account)); {
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, errOffline):
+		s.mu.Lock()
+		s.redecide[e.ID] = e.WorkerID
+		s.mu.Unlock()
+	}
+	return false, nil
 }
 
 // RunView is a run as the API shows it.

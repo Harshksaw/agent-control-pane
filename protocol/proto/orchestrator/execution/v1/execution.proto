@@ -133,7 +133,10 @@ message ExecutionEventsAck {
 
 // A human's answer to an ApprovalAsked. It is an intent: the worker applies
 // it only if the request is still pending, and its approval_answered event
-// is the record.
+// is the record. The control plane sends it again after every reconnect
+// while the request is pending in its store; the worker ignores a repeat of
+// the decision it applied, and records any other decision that arrives
+// after the request was answered as APPROVAL_OUTCOME_TOO_LATE.
 message ApprovalDecision {
   string approval_id = 1;
   string execution_id = 2;
@@ -242,6 +245,10 @@ message ExecutionRefused {
     // Host isolation needs systemd user lingering (or a delegated system
     // service), and neither is set up.
     REASON_LINGERING_UNAVAILABLE = 5;
+    // The repository carries agent settings files (e.g. .codex/) that the
+    // agent's adapter would load and the worker cannot keep out: they could
+    // pre-allow what the approval policy would ask about (design §6).
+    REASON_AGENT_SETTINGS = 6;
   }
 }
 
@@ -329,10 +336,14 @@ message Usage {
   string currency = 5;
 }
 
-// The agent asked before acting, and the policy sent it to a human. Sent on
-// its own so the control plane can show and answer it, and inside an
-// ExecutionEvent as the timeline's record. Queued while the control plane is
-// away; it still expires on time.
+// The agent asked before acting. Inside an ExecutionEvent it is the
+// timeline's record of every request, the ones the policy answered at once
+// included (an approval_answered with decided_by "policy" follows). When the
+// policy sent it to a human it is also sent on its own, after the
+// execution's acceptance on each connection while it is pending, so the
+// control plane can show and answer it even if storing it from the event
+// failed. Queued while the control plane is away; it still expires on time,
+// on the worker's clock, and never because of a lost connection.
 message ApprovalAsked {
   // An approval request id, "appr_..." (see docs/architecture/naming.md),
   // chosen by the worker so a resend is recognised. Globally unique, like
@@ -364,6 +375,12 @@ enum ApprovalOutcome {
   APPROVAL_OUTCOME_EXPIRED = 3;
   // The execution stopped while the request was pending.
   APPROVAL_OUTCOME_CANCELLED = 4;
+  // Not an outcome of the request: a person's ApprovalDecision reached the
+  // worker after the request was already answered (expired, cancelled, or
+  // decided otherwise), so it was not applied. decided_by is that person's
+  // account. The request keeps the outcome the worker gave it first; this
+  // records the click as "too late" (design §6).
+  APPROVAL_OUTCOME_TOO_LATE = 5;
 }
 
 // A limit was reached and the worker is stopping the execution.

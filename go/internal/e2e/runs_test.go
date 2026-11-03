@@ -21,6 +21,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/clock"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
@@ -396,11 +397,12 @@ func checkSeqs(t *testing.T, evts []events.Event) {
 }
 
 // A run is created, accepted, runs, asks for a permission the policy
-// denies (A7 does not route approvals to a person yet), and finishes; the
-// worker forgets it once the control plane has its whole timeline.
+// allows at once (a read inside its worktree), and finishes; the worker
+// forgets it once the control plane has its whole timeline. A request the
+// policy sends to a person is approvals_test.go's.
 func TestRunCreateRunFinish(t *testing.T) {
 	s := newRunsSetup(t, setupOpts{})
-	v := s.create("scenario:permission count=1", time.Minute)
+	v := s.create("scenario:permission kind=read paths=README.md count=1", time.Minute)
 	got := s.waitEnded(v.Run.ID)
 	if got.Run.Outcome != execution.OutcomeSucceeded || got.Execution.StopReason != execution.StopCompleted ||
 		got.Execution.InstanceID == "" || got.Execution.WorktreePath == "" || got.Execution.IntegrityErrors != 0 {
@@ -413,9 +415,12 @@ func TestRunCreateRunFinish(t *testing.T) {
 			t.Errorf("no %s in the timeline", typ)
 		}
 	}
+	if len(got.Approvals) != 1 || got.Approvals[0].Outcome != approval.OutcomeAllowed || got.Approvals[0].DecidedBy != approval.ByPolicy() {
+		t.Errorf("approvals %+v, want one allowed by the policy", got.Approvals)
+	}
 	for _, e := range evts {
-		if e.Type == events.ExecutionApprovalAnswered && e.Payload["outcome"] != string("denied") {
-			t.Errorf("approval answered %v, want denied by the policy", e.Payload)
+		if e.Type == events.ExecutionApprovalAnswered && (e.Payload["outcome"] != "allowed" || e.Payload["decided_by"] != "policy") {
+			t.Errorf("approval answered %v, want allowed by the policy", e.Payload)
 		}
 	}
 }

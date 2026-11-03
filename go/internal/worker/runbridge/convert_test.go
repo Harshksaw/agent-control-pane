@@ -2,6 +2,7 @@ package runbridge
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -69,11 +70,40 @@ func TestEventTranslation(t *testing.T) {
 	if tool.GetStatus() != executionv1.ToolCallStatus_TOOL_CALL_STATUS_IN_PROGRESS || len(tool.GetPaths()) != 2 || !utf8.ValidString(tool.GetTitle()) {
 		t.Fatalf("tool call = %v", tool)
 	}
-	asked := eventMessage("exec_x", executor.Event{Seq: 5, Kind: executor.KindApprovalAsked, Approval: &executor.Approval{
-		ToolCallID: "call-1", Options: []string{"allow_once", "allow_always", "reject_once"},
+	askedEv := executor.Event{Seq: 5, Time: now, Kind: executor.KindApprovalAsked, Approval: &executor.Approval{
+		ID: "appr_x", ToolCallID: "call-1", Kind: "execute", Options: []string{"allow_once", "allow_always", "reject_once"},
+		Expires: 30 * time.Minute,
+	}}
+	asked := eventMessage("exec_x", askedEv).GetExecutionEvent().GetApprovalAsked()
+	if !slices.Equal(asked.GetOptions(), []executionv1.Decision{executionv1.Decision_DECISION_ALLOW_ONCE, executionv1.Decision_DECISION_DENY}) ||
+		asked.GetApprovalId() != "appr_x" || asked.GetExecutionId() != "exec_x" || asked.GetExpiresAfterMs() != 30*60*1000 ||
+		asked.GetAskedUnixMs() != now.UnixMilli() || asked.GetToolCall().GetKind() != "execute" {
+		t.Fatalf("approval asked = %v", asked)
+	}
+	// The request on its own says the same as the event.
+	if alone := askedMessage("exec_x", askedEv).GetApprovalAsked(); !proto.Equal(alone, asked) {
+		t.Fatalf("asked on its own = %v, in the event %v", alone, asked)
+	}
+	// An agent offering no allow_once can only be denied.
+	onlyAlways := eventMessage("exec_x", executor.Event{Seq: 5, Kind: executor.KindApprovalAsked, Approval: &executor.Approval{
+		ID: "appr_x", Options: []string{"allow_always", "reject_once"},
 	}}).GetExecutionEvent().GetApprovalAsked()
-	if len(asked.GetOptions()) != 2 {
-		t.Fatalf("approval options = %v, want allow once and deny only", asked.GetOptions())
+	if !slices.Equal(onlyAlways.GetOptions(), []executionv1.Decision{executionv1.Decision_DECISION_DENY}) {
+		t.Fatalf("options without allow_once = %v", onlyAlways.GetOptions())
+	}
+	for d, want := range map[string]executionv1.ApprovalOutcome{
+		executor.DecisionAllow:     executionv1.ApprovalOutcome_APPROVAL_OUTCOME_ALLOWED,
+		executor.DecisionDeny:      executionv1.ApprovalOutcome_APPROVAL_OUTCOME_DENIED,
+		executor.DecisionExpired:   executionv1.ApprovalOutcome_APPROVAL_OUTCOME_EXPIRED,
+		executor.DecisionCancelled: executionv1.ApprovalOutcome_APPROVAL_OUTCOME_CANCELLED,
+		executor.DecisionTooLate:   executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE,
+	} {
+		got := eventMessage("exec_x", executor.Event{Seq: 7, Kind: executor.KindApprovalAnswered, Approval: &executor.Approval{
+			ID: "appr_x", Decision: d, By: "policy",
+		}}).GetExecutionEvent().GetApprovalAnswered()
+		if got.GetApprovalId() != "appr_x" || got.GetOutcome() != want || got.GetDecidedBy() != "policy" {
+			t.Fatalf("%s answered = %v", d, got)
+		}
 	}
 	limit := eventMessage("exec_x", executor.Event{Seq: 6, Kind: executor.KindLimitReached, Limit: "wall_clock"}).GetExecutionEvent()
 	if limit.GetLimitReached().GetReason() != executionv1.StopReason_STOP_REASON_WALL_CLOCK {

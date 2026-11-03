@@ -369,6 +369,41 @@ func (t *tx) DecideApprovalRequest(_ context.Context, rep store.Reporter, id str
 	return copyApproval(t.state.approvals[id]), nil
 }
 
+func (t *tx) ListSubjectEvents(_ context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+	var out []events.Event
+	for _, e := range t.state.events {
+		if e.SubjectKind == kind && e.SubjectID == subjectID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+func (t *tx) CloseApprovalRequests(_ context.Context, executionID string, at time.Time) ([]approval.Request, error) {
+	if _, err := t.lockExecution(executionID); err != nil {
+		return nil, fmt.Errorf("close approval requests of %s: %w", executionID, err)
+	}
+	var closed []approval.Request
+	for id, r := range t.state.approvals {
+		if r.ExecutionID != executionID || !r.Pending() {
+			continue
+		}
+		next, err := r.Decide(approval.OutcomeCancelled, approval.Decider{}, at)
+		if err != nil {
+			return nil, err
+		}
+		t.state.approvals[id] = normalApproval(next)
+		closed = append(closed, copyApproval(t.state.approvals[id]))
+	}
+	slices.SortFunc(closed, func(a, b approval.Request) int {
+		if c := a.AskedAt.Compare(b.AskedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return closed, nil
+}
+
 func normalRun(r execution.AgentRun) execution.AgentRun {
 	r.CreatedAt = pgTime(r.CreatedAt)
 	r.CancelRequestedAt, r.EndedAt = pgTimePtr(r.CancelRequestedAt), pgTimePtr(r.EndedAt)

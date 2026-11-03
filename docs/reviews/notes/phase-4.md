@@ -42,9 +42,9 @@ Status: **open** (still present), **fixed**, or **wrong** (record is wrong).
 
 | # | Finding (from 16 Oct) | Status | Where on `runs/land-a2-a5` |
 |---|---|---|---|
-| A2-1 | Symlinks not resolved in `inWorktree`; an edit through a committed symlink is allowed under `ask` | **open** | `go/internal/domain/approval/policy.go:126-145` |
+| A2-1 | Symlinks not resolved in `inWorktree`; an edit through a committed symlink is allowed under `ask` | **fixed** (A7) | The pure policy still compares paths as written; every real permission request is decided through `executor.Classify`, which resolves the worktree and each path on the host first (D-042; `go/internal/worker/executor/approvals.go`). Tested on a real tool call: `TestPolicyFollowsCommittedSymlinksAndAsksForPathlessReads` |
 | A2-2 | `Accepted` does not carry the accepting instance, so a restarted worker gets writer rights instead of recovery | **fixed** | `go/internal/domain/execution/execution.go:130` (instance comes from the connection); `CheckSender` refuses another instance `execution.go:192-202`; tested `store/storetest/runs.go:292,545-585` |
-| A2-3 | Path-less reads are allowed | **open** | `go/internal/domain/approval/policy.go:84-88` (`inWorktree([])` returns true) |
+| A2-3 | Path-less reads are allowed | **fixed** (D-042, A7) | `Classify` sends a read or search with no path to a person (`policy.go`, `len(c.Paths) > 0`); on real tool calls through `executor.Classify` since A7, same test |
 | A2-4 | `Admit` does not bound a gap's end; a huge one wraps `last` | **open · Verified** | `go/internal/domain/execution/seq.go:48-57` |
 | A3-1 | An approval can be stored as decided by another tenant's account, or inserted already decided | **open** (store); mitigated in A8 | `store/postgres/runs.go:249-259` (no check that `r` is pending or that `DecidedBy.AccountID` is the run's owner) |
 | A3-2 | Execution and approval reads are not scoped to an account | **open** (store); mitigated in A8 | `store/store.go:82-90`; `store/postgres/runs.go:45-71` (`GetExecution`/`ListExecutions`/`GetApprovalRequest`/`ListApprovalRequests` take no account) |

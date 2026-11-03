@@ -3,7 +3,6 @@
 package executor_test
 
 import (
-	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -87,42 +86,6 @@ func TestDeadlineIsLimitReached(t *testing.T) {
 	sent, _ := h.sender.snapshot()
 	if !hasEvent(sent, executor.KindLimitReached, func(e executor.Event) bool { return e.Limit == "wall_clock" }) {
 		t.Fatalf("no limit_reached: %v", kinds(sent))
-	}
-}
-
-// blockingApprover never decides on its own.
-type blockingApprover struct{ asked chan struct{} }
-
-func (b blockingApprover) Decide(ctx context.Context, _ executor.PermissionRequest) executor.Decision {
-	b.asked <- struct{}{}
-	<-ctx.Done()
-	return executor.Decision{OptionID: "allow", By: "late"}
-}
-
-// A stop answers a pending permission request as cancelled, whatever the
-// approver would have said.
-func TestStopAnswersPendingPermissionsCancelled(t *testing.T) {
-	asked := make(chan struct{}, 1)
-	h := newHarness(t, func(h *harness) { h.cfg.Approver = blockingApprover{asked: asked} })
-	d := h.dispatch("scenario:permission count=1")
-	h.ex.Dispatch(d)
-	select {
-	case <-asked:
-	case <-time.After(20 * time.Second):
-		t.Fatal("no permission request")
-	}
-	_ = h.ex.Cancel(d.ExecutionID)
-	rec := h.wait(d.ExecutionID)
-	if rec.End.Outcome != executor.OutcomeCancelled {
-		t.Fatalf("end = %+v", rec.End)
-	}
-	h.sender.waitEnds(t, 1)
-	sent, _ := h.sender.snapshot()
-	if !hasEvent(sent, executor.KindApprovalAnswered, func(e executor.Event) bool { return e.Approval.Decision == "cancelled" }) {
-		t.Fatalf("pending request not answered cancelled: %v", kinds(sent))
-	}
-	if last := sent[len(sent)-1]; last.Message == nil || last.Message.Text != "outcomes=cancelled" {
-		t.Fatalf("agent saw = %+v", last)
 	}
 }
 

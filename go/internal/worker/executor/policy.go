@@ -33,7 +33,8 @@ import (
 // stays advisory on the host (package approval): a link the agent swaps in
 // after this check, or a hard link, is not seen.
 //
-// TODO(A7): the Approver calls this, never approval.Policy.Classify directly.
+// Every permission request an agent makes is decided through it
+// (approvals.go), never through approval.Policy.Classify directly.
 func Classify(p approval.Policy, c approval.ToolCall) approval.Verdict {
 	resolved := p
 	resolved.Worktree = ""

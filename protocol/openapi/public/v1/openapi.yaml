@@ -1178,14 +1178,20 @@ paths:
         its approval_answered event arrives, not when this answers (design
         §6). There is no "always": allow_once and deny only.
 
-        Built before plan task A7 (the worker's approvals), so only what the
-        control plane stores today: a request the worker sent with an id,
-        its answer, and this intent, forwarded once. Until A7, workers
-        answer every request by the run's policy and send none with an id,
-        so no request is pending for this route yet. delivered false means
-        the worker was not connected or its queue was full; such a decision
-        is not yet sent again (A7), and the request expires at its
-        expires_at, which the worker answers as denied.
+        The worker decides every tool call the agent asks about by the
+        run's policy, and sends the ones the policy cannot place (under
+        `ask`: commands, deletes, network fetches, paths outside the
+        worktree, reads with no path) here, pending, with an expiry
+        (30 minutes). delivered false means the worker was not connected or
+        its queue was full: the decision is kept and sent again, after the
+        worker's next hello or at the control plane's next check, for as
+        long as the request is pending. Only the first decision counts: a
+        different one afterwards answers 409 already_decided, and the same
+        one again answers 202, records nothing new and sends the first
+        again. A decision that reaches the worker after the expiry (the
+        worker then denies the request, outcome expired) shows in the run's
+        timeline as approval_answered with outcome too_late. Approvals are
+        advisory on a worker's host: the agent decides what it asks about.
       parameters:
         - name: id
           in: path
@@ -1217,8 +1223,10 @@ paths:
               schema: { $ref: "#/components/schemas/Problem" }
         "409":
           description: |
-            code not_pending: the request was answered already, its expiry
-            has passed, or its execution has ended.
+            code not_pending: the request was answered already (closed as
+            cancelled included), its expires_at has passed, or its execution
+            has ended. code already_decided: a different decision was made
+            for it first; that one stands.
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
@@ -2261,9 +2269,12 @@ components:
     ApprovalRequest:
       type: object
       description: |
-        One time the agent asked before acting. Pending while outcome is
-        null. The worker's answer is the record: a person's decision shows
-        here only once the worker has applied it.
+        One time the agent asked before acting, whether the policy answered
+        it (decided_by policy) or a person was asked. Pending while outcome
+        is null. The worker's answer is the record: a person's decision
+        shows here only once the worker has applied it. A request its
+        worker can no longer answer (the execution ended, was recorded
+        lost, or its worker restarted) is closed as cancelled.
       required: [id, execution_id, title, kind, paths, asked_at, expires_at, outcome, decided_by, decided_at]
       properties:
         id: { type: string, description: "appr_…" }
@@ -2272,7 +2283,7 @@ components:
         kind: { type: string, description: "The tool call's kind as the adapter gave it (read, edit, execute, …); other values are possible." }
         paths: { type: array, items: { type: string } }
         asked_at: { type: string, format: date-time }
-        expires_at: { type: string, format: date-time, description: "At expiry the worker denies it (outcome expired)." }
+        expires_at: { type: string, format: date-time, description: "When the control plane received the request plus the worker's expiry: the worker times the expiry itself, on its own clock, and then denies the request (outcome expired); a decision at or after expires_at is refused. asked_at is the worker's time, never later than receipt." }
         outcome:
           type: [string, "null"]
           enum: [allowed, denied, expired, cancelled, null]
@@ -2301,7 +2312,7 @@ components:
         decision: { type: string, enum: [allow_once, deny] }
         delivered:
           type: boolean
-          description: "Whether it reached the worker's queue. false: the worker was not connected or its queue was full; not yet sent again (plan task A7)."
+          description: "Whether it reached the worker's queue. false: the worker was not connected or its queue was full; it is sent again after the worker's next hello, or at the next check, while the request is pending."
     RunList:
       type: object
       required: [runs, next_cursor]
@@ -2341,7 +2352,10 @@ components:
           description: |
             The event's payload as recorded (specs/event/v1): e.g. title,
             kind and paths of a tool call; outcome, stop_reason, termination
-            of the end. The final message's text is redacted; tool output
+            of the end. An approval_answered's outcome is allowed, denied,
+            expired, cancelled, or too_late: a person's decision that
+            reached the worker after the request was answered, which changed
+            nothing. The final message's text is redacted; tool output
             and intermediate messages are never stored.
     RunEventGap:
       type: object

@@ -42,6 +42,7 @@ class ApprovalOutcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     APPROVAL_OUTCOME_DENIED: _ClassVar[ApprovalOutcome]
     APPROVAL_OUTCOME_EXPIRED: _ClassVar[ApprovalOutcome]
     APPROVAL_OUTCOME_CANCELLED: _ClassVar[ApprovalOutcome]
+    APPROVAL_OUTCOME_TOO_LATE: _ClassVar[ApprovalOutcome]
 
 class Outcome(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -90,6 +91,7 @@ APPROVAL_OUTCOME_ALLOWED: ApprovalOutcome
 APPROVAL_OUTCOME_DENIED: ApprovalOutcome
 APPROVAL_OUTCOME_EXPIRED: ApprovalOutcome
 APPROVAL_OUTCOME_CANCELLED: ApprovalOutcome
+APPROVAL_OUTCOME_TOO_LATE: ApprovalOutcome
 OUTCOME_UNSPECIFIED: Outcome
 OUTCOME_SUCCEEDED: Outcome
 OUTCOME_FAILED: Outcome
@@ -232,12 +234,14 @@ class ExecutionRefused(_message.Message):
         REASON_NO_SUCH_REPO: _ClassVar[ExecutionRefused.Reason]
         REASON_ISOLATION_UNAVAILABLE: _ClassVar[ExecutionRefused.Reason]
         REASON_LINGERING_UNAVAILABLE: _ClassVar[ExecutionRefused.Reason]
+        REASON_AGENT_SETTINGS: _ClassVar[ExecutionRefused.Reason]
     REASON_UNSPECIFIED: ExecutionRefused.Reason
     REASON_INVALID: ExecutionRefused.Reason
     REASON_UNKNOWN_AGENT: ExecutionRefused.Reason
     REASON_NO_SUCH_REPO: ExecutionRefused.Reason
     REASON_ISOLATION_UNAVAILABLE: ExecutionRefused.Reason
     REASON_LINGERING_UNAVAILABLE: ExecutionRefused.Reason
+    REASON_AGENT_SETTINGS: ExecutionRefused.Reason
     EXECUTION_ID_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]

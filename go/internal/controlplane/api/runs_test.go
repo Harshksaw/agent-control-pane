@@ -659,6 +659,11 @@ func TestDecideAnApproval(t *testing.T) {
 	if (*got.Approvals)[0].Outcome != nil {
 		t.Fatalf("a person's click decided the request before the worker: %+v", (*got.Approvals)[0])
 	}
+	// Only the first decision counts (#157 LOW-2).
+	if code := r.call(r.token, "POST", path, map[string]string{"decision": "deny"}, &p); code != 409 || p.Code != "already_decided" {
+		t.Errorf("a different second decision = %d %+v, want 409 already_decided", code, p)
+	}
+	r.runConn.take(r.worker)
 
 	r.report(r.worker, eventMsg(execID, 3, &executionv1.ApprovalAnswered{ApprovalId: apprID,
 		Outcome: executionv1.ApprovalOutcome_APPROVAL_OUTCOME_ALLOWED, DecidedBy: r.ownerID}))

@@ -19,8 +19,14 @@
 //	flood       count=N             one tool call with N in_progress updates,
 //	                                then completed and a message
 //	usage                           one usage_update, then a message
-//	permission  count=N             N permission requests in one turn; the
-//	                                reply reports every outcome
+//	permission  count=N [kind=K] [kinds=K1,K2,...] [paths=P,...] [offer=once|always]
+//	                                N permission requests in one turn, each
+//	                                for a tool call of kind K (default
+//	                                execute; request i of kind Ki if kinds
+//	                                is given) naming paths P (default none);
+//	                                offer=always offers only allow_always
+//	                                and reject_once. The reply reports
+//	                                every outcome
 //	wait        file=PATH           start a tool call, then wait until PATH
 //	                                exists (end_turn) or session/cancel
 //	                                arrives (cancelled)
@@ -52,12 +58,14 @@
 //	ACPTEST_MODE=stuck   session/set_config_option reports the old mode back
 //	ACPTEST_MODE=none    the session offers no mode option
 //	ACPTEST_STARTS=PATH  append one line to PATH each time an agent starts
+//	ACPTEST_META=PATH    write session/new's _meta, as JSON, to PATH
 //	ACPTEST_EXIT_DELAY=D wait D (a Go duration) after stdin closes before
 //	                     exiting, so the worker waits out its exit grace
 package acptest
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -158,7 +166,16 @@ func (a *agent) Authenticate(context.Context, acp.AuthenticateRequest) (acp.Auth
 	return acp.AuthenticateResponse{}, nil
 }
 
-func (a *agent) NewSession(context.Context, acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+func (a *agent) NewSession(_ context.Context, req acp.NewSessionRequest) (acp.NewSessionResponse, error) {
+	if path := os.Getenv("ACPTEST_META"); path != "" {
+		b, err := json.Marshal(req.Meta)
+		if err != nil {
+			return acp.NewSessionResponse{}, err
+		}
+		if err := os.WriteFile(path, b, 0o600); err != nil {
+			return acp.NewSessionResponse{}, err
+		}
+	}
 	id := acp.SessionId("acptest-session-" + strconv.FormatUint(a.sessions.Add(1), 10))
 	a.setMode(id, InitialMode)
 	resp := acp.NewSessionResponse{SessionId: id}
@@ -254,7 +271,7 @@ func (a *agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 	case "usage":
 		return t.usage(ctx)
 	case "permission":
-		return t.permission(ctx, atoi(args["count"], 1))
+		return t.permission(ctx, atoi(args["count"], 1), args)
 	case "wait":
 		return t.wait(ctx, args["file"])
 	case "mode":
@@ -377,25 +394,49 @@ func (t *turn) modeChange(ctx context.Context, to string, hold time.Duration) (a
 	return endTurn()
 }
 
-func (t *turn) permission(ctx context.Context, count int) (acp.PromptResponse, error) {
+func (t *turn) permission(ctx context.Context, count int, args map[string]string) (acp.PromptResponse, error) {
 	var outcomes []string
 	keep := context.WithoutCancel(ctx)
+	kind := acp.ToolKindExecute
+	if k := args["kind"]; k != "" {
+		kind = acp.ToolKind(k)
+	}
+	var locs []acp.ToolCallLocation
+	if p := args["paths"]; p != "" {
+		for _, path := range strings.Split(p, ",") {
+			locs = append(locs, acp.ToolCallLocation{Path: path})
+		}
+	}
+	options := []acp.PermissionOption{
+		{OptionId: "allow", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
+		{OptionId: "allow-always", Name: "Always allow", Kind: acp.PermissionOptionKindAllowAlways},
+		{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
+	}
+	if args["offer"] == "always" {
+		options = []acp.PermissionOption{
+			{OptionId: "allow-always", Name: "Always allow", Kind: acp.PermissionOptionKindAllowAlways},
+			{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
+		}
+	}
+	var kinds []string
+	if k := args["kinds"]; k != "" {
+		kinds = strings.Split(k, ",")
+	}
 	for i := 0; i < count; i++ {
 		id := acp.ToolCallId(fmt.Sprintf("call-perm-%d", i))
 		title := fmt.Sprintf("Guarded action %d", i)
+		kind := kind
+		if i < len(kinds) {
+			kind = acp.ToolKind(kinds[i])
+		}
 		if err := t.update(keep, acp.StartToolCall(id, title,
-			acp.WithStartKind(acp.ToolKindExecute), acp.WithStartStatus(acp.ToolCallStatusPending))); err != nil {
+			acp.WithStartKind(kind), acp.WithStartStatus(acp.ToolCallStatusPending), acp.WithStartLocations(locs))); err != nil {
 			return acp.PromptResponse{}, err
 		}
-		kind := acp.ToolKindExecute
 		resp, err := t.conn.RequestPermission(keep, acp.RequestPermissionRequest{
 			SessionId: t.sid,
-			ToolCall:  acp.ToolCallUpdate{ToolCallId: id, Title: acp.Ptr(title), Kind: &kind},
-			Options: []acp.PermissionOption{
-				{OptionId: "allow", Name: "Allow once", Kind: acp.PermissionOptionKindAllowOnce},
-				{OptionId: "allow-always", Name: "Always allow", Kind: acp.PermissionOptionKindAllowAlways},
-				{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
-			},
+			ToolCall:  acp.ToolCallUpdate{ToolCallId: id, Title: acp.Ptr(title), Kind: &kind, Locations: locs},
+			Options:   options,
 		})
 		var outcome string
 		switch {

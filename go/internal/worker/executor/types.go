@@ -23,8 +23,9 @@ type Dispatch struct {
 	Workspace   Workspace `json:"workspace"`
 	Task        string    `json:"task"`
 	Limits      Limits    `json:"limits"`
-	// Policy is the approval policy name (design §6). It is carried and
-	// recorded; evaluating it is plan task A7.
+	// Policy is the approval policy name (design §6): read-only, ask or
+	// trusted. The worker evaluates it on every permission request
+	// (approvals.go); any other value is refused.
 	Policy string `json:"policy,omitempty"`
 	// Isolation is how the agent is kept from the worker. Empty is
 	// IsolationHost.
@@ -237,6 +238,9 @@ const (
 	// executor never refuses with it today: a worker without lingering
 	// builds no executor at all (D-062), so it never offers managed runs.
 	RefusedLingeringUnavailable RefusalReason = "lingering_unavailable"
+	// The repository carries agent settings the adapter would load and
+	// cannot be told to ignore (AgentSpec.RefuseRepoPaths).
+	RefusedAgentSettings RefusalReason = "agent_settings"
 	// The worker cannot take it now (shutting down, no room for its
 	// state); nothing was started. The protocol has no reason for these
 	// (REASON_UNSPECIFIED, with Refused as the detail).

@@ -135,3 +135,28 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
+
+// TreeHas resolves base to a commit and returns it with which of paths,
+// each from the repository's root, that commit holds (a file, a directory
+// or a link), in the order git lists them. Nothing is checked out and no
+// hook runs.
+func TreeHas(ctx context.Context, repo, base string, paths []string) (commit string, found []string, err error) {
+	if err := CheckRepository(repo); err != nil {
+		return "", nil, err
+	}
+	if commit, err = resolve(ctx, repo, base); err != nil {
+		return "", nil, err
+	}
+	if len(paths) == 0 {
+		return commit, nil, nil
+	}
+	args := append([]string{"ls-tree", "--name-only", "--full-tree", commit, "--"}, paths...)
+	out, err := run(ctx, repo, args...)
+	if err != nil {
+		return "", nil, fmt.Errorf("list %s: %w", base, err)
+	}
+	if out == "" {
+		return commit, nil, nil
+	}
+	return commit, strings.Split(out, "\n"), nil
+}

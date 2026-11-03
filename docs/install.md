@@ -534,9 +534,24 @@ A supervised run gives an agent one task in its own copy of a repository,
 with a hard time limit, a record of what it did, and a stop you can trust.
 The dashboard's pages for runs are not built yet; until they are, the API
 below is the way in. It is a preview: a worker refuses runs unless you turn
-them on, and approvals do not reach you yet. Today's worker answers every
-request to use a tool by the run's policy, and denies what the policy
-would ask you about; the run's timeline shows each request and its answer.
+them on.
+
+**Approvals.** The worker answers every request to use a tool by the run's
+policy. Under `ask` (the default) it allows reads, searches and edits inside
+the run's copy, judged after following symlinks, and asks you about the
+rest: commands, deletes, network fetches, anything outside the copy, and a
+read that names no path. A request waits for your answer in the run's
+`approvals` for 30 minutes, whether or not the worker can reach the control
+plane, and is then denied; a dropped connection never denies anything. Your
+answer allows or denies that one call only. `read-only` denies edits and
+commands; `trusted` allows everything the agent asks about. Approvals are
+advisory: the agent decides what it asks about.
+
+A repository's own agent settings could allow commands without asking.
+Claude Code's (`.claude/settings.json`, `settings.local.json`) are not
+loaded for a run. Codex cannot be told to ignore its project settings, so a
+Codex run in a repository whose base ref has a `.codex/` folder is refused
+(`agent_settings`).
 
 **Turn it on for a worker.** Add `RO_MANAGED_RUNS=on` to the worker's
 environment (usually `~/.config/remote-orchestrator/worker.env`) and
@@ -559,7 +574,7 @@ a browser must come from the dashboard's origin. The full contract is
 | `GET /api/v1/runs/<run id>` | One run: its state, outcome and stop reason, isolation and its label, its execution (branch, termination, usage, diff summary, whether the worker was heard from lately) and its approval requests |
 | `GET /api/v1/runs/<run id>/events` | Its timeline, oldest first, a page at a time (`?cursor=`, `?limit=`). A `gap` stands for events the worker had to drop; `unknown` is an event of a kind this control plane does not know |
 | `POST /api/v1/runs/<run id>/cancel` | Ask it to stop. Safe to repeat. The run shows `stopping` until the worker reports the end |
-| `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. Ready for when workers send requests to you |
+| `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. If the worker is offline it gets your answer when it is back. Only your first answer counts: a different one afterwards is refused (`409 already_decided`). An answer that reaches the worker after the expiry shows as `too_late` in the timeline |
 
 For example, from a shell with your session token in `$TOKEN`:
 
@@ -574,9 +589,8 @@ the same as one that does not exist. Creating a run is refused with a code
 when the worker is offline (`worker_offline`), does not take runs
 (`not_supported`: turn `RO_MANAGED_RUNS` on), or has no run user for a
 real agent (`isolation_unavailable`). Not yet there: idempotent create (a
-retried POST makes a second run), approval requests sent to you and a list
-of them across runs, a decision sent again after the worker missed it, and
-the diff itself.
+retried POST makes a second run), a list of pending approvals across runs,
+and the diff itself.
 
 ## When something fails
 

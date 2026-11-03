@@ -10,7 +10,8 @@ type countEnds struct {
 	ends int
 }
 
-func (c *countEnds) SendEvent(string, Event) {}
+func (c *countEnds) SendEvent(string, Event)         {}
+func (c *countEnds) SendApprovalAsked(string, Event) {}
 
 func (c *countEnds) SendEnded(string, EndReport) {
 	c.mu.Lock()

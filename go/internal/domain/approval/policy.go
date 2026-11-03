@@ -21,8 +21,10 @@ const (
 	// the worktree. A read or search that names no path is not shown to be
 	// inside, so it goes to a human too (D-042).
 	PolicyAsk PolicyName = "ask"
-	// PolicyTrusted allows everything the agent asks about. On the host this
-	// is arbitrary shell as the worker's user.
+	// PolicyTrusted allows everything the agent asks about whose kind is
+	// known; a call of kind other, or of a kind this code does not know,
+	// still goes to a human. On the host this is arbitrary shell as the
+	// worker's user.
 	PolicyTrusted PolicyName = "trusted"
 )
 
