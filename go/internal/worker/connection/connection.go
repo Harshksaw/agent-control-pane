@@ -30,8 +30,11 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/heartbeat"
 )
 
-// ErrRejected means the control plane refused the hello. Retrying with the
-// same hello will fail again, so Run stops.
+// ErrRejected means the control plane refused the hello, for a reason other
+// than another instance's connection. Run retries it at its longest backoff
+// (the control plane may be rolled back, or the worker updated); only the
+// REASON_UNAUTHORIZED refusal, which also wraps ErrCredentialRefused, stops
+// it.
 var ErrRejected = errors.New("control plane rejected worker hello")
 
 // ErrAnotherInstance means the control plane refused the hello because
@@ -59,6 +62,18 @@ type Config struct {
 	// MinBackoff and MaxBackoff bound the reconnect delay. Zero values use
 	// defaults (500ms, 30s).
 	MinBackoff, MaxBackoff time.Duration
+	// InstanceRetry is the delay before a hello refused because another
+	// instance holds the connection is sent again, jittered between half
+	// and all of it, for the first InstanceWindow of such refusals in a row;
+	// after that they are retried on the backoff. Zero values use the
+	// defaults (2s, 1m: twice the control plane's default heartbeat
+	// timeout, after which the other connection has ended unless it is
+	// alive).
+	InstanceRetry, InstanceWindow time.Duration
+	// RejectedRetry is the delay before any other refused hello is sent
+	// again, jittered between half and all of it and at most MaxBackoff.
+	// Zero uses the default (10s).
+	RejectedRetry time.Duration
 	// OnWelcome, if set, is called after each successful handshake.
 	OnWelcome func(*workerv1.WorkerWelcome)
 	// Session, if set, follows each connection and receives the control
@@ -133,11 +148,22 @@ const unsentLimit = 2 * workerws.MaxFrameBytes
 
 const handshakeTimeout = 10 * time.Second
 
-// Run keeps a session open until ctx ends. It returns nil on shutdown, a
-// wrapped ErrRejected if the control plane refuses the hello, and
-// ErrCredentialRefused if it refuses the worker's secret. A refusal because
-// another instance holds the worker's connection (ErrAnotherInstance) is
-// retried like a lost connection.
+// Run keeps a session open until ctx ends. It returns nil on shutdown, and
+// ErrCredentialRefused if the control plane refuses the worker's secret or
+// its identity (REASON_UNAUTHORIZED), the only refusals retrying cannot
+// mend. Every other refusal is retried, and so the worker keeps running
+// without a service manager to restart it (review A4-2):
+//   - another instance holds the worker's connection (ErrAnotherInstance):
+//     every InstanceRetry for the first InstanceWindow of refusals in a
+//     row, since that connection ends at its goodbye or the heartbeat
+//     timeout and the worker should get in soon after (review A4-1); then
+//     on the growing backoff, since each refusal costs the control plane a
+//     credential check and a write, and a copy that never goes away (a
+//     cloned state directory) must not hammer it;
+//   - any other refusal (ErrRejected: a protocol version this control plane
+//     does not speak, an invalid hello, a reason this worker does not
+//     know): every RejectedRetry, logged as an error when it first happens
+//     or its reason changes, until the control plane or the worker changes.
 func Run(ctx context.Context, cfg Config) error {
 	endpoint, err := endpointURL(cfg.ControlPlaneURL)
 	if err != nil {
@@ -150,35 +176,77 @@ func Run(ctx context.Context, cfg Config) error {
 	if maxB <= 0 {
 		maxB = 30 * time.Second
 	}
+	instanceRetry := orDefault(cfg.InstanceRetry, 2*time.Second)
+	instanceWindow := orDefault(cfg.InstanceWindow, time.Minute)
+	rejectedRetry := min(orDefault(cfg.RejectedRetry, 10*time.Second), maxB)
 	backoff := minB
+	var instanceSince time.Time // the first of the current run of instance refusals
+	var lastRejection string    // the last ErrRejected, to log a change as an error
 	for {
 		established, err := session(ctx, endpoint, cfg)
 		if ctx.Err() != nil {
 			return nil
 		}
-		if errors.Is(err, ErrRejected) || errors.Is(err, ErrCredentialRefused) {
+		if errors.Is(err, ErrCredentialRefused) {
 			return err
 		}
 		if established {
 			backoff = minB
 		}
-		// Full jitter keeps a fleet from reconnecting in lockstep after a
-		// control-plane restart.
-		delay := time.Duration(rand.Int64N(int64(backoff)) + 1)
-		if errors.Is(err, ErrAnotherInstance) {
+		if !errors.Is(err, ErrAnotherInstance) {
+			instanceSince = time.Time{}
+		}
+		if !errors.Is(err, ErrRejected) {
+			lastRejection = ""
+		}
+		var delay time.Duration
+		switch {
+		case errors.Is(err, ErrAnotherInstance) && (instanceSince.IsZero() || time.Since(instanceSince) < instanceWindow):
+			if instanceSince.IsZero() {
+				instanceSince = time.Now()
+			}
+			delay = halfJitter(instanceRetry)
 			cfg.Log.Warn("another copy of this worker is connected to the control plane; retrying until its connection ends",
 				slog.String("instance_id", cfg.Hello.GetInstanceId()), slog.Any("error", err), slog.Duration("retry_in", delay))
-		} else {
-			cfg.Log.Warn("control plane connection lost; reconnecting",
+		case errors.Is(err, ErrRejected):
+			delay = halfJitter(rejectedRetry)
+			level := slog.LevelWarn
+			if err.Error() != lastRejection {
+				level, lastRejection = slog.LevelError, err.Error()
+			}
+			cfg.Log.Log(ctx, level, "the control plane refused this worker's hello; retrying",
 				slog.Any("error", err), slog.Duration("retry_in", delay))
+		default:
+			// Full jitter keeps a fleet from reconnecting in lockstep after a
+			// control-plane restart.
+			delay = max(time.Duration(rand.Int64N(int64(backoff))+1), time.Millisecond)
+			if errors.Is(err, ErrAnotherInstance) {
+				cfg.Log.Warn("another copy of this worker is still connected to the control plane; retrying with backoff",
+					slog.String("instance_id", cfg.Hello.GetInstanceId()), slog.Any("error", err), slog.Duration("retry_in", delay))
+			} else {
+				cfg.Log.Warn("control plane connection lost; reconnecting",
+					slog.Any("error", err), slog.Duration("retry_in", delay))
+			}
+			backoff = min(backoff*2, maxB)
 		}
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-time.After(delay):
 		}
-		backoff = min(backoff*2, maxB)
 	}
+}
+
+func orDefault(d, def time.Duration) time.Duration {
+	if d <= 0 {
+		return def
+	}
+	return d
+}
+
+// halfJitter is a delay between half and all of d, and at least 1 ms.
+func halfJitter(d time.Duration) time.Duration {
+	return max(d/2+time.Duration(rand.Int64N(int64(d/2)+1)), time.Millisecond)
 }
 
 // session runs one connection. established reports whether the handshake

@@ -5,7 +5,10 @@ After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
-User=ubuntu
+# Its own user (CB6, D-061): not in sudo, docker or adm. systemd reads the
+# environment file (0600 root); the service writes nothing but its log.
+User=ro-control-plane
+Group=ro-control-plane
 EnvironmentFile=/etc/remote-orchestrator/control-plane.env
 ExecStart=/opt/remote-orchestrator/bin/control-plane
 Restart=on-failure
@@ -13,9 +16,27 @@ RestartSec=2
 # Shutdown drains worker connections and terminal streams (10 s), then
 # writes pending failed-login events (5 s).
 TimeoutStopSec=30
+UMask=0077
 NoNewPrivileges=true
-ProtectSystem=full
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

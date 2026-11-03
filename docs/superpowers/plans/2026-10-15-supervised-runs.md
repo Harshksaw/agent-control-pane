@@ -75,7 +75,7 @@ Milestones, in order of payoff:
   once the first says goodbye or times out.
   **A4 on the worker (2 Nov):** the protocol, `managed_runs`, `instance_id`
   and the gateway's refusal are on `main`; the worker side is split:
-  - [ ] **A4a. Reconnect backoff** (review A4-1, A4-2). A hello refused
+  - [x] **A4a. Reconnect backoff** (review A4-1, A4-2). A hello refused
     with `REASON_ANOTHER_INSTANCE_CONNECTED` retries every few seconds,
     not on the growing backoff, so a restarted worker gets in within
     seconds of the old connection ending (was up to ~65 s). Any other

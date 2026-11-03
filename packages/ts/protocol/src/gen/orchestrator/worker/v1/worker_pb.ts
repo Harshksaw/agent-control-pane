@@ -556,6 +556,11 @@ export const WorkerRejectedSchema: GenMessage<WorkerRejected> = /*@__PURE__*/
   messageDesc(file_orchestrator_worker_v1_worker, 6);
 
 /**
+ * A worker stops only for REASON_UNAUTHORIZED (or an HTTP 401 before the
+ * hello). Every other reason, including one a worker does not know yet,
+ * is retried: a new reason meant to stop workers must not be added, since
+ * workers already deployed would retry it.
+ *
  * @generated from enum orchestrator.worker.v1.WorkerRejected.Reason
  */
 export enum WorkerRejected_Reason {
@@ -584,11 +589,11 @@ export enum WorkerRejected_Reason {
 
   /**
    * Another instance of this worker (a different instance_id) holds the
-   * worker's live connection. Retryable: the worker retries with its
-   * normal backoff and gets in once that connection ends, at once after a
-   * clean goodbye, or after the heartbeat timeout if the other instance
-   * crashed or is cut off. The hello opened no session and replaced
-   * nothing.
+   * worker's live connection. Retryable: the worker retries every few
+   * seconds for about a minute, then with its normal backoff, and gets in
+   * once that connection ends, at once after a clean goodbye, or after the
+   * heartbeat timeout if the other instance crashed or is cut off. The
+   * hello opened no session and replaced nothing.
    *
    * @generated from enum value: REASON_ANOTHER_INSTANCE_CONNECTED = 4;
    */
