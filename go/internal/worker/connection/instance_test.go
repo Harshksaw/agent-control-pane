@@ -121,7 +121,9 @@ func TestAnotherInstanceRetryDoesNotGrow(t *testing.T) {
 	hooks := newRecordingHooks()
 	cfg := baseConfig(srv.URL)
 	cfg.Session = hooks
-	cfg.MaxBackoff = 10 * time.Second
+	// On the old growing backoff, ten refusals from 200 ms would take
+	// seconds; at InstanceRetry (20 ms) they take a fraction of one.
+	cfg.MinBackoff, cfg.MaxBackoff = 200*time.Millisecond, 10*time.Second
 	done := runUntilDone(t, cfg)
 
 	select {
@@ -158,10 +160,10 @@ func rejectingControlPlane(t *testing.T, reason workerv1.WorkerRejected_Reason) 
 }
 
 // A refusal Run cannot mend by itself, such as a protocol version the
-// control plane does not speak, is retried at the longest backoff rather
+// control plane does not speak, is retried every RejectedRetry rather
 // than ending Run (review A4-2): a worker without a service manager would
 // otherwise stay down after the control plane is fixed.
-func TestOtherRefusalsAreRetriedAtTheLongestBackoff(t *testing.T) {
+func TestOtherRefusalsAreRetriedSlowly(t *testing.T) {
 	for _, reason := range []workerv1.WorkerRejected_Reason{
 		workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION,
 		workerv1.WorkerRejected_REASON_INVALID_HELLO,
@@ -170,18 +172,40 @@ func TestOtherRefusalsAreRetriedAtTheLongestBackoff(t *testing.T) {
 		t.Run(reason.String(), func(t *testing.T) {
 			srv, hellos := rejectingControlPlane(t, reason)
 			cfg := baseConfig(srv.URL)
-			cfg.MinBackoff, cfg.MaxBackoff = time.Millisecond, 100*time.Millisecond
+			cfg.MinBackoff, cfg.MaxBackoff, cfg.RejectedRetry = time.Millisecond, time.Second, 100*time.Millisecond
 			ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
 			defer cancel()
 			if err := connection.Run(ctx, cfg); err != nil {
 				t.Fatalf("Run = %v, want nil at shutdown after retrying", err)
 			}
-			// At the longest backoff (50-100 ms), not the shortest (1 ms):
+			// Every RejectedRetry (50-100 ms), not the shortest backoff (1 ms):
 			// a handful of hellos in 700 ms, not hundreds.
 			if n := hellos.Load(); n < 3 || n > 16 {
 				t.Fatalf("sent %d hellos in 700 ms, want about one per 50-100 ms", n)
 			}
 		})
+	}
+}
+
+// After InstanceWindow of refusals in a row, a copy that is still refused
+// falls back to the growing backoff, so a cloned state directory that never
+// goes away does not cost the control plane a credential check every
+// InstanceRetry forever.
+func TestAnotherInstanceFallsBackToBackoffAfterTheWindow(t *testing.T) {
+	srv, hellos := featureControlPlane(t, 1000, testFeatures)
+	cfg := baseConfig(srv.URL)
+	cfg.InstanceRetry, cfg.InstanceWindow = 10*time.Millisecond, 100*time.Millisecond
+	cfg.MinBackoff, cfg.MaxBackoff = 400*time.Millisecond, 400*time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	if err := connection.Run(ctx, cfg); err != nil {
+		t.Fatalf("Run = %v, want nil at shutdown", err)
+	}
+	// About 100 ms of 5-10 ms retries (10-20 hellos), then one per
+	// 0-400 ms for the remaining 1.4 s: far fewer than 150 retries at
+	// InstanceRetry would make.
+	if n := hellos.Load(); n < 5 || n > 60 {
+		t.Fatalf("sent %d hellos in 1.5 s, want the fast retries to stop after the window", n)
 	}
 }
 
