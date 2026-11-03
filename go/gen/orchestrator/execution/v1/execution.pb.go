@@ -283,6 +283,12 @@ const (
 	ApprovalOutcome_APPROVAL_OUTCOME_EXPIRED ApprovalOutcome = 3
 	// The execution stopped while the request was pending.
 	ApprovalOutcome_APPROVAL_OUTCOME_CANCELLED ApprovalOutcome = 4
+	// Not an outcome of the request: a person's ApprovalDecision reached the
+	// worker after the request was already answered (expired, cancelled, or
+	// decided otherwise), so it was not applied. decided_by is that person's
+	// account. The request keeps the outcome the worker gave it first; this
+	// records the click as "too late" (design §6).
+	ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE ApprovalOutcome = 5
 )
 
 // Enum value maps for ApprovalOutcome.
@@ -293,6 +299,7 @@ var (
 		2: "APPROVAL_OUTCOME_DENIED",
 		3: "APPROVAL_OUTCOME_EXPIRED",
 		4: "APPROVAL_OUTCOME_CANCELLED",
+		5: "APPROVAL_OUTCOME_TOO_LATE",
 	}
 	ApprovalOutcome_value = map[string]int32{
 		"APPROVAL_OUTCOME_UNSPECIFIED": 0,
@@ -300,6 +307,7 @@ var (
 		"APPROVAL_OUTCOME_DENIED":      2,
 		"APPROVAL_OUTCOME_EXPIRED":     3,
 		"APPROVAL_OUTCOME_CANCELLED":   4,
+		"APPROVAL_OUTCOME_TOO_LATE":    5,
 	}
 )
 
@@ -638,6 +646,10 @@ const (
 	// Host isolation needs systemd user lingering (or a delegated system
 	// service), and neither is set up.
 	ExecutionRefused_REASON_LINGERING_UNAVAILABLE ExecutionRefused_Reason = 5
+	// The repository carries agent settings files (e.g. .codex/) that the
+	// agent's adapter would load and the worker cannot keep out: they could
+	// pre-allow what the approval policy would ask about (design §6).
+	ExecutionRefused_REASON_AGENT_SETTINGS ExecutionRefused_Reason = 6
 )
 
 // Enum value maps for ExecutionRefused_Reason.
@@ -649,6 +661,7 @@ var (
 		3: "REASON_NO_SUCH_REPO",
 		4: "REASON_ISOLATION_UNAVAILABLE",
 		5: "REASON_LINGERING_UNAVAILABLE",
+		6: "REASON_AGENT_SETTINGS",
 	}
 	ExecutionRefused_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":           0,
@@ -657,6 +670,7 @@ var (
 		"REASON_NO_SUCH_REPO":          3,
 		"REASON_ISOLATION_UNAVAILABLE": 4,
 		"REASON_LINGERING_UNAVAILABLE": 5,
+		"REASON_AGENT_SETTINGS":        6,
 	}
 )
 
@@ -1005,7 +1019,10 @@ func (x *ExecutionEventsAck) GetEndRecorded() bool {
 
 // A human's answer to an ApprovalAsked. It is an intent: the worker applies
 // it only if the request is still pending, and its approval_answered event
-// is the record.
+// is the record. The control plane sends it again after every reconnect
+// while the request is pending in its store; the worker ignores a repeat of
+// the decision it applied, and records any other decision that arrives
+// after the request was answered as APPROVAL_OUTCOME_TOO_LATE.
 type ApprovalDecision struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ApprovalId  string                 `protobuf:"bytes,1,opt,name=approval_id,json=approvalId,proto3" json:"approval_id,omitempty"`
@@ -1827,10 +1844,14 @@ func (x *Usage) GetCurrency() string {
 	return ""
 }
 
-// The agent asked before acting, and the policy sent it to a human. Sent on
-// its own so the control plane can show and answer it, and inside an
-// ExecutionEvent as the timeline's record. Queued while the control plane is
-// away; it still expires on time.
+// The agent asked before acting. Inside an ExecutionEvent it is the
+// timeline's record of every request, the ones the policy answered at once
+// included (an approval_answered with decided_by "policy" follows). When the
+// policy sent it to a human it is also sent on its own, after the
+// execution's acceptance on each connection while it is pending, so the
+// control plane can show and answer it even if storing it from the event
+// failed. Queued while the control plane is away; it still expires on time,
+// on the worker's clock, and never because of a lost connection.
 type ApprovalAsked struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// An approval request id, "appr_..." (see docs/architecture/naming.md),
@@ -2567,18 +2588,19 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTATE_ACCEPTED\x10\x01\x12\x11\n" +
 	"\rSTATE_RUNNING\x10\x02\x12\x0f\n" +
-	"\vSTATE_ENDED\x10\x03\"\xc7\x02\n" +
+	"\vSTATE_ENDED\x10\x03\"\xe2\x02\n" +
 	"\x10ExecutionRefused\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12J\n" +
 	"\x06reason\x18\x02 \x01(\x0e22.orchestrator.execution.v1.ExecutionRefused.ReasonR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xab\x01\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xc6\x01\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eREASON_INVALID\x10\x01\x12\x18\n" +
 	"\x14REASON_UNKNOWN_AGENT\x10\x02\x12\x17\n" +
 	"\x13REASON_NO_SUCH_REPO\x10\x03\x12 \n" +
 	"\x1cREASON_ISOLATION_UNAVAILABLE\x10\x04\x12 \n" +
-	"\x1cREASON_LINGERING_UNAVAILABLE\x10\x05\"\xb6\x05\n" +
+	"\x1cREASON_LINGERING_UNAVAILABLE\x10\x05\x12\x19\n" +
+	"\x15REASON_AGENT_SETTINGS\x10\x06\"\xb6\x05\n" +
 	"\x0eExecutionEvent\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12 \n" +
@@ -2691,13 +2713,14 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x18TOOL_CALL_STATUS_PENDING\x10\x01\x12 \n" +
 	"\x1cTOOL_CALL_STATUS_IN_PROGRESS\x10\x02\x12\x1e\n" +
 	"\x1aTOOL_CALL_STATUS_COMPLETED\x10\x03\x12\x1b\n" +
-	"\x17TOOL_CALL_STATUS_FAILED\x10\x04*\xac\x01\n" +
+	"\x17TOOL_CALL_STATUS_FAILED\x10\x04*\xcb\x01\n" +
 	"\x0fApprovalOutcome\x12 \n" +
 	"\x1cAPPROVAL_OUTCOME_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18APPROVAL_OUTCOME_ALLOWED\x10\x01\x12\x1b\n" +
 	"\x17APPROVAL_OUTCOME_DENIED\x10\x02\x12\x1c\n" +
 	"\x18APPROVAL_OUTCOME_EXPIRED\x10\x03\x12\x1e\n" +
-	"\x1aAPPROVAL_OUTCOME_CANCELLED\x10\x04*\x7f\n" +
+	"\x1aAPPROVAL_OUTCOME_CANCELLED\x10\x04\x12\x1d\n" +
+	"\x19APPROVAL_OUTCOME_TOO_LATE\x10\x05*\x7f\n" +
 	"\aOutcome\x12\x17\n" +
 	"\x13OUTCOME_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11OUTCOME_SUCCEEDED\x10\x01\x12\x12\n" +
