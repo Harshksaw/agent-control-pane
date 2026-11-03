@@ -421,3 +421,41 @@ func TestFailedRewindIsRetried(t *testing.T) {
 	}
 	e.b.Disconnected()
 }
+
+// A gap the queue refused goes out at the stall's retry even when no
+// event follows it: a running execution whose every event is acknowledged,
+// continued from below the ack.
+func TestRefusedGapIsSentAtTheRetry(t *testing.T) {
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:wait file="+filepath.Join(t.TempDir(), "never")))
+	waitFor(t, func() bool { return len(q.snapshot()) >= 4 }) // held, accepted, started, tool call
+	e.b.Handle(ack(id, 2, false))
+	waitFor(t, func() bool { a, _ := e.ex().Acked(id); return a == 2 })
+	e.b.Disconnected()
+
+	refused := false
+	q2 := &fakeQueue{ended: make(chan struct{}), refuse: func(_ int, m *workerv1.WorkerMessage) bool {
+		if m.GetExecutionEvent().GetGap() != nil && !refused {
+			refused = true
+			return true
+		}
+		return false
+	}}
+	e.b.Connected(nil, q2.send)
+	e.b.Handle(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 0))
+	fire := timers.next(t)
+	if took := q2.snapshot(); len(took) != 1 {
+		t.Fatalf("before the retry the queue took %v", took)
+	}
+	fire()
+	waitFor(t, func() bool { return len(q2.snapshot()) == 2 })
+	g := q2.snapshot()[1].GetExecutionEvent()
+	if g.GetSeq() != 1 || g.GetGap().GetCoversFrom() != 1 || g.GetGap().GetCoversTo() != 2 {
+		t.Fatalf("after the retry the queue took %v, want a gap covering 1..2", g)
+	}
+	e.b.Disconnected()
+}

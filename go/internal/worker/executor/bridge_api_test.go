@@ -223,6 +223,56 @@ func TestLostBufferRecoversSilently(t *testing.T) {
 	}
 }
 
+// A start that crashed while setting a buffer aside leaves the execution
+// without its buffer at the next start, whichever step it reached: with
+// BufferLost recorded but the files not yet moved, the files are moved;
+// with the files moved but BufferLost not recorded, the moved files say
+// so. Either way no fresh buffer is opened and nothing is reported.
+func TestBufferSetAsideSurvivesACrashBetweenItsSteps(t *testing.T) {
+	for _, step := range []string{"recorded, not moved", "moved, not recorded"} {
+		t.Run(step, func(t *testing.T) {
+			h := newHarness(t)
+			d, _ := h.run("scenario:tool")
+			h.sender.waitEnds(t, 1)
+			rec, err := h.ex.Record(d.ExecutionID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := h.ex.Close(); err != nil {
+				t.Fatal(err)
+			}
+			events := filepath.Join(h.cfg.StateDir, "executions", d.ExecutionID, "events.jsonl")
+			if step == "recorded, not moved" {
+				rec.BufferLost = true
+				if err := executor.WriteRecord(h.cfg.StateDir, &rec); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := os.Rename(events, events+".bad"); err != nil {
+				t.Fatal(err)
+			}
+			h.sender.reset()
+			h.start()
+			got, _ := h.ex.Record(d.ExecutionID)
+			if !got.BufferLost || !got.Silent {
+				t.Fatalf("record = buffer lost %v silent %v", got.BufferLost, got.Silent)
+			}
+			if _, err := os.Stat(events); err == nil {
+				t.Fatal("the buffer is back in place")
+			}
+			if _, err := os.Stat(events + ".bad"); err != nil {
+				t.Fatalf("the buffer was not set aside: %v", err)
+			}
+			time.Sleep(100 * time.Millisecond)
+			if _, ends := h.sender.snapshot(); len(ends) != 0 {
+				t.Fatalf("an end was reported without its buffer: %+v", ends)
+			}
+			if held := h.ex.Held(); len(held) != 0 {
+				t.Fatalf("held = %+v", held)
+			}
+		})
+	}
+}
+
 // A resolver's own error refuses as an unknown agent; a RefusalError
 // keeps its reason.
 func TestResolverErrorsAreTyped(t *testing.T) {

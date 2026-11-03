@@ -225,7 +225,9 @@ const queueWarn = 1024
 // enqueueAck queues an ack, merged into one already waiting for the same
 // execution: the highest seq, and end_recorded if any said it. Acks only
 // move forward, so applying the merge where the first one waited loses
-// nothing, and a flood of acks cannot grow the queue.
+// nothing, and a flood of acks cannot grow the queue. A later ack may so
+// overtake a continue queued after the first: the continue is then below
+// the acknowledged seq, and a gap covers the difference.
 func (b *Bridge) enqueueAck(a *executionv1.ExecutionEventsAck) {
 	id := a.GetExecutionId()
 	b.qmu.Lock()
@@ -516,7 +518,11 @@ func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer, gen uint64) {
 		}
 		if lc < acked {
 			// The buffer no longer holds lc+1..acked: a gap covers them.
-			b.log.Warn("the control plane holds less than it acknowledged before; a gap covers what the worker no longer has",
+			// Usually an ack the control plane sent after this answer was
+			// applied first (queued acks are merged where the first one
+			// waited); otherwise the control plane lost what it had
+			// acknowledged.
+			b.log.Info("continue from below the acknowledged seq: a gap covers what the worker no longer holds",
 				"execution_id", id, "last_contiguous_seq", lc, "acked_seq", acked)
 		}
 		if !b.takeUp(id, gen, lc+1, acked, endOnly) {
@@ -662,7 +668,10 @@ func (b *Bridge) SendEnded(id string, end executor.EndReport) {
 		return
 	}
 	// From an instance other than the accepting one, the end is the
-	// recovery end report: the control plane takes no other from it.
+	// recovery end report (D-064): one this instance verified itself, or
+	// the end an earlier instance on this machine recorded, relayed
+	// unchanged. The control plane takes no other from it. Records from
+	// another machine never reach here: the executor leaves them alone.
 	if !b.sendLocked(endedMessage(id, end, st.endOnly)) {
 		b.stallLocked(id, st)
 		return
@@ -681,6 +690,9 @@ func (b *Bridge) stallLocked(id string, st *stream) {
 		resume := b.streams[id] == st && st.mode == stalled
 		if resume {
 			st.mode = active
+			// A gap the stall held back goes first, even if no event
+			// follows it; refused again, it stalls again.
+			resume = b.fillLocked(id, st)
 		}
 		b.mu.Unlock()
 		if resume {

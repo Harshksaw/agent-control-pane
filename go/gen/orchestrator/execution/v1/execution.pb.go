@@ -694,10 +694,11 @@ func (ExecutionRefused_Reason) EnumDescriptor() ([]byte, []int) {
 // still dispatched.
 //
 // The worker answers with ExecutionAccepted or ExecutionRefused, except for
-// an execution it holds a record of but may not report on (D-063): a record
-// from another machine (a copied state directory, failure model F12), an
-// execution whose end a restarted worker could not verify (F4), or one the
-// control plane answered ACTION_UNKNOWN for. Its agent may still be alive,
+// an execution it holds a record of but may not report on (D-063, D-064): a
+// record from another machine whatever its state, ended included (a copied
+// state directory, failure model F12), an execution whose end a restarted
+// worker could not verify (F4), or one the control plane answered
+// ACTION_UNKNOWN for. Its agent may still be alive,
 // so such a dispatch gets no answer at all: the control plane keeps the
 // execution dispatched and judges it lost after its deadline plus grace.
 type ExecutionDispatch struct {
@@ -2099,21 +2100,22 @@ type ExecutionEnded struct {
 	// Human-readable detail, e.g. an adapter error. Redacted by the worker.
 	Detail string `protobuf:"bytes,10,opt,name=detail,proto3" json:"detail,omitempty"`
 	// Sent by a restarted instance of the worker for an execution an earlier
-	// instance accepted: the recovery end report (failure model F4, F12). It
-	// is one of:
+	// instance accepted: the recovery end report (failure model F4, F12,
+	// D-064). Only on the machine that accepted it: a record from another
+	// machine reports nothing. It is one of:
 	//
-	//	(a) an end the restarted instance determined itself and verified on
-	//	    the accepting machine (it stopped the scope, found
-	//	    Result=timeout, or saw a new boot); an end it cannot verify is
-	//	    never reported;
-	//	(b) the end the accepting instance had recorded before it stopped,
-	//	    relayed unchanged, termination included (unverified too): that
-	//	    instance's own report, which the control plane reads like any
-	//	    other.
+	//	(a) an end the restarted instance determined and verified itself
+	//	    (it stopped the scope, found Result=timeout, or saw a new boot);
+	//	    an end it cannot verify itself is never reported;
+	//	(b) the end the accepting instance, or an earlier restarted one, had
+	//	    recorded before it stopped, relayed unchanged, termination
+	//	    included (unverified too): that instance's own report, which the
+	//	    control plane reads like any other.
 	//
-	// The worker sends at most one end per execution this way. The control
-	// plane decides whether to accept it; the gateway routes it like any
-	// other report from the current connection.
+	// It is one end per execution; identical repeats of it (per connection,
+	// take-up or restart) are allowed, and the control plane ignores them.
+	// The control plane decides whether to accept it; the gateway routes it
+	// like any other report from the current connection.
 	Recovery      bool `protobuf:"varint,11,opt,name=recovery,proto3" json:"recovery,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

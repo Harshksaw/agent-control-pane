@@ -253,17 +253,20 @@ func (e *Executor) load(id string) error {
 	if err != nil {
 		return err
 	}
-	if rec.State != StateEnded && !e.sameMachine(rec) {
+	if !e.sameMachine(rec) {
 		// A copied state directory: the execution ran on another machine,
-		// which may still be running it. Leave it alone and report nothing
-		// (failure model F4, F12).
+		// which may still be running it, and whose record says nothing
+		// about what runs there now. Whatever its state, ended included,
+		// leave it alone: not held, no end sent, no answer to a dispatch
+		// (failure model F4, F12; D-063, D-064).
 		e.log.Warn("leaving an execution recorded on another machine alone",
 			"execution_id", id, "record_machine_id", rec.MachineID, "machine_id", e.cfg.Host.MachineID)
 		e.foreign[id] = true
 		return nil
 	}
-	if rec.BufferLost && !rec.Silent {
-		// Set aside at an earlier start, which stopped before the end.
+	if (rec.BufferLost || e.bufferSetAside(id)) && !rec.Silent {
+		// Set aside at an earlier start, which stopped before the end
+		// (between any two of its steps).
 		return e.loadWithoutBuffer(rec, nil)
 	}
 	releasable, err := e.releasable(rec)
@@ -315,21 +318,26 @@ func (e *Executor) load(id string) error {
 // never reported, and a dispatch for it gets no answer (D-063). One that
 // was running is still recovered, which stops what is left of it. An error
 // returned here quarantines the whole execution.
+//
+// BufferLost is written durably before the files are moved, and the moves
+// are redone at every load while the end is not yet recorded, so a crash
+// between any two steps never leaves a start that opens a fresh buffer.
 func (e *Executor) loadWithoutBuffer(rec *Record, cause error) error {
 	id := rec.Dispatch.ExecutionID
 	if !rec.BufferLost {
-		dir := e.store.dir(id)
-		for _, f := range []string{eventsFile, ackedFile} {
-			p := filepath.Join(dir, f)
-			if err := os.Rename(p, p+quarantineSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return errors.Join(cause, err)
-			}
-		}
 		rec.BufferLost = true
 		if err := e.store.write(rec); err != nil {
 			return errors.Join(cause, err)
 		}
-		e.log.Error("cannot load an execution's event buffer: set it aside; its end will not be reported (D-063)", "execution_id", id, "err", cause)
+		e.log.Error("cannot load an execution's event buffer: setting it aside; its end will not be reported (D-063)", "execution_id", id, "err", cause)
+	}
+	dir := e.store.dir(id)
+	for _, f := range []string{eventsFile, ackedFile} {
+		p := filepath.Join(dir, f)
+		if err := os.Rename(p, p+quarantineSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// BufferLost is recorded: the next start moves it again.
+			e.log.Error("cannot set an execution's buffer file aside", "execution_id", id, "file", p, "err", err)
+		}
 	}
 	var last uint64
 	if rec.End != nil {
@@ -356,6 +364,17 @@ func (e *Executor) loadWithoutBuffer(rec *Record, cause error) error {
 		e.recover(x)
 	}()
 	return nil
+}
+
+// bufferSetAside reports whether a buffer file of the execution was moved
+// aside, as loadWithoutBuffer does.
+func (e *Executor) bufferSetAside(id string) bool {
+	for _, f := range []string{eventsFile, ackedFile} {
+		if _, err := os.Lstat(filepath.Join(e.store.dir(id), f+quarantineSuffix)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 // releasable says whether a loaded record's execution is already done
@@ -744,7 +763,18 @@ func (e *Executor) release(x *execution) {
 		if err := x.buf.close(); err != nil {
 			e.log.Error("cannot close an execution's event buffer", "execution_id", x.id, "err", err)
 		}
-		e.wg.Add(1)
+		// Once Shutdown has begun, nothing joins the wait group it waits
+		// on: the release runs here, bounded by ReleaseTimeout.
+		e.mu.Lock()
+		closed := e.closed
+		if !closed {
+			e.wg.Add(1)
+		}
+		e.mu.Unlock()
+		if closed {
+			e.releaseContainment(x)
+			return
+		}
 		go func() {
 			defer e.wg.Done()
 			e.releaseContainment(x)
