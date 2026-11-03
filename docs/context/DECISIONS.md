@@ -1734,3 +1734,29 @@ repository's own agent settings; a request nobody can answer must not stay
 pending in the owner's inbox.
 **Rules out:** "allow always" answers; denying on disconnect; letting a
 repository's agent settings widen what the agent may do unasked.
+
+## D-068 · 2026-11-03 · Run diffs (A10)
+
+From #158 (A10) and its challenge, as revised in #159.
+
+**What the diff is.** The diff of a run is the canonical `git diff` of its branch `ro/<id>` against its base commit: only what the agent committed.
+- The worker never commits for the agent and never runs git in the agent's workspace (S8).
+- The agent's prompt ends with: "When you finish, commit your work to the current branch; uncommitted changes are not kept."
+
+**How git runs.** It is computed in the worker's own repository:
+- an environment built from an allowlist (PATH, HOME, TMPDIR and fixed values);
+- no system or global config, `-c` overrides for hooks, fsmonitor, pager, external diff and every output-shaping key, and every output option on the command line, including `--full-index`;
+- the empty tree as the attribute source, and no replace refs;
+- a repository with rules in `info/attributes` is refused;
+- files over 1 MiB show as binary, and on Linux git runs under a 2 GiB address-space limit;
+- with the same git, the same commits give the same bytes. A git upgrade can change them and show `diff_changed`.
+
+**End report.** It records the summary: base, head, files, lines, bytes, sha256. If the fetch back failed it records the base alone; if the summary failed it records the head without a sha256. Both show as `unrecorded`, never as a match.
+
+**Transport.** On request, the control plane asks over the connection, gated on `run_diffs` riding on `managed_runs`.
+- The worker sends at most 20 MiB, cut without breaking a hunk, in 48 KiB parts on a bulk queue below terminal output.
+- A `DiffRequest` with `cancel` stops a diff.
+
+**Control plane and API.** The control plane joins the parts in memory and never stores them. Each diff holds a per-worker slot (two) and a share of a 64 MiB global budget until its response is written, under a write deadline; over that it answers `503 busy`. It answers `GET /api/v1/runs/{id}/diff` as a `text/x-diff` attachment under `Content-Security-Policy: sandbox`, with `X-RO-Diff-*` headers. A diff whose sha256 or head differs from the recorded one is `409 diff_changed` unless `allow_changed=true`.
+
+**Rules out:** storing diffs on the control plane; running git in an agent-controlled clone, to commit or to look; committing on the agent's behalf; a JSON-wrapped diff; and showing a changed diff as the run's.
