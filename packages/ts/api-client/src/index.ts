@@ -81,6 +81,32 @@ export type RunList = components["schemas"]["RunList"];
 /** One page of a timeline; next_cursor is where to continue, also while the run goes on. */
 export type RunEventPage = components["schemas"]["RunEventPage"];
 export type ApprovalChoice = components["schemas"]["ApprovalDecision"]["decision"];
+/**
+ * How a run's diff compares with the summary the run recorded when it ended
+ * (A10): changed only with allowChanged, unrecorded when there was nothing to
+ * compare with.
+ */
+export type RunDiffCheck = "matches" | "changed" | "unrecorded";
+/**
+ * A run's diff, pulled from its worker and never stored (A10). bytes are the
+ * unified diff exactly as git wrote it (any bytes, not necessarily UTF-8);
+ * text decodes them for display, e.g. react-diff-view's parseDiff. The other
+ * fields describe the whole diff, even when truncated (cut at 20 MiB after
+ * its last whole file).
+ */
+export type RunDiff = {
+  bytes: Uint8Array;
+  text: string;
+  check: RunDiffCheck;
+  truncated: boolean;
+  baseCommit: string;
+  headCommit: string;
+  sha256: string;
+  size: number;
+  filesChanged: number;
+  linesAdded: number;
+  linesDeleted: number;
+};
 /** A recorded decision; delivered false: the worker was not reached. */
 export type ApprovalDecisionAccepted = components["schemas"]["ApprovalDecisionAccepted"];
 export type ListRunsQuery = {
@@ -281,6 +307,20 @@ export interface ApiClient {
     options?: { cursor?: string; limit?: number },
     init?: RequestInit,
   ): Promise<RunEventPage>;
+  /**
+   * The run's diff, pulled through from its worker (A10). ApiError carries
+   * problem.code: no_diff (409: not ended, or no workspace), worker_offline
+   * (409: the diff stays on the worker; the run's summary still stands),
+   * not_supported, busy, diff_gone, diff_changed (409: the branch changed
+   * since the run ended; pass allowChanged to see it, marked changed),
+   * not_found (404, another account's run too), worker_error (502),
+   * worker_timeout (504).
+   */
+  getRunDiff(
+    id: string,
+    options?: { allowChanged?: boolean },
+    init?: RequestInit,
+  ): Promise<RunDiff>;
   /**
    * Asks the run to stop and resolves with it, stopping until the worker
    * reports the end. Idempotent: asking again, or for an ended run, changes
@@ -504,6 +544,29 @@ export function createApiClient({
         `/api/v1/runs/${encodeURIComponent(id)}/events${qs ? `?${qs}` : ""}`,
         init,
       );
+    },
+    getRunDiff: async (id, options, init) => {
+      const qs = options?.allowChanged ? "?allow_changed=true" : "";
+      const res = await send("GET", `/api/v1/runs/${encodeURIComponent(id)}/diff${qs}`, undefined, {
+        ...init,
+        headers: { Accept: "text/x-diff, application/problem+json", ...init?.headers },
+      });
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      const header = (name: string) => res.headers.get(name) ?? "";
+      const count = (name: string) => Number(header(name)) || 0;
+      return {
+        bytes,
+        text: new TextDecoder().decode(bytes),
+        check: header("x-ro-diff-check") as RunDiffCheck,
+        truncated: header("x-ro-diff-truncated") === "true",
+        baseCommit: header("x-ro-diff-base-commit"),
+        headCommit: header("x-ro-diff-head-commit"),
+        sha256: header("x-ro-diff-sha256"),
+        size: count("x-ro-diff-bytes"),
+        filesChanged: count("x-ro-diff-files-changed"),
+        linesAdded: count("x-ro-diff-lines-added"),
+        linesDeleted: count("x-ro-diff-lines-deleted"),
+      };
     },
     cancelRun: (id, init) =>
       post<Run>(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, undefined, init),
