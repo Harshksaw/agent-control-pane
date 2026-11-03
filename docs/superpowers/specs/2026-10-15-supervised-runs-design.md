@@ -385,7 +385,11 @@ The UI is Gemini's or Codex's (D-017). This spec owns the contract:
   - The control plane asks the worker, which streams the diff of the
     execution's branch against its base, in chunks, over its existing
     connection (§4). The control plane relays it to the browser.
-  - It includes untracked files, renames and binary markers.
+  - It includes renames and binary markers. **Amended (D-068, after
+    #158's challenge):** it holds only what the agent committed. Work left
+    uncommitted, untracked files included, does not come back: committing
+    it for the agent would run git in the agent's workspace (S8). The
+    agent's prompt says so.
   - It's capped (default 20 MiB), with a "truncated" mark past the cap.
   - The recorded sha256 is compared with the bytes, so a diff that changed
     after the run is shown as changed.

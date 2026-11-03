@@ -841,26 +841,37 @@ export interface paths {
          *
          *     The body is the canonical unified diff as git wrote it
          *     (`git diff --full-index -M`, a/ and b/ prefixes, 3 lines of
-         *     context, no external diff, textconv or attribute of anyone's), for
-         *     a parser such as react-diff-view's parseDiff. Its bytes are any
-         *     bytes, as the files hold them, not necessarily UTF-8: decode them
-         *     for display only, and hash the bytes themselves. Renames show as
-         *     rename from / rename to, mode changes as old mode / new mode, and a
-         *     binary file as "Binary files a/x and b/y differ" without its
-         *     content. What the agent left uncommitted, untracked files included,
-         *     was committed onto the branch when the run ended; files the
-         *     branch's .gitignore ignores are not in it.
+         *     context, no external diff, textconv, hook or replace ref, and the
+         *     working tree's attributes ignored), for a parser such as
+         *     react-diff-view's parseDiff. A repository whose
+         *     `.git/info/attributes` holds a rule cannot be diffed (502
+         *     worker_error), since git reads that file regardless. Its bytes are
+         *     any bytes, as the files hold them, not necessarily UTF-8: decode
+         *     them for display only, and hash the bytes themselves. It is served
+         *     as an attachment under `Content-Security-Policy: sandbox`, never
+         *     as a page. Renames show as rename from / rename to, mode changes
+         *     as old mode / new mode, and a binary file, or any file over 1 MiB,
+         *     as "Binary files a/x and b/y differ" without its content.
          *
-         *     A diff longer than the cap (20 MiB) is cut after its last whole
-         *     file within the cap (else its last whole line) and
-         *     X-RO-Diff-Truncated is true; the summary headers still describe
-         *     the whole diff.
+         *     Only what the agent committed is in it: work left uncommitted at
+         *     the end does not come back (the agent is told so in its prompt).
+         *     If the worker could not bring the branch back from the run user's
+         *     clone, the run's summary holds only its base commit, and
+         *     X-RO-Diff-Check is unrecorded.
+         *
+         *     A diff longer than the cap (20 MiB) is cut so that no hunk is
+         *     broken: before the last hunk reached of a file with a whole hunk
+         *     before it, else before that file (an empty body when the first
+         *     file alone is over the cap). X-RO-Diff-Truncated is then true, and
+         *     the summary headers still describe the whole diff.
          *
          *     The diff is compared with the summary the run recorded when it
          *     ended (Execution.diff). If the branch changed since, the answer is
          *     409 diff_changed, naming both, unless allow_changed=true asks for
          *     the diff as it is now, which then answers 200 with
          *     X-RO-Diff-Check changed: show it as changed, never as the run's.
+         *     The bytes depend on git's version too: after the worker's git is
+         *     upgraded, an unchanged branch can show as changed.
          */
         get: operations["getRunDiff"];
         put?: never;
@@ -1683,9 +1694,11 @@ export interface components {
         };
         /**
          * @description The run's branch against its base when the run ended: the
-         *     canonical diff GET /api/v1/runs/{id}/diff returns, summarized. Work
-         *     the agent left uncommitted counts: it was committed onto the branch
-         *     at the end.
+         *     canonical diff GET /api/v1/runs/{id}/diff returns, summarized:
+         *     what the agent committed (work left uncommitted does not come
+         *     back). sha256 is empty, and head_commit may be, when nothing could
+         *     be claimed: the branch could not be brought back from the run
+         *     user's clone, or git could not summarize it.
          */
         DiffSummary: {
             base_commit: string;
@@ -3475,8 +3488,7 @@ export interface operations {
              * @description code is one of: no_diff (the run has not ended, or ended before
              *     its workspace was made), worker_offline (the run's worker is not
              *     connected: its diff stays on it), not_supported (the worker
-             *     predates run diffs; update it), busy (too many diffs from this
-             *     worker at once; try again), diff_gone (the worker no longer has
+             *     predates run diffs; update it), diff_gone (the worker no longer has
              *     the run's branch or base), diff_changed (the branch changed since
              *     the run ended; detail names the recorded and the current head
              *     and sha256, and the X-RO-Diff-* headers describe the current
@@ -3493,6 +3505,21 @@ export interface operations {
             /** @description code worker_error. The worker could not compute the diff, or sent one that did not match its own summary. */
             502: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description code busy. As many diffs as allowed are in flight: from this
+             *     worker (two at once), or across the control plane (a 64 MiB
+             *     budget, each diff counted at the cap until its answer is
+             *     written). Try again after Retry-After seconds.
+             */
+            503: {
+                headers: {
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
