@@ -43,6 +43,14 @@ export const file_orchestrator_execution_v1_execution: GenFile = /*@__PURE__*/
  * twice. The control plane re-sends it on every hello while the execution is
  * still dispatched.
  *
+ * The worker answers with ExecutionAccepted or ExecutionRefused, except for
+ * an execution it holds a record of but may not report on (D-063): a record
+ * from another machine (a copied state directory, failure model F12), an
+ * execution whose end a restarted worker could not verify (F4), or one the
+ * control plane answered ACTION_UNKNOWN for. Its agent may still be alive,
+ * so such a dispatch gets no answer at all: the control plane keeps the
+ * execution dispatched and judges it lost after its deadline plus grace.
+ *
  * @generated from message orchestrator.execution.v1.ExecutionDispatch
  */
 export type ExecutionDispatch = Message<"orchestrator.execution.v1.ExecutionDispatch"> & {
@@ -367,7 +375,9 @@ export const HeldExecutionsReply_ActionSchema: GenEnum<HeldExecutionsReply_Actio
 
 /**
  * The worker has a record for the dispatched execution. The reply to every
- * ExecutionDispatch, repeats included, that is not refused.
+ * ExecutionDispatch, repeats included, that is not refused, nor left
+ * unanswered because the worker may not report on it (see
+ * ExecutionDispatch, D-063).
  *
  * @generated from message orchestrator.execution.v1.ExecutionAccepted
  */
@@ -443,7 +453,8 @@ export const ExecutionAccepted_StateSchema: GenEnum<ExecutionAccepted_State> = /
   enumDesc(file_orchestrator_execution_v1_execution, 7, 0);
 
 /**
- * The worker will not run the dispatched execution. Nothing was started.
+ * The worker will not run the dispatched execution. Nothing was started:
+ * a dispatch for which that cannot be said gets no answer (D-063).
  *
  * @generated from message orchestrator.execution.v1.ExecutionRefused
  */
@@ -530,6 +541,12 @@ export const ExecutionRefused_ReasonSchema: GenEnum<ExecutionRefused_Reason> = /
  * execution from 1, fsyncs each to its buffer, then sends it. The control
  * plane accepts only last_contiguous_seq + 1. A repeat with identical content
  * is ignored; a repeat with different content is an integrity error.
+ *
+ * kind may be unset, or hold a field this control plane does not know: a
+ * newer worker's kind, or one the worker records but this protocol has no
+ * field for yet (today mode_changed and cancel_requested). Such an event
+ * still takes its seq and counts toward last_contiguous_seq; the control
+ * plane stores it as an event of unknown kind.
  *
  * @generated from message orchestrator.execution.v1.ExecutionEvent
  */

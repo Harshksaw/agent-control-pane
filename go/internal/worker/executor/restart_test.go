@@ -158,7 +158,7 @@ func TestRecordFromAnotherMachineIsLeftAlone(t *testing.T) {
 	if held := h.ex.Held(); len(held) != 0 {
 		t.Fatalf("held = %+v", held)
 	}
-	if r := h.ex.Dispatch(d); r.Refused == "" {
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
 		t.Fatalf("repeat dispatch = %+v", r)
 	}
 	time.Sleep(100 * time.Millisecond)
@@ -166,7 +166,7 @@ func TestRecordFromAnotherMachineIsLeftAlone(t *testing.T) {
 		t.Fatalf("reported an execution of another machine: %+v", ends)
 	}
 	h.restart()
-	if r := h.ex.Dispatch(d); r.Refused == "" {
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
 		t.Fatalf("after a second restart: %+v", r)
 	}
 }
@@ -253,6 +253,11 @@ func TestFallbackRecoveryStopsTaggedProcessesAndStaysSilent(t *testing.T) {
 		if !rec.Silent || rec.End == nil || rec.End.Termination != executor.TerminationUnverified {
 			t.Fatalf("record %s = %+v", id, rec)
 		}
+	}
+	// Its agent may still be alive: a repeat dispatch gets no answer, not
+	// a refusal, which would say nothing was started (D-063).
+	if r := h.ex.Dispatch(db); !r.NoAnswer || r.Refused != "" || r.State != "" {
+		t.Fatalf("repeat dispatch of a silent end = %+v", r)
 	}
 }
 

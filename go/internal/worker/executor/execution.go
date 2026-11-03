@@ -117,10 +117,16 @@ func (x *execution) update(fn func(*Record)) error {
 	return x.e.store.write(&rec)
 }
 
+// reply answers a repeat dispatch from the record. An execution whose end
+// could not be verified (silent), or that the control plane answered
+// unknown for, gets no answer at all (D-063): a refusal would say nothing
+// was started, and its agent may still be alive.
 func (x *execution) reply() Reply {
-	r := x.record()
-	if r.Silent {
-		return Reply{ExecutionID: x.id, Reason: RefusedUnavailable, Refused: "the execution ended under an earlier worker process, and its end could not be verified"}
+	x.mu.Lock()
+	r, forget := x.rec, x.forget
+	x.mu.Unlock()
+	if r.Silent || r.Forgotten || forget {
+		return Reply{ExecutionID: x.id, NoAnswer: true}
 	}
 	return Reply{ExecutionID: x.id, State: r.State, InstanceID: r.InstanceID, End: r.End}
 }

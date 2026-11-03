@@ -199,7 +199,7 @@ func TestSilentEndIsReleasedAtOnce(t *testing.T) {
 	if n := rr.count(d.ExecutionID); n != 1 {
 		t.Fatalf("containment released %d times", n)
 	}
-	if r := h.ex.Dispatch(d); r.Refused == "" {
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
 		t.Fatalf("repeat dispatch of a silent end = %+v", r)
 	}
 	if _, ends := h.sender.snapshot(); slices.ContainsFunc(ends, func(e executor.EndReport) bool { return e.Recovery }) {

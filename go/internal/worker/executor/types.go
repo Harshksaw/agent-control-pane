@@ -206,6 +206,13 @@ type Reply struct {
 	Reason RefusalReason `json:"reason,omitempty"`
 	// End is the end report once the execution has ended.
 	End *EndReport `json:"end,omitempty"`
+	// NoAnswer says the worker may not answer this dispatch at all
+	// (D-063): its record is another machine's or could not be read, its
+	// end after a restart could not be verified, or the control plane
+	// answered unknown for it. Something may have started and may still
+	// run, so it is not a refusal; the control plane keeps the execution
+	// dispatched and judges it lost after its deadline (F4, F12).
+	NoAnswer bool `json:"no_answer,omitempty"`
 }
 
 // RefusalReason is why a dispatch was refused, as the protocol's
@@ -226,11 +233,9 @@ const (
 	// executor never refuses with it today: a worker without lingering
 	// builds no executor at all (D-062), so it never offers managed runs.
 	RefusedLingeringUnavailable RefusalReason = "lingering_unavailable"
-	// The worker cannot take it now, or its record says it cannot be
-	// answered here: shutting down, a record from another machine, an end
-	// an earlier process could not verify, no room for its state. The
-	// protocol has no reason for these (REASON_UNSPECIFIED, with Refused as
-	// the detail).
+	// The worker cannot take it now (shutting down, no room for its
+	// state); nothing was started. The protocol has no reason for these
+	// (REASON_UNSPECIFIED, with Refused as the detail).
 	RefusedUnavailable RefusalReason = "unavailable"
 )
 

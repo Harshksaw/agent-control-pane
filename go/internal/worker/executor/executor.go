@@ -140,8 +140,11 @@ type Executor struct {
 	store recordStore
 	log   *slog.Logger
 
-	mu      sync.Mutex
-	execs   map[string]*execution
+	mu    sync.Mutex
+	execs map[string]*execution
+	// foreign holds the executions this worker leaves alone and never
+	// answers a dispatch for (D-063): a record from another machine, or
+	// one that could not be read and was moved aside.
 	foreign map[string]bool
 	closed  bool
 	wg      sync.WaitGroup
@@ -207,12 +210,32 @@ func New(cfg Config) (*Executor, error) {
 		return nil, err
 	}
 	for _, id := range ids {
+		// load fails before it starts anything for the execution, so a
+		// bad record never leaves a recovery running unheld.
 		if err := e.load(id); err != nil {
-			_ = e.closeAll()
-			return nil, err
+			e.quarantine(id, err)
 		}
 	}
 	return e, nil
+}
+
+// quarantine moves aside the directory of an execution whose record or
+// buffer cannot be loaded, so one bad record does not keep supervised runs
+// off, and leaves the execution alone: never held, never reported, and a
+// dispatch for it gets no answer (D-063). Its agent, if one was running,
+// is not stopped: nothing says what it was.
+func (e *Executor) quarantine(id string, cause error) {
+	dir := e.store.dir(id)
+	to := dir + quarantineSuffix
+	if _, err := os.Lstat(to); err == nil {
+		to = fmt.Sprintf("%s.%d", to, e.cfg.Now().UnixNano())
+	}
+	if err := os.Rename(dir, to); err != nil {
+		e.log.Error("cannot load an execution's record, nor move it aside: leaving it alone", "execution_id", id, "err", cause, "rename_err", err)
+	} else {
+		e.log.Error("cannot load an execution's record: moved it aside and leaving it alone", "execution_id", id, "err", cause, "moved_to", to)
+	}
+	e.foreign[id] = true
 }
 
 func (e *Executor) load(id string) error {
@@ -379,7 +402,10 @@ func (e *Executor) Dispatch(d Dispatch) Reply {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.foreign[d.ExecutionID] {
-		return refused(RefusedUnavailable, "the execution's record belongs to another machine")
+		// Another machine may be running it (F12): this worker may not
+		// say anything about it (D-063).
+		reply.NoAnswer = true
+		return reply
 	}
 	if x, ok := e.execs[d.ExecutionID]; ok {
 		return x.reply()

@@ -16,6 +16,9 @@ import (
 const (
 	executionsDir = "executions"
 	recordFile    = "record.json"
+	// quarantineSuffix marks an execution directory moved aside because
+	// it could not be loaded (Executor.quarantine). It is never loaded.
+	quarantineSuffix = ".bad"
 )
 
 // Record is the worker's durable record of one execution. It is written
@@ -111,7 +114,7 @@ func (s recordStore) list() ([]string, error) {
 	}
 	var ids []string
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.Contains(e.Name(), quarantineSuffix) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(s.dir(e.Name()), recordFile)); err == nil {

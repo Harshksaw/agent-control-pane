@@ -30,6 +30,11 @@ func TestForgetStopsAndReleasesARunningExecution(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = h.ex.Forget(d.ExecutionID) // a repeat is harmless
+	// Being forgotten, still stopping: a dispatch for it gets no answer,
+	// never an acceptance whose end would not be reported (D-063).
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.State != "" || r.Refused != "" {
+		t.Fatalf("dispatch while forgetting = %+v", r)
+	}
 	rec := h.wait(d.ExecutionID)
 	if rec.End.StopReason != executor.StopUnknownExecution || rec.End.Outcome != executor.OutcomeCancelled {
 		t.Fatalf("end = %+v", rec.End)
@@ -53,8 +58,8 @@ func TestForgetStopsAndReleasesARunningExecution(t *testing.T) {
 	if held := h.ex.Held(); len(held) != 0 {
 		t.Fatalf("held again after a restart: %+v", held)
 	}
-	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil {
-		t.Fatalf("repeat dispatch = %+v", r)
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.State != "" {
+		t.Fatalf("repeat dispatch after a restart = %+v", r)
 	}
 }
 
@@ -77,6 +82,9 @@ func TestForgetReleasesAnEndedExecution(t *testing.T) {
 	rec, _ := h.ex.Record(d.ExecutionID)
 	if !rec.Forgotten || !rec.Released {
 		t.Fatalf("record = forgotten %v released %v", rec.Forgotten, rec.Released)
+	}
+	if r := h.ex.Dispatch(d); !r.NoAnswer {
+		t.Fatalf("repeat dispatch of a forgotten execution = %+v", r)
 	}
 	h.restart()
 	if held := h.ex.Held(); len(held) != 0 {
@@ -123,6 +131,39 @@ func TestReplayResendsFromTheAck(t *testing.T) {
 	time.Sleep(100 * time.Millisecond)
 	if evs, ends := h.sender.snapshot(); len(evs)+len(ends) != 0 {
 		t.Fatalf("replayed a released execution: %v %v", kinds(evs), ends)
+	}
+}
+
+// A record that cannot be read does not keep the executor from starting:
+// its directory is moved aside, the execution is not held, and a dispatch
+// for it gets no answer. The good records next to it load as usual.
+func TestUnreadableRecordIsQuarantined(t *testing.T) {
+	h := newHarness(t)
+	good, _ := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	bad := h.dispatch("scenario:tool")
+	dir := filepath.Join(h.cfg.StateDir, "executions", bad.ExecutionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "record.json"), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.restart()
+	held := h.ex.Held()
+	if len(held) != 1 || held[0].ExecutionID != good.ExecutionID {
+		t.Fatalf("held = %+v, want the good execution alone", held)
+	}
+	if _, err := os.Stat(dir + ".bad"); err != nil {
+		t.Fatalf("the bad record was not moved aside: %v", err)
+	}
+	if r := h.ex.Dispatch(bad); !r.NoAnswer || r.State != "" || r.Refused != "" {
+		t.Fatalf("dispatch of a quarantined execution = %+v", r)
+	}
+	// The next start finds the moved directory and leaves it be.
+	h.restart()
+	if held := h.ex.Held(); len(held) != 1 {
+		t.Fatalf("held after a second restart = %+v", held)
 	}
 }
 
