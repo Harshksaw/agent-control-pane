@@ -6,7 +6,7 @@ requests and branch protection; everything else runs here. Design:
 
 | Unit | User | What it does |
 |---|---|---|
-| `ro-ci.service` | `ro-ci` | Checks the head of `main` and of every open pull request into `main`, one commit at a time, and posts the five statuses (Go, TypeScript, Python, Protocol, Generated code). A commit's own code runs as `ro-ci-run`, which has no token. |
+| `ro-ci.service` | `ro-ci` | Checks the head of `main` and of every open pull request into `main`, one commit at a time, and posts the five statuses (Go, TypeScript, Python, Protocol, Generated code). TypeScript includes the dashboard's browser tests (`task test:web:ui`, D-059); Chromium is cached under `/var/lib/ro-ci-run/cache/ms-playwright`. A commit's own code runs as `ro-ci-run`, which has no token. |
 | `ro-release.service` | `ro-release` | Releases each `v*` tag on `main` once its five checks are green: build, smoke test, sign, publish, then asks for the deploy. Between releases, asks for a deploy of the head of `main` once its five checks are green (D-040). |
 | `ro-deploy-request.path` | root | Runs `ro-deploy` with the tag or commit `ro-release` asked for. |
 | `ro-ci-postgres` (container) | | The tests' Postgres, 127.0.0.1:5434, data on tmpfs. Never the one with `ro_prod`. |

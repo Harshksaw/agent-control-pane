@@ -72,6 +72,7 @@ task setup        install toolchains and dependencies
 task infra:up     start Postgres (compose.yaml)
 task dev          run control plane, worker, context engine and web
 task test         all tests (test:go, test:web, test:python, test:infra)
+task test:web:ui  the dashboard's browser tests (Playwright; CI runs them in TypeScript)
 task lint         all linters
 task generate     protobuf + API codegen
 task db:migrate   apply migrations

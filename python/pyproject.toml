@@ -33,6 +33,11 @@ dev = [
     "ruff>=0.14",
     "types-protobuf>=6.30",
 ]
+# The dashboard's browser tests (apps/web/tests, `task test:web:ui`).
+web-ui = [
+    "playwright==1.62.0",
+    "websockets>=16",
+]
 
 [tool.pytest.ini_options]
 addopts = ["--import-mode=importlib", "-ra"]

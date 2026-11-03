@@ -4,8 +4,7 @@ The control plane is the workspace test's mock. The terminal's WebSocket goes
 to a real local server sending the frames a worker would. Playwright's own
 WebSocket mock delivers each frame as a user gesture, which would hide
 whether an OSC 52 nobody asked for waits on the Copy button.
-Build first: `RO_CONTROL_PLANE_URL=http://127.0.0.1:8399 pnpm build` in
-apps/web, then `python3 tests/test_terminal_ui.py`.
+Build first (`pnpm build` in apps/web), then `python3 tests/test_terminal_ui.py`.
 """
 
 import asyncio
@@ -25,6 +24,7 @@ from playwright.sync_api import sync_playwright
 from websockets.asyncio.server import serve
 
 sys.path.insert(0, os.path.dirname(__file__))
+import test_full_width_ui as width  # noqa: E402
 from test_workspace_ui import MockControlPlaneHandler  # noqa: E402
 
 MOCK_PORT = 8399
@@ -103,6 +103,8 @@ def main():
     server = http.server.ThreadingHTTPServer(("127.0.0.1", MOCK_PORT), MockControlPlaneHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    width.MOCK_PORT = MOCK_PORT
+    width.point_build_at_mock(web_dir)
     env = dict(os.environ, RO_CONTROL_PLANE_URL=f"http://127.0.0.1:{MOCK_PORT}")
     web = subprocess.Popen(["pnpm", "start", "--port", str(WEB_PORT)], cwd=web_dir, env=env,
                            stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
