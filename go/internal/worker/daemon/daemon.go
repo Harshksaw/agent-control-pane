@@ -31,6 +31,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/hometools"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
@@ -77,11 +78,23 @@ type Config struct {
 	// MinBackoff and MaxBackoff bound reconnect delays; zero uses the
 	// connection's defaults. For tests.
 	MinBackoff, MaxBackoff time.Duration
+	// ManagedRuns turns supervised runs on (RO_MANAGED_RUNS=on, D-062):
+	// the worker builds the executor at start and lists managed_runs in
+	// its hello. Off, the default, it builds nothing and runs no probe.
+	ManagedRuns bool
+	// ExecutionsDir holds each execution's worktree and agent config
+	// directory (RO_EXECUTIONS_DIR; default $XDG_DATA_HOME, else
+	// ~/.local/share, /remote-orchestrator/executions). It must not overlap
+	// the state directory, which holds the worker's credential.
+	ExecutionsDir string
+	// OpenRuns builds supervised runs when ManagedRuns is on; nil builds
+	// the executor and its bridge to the connection. For tests.
+	OpenRuns func(ctx context.Context, cfg Config, instanceID string, log *slog.Logger) (SupervisedRuns, error)
 	// Executions, if set, runs supervised executions, and the worker then
 	// lists managed_runs in its hello, and isolation_run_user if it has a
-	// RunUser() method that says so. Nil until the executor is wired to the
-	// connection (supervised-runs plan, A4), so no worker advertises managed
-	// runs yet.
+	// RunUser() method that says so. Run sets it from OpenRuns when
+	// ManagedRuns is on; set directly, it is a test's, and ManagedRuns is
+	// not consulted.
 	Executions connection.Hooks
 	// AutoUpdate is false when RO_AUTO_UPDATE=off is set (D-033), which
 	// turns self-update off and locks it off: the dashboard's switch cannot
@@ -142,6 +155,14 @@ func LoadConfig(e *config.Env) (Config, error) {
 		ProjectsDir:     e.String("RO_PROJECTS_DIR", ""),
 		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
 		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
+		ManagedRuns:     e.String("RO_MANAGED_RUNS", "off") == "on",
+		ExecutionsDir:   e.String("RO_EXECUTIONS_DIR", ""),
+	}
+	if c.ExecutionsDir != "" && !filepath.IsAbs(c.ExecutionsDir) {
+		return c, fmt.Errorf("RO_EXECUTIONS_DIR %q is relative; it must be an absolute path", c.ExecutionsDir)
+	}
+	if c.ExecutionsDir == "" && c.ManagedRuns {
+		c.ExecutionsDir = defaultExecutionsDir(e.String("XDG_DATA_HOME", ""))
 	}
 	c.Session = session.Config{
 		Agent:       e.String("RO_AGENT", "claude-code"),
@@ -308,6 +329,18 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	// reconnect of this process from a second copy of the worker by it.
 	instanceID := identity.NewInstanceID()
 	log = log.With(slog.String(logging.WorkerID, workerID), slog.String("instance_id", instanceID))
+	// Supervised runs, with RO_MANAGED_RUNS=on (D-062). Their executions
+	// are stopped before the state directory is unlocked: for StopRevoked
+	// when the credential is refused (the exit-3 path, failure model F11).
+	stopRuns := executor.StopWorkerShutdown
+	if runs := startRuns(ctx, cfg, instanceID, log); runs != nil {
+		cfg.Executions = runs
+		defer func() {
+			if err := runs.Shutdown(stopRuns); err != nil {
+				log.Warn("stopping supervised runs", slog.Any("error", err))
+			}
+		}()
+	}
 	hello := &workerv1.WorkerHello{
 		WorkerId:                  workerID,
 		WorkerVersion:             cfg.Version,
@@ -382,6 +415,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		Log:      log,
 	}), cfg.UsageFirstRead, cfg.UsageInterval)
 	err = connection.Run(ctx, connCfg)
+	if errors.Is(err, connection.ErrCredentialRefused) {
+		stopRuns = executor.StopRevoked
+	}
 	switch cause := context.Cause(ctx); {
 	case errors.Is(cause, ErrRestartForUpdate):
 		return ErrRestartForUpdate
