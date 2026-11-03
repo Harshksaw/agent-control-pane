@@ -159,7 +159,7 @@ func TestCheckEnd(t *testing.T) {
 	legal := map[Outcome][]StopReason{
 		OutcomeSucceeded:    {StopCompleted},
 		OutcomeFailed:       {StopAgentFailed, StopRefused, StopWorkerRestarted, StopWorkerShutdown},
-		OutcomeCancelled:    {StopCancelRequested},
+		OutcomeCancelled:    {StopCancelRequested, StopWorkerShutdown},
 		OutcomeLimitReached: {StopWallClock, StopTokenLimit},
 		OutcomeLost:         {StopUnreachable},
 	}

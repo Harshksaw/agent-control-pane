@@ -70,6 +70,10 @@ var secretToken = regexp.MustCompile(`(rols|rowk|rocp)_[A-Za-z0-9_-]{16,}`)
 
 func redact(s string) string { return secretToken.ReplaceAllString(s, "${1}_[REDACTED]") }
 
+// Redact masks the secrets the log redactor masks, for text that is stored
+// rather than logged, such as an agent's final message on a run's timeline.
+func Redact(s string) string { return redact(s) }
+
 // redactAny renders v as the handler might (fmt, or JSON for the JSON
 // handler), and if either shows a token returns the masked text to log in
 // its place. An error always becomes its masked message. Values without a

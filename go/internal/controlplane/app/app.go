@@ -18,6 +18,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextengine"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/postgres"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
@@ -66,6 +67,13 @@ type Config struct {
 	// requests, such as the Home agent's end waiting for the owner. Nil is
 	// the real clock. For tests.
 	TerminalClock clock.Clock
+	// RunsClock, if set, is the runs service's clock: "last heard",
+	// unreachable and lost are judged on it. Nil is the real clock. For
+	// tests.
+	RunsClock clock.Clock
+	// Runs tunes the runs service (plan task A8); the zero value takes its
+	// defaults.
+	Runs runs.Config
 }
 
 // LoadConfig reads configuration from env.
@@ -208,6 +216,9 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	if err := streams.Drain(shutdownCtx); err != nil {
 		log.Warn("terminal streams did not drain", slog.Any("error", err))
 	}
+	if err := st.Runs.Drain(shutdownCtx); err != nil {
+		log.Warn("the runs service did not stop", slog.Any("error", err))
+	}
 	return nil
 }
 
@@ -255,6 +266,9 @@ type Stack struct {
 	// Connections holds each worker's live connection, and whether a second
 	// copy of a worker has been refused (Registry.InstanceConflict).
 	Connections *gateway.Registry
+	// Runs is the runs service (plan task A8): the gateway's execution
+	// handler. Its API routes come with plan task A9.
+	Runs *runs.Service
 
 	gateway *gateway.Handler
 	streams *terminals.Endpoints
@@ -308,13 +322,28 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 		Terminals: streams, Files: files.NewEndpoints(fileBrowser, log), Updates: updates.NewEndpoints(updateControl, log), Usage: usageStore, Accounts: accts, Connections: reg,
 		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, DownloadURL: cfg.DownloadURL, Log: log,
 	})
-	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser).WithUpdates(updateControl).WithUsage(usageStore)
+	// Supervised runs (plan task A8): the gateway's execution handler, so
+	// every welcome lists managed_runs. It watches what had not ended
+	// before a restart, and checks for lost executions until ctx ends.
+	var runsClock clock.Clock = clock.Real{}
+	if cfg.RunsClock != nil {
+		runsClock = cfg.RunsClock
+	}
+	runsSvc := runs.New(db, reg, runsClock, cfg.Runs, log)
+	if err := runsSvc.Recover(ctx); err != nil {
+		return nil, err
+	}
+	runsSvc.Start(ctx)
+
+	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser).WithUpdates(updateControl).WithUsage(usageStore).
+		WithExecutions(runsSvc)
 	mux.Handle("GET "+gateway.Path, gw)
-	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, gateway: gw, streams: streams}, nil
+	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, Runs: runsSvc, gateway: gw, streams: streams}, nil
 }
 
-// Drain waits for worker connections and terminal streams to finish, after
-// their context has ended, and reports any that did not.
+// Drain waits for worker connections, terminal streams and the runs
+// service to finish, after their context has ended, and reports any that
+// did not.
 func (s *Stack) Drain(ctx context.Context) error {
 	var errs []error
 	if err := s.gateway.Drain(ctx); err != nil {
@@ -322,6 +351,9 @@ func (s *Stack) Drain(ctx context.Context) error {
 	}
 	if err := s.streams.Drain(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("terminal streams: %w", err))
+	}
+	if err := s.Runs.Drain(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("runs service: %w", err))
 	}
 	return errors.Join(errs...)
 }
