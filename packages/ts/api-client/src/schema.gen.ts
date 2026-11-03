@@ -869,14 +869,19 @@ export interface paths {
          *     its approval_answered event arrives, not when this answers (design
          *     §6). There is no "always": allow_once and deny only.
          *
-         *     Built before plan task A7 (the worker's approvals), so only what the
-         *     control plane stores today: a request the worker sent with an id,
-         *     its answer, and this intent, forwarded once. Until A7, workers
-         *     answer every request by the run's policy and send none with an id,
-         *     so no request is pending for this route yet. delivered false means
-         *     the worker was not connected or its queue was full; such a decision
-         *     is not yet sent again (A7), and the request expires at its
-         *     expires_at, which the worker answers as denied.
+         *     The worker decides every tool call the agent asks about by the
+         *     run's policy, and sends the ones the policy cannot place (under
+         *     `ask`: commands, deletes, network fetches, paths outside the
+         *     worktree, reads with no path) here, pending, with an expiry
+         *     (30 minutes). delivered false means the worker was not connected or
+         *     its queue was full: the decision is kept and sent again, after the
+         *     worker's next hello or at the control plane's next check, for as
+         *     long as the request is pending. The first decision that reaches the
+         *     worker is the one applied; a later one, or one that arrives after
+         *     the expiry (the worker then denies the request, outcome expired),
+         *     shows in the run's timeline as approval_answered with outcome
+         *     too_late. Approvals are advisory on a worker's host: the agent
+         *     decides what it asks about.
          */
         post: operations["decideApproval"];
         delete?: never;
@@ -1645,9 +1650,12 @@ export interface components {
             unreachable: boolean;
         };
         /**
-         * @description One time the agent asked before acting. Pending while outcome is
-         *     null. The worker's answer is the record: a person's decision shows
-         *     here only once the worker has applied it.
+         * @description One time the agent asked before acting, whether the policy answered
+         *     it (decided_by policy) or a person was asked. Pending while outcome
+         *     is null. The worker's answer is the record: a person's decision
+         *     shows here only once the worker has applied it. A request its
+         *     worker can no longer answer (the execution ended, was recorded
+         *     lost, or its worker restarted) is closed as cancelled.
          */
         ApprovalRequest: {
             /** @description appr_… */
@@ -1686,7 +1694,7 @@ export interface components {
             approval_id: string;
             /** @enum {string} */
             decision: "allow_once" | "deny";
-            /** @description Whether it reached the worker's queue. false: the worker was not connected or its queue was full; not yet sent again (plan task A7). */
+            /** @description Whether it reached the worker's queue. false: the worker was not connected or its queue was full; it is sent again after the worker's next hello, or at the next check, while the request is pending. */
             delivered: boolean;
         };
         RunList: {
@@ -1716,7 +1724,10 @@ export interface components {
             /**
              * @description The event's payload as recorded (specs/event/v1): e.g. title,
              *     kind and paths of a tool call; outcome, stop_reason, termination
-             *     of the end. The final message's text is redacted; tool output
+             *     of the end. An approval_answered's outcome is allowed, denied,
+             *     expired, cancelled, or too_late: a person's decision that
+             *     reached the worker after the request was answered, which changed
+             *     nothing. The final message's text is redacted; tool output
              *     and intermediate messages are never stored.
              */
             data: {
@@ -3437,8 +3448,9 @@ export interface operations {
                 };
             };
             /**
-             * @description code not_pending: the request was answered already, its expiry
-             *     has passed, or its execution has ended.
+             * @description code not_pending: the request was answered already (closed as
+             *     cancelled included), its expiry has passed, or its execution has
+             *     ended.
              */
             409: {
                 headers: {

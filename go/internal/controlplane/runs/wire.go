@@ -179,8 +179,14 @@ var approvalOutcomes = map[executionv1.ApprovalOutcome]approval.Outcome{
 	executionv1.ApprovalOutcome_APPROVAL_OUTCOME_CANCELLED: approval.OutcomeCancelled,
 }
 
+// tooLate is the approval_answered outcome the ledger records for a
+// person's decision that reached the worker after the request was answered
+// (APPROVAL_OUTCOME_TOO_LATE). The request keeps its own outcome.
+const tooLate = "too_late"
+
 // answer translates an ApprovalAnswered into what the store records. ok is
-// false when it cannot be recorded as reported.
+// false when it cannot be recorded as reported, a too-late decision
+// included: that changes no request.
 func answer(a *executionv1.ApprovalAnswered) (o approval.Outcome, by approval.Decider, ok bool) {
 	o, ok = approvalOutcomes[a.GetOutcome()]
 	if !ok {
@@ -201,8 +207,8 @@ func answer(a *executionv1.ApprovalAnswered) (o approval.Outcome, by approval.De
 
 // request translates an ApprovalAsked into a pending request. Its times
 // are the worker's clock, for display; the worker enforces the expiry
-// itself. One without a valid approval id or a positive expiry (the worker
-// sends neither until plan task A7) is not a request the store can hold.
+// itself. One without a valid approval id or a positive expiry is not a
+// request the store can hold.
 func request(m *executionv1.ApprovalAsked, received time.Time) (approval.Request, error) {
 	asked := received
 	if ms := m.GetAskedUnixMs(); ms > 0 {
@@ -264,8 +270,12 @@ func storedEvent(m *executionv1.ExecutionEvent) store.ExecutionEvent {
 	case *executionv1.ExecutionEvent_ApprovalAnswered:
 		a := k.ApprovalAnswered
 		o, _, _ := answer(a)
+		outcome := string(o)
+		if a.GetOutcome() == executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE {
+			outcome = tooLate
+		}
 		t, payload = events.ExecutionApprovalAnswered, map[string]any{
-			"approval_request_id": a.GetApprovalId(), "outcome": string(o), "decided_by": a.GetDecidedBy(),
+			"approval_request_id": a.GetApprovalId(), "outcome": outcome, "decided_by": a.GetDecidedBy(),
 		}
 	case *executionv1.ExecutionEvent_LimitReached:
 		t, payload = events.ExecutionLimitReached, map[string]any{"reason": string(stopReasons[k.LimitReached.GetReason()])}

@@ -50,6 +50,11 @@ func (s *Service) Gone(_ context.Context, from gateway.Sender) {
 			delete(s.replay, id) // the next connection's continue replays it
 		}
 	}
+	for id, w := range s.redecide {
+		if w == from.WorkerID {
+			delete(s.redecide, id) // the next hello sends it again
+		}
+	}
 	s.mu.Unlock()
 }
 
@@ -122,8 +127,9 @@ func (s *Service) answerHeld(ctx context.Context, from gateway.Sender, held *exe
 		run execution.AgentRun
 	}
 	var (
-		answers []*executionv1.HeldExecutionsReply_Answer
-		listed  = map[string]bool{}
+		answers   []*executionv1.HeldExecutionsReply_Answer
+		listed    = map[string]bool{}
+		decisions []*workerv1.ControlPlaneMessage
 	)
 	for _, h := range held.GetExecutions() {
 		id := h.GetExecutionId()
@@ -149,6 +155,15 @@ func (s *Service) answerHeld(ctx context.Context, from gateway.Sender, held *exe
 		if run.CancelRequestedAt != nil && e.State != execution.StateEnded {
 			a.Action = executionv1.HeldExecutionsReply_ACTION_CANCEL
 		}
+		if a.Action == executionv1.HeldExecutionsReply_ACTION_CONTINUE && e.State != execution.StateEnded {
+			// A person's decision the worker may not have got: sent again
+			// while its request is pending here (design §6).
+			d, err := s.undecided(ctx, e, run)
+			if err != nil {
+				return err
+			}
+			decisions = append(decisions, d...)
+		}
 	}
 	unended, err := s.store.ListUnendedExecutionsUnscoped(ctx)
 	if err != nil {
@@ -168,6 +183,9 @@ func (s *Service) answerHeld(ctx context.Context, from gateway.Sender, held *exe
 
 	_ = s.send(from.WorkerID, heldReplyMsg(answers))
 	s.holds(from.WorkerID, listed, s.clock.Now())
+	for _, d := range decisions {
+		_ = s.send(from.WorkerID, d)
+	}
 	for _, it := range resend {
 		if it.e.State == execution.StateDispatched {
 			s.dispatch(it.run, it.e)
@@ -206,7 +224,17 @@ func (s *Service) apply(ctx context.Context, from gateway.Sender, before executi
 			return nil
 		}
 		x.recovery = e.RecoveringInstanceID != "" && before.RecoveringInstanceID == ""
-		return tx.AppendEvents(ctx, endedEvent(e, now, x))
+		if err := tx.AppendEvents(ctx, endedEvent(e, now, x)); err != nil {
+			return err
+		}
+		// The worker answers every request before its end, in the events
+		// up to the end's last_seq. Those all stored, or never coming (a
+		// recovery end: the accepting instance is gone), whatever is still
+		// pending will not be answered.
+		if x.recovery || e.LastContiguousSeq >= x.lastSeq {
+			return s.closeApprovals(ctx, tx, e.ID, now)
+		}
+		return nil
 	})
 	if err != nil {
 		return before, err
@@ -452,6 +480,18 @@ func (s *Service) event(ctx context.Context, from gateway.Sender, m *executionv1
 		if len(ing.Accepted) == 0 {
 			return nil
 		}
+		if before.State == execution.StateEnded {
+			// The events an end stored ahead of them was waiting for: once
+			// they are all here, close what they left unanswered.
+			s.mu.Lock()
+			lastSeq, waiting := s.ends[id]
+			s.mu.Unlock()
+			if waiting && ing.LastContiguousSeq >= lastSeq {
+				if err := s.closeApprovals(ctx, tx, id, now); err != nil {
+					return err
+				}
+			}
+		}
 		var state execution.Report
 		switch k := m.GetKind().(type) {
 		case *executionv1.ExecutionEvent_Started:
@@ -514,8 +554,8 @@ func (s *Service) event(ctx context.Context, from gateway.Sender, m *executionv1
 // carries, and records the worker's answer an approval_answered event
 // carries, each in its own transaction after the event's: a request already
 // stored (it also arrives on its own) or already answered is not an error,
-// and must not undo the event. Until plan task A7 the worker sends no
-// approval id, so the event alone records the approval.
+// and must not undo the event. A too-late decision is in the event alone:
+// it answers nothing.
 func (s *Service) approvalSideEffects(ctx context.Context, from gateway.Sender, m *executionv1.ExecutionEvent, log *slog.Logger) {
 	switch k := m.GetKind().(type) {
 	case *executionv1.ExecutionEvent_ApprovalAsked:
@@ -523,6 +563,11 @@ func (s *Service) approvalSideEffects(ctx context.Context, from gateway.Sender, 
 	case *executionv1.ExecutionEvent_ApprovalAnswered:
 		a := k.ApprovalAnswered
 		if a.GetApprovalId() == "" {
+			return
+		}
+		if a.GetOutcome() == executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE {
+			log.Info("a person's approval decision reached the worker too late", slog.String(logging.ExecutionID, m.GetExecutionId()),
+				slog.String("approval_request_id", a.GetApprovalId()))
 			return
 		}
 		o, by, ok := answer(a)
@@ -542,6 +587,20 @@ func (s *Service) approvalSideEffects(ctx context.Context, from gateway.Sender, 
 	}
 }
 
+// closeApprovals closes, in tx, the execution's requests still pending:
+// its worker can no longer answer them.
+func (s *Service) closeApprovals(ctx context.Context, tx store.Tx, id string, at time.Time) error {
+	closed, err := tx.CloseApprovalRequests(ctx, id, at)
+	if err != nil {
+		return err
+	}
+	if len(closed) > 0 {
+		s.log.Info("approval requests left unanswered by the execution's end closed as cancelled",
+			slog.String(logging.ExecutionID, id), slog.Int("count", len(closed)))
+	}
+	return nil
+}
+
 func (s *Service) approvalAsked(ctx context.Context, from gateway.Sender, m *executionv1.ApprovalAsked, log *slog.Logger) {
 	s.storeRequest(ctx, from, m, log)
 	s.heardAbout(m.GetExecutionId(), from.WorkerID, s.clock.Now())
@@ -549,9 +608,6 @@ func (s *Service) approvalAsked(ctx context.Context, from gateway.Sender, m *exe
 
 // storeRequest stores a pending approval request, once.
 func (s *Service) storeRequest(ctx context.Context, from gateway.Sender, m *executionv1.ApprovalAsked, log *slog.Logger) {
-	if m.GetApprovalId() == "" {
-		return // the worker does not number requests yet (plan task A7)
-	}
 	req, err := request(m, s.clock.Now())
 	if err != nil {
 		log.Warn("approval request not stored", slog.String(logging.ExecutionID, m.GetExecutionId()), slog.Any("error", err))

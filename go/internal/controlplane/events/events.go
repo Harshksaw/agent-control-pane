@@ -98,7 +98,7 @@ const (
 	ExecutionToolCallStarted  Type = "execution.tool_call_started"  // payload: tool_call_id, title, kind, status, paths
 	ExecutionToolCallFinished Type = "execution.tool_call_finished" // payload: tool_call_id, title, kind, status, paths
 	ExecutionApprovalAsked    Type = "execution.approval_asked"     // payload: approval_request_id, title, kind, paths, expires_after_ms
-	ExecutionApprovalAnswered Type = "execution.approval_answered"  // payload: approval_request_id, outcome, decided_by
+	ExecutionApprovalAnswered Type = "execution.approval_answered"  // payload: approval_request_id, outcome (or too_late), decided_by
 	ExecutionUsageReported    Type = "execution.usage_reported"     // payload: input_tokens, output_tokens, total_tokens, cost_micros, currency
 	// ExecutionMessageReported is a message from the agent. payload: final,
 	// and text (redacted) only for the final one.
