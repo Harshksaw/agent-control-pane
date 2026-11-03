@@ -28,7 +28,9 @@
 //     not know): session/cancel, then the containment's SIGTERM, SIGKILL and
 //     verification (stop.go, design §5). The containment's own deadline
 //     holds even if the worker dies, and a restarted worker reports what it
-//     can verify of what an earlier process left (failure model F4, F12).
+//     can verify of what an earlier process on this machine left, or the
+//     end that process recorded, unchanged; a record from another machine
+//     it leaves alone, whatever its state (failure model F4, F12; D-064).
 //
 // ACP is a structured protocol, not terminal output: the executor reads its
 // typed messages and never parses bytes a terminal would show. Tool output

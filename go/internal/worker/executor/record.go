@@ -16,6 +16,9 @@ import (
 const (
 	executionsDir = "executions"
 	recordFile    = "record.json"
+	// quarantineSuffix marks an execution directory moved aside because
+	// it could not be loaded (Executor.quarantine). It is never loaded.
+	quarantineSuffix = ".bad"
 )
 
 // Record is the worker's durable record of one execution. It is written
@@ -55,10 +58,20 @@ type Record struct {
 	Silent bool `json:"silent,omitempty"`
 	// EndAcked is set once the control plane acknowledged the end report.
 	EndAcked bool `json:"end_acked,omitempty"`
+	// BufferLost marks an execution whose event buffer could not be
+	// loaded at a start, and was set aside (events.jsonl.bad, acked.bad).
+	// What was sent of its events is unknown, so its end is recorded
+	// silent: never reported, and a dispatch for it gets no answer (D-063).
+	// A running one is still recovered: its containment is stopped.
+	BufferLost bool `json:"buffer_lost,omitempty"`
+	// Forgotten marks an ended execution the control plane did not know
+	// (the reconnect answer `unknown`, Forget). Like a silent end it is
+	// never reported, held or acknowledged; its worktree and branch stay.
+	Forgotten bool `json:"forgotten,omitempty"`
 	// Released is set once what the execution held after its end (the
 	// buffer, the sender pump, the containment's leftover scope) was
-	// released: after EndAcked, or at once for a silent end, which is
-	// never acknowledged.
+	// released: after EndAcked, or at once for a silent or forgotten end,
+	// which is never acknowledged.
 	Released bool `json:"released,omitempty"`
 }
 
@@ -107,11 +120,31 @@ func (s recordStore) list() ([]string, error) {
 	}
 	var ids []string
 	for _, e := range entries {
-		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") || strings.Contains(e.Name(), quarantineSuffix) {
 			continue
 		}
 		if _, err := os.Stat(filepath.Join(s.dir(e.Name()), recordFile)); err == nil {
 			ids = append(ids, e.Name())
+		}
+	}
+	return ids, nil
+}
+
+// quarantined returns the ids of the execution directories moved aside
+// (<id>.bad, <id>.bad.<n>; Executor.quarantine), so every later start
+// leaves them alone too.
+func (s recordStore) quarantined() ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(s.root, executionsDir))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, e := range entries {
+		if i := strings.Index(e.Name(), quarantineSuffix); e.IsDir() && i > 0 && !strings.HasPrefix(e.Name(), ".") {
+			ids = append(ids, e.Name()[:i])
 		}
 	}
 	return ids, nil

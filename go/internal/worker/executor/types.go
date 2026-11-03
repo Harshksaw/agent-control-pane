@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
@@ -176,9 +177,13 @@ type EndReport struct {
 	LastSeq uint64    `json:"last_seq"`
 	EndedAt time.Time `json:"ended_at"`
 
-	// Recovery marks the one end report a restarted worker instance may
-	// send for an execution an earlier instance accepted (failure model
-	// F4, F12). It is set only for an end verified on the same machine.
+	// Recovery marks the end a restarted worker instance determined and
+	// verified itself, on the same machine, for an execution an earlier
+	// instance accepted (failure model F4, F12; D-064). The other recovery
+	// end report is the end the accepting instance (or an earlier
+	// restarted one) had recorded, relayed unchanged: the connection marks
+	// it recovery when it sends it from another instance (runbridge). A
+	// record from another machine reports nothing.
 	Recovery bool `json:"recovery,omitempty"`
 
 	// TODO(A10): the diff summary (base and head commits, files, lines,
@@ -198,10 +203,59 @@ type Reply struct {
 	// F12). Empty when the dispatch is refused.
 	InstanceID string `json:"instance_id,omitempty"`
 	// Refused says why nothing was accepted (unknown agent, no such
-	// repository, invalid dispatch).
+	// repository, invalid dispatch), for a human. Empty when accepted.
 	Refused string `json:"refused,omitempty"`
+	// Reason is Refused's kind, set with it: what the connection reports
+	// as ExecutionRefused.reason, so nothing parses Refused.
+	Reason RefusalReason `json:"reason,omitempty"`
 	// End is the end report once the execution has ended.
 	End *EndReport `json:"end,omitempty"`
+	// NoAnswer says the worker may not answer this dispatch at all
+	// (D-063): its record is another machine's or could not be read, its
+	// end after a restart could not be verified, or the control plane
+	// answered unknown for it. Something may have started and may still
+	// run, so it is not a refusal; the control plane keeps the execution
+	// dispatched and judges it lost after its deadline (F4, F12).
+	NoAnswer bool `json:"no_answer,omitempty"`
+}
+
+// RefusalReason is why a dispatch was refused, as the protocol's
+// ExecutionRefused.Reason has it.
+type RefusalReason string
+
+// Refusal reasons.
+const (
+	// A required field is empty or malformed.
+	RefusedInvalid RefusalReason = "invalid"
+	// The agent type is not an adapter this worker can run supervised.
+	RefusedUnknownAgent RefusalReason = "unknown_agent"
+	// The repository is not one, or is not where the dispatch says.
+	RefusedNoSuchRepo RefusalReason = "no_such_repo"
+	// The isolation asked for is not available on this worker.
+	RefusedIsolationUnavailable RefusalReason = "isolation_unavailable"
+	// Host isolation needs systemd user lingering, and it is off. The
+	// executor never refuses with it today: a worker without lingering
+	// builds no executor at all (D-062), so it never offers managed runs.
+	RefusedLingeringUnavailable RefusalReason = "lingering_unavailable"
+	// The worker cannot take it now (shutting down, no room for its
+	// state); nothing was started. The protocol has no reason for these
+	// (REASON_UNSPECIFIED, with Refused as the detail).
+	RefusedUnavailable RefusalReason = "unavailable"
+)
+
+// RefusalError refuses a dispatch for Reason. An AgentResolver returns one
+// to say why; any other error it returns refuses as RefusedUnknownAgent.
+type RefusalError struct {
+	Reason RefusalReason
+	Err    error
+}
+
+func (e *RefusalError) Error() string { return e.Err.Error() }
+func (e *RefusalError) Unwrap() error { return e.Err }
+
+// refuse is a RefusalError for reason.
+func refuse(reason RefusalReason, format string, args ...any) error {
+	return &RefusalError{Reason: reason, Err: fmt.Errorf(format, args...)}
 }
 
 // Held is one execution the worker holds, for the reconnect sequence

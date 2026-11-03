@@ -13,3 +13,6 @@ func FastConnect(opened func(string)) (restore func()) {
 
 // ProjectsDirForTest exposes projectsDir.
 func ProjectsDirForTest(dir, workspace string) string { return projectsDir(dir, workspace) }
+
+// OpenRunsForTest exposes openRuns, the executor's real builder.
+var OpenRunsForTest = openRuns

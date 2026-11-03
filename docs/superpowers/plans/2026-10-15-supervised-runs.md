@@ -84,7 +84,7 @@ Milestones, in order of payoff:
     backoff and logged as an error, instead of exiting: a worker without
     systemd would otherwise stay down. Verify: connection tests with a
     fake control plane.
-  - [ ] **A4b. The execution bridge** (review F-22, #87's follow-ups,
+  - [x] **A4b. The execution bridge** (review F-22, #87's follow-ups,
     D-062). A `connection.Hooks` that is the executor's `Sender`:
     `HeldExecutions` first after every welcome (an empty list too);
     `HeldExecutionsReply` → `Resume` (continue), `Cancel` (cancel), or
@@ -102,6 +102,13 @@ Milestones, in order of payoff:
     Verify: race-clean tests over a real connection to a fake control
     plane: dispatch, events, acks, end; reconnect with continue, cancel and
     unknown; a full queue; repeat dispatch; the revoke path.
+    **Done:** `go/internal/worker/runbridge`; the executor gained
+    `Forget`, `Replay`, `Acked`, `Busy` and typed refusal reasons; the
+    worktrees live under `RO_EXECUTIONS_DIR` (default
+    `~/.local/share/remote-orchestrator/executions`). Left for later: the
+    protocol has no event kind for `mode_changed` or `cancel_requested`,
+    which go out with no kind (their seq kept), and ACP reports cost but
+    no token counts, so `Usage`'s token fields stay zero.
 
 - [ ] **A5. Worker executor: workspace and ACP.**
   - A worktree and branch per execution.

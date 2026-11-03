@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -52,14 +53,14 @@ type AgentResolver func(Dispatch) (AgentSpec, error)
 func AdapterAgents(d Dispatch) (AgentSpec, error) {
 	a, err := agents.Get(d.AgentType)
 	if err != nil {
-		return AgentSpec{}, err
+		return AgentSpec{}, &RefusalError{Reason: RefusedUnknownAgent, Err: err}
 	}
 	acpAdapter, ok := a.(agents.ACPAdapter)
 	if !ok {
-		return AgentSpec{}, fmt.Errorf("agent %q cannot run supervised", d.AgentType)
+		return AgentSpec{}, refuse(RefusedUnknownAgent, "agent %q cannot run supervised", d.AgentType)
 	}
 	if !agents.KnownPolicy(d.Policy) {
-		return AgentSpec{}, fmt.Errorf("unknown approval policy %q", d.Policy)
+		return AgentSpec{}, refuse(RefusedInvalid, "unknown approval policy %q", d.Policy)
 	}
 	s := acpAdapter.ACP(d.Policy)
 	return AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode}, nil
@@ -140,8 +141,11 @@ type Executor struct {
 	store recordStore
 	log   *slog.Logger
 
-	mu      sync.Mutex
-	execs   map[string]*execution
+	mu    sync.Mutex
+	execs map[string]*execution
+	// foreign holds the executions this worker leaves alone and never
+	// answers a dispatch for (D-063): a record from another machine, or
+	// one that could not be read and was moved aside.
 	foreign map[string]bool
 	closed  bool
 	wg      sync.WaitGroup
@@ -206,13 +210,42 @@ func New(cfg Config) (*Executor, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Executions moved aside by an earlier start stay left alone.
+	set, err := e.store.quarantined()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range set {
+		e.log.Warn("leaving an execution whose record was moved aside alone", "execution_id", id)
+		e.foreign[id] = true
+	}
 	for _, id := range ids {
+		// load fails before it starts anything for the execution, so a
+		// bad record never leaves a recovery running unheld.
 		if err := e.load(id); err != nil {
-			_ = e.closeAll()
-			return nil, err
+			e.quarantine(id, err)
 		}
 	}
 	return e, nil
+}
+
+// quarantine moves aside the directory of an execution whose record or
+// buffer cannot be loaded, so one bad record does not keep supervised runs
+// off, and leaves the execution alone: never held, never reported, and a
+// dispatch for it gets no answer (D-063). Its agent, if one was running,
+// is not stopped: nothing says what it was.
+func (e *Executor) quarantine(id string, cause error) {
+	dir := e.store.dir(id)
+	to := dir + quarantineSuffix
+	if _, err := os.Lstat(to); err == nil {
+		to = fmt.Sprintf("%s.%d", to, e.cfg.Now().UnixNano())
+	}
+	if err := os.Rename(dir, to); err != nil {
+		e.log.Error("cannot load an execution's record, nor move it aside: leaving it alone", "execution_id", id, "err", cause, "rename_err", err)
+	} else {
+		e.log.Error("cannot load an execution's record: moved it aside and leaving it alone", "execution_id", id, "err", cause, "moved_to", to)
+	}
+	e.foreign[id] = true
 }
 
 func (e *Executor) load(id string) error {
@@ -220,18 +253,25 @@ func (e *Executor) load(id string) error {
 	if err != nil {
 		return err
 	}
-	if rec.State != StateEnded && !e.sameMachine(rec) {
+	if !e.sameMachine(rec) {
 		// A copied state directory: the execution ran on another machine,
-		// which may still be running it. Leave it alone and report nothing
-		// (failure model F4, F12).
+		// which may still be running it, and whose record says nothing
+		// about what runs there now. Whatever its state, ended included,
+		// leave it alone: not held, no end sent, no answer to a dispatch
+		// (failure model F4, F12; D-063, D-064).
 		e.log.Warn("leaving an execution recorded on another machine alone",
 			"execution_id", id, "record_machine_id", rec.MachineID, "machine_id", e.cfg.Host.MachineID)
 		e.foreign[id] = true
 		return nil
 	}
+	if (rec.BufferLost || e.bufferSetAside(id)) && !rec.Silent {
+		// Set aside at an earlier start, which stopped before the end
+		// (between any two of its steps).
+		return e.loadWithoutBuffer(rec, nil)
+	}
 	releasable, err := e.releasable(rec)
 	if err != nil {
-		return err
+		return e.loadWithoutBuffer(rec, err)
 	}
 	if releasable {
 		// Nothing more is sent or acknowledged for it: only its record
@@ -253,7 +293,7 @@ func (e *Executor) load(id string) error {
 	}
 	buf, err := openBuffer(e.store.dir(id), e.cfg.Buffer, e.log, e.cfg.Now)
 	if err != nil {
-		return err
+		return e.loadWithoutBuffer(rec, err)
 	}
 	x := newExecution(e, rec, buf)
 	x.recovering = rec.State != StateEnded
@@ -271,6 +311,75 @@ func (e *Executor) load(id string) error {
 	return nil
 }
 
+// loadWithoutBuffer loads an execution whose record reads but whose event
+// buffer does not (cause; nil when an earlier start already set it aside).
+// The buffer's files are set aside and the record says so (BufferLost):
+// what was sent of its events is unknown, so its end is recorded silent:
+// never reported, and once recorded a dispatch for it gets no answer
+// (D-063). One that was running is still recovered, which stops what is
+// left of it; until its end is recorded it is held, and a repeat dispatch
+// is answered with the record's acceptance, which is truthful: the
+// accepting instance did accept it. An error returned here quarantines
+// the whole execution.
+//
+// BufferLost is written durably before the files are moved, and the moves
+// are redone at every load while the end is not yet recorded, so a crash
+// between any two steps never leaves a start that opens a fresh buffer.
+func (e *Executor) loadWithoutBuffer(rec *Record, cause error) error {
+	id := rec.Dispatch.ExecutionID
+	if !rec.BufferLost {
+		rec.BufferLost = true
+		if err := e.store.write(rec); err != nil {
+			return errors.Join(cause, err)
+		}
+		e.log.Error("cannot load an execution's event buffer: setting it aside; its end will not be reported (D-063)", "execution_id", id, "err", cause)
+	}
+	dir := e.store.dir(id)
+	for _, f := range []string{eventsFile, ackedFile} {
+		p := filepath.Join(dir, f)
+		if err := os.Rename(p, p+quarantineSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			// BufferLost is recorded: the next start moves it again.
+			e.log.Error("cannot set an execution's buffer file aside", "execution_id", id, "file", p, "err", err)
+		}
+	}
+	var last uint64
+	if rec.End != nil {
+		last = rec.End.LastSeq
+	}
+	x := newExecution(e, rec, releasedBuffer(last))
+	e.execs[id] = x
+	if rec.State == StateEnded {
+		if err := x.update(func(r *Record) { r.Silent = true }); err != nil {
+			e.log.Error("cannot record an execution's end silent", "execution_id", id, "err", err)
+		}
+		x.markReleased()
+		close(x.done)
+		if !rec.Released {
+			e.releaseContainment(x)
+		}
+		return nil
+	}
+	x.recovering = true
+	x.startPump()
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.recover(x)
+	}()
+	return nil
+}
+
+// bufferSetAside reports whether a buffer file of the execution was moved
+// aside, as loadWithoutBuffer does.
+func (e *Executor) bufferSetAside(id string) bool {
+	for _, f := range []string{eventsFile, ackedFile} {
+		if _, err := os.Lstat(filepath.Join(e.store.dir(id), f+quarantineSuffix)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
 // releasable says whether a loaded record's execution is already done
 // with: released before, a silent end, or an acknowledged end whose every
 // event the control plane holds too.
@@ -278,7 +387,7 @@ func (e *Executor) releasable(rec *Record) (bool, error) {
 	switch {
 	case rec.State != StateEnded:
 		return false, nil
-	case rec.Released || rec.Silent:
+	case rec.Released || rec.Silent || rec.Forgotten:
 		return true, nil
 	case !rec.EndAcked || rec.End == nil:
 		return false, nil
@@ -312,7 +421,8 @@ func (e *Executor) recover(x *execution) {
 		if end.Termination == TerminationVerified {
 			e.collect(ctx, x, &end)
 		}
-		e.finish(x, end, silent)
+		// Without its buffer nothing says what was sent of its events.
+		e.finish(x, end, silent || x.record().BufferLost)
 	}
 	rec := x.record()
 	end := EndReport{
@@ -369,27 +479,35 @@ func (e *Executor) recover(x *execution) {
 // Nothing is started twice.
 func (e *Executor) Dispatch(d Dispatch) Reply {
 	reply := Reply{ExecutionID: d.ExecutionID}
-	if !ids.Valid(ids.Execution, d.ExecutionID) {
-		reply.Refused = "invalid execution id"
+	refused := func(reason RefusalReason, detail string) Reply {
+		reply.Refused, reply.Reason = detail, reason
 		return reply
+	}
+	if !ids.Valid(ids.Execution, d.ExecutionID) {
+		return refused(RefusedInvalid, "invalid execution id")
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.foreign[d.ExecutionID] {
-		reply.Refused = "the execution's record belongs to another machine"
+		// Another machine may be running it (F12): this worker may not
+		// say anything about it (D-063).
+		reply.NoAnswer = true
 		return reply
 	}
 	if x, ok := e.execs[d.ExecutionID]; ok {
 		return x.reply()
 	}
 	if e.closed {
-		reply.Refused = "worker is shutting down"
-		return reply
+		return refused(RefusedUnavailable, "worker is shutting down")
 	}
 	spec, err := e.validate(d)
 	if err != nil {
-		reply.Refused = err.Error()
-		return reply
+		reason := RefusedUnknownAgent
+		var rf *RefusalError
+		if errors.As(err, &rf) {
+			reason = rf.Reason
+		}
+		return refused(reason, err.Error())
 	}
 	now := e.cfg.Now()
 	rec := &Record{
@@ -402,14 +520,12 @@ func (e *Executor) Dispatch(d Dispatch) Reply {
 	}
 	buf, err := openBuffer(e.store.dir(d.ExecutionID), e.cfg.Buffer, e.log, e.cfg.Now)
 	if err != nil {
-		reply.Refused = "cannot create the execution's state: " + err.Error()
-		return reply
+		return refused(RefusedUnavailable, "cannot create the execution's state: "+err.Error())
 	}
 	// The record is durable before any process starts (design §3, Q3).
 	if err := e.store.write(rec); err != nil {
 		_ = buf.close()
-		reply.Refused = "cannot record the execution: " + err.Error()
-		return reply
+		return refused(RefusedUnavailable, "cannot record the execution: "+err.Error())
 	}
 	x := newExecution(e, rec, buf)
 	e.execs[d.ExecutionID] = x
@@ -423,39 +539,41 @@ func (e *Executor) Dispatch(d Dispatch) Reply {
 	return reply
 }
 
+// validate checks a new dispatch. Its errors are *RefusalError, except
+// the resolver's own, which refuse as RefusedUnknownAgent.
 func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	if strings.TrimSpace(d.Task) == "" {
-		return AgentSpec{}, errors.New("empty task")
+		return AgentSpec{}, refuse(RefusedInvalid, "empty task")
 	}
 	if d.Limits.Duration <= 0 {
-		return AgentSpec{}, errors.New("a wall-clock duration is required")
+		return AgentSpec{}, refuse(RefusedInvalid, "a wall-clock duration is required")
 	}
 	if d.Workspace.BaseRef == "" {
-		return AgentSpec{}, errors.New("a base ref is required")
+		return AgentSpec{}, refuse(RefusedInvalid, "a base ref is required")
 	}
 	switch d.Isolation {
 	case "", IsolationHost:
 		// The owner's answer to D-049's question 1: no real agent runs as
 		// the worker's own user.
 		if d.AgentType != domain.MockAgentType {
-			return AgentSpec{}, fmt.Errorf("isolation unavailable: %s runs only as the run user, not as the worker's own user (D-049)", d.AgentType)
+			return AgentSpec{}, refuse(RefusedIsolationUnavailable, "isolation unavailable: %s runs only as the run user, not as the worker's own user (D-049)", d.AgentType)
 		}
 	case IsolationRunUser:
 		if e.cfg.RunUser == nil {
-			return AgentSpec{}, errors.New("isolation unavailable: the run user is not set up on this worker")
+			return AgentSpec{}, refuse(RefusedIsolationUnavailable, "isolation unavailable: the run user is not set up on this worker")
 		}
 	default:
-		return AgentSpec{}, fmt.Errorf("unknown isolation %q", d.Isolation)
+		return AgentSpec{}, refuse(RefusedInvalid, "unknown isolation %q", d.Isolation)
 	}
 	if err := git.CheckRepository(d.Workspace.RepoPath); err != nil {
-		return AgentSpec{}, fmt.Errorf("no such repository: %w", err)
+		return AgentSpec{}, refuse(RefusedNoSuchRepo, "no such repository: %w", err)
 	}
 	spec, err := e.cfg.Agents(d)
 	if err != nil {
 		return AgentSpec{}, err
 	}
 	if spec.Path == "" || spec.Mode == "" {
-		return AgentSpec{}, fmt.Errorf("agent %q has no ACP command or pinned mode", d.AgentType)
+		return AgentSpec{}, refuse(RefusedUnknownAgent, "agent %q has no ACP command or pinned mode", d.AgentType)
 	}
 	return spec, nil
 }
@@ -476,7 +594,10 @@ func (e *Executor) Ack(executionID string, lastContiguous uint64) error {
 
 // Resume is the reconnect step `continue`: the control plane holds every
 // seq up to lastContiguous, so everything after it is handed to the sender
-// again, then the end report if the execution has ended.
+// again, then the end report if the execution has ended. Below what was
+// acknowledged before, the buffer no longer holds those seqs: the replay
+// starts after the acknowledged seq, and the connection covers the rest
+// with a gap (runbridge), so the end still follows its last event.
 func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -488,8 +609,89 @@ func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	if e.maybeRelease(x, false) {
 		return nil
 	}
-	x.rewind(lastContiguous)
+	x.rewind(max(lastContiguous, x.buf.ackedSeq()))
 	return nil
+}
+
+// Replay hands everything after the acknowledged seq to the sender again,
+// then the end report if the execution has ended: for an execution whose
+// send the connection could not take (its queue was full), or one a new
+// connection takes up from what the control plane acknowledged. It does
+// nothing for an execution the control plane holds completely.
+func (e *Executor) Replay(executionID string) error {
+	x, err := e.get(executionID)
+	if err != nil {
+		return err
+	}
+	if x.complete() {
+		return nil
+	}
+	x.rewind(x.buf.ackedSeq())
+	return nil
+}
+
+// Acked is the last seq the control plane acknowledged for the execution:
+// a Replay starts after it.
+func (e *Executor) Acked(executionID string) (uint64, error) {
+	x, err := e.get(executionID)
+	if err != nil {
+		return 0, err
+	}
+	return x.buf.ackedSeq(), nil
+}
+
+// Forget is the reconnect answer `unknown` (design §4): the control plane
+// has no such execution. It is stopped (StopUnknownExecution; one being
+// recovered from an earlier process is stopped by the recovery), its
+// worktree and branch are kept, and once it has ended it is recorded
+// forgotten and released: its end is never sent, and it is no longer
+// held. It returns at once; a repeat is harmless.
+func (e *Executor) Forget(executionID string) error {
+	x, err := e.get(executionID)
+	if err != nil {
+		return err
+	}
+	x.mu.Lock()
+	x.forget = true
+	finished := x.finished
+	x.mu.Unlock()
+	if finished {
+		e.forgetEnded(x)
+		return nil
+	}
+	// Ended by now or not, finish sees forget and forgets it.
+	e.stop(x, StopUnknownExecution)
+	return nil
+}
+
+// forgetEnded records an ended execution forgotten and releases it. If
+// the record cannot be written it is still released for this process; the
+// next start holds it again, and the control plane answers unknown again.
+func (e *Executor) forgetEnded(x *execution) {
+	if r := x.record(); !r.Forgotten && !r.Silent {
+		if err := x.update(func(r *Record) { r.Forgotten = true }); err != nil {
+			e.log.Error("cannot record a forgotten execution", "execution_id", x.id, "err", err)
+		}
+	}
+	e.log.Info("the control plane does not know this execution: stopped, its worktree kept, and forgotten", "execution_id", x.id)
+	e.release(x)
+}
+
+// Busy reports whether an execution has not ended yet: running, being
+// stopped, or being recovered from an earlier worker process. A self-update
+// and a restart wait until it is false.
+func (e *Executor) Busy() bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, x := range e.execs {
+		x.mu.Lock()
+		ended := x.ended
+		x.mu.Unlock()
+		if !ended {
+			return true
+		}
+	}
+	return false
 }
 
 // Events returns the buffered events after seq, synced, for inspection and
@@ -558,14 +760,31 @@ func (e *Executor) maybeRelease(x *execution, warn bool) bool {
 
 // release drops what an ended execution holds once nothing more will be
 // sent or acknowledged for it: the sender pump, the buffer's file and the
-// containment's leftovers. It runs once.
+// containment's leftovers. It runs once. The containment is released in
+// the background (a systemctl call, up to ReleaseTimeout), so a caller
+// acknowledging an end is not held up by it; Shutdown waits for it.
 func (e *Executor) release(x *execution) {
 	x.releaseOnce.Do(func() {
 		x.stopPump()
 		if err := x.buf.close(); err != nil {
 			e.log.Error("cannot close an execution's event buffer", "execution_id", x.id, "err", err)
 		}
-		e.releaseContainment(x)
+		// Once Shutdown has begun, nothing joins the wait group it waits
+		// on: the release runs here, bounded by ReleaseTimeout.
+		e.mu.Lock()
+		closed := e.closed
+		if !closed {
+			e.wg.Add(1)
+		}
+		e.mu.Unlock()
+		if closed {
+			e.releaseContainment(x)
+			return
+		}
+		go func() {
+			defer e.wg.Done()
+			e.releaseContainment(x)
+		}()
 	})
 }
 
@@ -592,14 +811,15 @@ func (e *Executor) RunUser() bool { return e.cfg.RunUser != nil }
 // Held lists the executions this worker holds: running ones, and ended
 // ones the control plane does not hold completely yet (the end report and
 // every event up to it). Silent ends are not held: this instance may not
-// report them.
+// report them. Nor are forgotten ones (Forget): the control plane does not
+// know them.
 func (e *Executor) Held() []Held {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	var out []Held
 	for id, x := range e.execs {
 		r := x.record()
-		if r.Silent || x.complete() {
+		if r.Silent || r.Forgotten || x.complete() {
 			continue
 		}
 		out = append(out, Held{ExecutionID: id, State: r.State, LastSeq: x.buf.lastSeq()})
@@ -625,12 +845,16 @@ func (e *Executor) Record(executionID string) (Record, error) {
 	return x.record(), nil
 }
 
+// ErrUnknownExecution is the error of every method given an execution id
+// this worker has no record of (or one another machine's record holds).
+var ErrUnknownExecution = errors.New("unknown execution")
+
 func (e *Executor) get(id string) (*execution, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	x, ok := e.execs[id]
 	if !ok {
-		return nil, fmt.Errorf("unknown execution %s", id)
+		return nil, fmt.Errorf("%w %s", ErrUnknownExecution, id)
 	}
 	return x, nil
 }

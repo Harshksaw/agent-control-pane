@@ -127,6 +127,7 @@ func TestAcknowledgedEndReleasesTheExecution(t *testing.T) {
 		t.Fatalf("%d buffer files still open after the end was acknowledged", n)
 	}
 	waitFor(t, func() bool { return pumps() == 0 })
+	waitFor(t, func() bool { return rr.count(d.ExecutionID) >= 1 })
 	if n := rr.count(d.ExecutionID); n != 1 {
 		t.Fatalf("containment released %d times", n)
 	}
@@ -199,7 +200,7 @@ func TestSilentEndIsReleasedAtOnce(t *testing.T) {
 	if n := rr.count(d.ExecutionID); n != 1 {
 		t.Fatalf("containment released %d times", n)
 	}
-	if r := h.ex.Dispatch(d); r.Refused == "" {
+	if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
 		t.Fatalf("repeat dispatch of a silent end = %+v", r)
 	}
 	if _, ends := h.sender.snapshot(); slices.ContainsFunc(ends, func(e executor.EndReport) bool { return e.Recovery }) {
@@ -255,6 +256,7 @@ func TestEndAckedBeforeItsEventsKeepsThemHeld(t *testing.T) {
 		if err := h.ex.Ack(d.ExecutionID, last); err != nil {
 			t.Fatal(err)
 		}
+		waitFor(t, func() bool { return rr.count(d.ExecutionID) >= 1 })
 		if n := rr.count(d.ExecutionID); n != 1 {
 			t.Fatalf("restart=%v: released %d times after the full ack", restart, n)
 		}
@@ -391,6 +393,7 @@ func TestAnotherInstancesExecutionSendsNoEventsAndReleasesOnTheEnd(t *testing.T)
 				t.Fatal(err)
 			}
 		}
+		waitFor(t, func() bool { return rr.count(d.ExecutionID) >= 1 })
 		if n := rr.count(d.ExecutionID); n != 1 {
 			t.Fatalf("ackBeforeRestart=%v: released %d times with events 3..%d undeliverable", ackBeforeRestart, n, rec.End.LastSeq)
 		}
@@ -406,5 +409,27 @@ func TestAnotherInstancesExecutionSendsNoEventsAndReleasesOnTheEnd(t *testing.T)
 		if err := h.ex.Close(); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+// A forgotten execution is released for good: a restarted worker opens
+// neither its buffer nor a pump for it, even when its containment's
+// release failed, so the record does not say released.
+func TestForgottenExecutionStaysReleasedAfterARestart(t *testing.T) {
+	rr := &releaseRecorder{}
+	h := newHarness(t, withReleaseRecorder(rr))
+	d, _ := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	rr.set(errors.New("systemd is away"), false)
+	if err := h.ex.Forget(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return pumps() == 0 && rr.count(d.ExecutionID) == 1 })
+	if rec, _ := h.ex.Record(d.ExecutionID); rec.Released || !rec.Forgotten {
+		t.Fatalf("record = released %v forgotten %v", rec.Released, rec.Forgotten)
+	}
+	h.restart()
+	if n, p := openFiles(t, h.eventsFile(d.ExecutionID)), pumps(); n != 0 || p != 0 {
+		t.Fatalf("after a restart: %d open buffer files, %d pumps", n, p)
 	}
 }

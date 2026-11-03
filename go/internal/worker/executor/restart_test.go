@@ -150,24 +150,43 @@ func (h *harness) staged(id string, host executor.HostIDs, proc *supervisor.Hand
 }
 
 // A record from another machine is a copied state directory: it is left
-// alone, and nothing is reported about it (failure model F4, F12).
+// alone, and nothing is reported about it, whatever its state: a running
+// one, and an ended one whose end was never acknowledged (failure model
+// F4, F12; D-064).
 func TestRecordFromAnotherMachineIsLeftAlone(t *testing.T) {
 	h := newHarness(t)
-	d := h.staged("", executor.HostIDs{MachineID: "machine-b", BootID: "boot-9"}, nil)
+	other := executor.HostIDs{MachineID: "machine-b", BootID: "boot-9"}
+	running := h.staged("", other, nil)
+	ended := h.dispatch("scenario:tool")
+	at := time.Now().UTC()
+	if err := executor.WriteRecord(h.cfg.StateDir, &executor.Record{
+		Dispatch: ended, State: executor.StateEnded, InstanceID: "instance-old",
+		MachineID: other.MachineID, BootID: other.BootID, AcceptedAt: at, StartedAt: &at,
+		End: &executor.EndReport{
+			Outcome: executor.OutcomeSucceeded, StopReason: executor.StopEndTurn,
+			Termination: executor.TerminationUnverified, EndedAt: at,
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	h.restart()
 	if held := h.ex.Held(); len(held) != 0 {
 		t.Fatalf("held = %+v", held)
 	}
-	if r := h.ex.Dispatch(d); r.Refused == "" {
-		t.Fatalf("repeat dispatch = %+v", r)
+	for _, d := range []executor.Dispatch{running, ended} {
+		if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
+			t.Fatalf("repeat dispatch = %+v", r)
+		}
 	}
 	time.Sleep(100 * time.Millisecond)
 	if _, ends := h.sender.snapshot(); len(ends) != 0 {
 		t.Fatalf("reported an execution of another machine: %+v", ends)
 	}
 	h.restart()
-	if r := h.ex.Dispatch(d); r.Refused == "" {
-		t.Fatalf("after a second restart: %+v", r)
+	for _, d := range []executor.Dispatch{running, ended} {
+		if r := h.ex.Dispatch(d); !r.NoAnswer || r.Refused != "" || r.State != "" {
+			t.Fatalf("after a second restart: %+v", r)
+		}
 	}
 }
 
@@ -253,6 +272,11 @@ func TestFallbackRecoveryStopsTaggedProcessesAndStaysSilent(t *testing.T) {
 		if !rec.Silent || rec.End == nil || rec.End.Termination != executor.TerminationUnverified {
 			t.Fatalf("record %s = %+v", id, rec)
 		}
+	}
+	// Its agent may still be alive: a repeat dispatch gets no answer, not
+	// a refusal, which would say nothing was started (D-063).
+	if r := h.ex.Dispatch(db); !r.NoAnswer || r.Refused != "" || r.State != "" {
+		t.Fatalf("repeat dispatch of a silent end = %+v", r)
 	}
 }
 
