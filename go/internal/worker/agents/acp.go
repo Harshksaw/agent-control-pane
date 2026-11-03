@@ -67,14 +67,14 @@ func (claudeCode) ACP(string) ACP {
 		Args:         []string{"-y", "@agentclientprotocol/claude-agent-acp@0.90.0"},
 		ConfigDirEnv: "CLAUDE_CONFIG_DIR",
 		Mode:         "default",
-		SessionMeta:  ClaudeSessionMeta,
+		SessionMeta:  ClaudeCodeMeta,
 	}
 }
 
-// ClaudeSessionMeta is the _meta claude-agent-acp's session/new gets: the
+// ClaudeCodeMeta is the _meta claude-agent-acp's session/new gets: the
 // SDK's setting sources limited to the user's own, and no bypass mode (see
 // claudeCode.ACP).
-const ClaudeSessionMeta = `{"claudeCode":{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}}`
+const ClaudeCodeMeta = `{"claudeCode":{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}}`
 
 // CodexSettingsPaths are the repository paths Codex would read as its own
 // project configuration (config.toml, rules). codex-acp has no option that

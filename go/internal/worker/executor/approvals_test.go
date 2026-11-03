@@ -419,7 +419,7 @@ func TestAgentSettingsAreRefusedOrKeptOut(t *testing.T) {
 	h.cfg.Agents = func(d executor.Dispatch) (executor.AgentSpec, error) {
 		s, err := mock(d)
 		s.RefuseRepoPaths = agents.CodexSettingsPaths
-		if err := json.Unmarshal([]byte(agents.ClaudeSessionMeta), &s.SessionMeta); err != nil {
+		if err := json.Unmarshal([]byte(agents.ClaudeCodeMeta), &s.SessionMeta); err != nil {
 			t.Fatal(err)
 		}
 		return s, err
@@ -436,8 +436,8 @@ func TestAgentSettingsAreRefusedOrKeptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	var sent, want any
-	if json.Unmarshal(got, &sent) != nil || json.Unmarshal([]byte(agents.ClaudeSessionMeta), &want) != nil || !jsonEqual(sent, want) {
-		t.Fatalf("session/new _meta = %s, want %s", got, agents.ClaudeSessionMeta)
+	if json.Unmarshal(got, &sent) != nil || json.Unmarshal([]byte(agents.ClaudeCodeMeta), &want) != nil || !jsonEqual(sent, want) {
+		t.Fatalf("session/new _meta = %s, want %s", got, agents.ClaudeCodeMeta)
 	}
 
 	if err := os.MkdirAll(filepath.Join(h.repo, ".codex"), 0o700); err != nil {
