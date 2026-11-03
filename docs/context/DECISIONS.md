@@ -1542,3 +1542,29 @@ of old records, systemd and sudo probes) on every worker, for a feature
 no control plane can use yet (A8 is not on `main`).
 **Rules out:** advertising `managed_runs` from every worker before runs can
 succeed; a control-plane switch for it (the worker decides what it offers).
+
+## D-063 · 2026-11-02 · A dispatch the worker may not report on gets no answer
+
+From the challenge of #154 (A4b, M3 and M2). Some dispatches reach a
+worker that holds a record for the execution but may not say how it went:
+
+- an execution whose recovery after a restart could not verify the end
+  (a silent end, failure model F4);
+- a record whose host `machine_id` is another machine's (a copied state
+  directory, F12);
+- an execution the control plane answered `unknown` and the worker
+  forgot, or is forgetting.
+
+**The worker sends nothing for such a dispatch:** neither
+`ExecutionAccepted` nor `ExecutionRefused`. The control plane keeps the
+execution `dispatched`, re-sends it on each hello, and judges it `lost`
+after its deadline plus grace, as F3 and F4 describe.
+`ExecutionRefused` stays for dispatches where nothing was started on this
+worker: invalid, unknown agent, no such repository, isolation unavailable,
+shutting down, no room for state.
+
+**Why:** a refusal means "nothing was started", and the control plane may
+then start another attempt. Here an agent may still be alive (an
+unverified stop), and its branch `ro/<id>` exists.
+**Rules out:** refusing these with a reason; reusing an execution id the
+control plane once answered `unknown` for.
