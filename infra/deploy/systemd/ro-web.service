@@ -4,16 +4,39 @@ After=network-online.target ro-control-plane.service
 Wants=network-online.target
 
 [Service]
-User=ubuntu
+# Its own user (CB6, D-061): not in sudo, docker or adm, and with no access
+# to /home, so node is the deploy's own copy, not nvm's.
+User=ro-web
+Group=ro-web
 EnvironmentFile=/etc/remote-orchestrator/web.env
 # WorkingDirectory is the checkout's apps/web, built with
-# RO_CONTROL_PLANE_URL set (the rewrite is fixed at next build).
+# RO_CONTROL_PLANE_URL set (the rewrite is fixed at next build). It runs
+# read only: `next start` writes nothing for these pages.
 WorkingDirectory=/opt/remote-orchestrator/src/apps/web
-ExecStart=/usr/bin/env pnpm start
+ExecStart=/opt/remote-orchestrator/node/bin/node node_modules/next/dist/bin/next start --hostname ${RO_WEB_HOST} --port ${RO_WEB_PORT}
 Restart=on-failure
 RestartSec=2
+UMask=0077
 NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+SystemCallArchitectures=native
+# No MemoryDenyWriteExecute: V8 compiles JavaScript into executable memory.
 
 [Install]
 WantedBy=multi-user.target

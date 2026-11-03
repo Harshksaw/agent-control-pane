@@ -22,7 +22,29 @@ args = sys.argv[1:]
 with open(os.environ["TEST_CALLS"], "a") as log:
     log.write(json.dumps([name, *args]) + "\n")
 if name == "id":
-    print("0")
+    # id -u: root. id -u USER, id -nG USER, id USER: a system user, in the
+    # groups TEST_GROUPS_<USER> names.
+    if args == ["-u"]:
+        print("0")
+    elif args[:1] == ["-u"]:
+        print("990")
+    elif args[:1] == ["-nG"]:
+        print(os.environ.get("TEST_GROUPS_" + args[1].replace("-", "_"), args[1]))
+    else:
+        print(f"uid=990({args[-1]})")
+elif name == "getent":
+    sys.exit(0 if args[-1] in os.environ.get("TEST_USERS", "").split() else 2)
+elif name == "docker":
+    if "-i" in args:
+        with open(os.environ["TEST_SQL"], "a") as sql:
+            sql.write(sys.stdin.read())
+    sys.exit(int(os.environ.get("TEST_DOCKER_FAILURE", "0")))
+elif name == "apt-get":
+    if "install" in args:
+        dump = Path(os.environ["TEST_PG_BIN"]) / "pg_dump"
+        dump.parent.mkdir(parents=True, exist_ok=True)
+        dump.write_text("#!/bin/sh\n")
+        dump.chmod(0o755)
 elif name == "dig":
     if "NS" in args:
         if args[-1] == "review.invalid":
@@ -38,6 +60,8 @@ elif name == "systemctl":
         sys.exit(3 if os.environ.get("TEST_WORKER_FAILED") else 0)
     if args == ["restart", "ro-worker"]:
         sys.exit(int(os.environ.get("TEST_RESTART_FAILURE", "0")))
+    if args[:2] == ["show", "-p"]:
+        print("4242")
     if "status" in args:
         failed = bool(os.environ.get("TEST_WORKER_FAILED"))
         print("Active: failed" if failed else "Active: active (running)")
@@ -46,7 +70,19 @@ elif name == "curl":
     if "-sI" in args:
         print("Cache-Control: no-store")
     elif "-w" in args:
-        print("200" if any("/login" in arg for arg in args) else "401", end="")
+        login = any("/login" in arg for arg in args)
+        down = os.environ.get("TEST_WEB_DOWN") and login
+        print("502" if down else "200" if login else "401", end="")
+    elif "-o" in args:
+        out = Path(args[args.index("-o") + 1])
+        if args[-1].endswith("/downloads/install.sh"):
+            # The worker's installer: records its arguments and exits as told.
+            out.write_text('echo "installer $*" >>"$TEST_CALLS.installer"\n'
+                           'exit ${TEST_INSTALLER_EXIT:-0}\n')
+        else:
+            out.write_text("key\n")
+elif name == "ps":
+    print("ro-control-plane")
 elif name == "iptables" and "-S" in args:
     print("-P INPUT DROP")
 '''
@@ -66,6 +102,7 @@ class InstallerTests(unittest.TestCase):
             "id", "dig", "nginx", "systemctl", "curl", "iptables",
             "runuser", "sleep", "journalctl", "certbot",
             "useradd", "passwd", "visudo",
+            "getent", "docker", "apt-get", "chown", "ps",
         ):
             (self.bin / command).symlink_to(stub)
         self.calls = self.root / "calls.jsonl"
@@ -73,6 +110,14 @@ class InstallerTests(unittest.TestCase):
         self.opt.mkdir()
         self.downloads = self.root / "downloads"
         self.lock = self.root / "ro-deploy.lock"
+        self.sql = self.root / "sql.txt"
+        self.backups = self.root / "var/backups/remote-orchestrator"
+        self.old_backups = self.root / "home/ubuntu/backups/remote-orchestrator"
+        self.pg_bin = self.root / "usr/lib/postgresql/17/bin"
+        self.etc = self.root / "etc"
+        self.units = self.etc / "systemd/system"
+        self.units.mkdir(parents=True)
+        (self.etc / "os-release").write_text("VERSION_CODENAME=noble\n")
 
     def run_stage(self, stage, *args, host="app.review.invalid", extra="", parent_fd9=None, **settings):
         """Runs a stage. parent_fd9 "lock" runs it as every ro-deploy does:
@@ -97,13 +142,22 @@ class InstallerTests(unittest.TestCase):
             ("ROOT=/opt/remote-orchestrator", f"ROOT={self.opt}"),
             ("DOWNLOADS=/var/www/ro-downloads", f"DOWNLOADS={self.downloads}"),
             ("LOCK=/run/ro-deploy.lock", f"LOCK={self.lock}"),
+            ("BACKUPS=/var/backups/remote-orchestrator", f"BACKUPS={self.backups}"),
+            ("OLD_BACKUPS=/home/$U/backups/remote-orchestrator", f"OLD_BACKUPS={self.old_backups}"),
+            ("PG_BIN=/usr/lib/postgresql/$PG_MAJOR/bin", f"PG_BIN={self.pg_bin}"),
+            ("PGDG_KEY=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc",
+             f"PGDG_KEY={self.root}/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"),
         ):
             self.assertIn(old, script)
             script = script.replace(old, new)
         script += (
             "\nfetch_and_build() { DEPLOY_COMMIT=" + "a" * 40
             + " DEPLOY_VERSION=0.0.0-dev+aaaaaaaaaaaa WORKER_RELEASE=v1.0.0; }"
-            "\nmigrate() { :; }\ninstall() { :; }\n"
+            "\nmigrate() { :; }\n"
+            # install(1) without owners: directories and copies.
+            "\ninstall() { local d=0 a=(); while [ $# -gt 0 ]; do case $1 in -d) d=1 ;;"
+            " -m|-o|-g) shift ;; *) a+=(\"$1\") ;; esac; shift; done;"
+            " if [ $d = 1 ]; then mkdir -p \"${a[@]}\"; else cp \"${a[@]}\"; fi; }\n"
         )
         script += extra
         quoted = " ".join("'" + a.replace("'", "'\\''") + "'" for a in (args or ("TEST-CODE",)))
@@ -114,6 +168,8 @@ class InstallerTests(unittest.TestCase):
             RO_HOST=host,
             RO_PUBLIC_IP="127.0.0.1",
             TEST_CALLS=str(self.calls),
+            TEST_SQL=str(self.sql),
+            TEST_PG_BIN=str(self.pg_bin),
             **settings,
         )
         command = ["bash"]
@@ -164,14 +220,20 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
 
     def test_failed_worker_does_not_report_success(self):
-        result = self.run_stage("worker", TEST_WORKER_FAILED="1")
+        result = self.run_stage("worker", TEST_INSTALLER_EXIT="1")
         self.assertNotEqual(result.returncode, 0, result.stdout)
         self.assertNotIn("done.", result.stdout)
 
-    def test_healthy_worker_reports_success(self):
-        result = self.run_stage("worker")
+    def test_worker_runs_the_root_installer(self):
+        # CB6: the agent runs as ro-agent, never as ubuntu under a system unit.
+        result = self.run_stage("worker", "ABCD-EFGH")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("done.", result.stdout)
+        self.assertIn(["curl", "-fsSL", "-o"], [c[:3] for c in self.commands()])
+        self.assertTrue(any(c[0] == "curl" and c[-1] == "https://app.review.invalid/downloads/install.sh"
+                            for c in self.commands()))
+        self.assertEqual(Path(str(self.calls) + ".installer").read_text(), "installer --code ABCD-EFGH\n")
+        self.assertFalse(any(c[0] == "runuser" for c in self.commands()))
 
     def test_update_propagates_worker_restart_failure(self):
         result = self.run_stage("update", TEST_RESTART_FAILURE="1")
@@ -196,6 +258,160 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.opt / "DEPLOYED").read_text(), "v1.0.0\n")
         self.assertIn("ref=v1.0.0\ncommit=" + "a" * 40, (self.opt / "DEPLOYED_INFO").read_text())
+
+    def test_update_leaves_the_units_until_the_users_stage(self):
+        # A deploy never switches a service's user (CB6): before the owner
+        # runs the users stage, the installed units stay.
+        (self.units / "ro-web.service").write_text("[Service]\nUser=ubuntu\n")
+        result = self.run_stage("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("units unchanged", result.stdout)
+        self.assertEqual((self.units / "ro-web.service").read_text(), "[Service]\nUser=ubuntu\n")
+        self.assertNotIn(["systemctl", "daemon-reload"], self.commands())
+
+    def test_update_installs_the_units_after_the_users_stage(self):
+        (self.etc / "remote-orchestrator").mkdir()
+        (self.etc / "remote-orchestrator/service-users").touch()
+        result = self.run_stage("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("User=ro-web\n", (self.units / "ro-web.service").read_text())
+        self.assertIn(["systemctl", "daemon-reload"], self.commands())
+
+    def pre_cb6_host(self):
+        """A host as installed before CB6: everything as ubuntu."""
+        etc = self.etc / "remote-orchestrator"
+        etc.mkdir()
+        (etc / "control-plane.env").write_text(
+            "RO_ENV=production\nRO_DATABASE_URL=postgres://ro_prod:secret@127.0.0.1:5432/ro_prod?sslmode=disable\n")
+        (etc / "web.env").write_text("RO_WEB_HOST=127.0.0.1\nRO_WEB_PORT=3000\nPATH=/home/ubuntu/.nvm/versions/node/v22.23.3/bin:/usr/bin:/bin\n")
+        (etc / "backup.env").write_text(
+            "RO_BACKUP_DIR=/home/ubuntu/backups/remote-orchestrator\nRO_BACKUP_KEEP_DAYS=9\n"
+            "RO_BACKUP_CONTAINER=remote-orchestrator-postgres-1\nRO_BACKUP_DB_USER=ro_prod\n")
+        (etc / "worker.env").write_text("RO_AGENT=claude-code\n")
+        for f in (etc / "web.env", etc / "backup.env", etc / "worker.env"):
+            f.chmod(0o640)
+        for unit in ("ro-control-plane.service", "ro-web.service", "ro-backup.service", "ro-backup.timer", "ro-worker.service"):
+            (self.units / unit).write_text(f"old {unit}\n")
+        self.old_backups.mkdir(parents=True)
+        for day in ("01", "02"):
+            dump = self.old_backups / f"remote-orchestrator-2026-11-{day}T03-30-00Z.dump"
+            dump.write_text("x" * 2048)
+            os.utime(dump, (1_700_000_000, 1_700_000_000))
+        node = self.opt / "node/bin/node"
+        node.parent.mkdir(parents=True)
+        node.write_text("")
+        node.chmod(0o755)
+        self.pg_bin.mkdir(parents=True)
+        (self.pg_bin / "pg_dump").write_text("#!/bin/sh\n")
+        (self.pg_bin / "pg_dump").chmod(0o755)
+        return etc
+
+    def test_users_moves_the_services_to_their_own_users(self):
+        etc = self.pre_cb6_host()
+        result = self.run_stage("users", TEST_WORKER_FAILED="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        calls = self.commands()
+        for user in ("ro-control-plane", "ro-web", "ro-backup"):
+            self.assertIn(["useradd", "--system", "--user-group", "--no-create-home", "--home-dir",
+                           "/nonexistent", "--shell", "/usr/sbin/nologin", user], calls)
+        # The units from the repository, each service as its user.
+        for unit, user in (("ro-control-plane", "ro-control-plane"), ("ro-web", "ro-web"), ("ro-backup", "ro-backup")):
+            self.assertIn(f"\nUser={user}\n", (self.units / f"{unit}.service").read_text())
+        self.assertTrue((etc / "service-users").exists())
+        # The backup: the read-only role over TCP, no docker; settings kept.
+        backup = (etc / "backup.env").read_text()
+        self.assertRegex(backup, r"RO_DATABASE_URL=postgres://ro_backup:[0-9a-f]{48}@127\.0\.0\.1:5432/ro_prod\?sslmode=disable\n")
+        self.assertIn("RO_BACKUP_KEEP_DAYS=9\n", backup)
+        self.assertIn(f"RO_BACKUP_DIR={self.backups}\n", backup)
+        self.assertNotIn("RO_BACKUP_CONTAINER", backup)
+        sql = self.sql.read_text()
+        self.assertIn("ALTER ROLE ro PASSWORD", sql)
+        self.assertIn("GRANT SELECT ON ALL TABLES IN SCHEMA public TO ro_backup;", sql)
+        self.assertIn("ALTER DEFAULT PRIVILEGES FOR ROLE ro_prod IN SCHEMA public GRANT SELECT ON TABLES TO ro_backup;", sql)
+        self.assertIn("default_transaction_read_only = on", sql)
+        superuser = etc / "postgres-superuser.env"
+        self.assertRegex(superuser.read_text(), r"RO_POSTGRES_SUPERUSER_PASSWORD=[0-9a-f]{48}\n")
+        # Root only, and the dashboard on the deploy's node.
+        for f in ("control-plane.env", "web.env", "backup.env", "worker.env", "postgres-superuser.env"):
+            self.assertEqual((etc / f).stat().st_mode & 0o777, 0o600, f)
+        web = (etc / "web.env").read_text()
+        self.assertIn(f"PATH={self.opt}/node/bin:/usr/bin:/bin\n", web)
+        self.assertNotIn("/home/", web)
+        self.assertIn("NEXT_TELEMETRY_DISABLED=1\n", web)
+        # The old dumps are copied with their age; the old ones stay.
+        copied = sorted(self.backups.iterdir())
+        self.assertEqual(len(copied), 2)
+        self.assertEqual(copied[0].stat().st_mtime, 1_700_000_000)
+        self.assertEqual(len(list(self.old_backups.iterdir())), 2)
+        # The stopped worker unit as ubuntu is gone; a backup ran.
+        self.assertFalse((self.units / "ro-worker.service").exists())
+        self.assertIn(["systemctl", "start", "ro-backup.service"], calls)
+        self.assertIn(["systemctl", "restart", "ro-control-plane", "ro-web"], calls)
+        self.assertEqual((etc / "before-service-users/ro-web.service").read_text(), "old ro-web.service\n")
+
+    def test_users_again_keeps_the_superuser_password(self):
+        etc = self.pre_cb6_host()
+        self.assertEqual(self.run_stage("users", TEST_WORKER_FAILED="1").returncode, 0)
+        first = (etc / "postgres-superuser.env").read_text()
+        backup = (etc / "backup.env").read_text()
+        self.sql.unlink()
+        self.calls.unlink()
+        result = self.run_stage("users", TEST_WORKER_FAILED="1", TEST_USERS="ro-control-plane ro-web ro-backup")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertEqual((etc / "postgres-superuser.env").read_text(), first)
+        self.assertNotIn("ALTER ROLE ro PASSWORD", self.sql.read_text())
+        self.assertNotEqual((etc / "backup.env").read_text(), backup)
+        self.assertFalse(any(c[0] == "useradd" for c in self.commands()))
+        # Still the first run's copy of what ran before.
+        self.assertEqual((etc / "before-service-users/ro-web.service").read_text(), "old ro-web.service\n")
+
+    def test_users_refuses_a_user_in_a_group_that_reaches_root(self):
+        etc = self.pre_cb6_host()
+        result = self.run_stage("users", TEST_GROUPS_ro_web="ro-web docker")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ro-web is in the group docker", result.stderr)
+        self.assertFalse(self.sql.exists())
+        self.assertFalse((etc / "service-users").exists())
+        self.assertEqual((self.units / "ro-web.service").read_text(), "old ro-web.service\n")
+
+    def test_users_puts_everything_back_when_a_service_does_not_come_up(self):
+        etc = self.pre_cb6_host()
+        before = {f: (etc / f).read_text() for f in ("web.env", "backup.env")}
+        result = self.run_stage("users", TEST_WEB_DOWN="1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("they run as ubuntu again", result.stderr)
+        self.assertFalse((etc / "service-users").exists())
+        for unit in ("ro-control-plane.service", "ro-web.service", "ro-backup.service", "ro-backup.timer"):
+            self.assertEqual((self.units / unit).read_text(), f"old {unit}\n")
+        for f, text in before.items():
+            self.assertEqual((etc / f).read_text(), text)
+
+    def test_users_undo(self):
+        etc = self.pre_cb6_host()
+        self.assertEqual(self.run_stage("users", TEST_WORKER_FAILED="1").returncode, 0)
+        result = self.run_stage("users-undo")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertFalse((etc / "service-users").exists())
+        self.assertEqual((self.units / "ro-web.service").read_text(), "old ro-web.service\n")
+        self.assertIn("RO_BACKUP_CONTAINER", (etc / "backup.env").read_text())
+
+    def test_users_needs_a_deploy_with_cb6_first(self):
+        etc = self.pre_cb6_host()
+        (self.opt / "node/bin/node").unlink()
+        result = self.run_stage("users")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("deploy a commit with CB6 first", result.stderr)
+        self.assertFalse((etc / "service-users").exists())
+
+    def test_users_installs_pg_dump_from_postgresql_apt(self):
+        self.pre_cb6_host()
+        (self.pg_bin / "pg_dump").unlink()
+        (self.etc / "apt/sources.list.d").mkdir(parents=True)
+        result = self.run_stage("users", TEST_WORKER_FAILED="1")
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        self.assertIn(["apt-get", "install", "-y", "-q", "postgresql-client-17"], self.commands())
+        sources = (self.etc / "apt/sources.list.d/pgdg.list").read_text()
+        self.assertIn("https://apt.postgresql.org/pub/repos/apt noble-pgdg main", sources)
 
     def hold_lock(self):
         """Holds the deploy lock, as a running ro-deploy does, until the
