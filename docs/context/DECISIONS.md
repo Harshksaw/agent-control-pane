@@ -1699,3 +1699,31 @@ the timeline can be missed by a reader who keeps polling.
 **Rules out:** paging a timeline by worker seq alone (the control plane's
 own events have none); answering another account's ids with anything but
 404.
+
+## D-067 · 2026-11-03 · Approvals for supervised runs (A7)
+
+From #157 (A7):
+
+- **The worker decides with the policy first:** allow or deny is answered
+  at once (decided by "policy"); "ask" becomes a request with an `appr_`
+  id, sent to the control plane and re-sent after each reconnect.
+- **Expiry is 30 minutes by default, on the worker's clock,** and denies at
+  expiry; a lost connection never answers anything.
+- **The first click per request counts.** A person's decision applies only
+  while the request is pending; a later different click is recorded once
+  as `APPROVAL_OUTCOME_TOO_LATE` (additive) and leaves the request as it
+  was.
+- **The control plane closes requests nobody can answer any more,** as
+  `cancelled`: the execution recorded lost, ended by a recovery end, or
+  ended with its whole timeline stored.
+- **Agents' project settings stay out of supervised runs.** claude-code's
+  session gets `settingSources: ["user"]` and no bypass mode. codex-acp has
+  no such option, so a base ref holding `.codex/` is refused
+  (`REASON_AGENT_SETTINGS`) until A0 shows another way. OpenCode has no ACP
+  adapter and cannot run supervised.
+
+**Why:** an approval must never be granted by a blip, a stale click or a
+repository's own agent settings; a request nobody can answer must not stay
+pending in the owner's inbox.
+**Rules out:** "allow always" answers; denying on disconnect; letting a
+repository's agent settings widen what the agent may do unasked.
