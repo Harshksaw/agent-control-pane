@@ -103,3 +103,31 @@ func TestAddWorktreeDoesNotRunHooks(t *testing.T) {
 		t.Fatalf("hook did not run under plain git either, so the test proves nothing: %v", err)
 	}
 }
+
+// TreeHas looks at the base ref's committed tree, not the working tree: a
+// directory only on disk, or only on another branch, is not there.
+func TestTreeHasReadsTheBaseRef(t *testing.T) {
+	ctx := context.Background()
+	repo := gittest.NewRepo(t)
+	if err := os.MkdirAll(filepath.Join(repo, ".codex"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, ".codex", "config.toml"), []byte("x = 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := git.TreeHas(ctx, repo, "main", []string{".codex", ".claude"}); err != nil || len(got) != 0 {
+		t.Fatalf("uncommitted .codex: %v, %v", got, err)
+	}
+	gittest.Run(t, repo, "checkout", "-q", "-b", "with-codex")
+	gittest.Run(t, repo, "add", ".codex")
+	gittest.Run(t, repo, "commit", "-q", "-m", "codex config")
+	if got, err := git.TreeHas(ctx, repo, "with-codex", []string{".codex", ".claude"}); err != nil || len(got) != 1 || got[0] != ".codex" {
+		t.Fatalf("committed .codex: %v, %v", got, err)
+	}
+	if got, err := git.TreeHas(ctx, repo, "main", []string{".codex"}); err != nil || len(got) != 0 {
+		t.Fatalf(".codex on another branch: %v, %v", got, err)
+	}
+	if _, err := git.TreeHas(ctx, repo, "nope", []string{".codex"}); err == nil {
+		t.Fatal("an unknown base ref was read")
+	}
+}

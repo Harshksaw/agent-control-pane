@@ -23,6 +23,7 @@ type recSender struct {
 	mu     sync.Mutex
 	events []executor.Event
 	ends   []executor.EndReport
+	asked  []executor.Event // requests sent on their own
 	ch     chan struct{}
 }
 
@@ -42,6 +43,20 @@ func (s *recSender) SendEnded(_ string, end executor.EndReport) {
 	s.poke()
 }
 
+func (s *recSender) SendApprovalAsked(_ string, ev executor.Event) {
+	s.mu.Lock()
+	s.asked = append(s.asked, ev)
+	s.mu.Unlock()
+	s.poke()
+}
+
+// askedOnTheirOwn returns the requests sent with SendApprovalAsked.
+func (s *recSender) askedOnTheirOwn() []executor.Event {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.asked)
+}
+
 func (s *recSender) poke() {
 	select {
 	case s.ch <- struct{}{}:
@@ -58,7 +73,7 @@ func (s *recSender) snapshot() ([]executor.Event, []executor.EndReport) {
 func (s *recSender) reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.events, s.ends = nil, nil
+	s.events, s.ends, s.asked = nil, nil, nil
 }
 
 // waitEnds waits until n end reports were sent.
@@ -159,6 +174,7 @@ func (h *harness) dispatch(task string) executor.Dispatch {
 		Workspace:   executor.Workspace{RepoPath: h.repo, BaseRef: "main"},
 		Task:        task,
 		Limits:      executor.Limits{Duration: time.Minute},
+		Policy:      "ask",
 	}
 }
 

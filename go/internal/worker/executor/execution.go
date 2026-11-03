@@ -43,6 +43,17 @@ type execution struct {
 	modeLeft  string // a mode the agent switched to, away from the pin
 	usage     []byte
 	msg       messageAcc
+	// workdir is where the agent works (the worktree, or the run user's
+	// clone), set before the session starts: the approval policy places
+	// paths against it.
+	workdir string
+
+	// Approvals (approvals.go), guarded by mu: requests waiting for a
+	// person, how each request was answered, and too-late decisions
+	// already recorded.
+	pending  map[string]*pendingApproval
+	answered map[string]approvalAnswer
+	late     map[string]bool
 
 	done     chan struct{} // closed once the end is recorded
 	ended    bool          // guarded by mu; no event is appended once set
@@ -99,6 +110,9 @@ func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 		pumpDone:   make(chan struct{}),
 		stopCh:     make(chan struct{}),
 		promptDone: make(chan struct{}),
+		pending:    map[string]*pendingApproval{},
+		answered:   map[string]approvalAnswer{},
+		late:       map[string]bool{},
 	}
 }
 
@@ -141,13 +155,18 @@ func (x *execution) emit(ev Event) {
 	x.emitLocked(ev)
 }
 
-func (x *execution) emitLocked(ev Event) {
+// emitLocked is emit with x.mu held. It returns the event as buffered, with
+// its seq, and whether it was.
+func (x *execution) emitLocked(ev Event) (Event, bool) {
 	if x.ended || x.recovering {
-		return
+		return Event{}, false
 	}
-	if _, err := x.buf.append(ev); err != nil {
+	got, err := x.buf.append(ev)
+	if err != nil {
 		x.e.log.Error("cannot buffer an execution event", "execution_id", x.id, "kind", ev.Kind, "err", err)
+		return Event{}, false
 	}
+	return got, true
 }
 
 // ---- sender pump ----------------------------------------------------------
@@ -178,6 +197,11 @@ func (x *execution) pump() {
 				break
 			}
 			x.e.cfg.Sender.SendEvent(x.id, ev)
+			if x.pendingAsked(ev) {
+				// Waiting for a person: also asked on its own, so the
+				// control plane can show it (approvals.go).
+				x.e.cfg.Sender.SendApprovalAsked(x.id, ev)
+			}
 			x.mu.Lock()
 			if x.gen == gen {
 				x.cursor = ev.Last()
@@ -342,6 +366,10 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 		}
 	}
 
+	x.mu.Lock()
+	x.workdir = cwd
+	x.mu.Unlock()
+
 	stderr := &writeCapped{left: stderrCap}
 	if f, err := os.OpenFile(filepath.Join(e.store.dir(x.id), "agent.stderr"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600); err == nil {
 		stderr.f = f
@@ -479,7 +507,7 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 		return failed(StopAgentFailed, fmt.Errorf("initialize: %w", err))
 	}
 	sess, err := conn.NewSessionWithResponseHook(hctx,
-		acp.NewSessionRequest{Cwd: cwd, McpServers: []acp.McpServer{}},
+		acp.NewSessionRequest{Cwd: cwd, McpServers: []acp.McpServer{}, Meta: spec.SessionMeta},
 		func(_ context.Context, r acp.NewSessionResponse) error {
 			// Routing is in place before any later session/update.
 			x.mu.Lock()

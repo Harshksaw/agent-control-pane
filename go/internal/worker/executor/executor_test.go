@@ -3,7 +3,6 @@
 package executor_test
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -124,61 +123,6 @@ func TestUsageIsKeptAsSent(t *testing.T) {
 	}
 	if string(rec.End.Usage) != string(sent[1].Usage) {
 		t.Fatalf("end usage = %s", rec.End.Usage)
-	}
-}
-
-// Until approvals exist (A7), every request is denied, and "always" is
-// never chosen.
-func TestPermissionsAreDeniedOnceByDefault(t *testing.T) {
-	h := newHarness(t)
-	_, rec := h.run("scenario:permission count=2")
-	h.sender.waitEnds(t, 1)
-	sent, _ := h.sender.snapshot()
-	var answers []string
-	for _, e := range sent {
-		if e.Kind == executor.KindApprovalAsked && !slices.Equal(e.Approval.Options, []string{"allow_once", "allow_always", "reject_once"}) {
-			t.Fatalf("asked = %+v", e.Approval)
-		}
-		if e.Kind == executor.KindApprovalAnswered {
-			answers = append(answers, e.Approval.Decision+"/"+e.Approval.By)
-		}
-	}
-	if !slices.Equal(answers, []string{"deny/policy", "deny/policy"}) {
-		t.Fatalf("answers = %v", answers)
-	}
-	last := sent[len(sent)-1]
-	if last.Message == nil || last.Message.Text != "outcomes=selected:reject,selected:reject" {
-		t.Fatalf("last = %+v", last)
-	}
-	if rec.End.Outcome != executor.OutcomeSucceeded {
-		t.Fatalf("end = %+v", rec.End)
-	}
-}
-
-type alwaysAllow struct{}
-
-func (alwaysAllow) Decide(_ context.Context, req executor.PermissionRequest) executor.Decision {
-	for _, o := range req.Options {
-		if o.Kind == "allow_always" {
-			return executor.Decision{OptionID: o.ID, By: "test"}
-		}
-	}
-	return executor.Decision{}
-}
-
-// v1 answers "this once" only: an approver choosing "always" is answered
-// as cancelled.
-func TestAllowAlwaysIsNeverSent(t *testing.T) {
-	h := newHarness(t, func(h *harness) { h.cfg.Approver = alwaysAllow{} })
-	_, rec := h.run("scenario:permission count=1")
-	h.sender.waitEnds(t, 1)
-	sent, _ := h.sender.snapshot()
-	last := sent[len(sent)-1]
-	if last.Message == nil || last.Message.Text != "outcomes=cancelled" {
-		t.Fatalf("last = %+v", last)
-	}
-	if rec.End.Outcome != executor.OutcomeFailed || rec.End.AgentStopReason != "cancelled" {
-		t.Fatalf("end = %+v", rec.End)
 	}
 }
 

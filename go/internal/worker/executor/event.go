@@ -97,16 +97,29 @@ type Message struct {
 	Truncated bool   `json:"truncated,omitempty"`
 }
 
-// Approval is a permission request, or the answer to one.
+// Approval is a permission request (approval_asked), or the answer to one
+// (approval_answered). See approvals.go.
 type Approval struct {
-	ToolCallID string   `json:"tool_call_id"`
+	// ID names the request, "appr_...", in both events. It is chosen when
+	// the agent asks, so a resend is recognised.
+	ID         string   `json:"id,omitempty"`
+	ToolCallID string   `json:"tool_call_id,omitempty"`
 	Title      string   `json:"title,omitempty"`
 	Kind       string   `json:"kind,omitempty"`
 	Paths      []string `json:"paths,omitempty"`
-	Options    []string `json:"options,omitempty"`
-	// Decision is allow, deny or cancelled, in the answer only.
+	// Options are the option kinds the agent offered, as it sent them.
+	Options []string `json:"options,omitempty"`
+	// Expires is how long after asking the worker denies the request on
+	// its own (approval_asked only).
+	Expires time.Duration `json:"expires,omitempty"`
+	// Decision is the answer: DecisionAllow, DecisionDeny,
+	// DecisionExpired, DecisionCancelled, or DecisionTooLate for a
+	// person's decision that came after the request was answered
+	// (approval_answered only).
 	Decision string `json:"decision,omitempty"`
-	By       string `json:"by,omitempty"`
+	// By is ByPolicy, or the account whose decision was applied (or came
+	// too late). Empty for an expired or cancelled request.
+	By string `json:"by,omitempty"`
 }
 
 // Gap stands for events the buffer dropped. It covers Seq..Through.

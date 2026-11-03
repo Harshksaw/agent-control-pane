@@ -14,7 +14,13 @@
 //     worker owns its PID and its containment, and talks ACP to it over
 //     stdio with github.com/caelis-labs/acp-go-sdk (design §12);
 //   - pins the session mode and checks the agent reports it back
-//     (design §6);
+//     (design §6), and keeps a repository's own agent settings out, or
+//     refuses the repository where the adapter cannot be told to ignore
+//     them (AgentSpec.SessionMeta, RefuseRepoPaths);
+//   - decides every permission request the agent makes by the run's
+//     approval policy, on this host's resolved paths, and sends the ones
+//     it cannot place to a person, with one expiry rule (approvals.go,
+//     design §6);
 //   - turns session updates into seq-numbered events, fsynced to a bounded
 //     on-disk buffer before the sender sees them; at the bound, the oldest
 //     tool progress folds into gap events that cover their seq range;
