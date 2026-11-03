@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -82,8 +83,12 @@ func TestLoadConfigManagedRuns(t *testing.T) {
 	if err != nil || cfg.ExecutionsDir != "/srv/executions" {
 		t.Fatalf("RO_EXECUTIONS_DIR: %q, %v", cfg.ExecutionsDir, err)
 	}
-	if _, err := load(map[string]string{"RO_EXECUTIONS_DIR": "executions"}); err == nil {
+	if _, err := load(map[string]string{"RO_MANAGED_RUNS": "on", "RO_EXECUTIONS_DIR": "executions"}); err == nil {
 		t.Fatal("a relative RO_EXECUTIONS_DIR was accepted")
+	}
+	// With supervised runs off nothing uses it, and the worker starts.
+	if _, err := load(map[string]string{"RO_EXECUTIONS_DIR": "executions"}); err != nil {
+		t.Fatalf("a relative RO_EXECUTIONS_DIR with runs off: %v", err)
 	}
 }
 
@@ -191,8 +196,15 @@ func TestRefusedCredentialStopsRunsAsRevoked(t *testing.T) {
 // the worker's credential; without one nothing is built.
 func TestOpenRunsRefusesAnExecutionsDirNextToTheCredential(t *testing.T) {
 	state := t.TempDir()
-	for _, dir := range []string{"", state, filepath.Join(state, "executions"), filepath.Dir(state)} {
-		cfg := daemon.Config{StateDir: state, ExecutionsDir: dir, RunsDir: "/var/lib/remote-orchestrator/runs"}
+	// A symlink to the state directory: the same folder by another name.
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(state, link); err != nil {
+		t.Fatal(err)
+	}
+	runs := filepath.Join(t.TempDir(), "runs")
+	for _, dir := range []string{"", state, filepath.Join(state, "executions"), filepath.Dir(state),
+		filepath.Join(link, "not", "made", "yet"), runs, filepath.Join(runs, "executions")} {
+		cfg := daemon.Config{StateDir: state, ExecutionsDir: dir, RunsDir: runs}
 		if _, err := daemon.OpenRunsForTest(context.Background(), cfg, "inst_x", quietLog()); err == nil ||
 			(dir != "" && !strings.Contains(err.Error(), "overlap")) {
 			t.Errorf("executions dir %q: err = %v", dir, err)

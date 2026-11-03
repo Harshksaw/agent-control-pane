@@ -231,7 +231,10 @@ type fakeQueue struct {
 	took   []*workerv1.WorkerMessage
 	calls  int
 	refuse func(n int, m *workerv1.WorkerMessage) bool
-	ended  chan struct{}
+	// ended is closed at the first end report; a test that must see one
+	// alone checks what the queue took.
+	ended     chan struct{}
+	endedOnce sync.Once
 }
 
 func (q *fakeQueue) send(m *workerv1.WorkerMessage) bool {
@@ -243,7 +246,7 @@ func (q *fakeQueue) send(m *workerv1.WorkerMessage) bool {
 	}
 	q.took = append(q.took, m)
 	if m.GetExecutionEnded() != nil {
-		close(q.ended)
+		q.endedOnce.Do(func() { close(q.ended) })
 	}
 	return true
 }
@@ -374,9 +377,7 @@ func TestRunUserAndBusyPassThrough(t *testing.T) {
 	e.b.Connected(nil, q.send)
 	id := ids.New(ids.Execution)
 	e.b.Handle(dispatch(id, e.repo, "scenario:wait file="+filepath.Join(t.TempDir(), "never")))
-	if !e.b.Busy() {
-		t.Fatal("not busy with an execution running")
-	}
+	waitFor(t, e.b.Busy)
 	e.b.Handle(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ExecutionCancel{ExecutionCancel: &executionv1.ExecutionCancel{ExecutionId: id}}})
 	e.wait(id)
 	if e.b.Busy() {

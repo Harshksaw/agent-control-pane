@@ -158,11 +158,15 @@ func LoadConfig(e *config.Env) (Config, error) {
 		ManagedRuns:     e.String("RO_MANAGED_RUNS", "off") == "on",
 		ExecutionsDir:   e.String("RO_EXECUTIONS_DIR", ""),
 	}
-	if c.ExecutionsDir != "" && !filepath.IsAbs(c.ExecutionsDir) {
-		return c, fmt.Errorf("RO_EXECUTIONS_DIR %q is relative; it must be an absolute path", c.ExecutionsDir)
-	}
-	if c.ExecutionsDir == "" && c.ManagedRuns {
-		c.ExecutionsDir = defaultExecutionsDir(e.String("XDG_DATA_HOME", ""))
+	// Only supervised runs use it: a worker with them off starts whatever
+	// it says.
+	if c.ManagedRuns {
+		if c.ExecutionsDir != "" && !filepath.IsAbs(c.ExecutionsDir) {
+			return c, fmt.Errorf("RO_EXECUTIONS_DIR %q is relative; it must be an absolute path", c.ExecutionsDir)
+		}
+		if c.ExecutionsDir == "" {
+			c.ExecutionsDir = defaultExecutionsDir(e.String("XDG_DATA_HOME", ""))
+		}
 	}
 	c.Session = session.Config{
 		Agent:       e.String("RO_AGENT", "claude-code"),

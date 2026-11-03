@@ -12,17 +12,24 @@
 //     what it has from the acknowledged seq) or unknown (Forget: stopped,
 //     its worktree kept, released once ended, never reported);
 //   - answers each ExecutionDispatch with ExecutionAccepted or a typed
-//     ExecutionRefused, and applies acks, end_recorded and cancels.
+//     ExecutionRefused, or not at all for an execution it may not report
+//     on (D-063), and applies acks, end_recorded and cancels.
 //
 // An execution's events and end report go out only once the execution is
-// taken up on the current connection, by an answer or a dispatch. On each
-// connection the bridge forwards an execution's seqs strictly in order from
-// where it was taken up: an event the queue refuses stalls the execution,
-// which is replayed from its acknowledged seq shortly after, and seqs the
-// connection already carries are not sent twice. Nothing it does blocks:
-// the executor calls the Sender from its pumps, and the connection calls
-// Handle from its read loop. The bridge never calls into the executor
-// while holding its own lock, so it cannot deadlock with the executor's.
+// taken up on the current connection, by an answer or an acceptance. On
+// each connection the bridge forwards an execution's seqs strictly in order
+// from where it was taken up: an event the queue refuses stalls the
+// execution, which is replayed from its acknowledged seq shortly after, and
+// seqs the connection already carries are not sent twice. Each acceptance
+// takes the execution up again after it, so its events always follow it.
+//
+// The connection's read loop only queues what the control plane sends:
+// one goroutine per bridge applies it, and the retries, in order. Applying
+// may wait on the executor (fsyncs, git, a containment release bounded by
+// its ReleaseTimeout), but never holds up the read loop, nor the
+// executor's pumps, which call the Sender. The bridge never calls into the
+// executor while holding its own lock, so it cannot deadlock with the
+// executor's.
 package runbridge
 
 import (
@@ -51,7 +58,8 @@ type Options struct {
 	// refused reply or HeldExecutions is sent again. Zero is DefaultRetry.
 	Retry time.Duration
 	// AfterFunc runs f in its own goroutine after d and returns what stops
-	// it; nil is time.AfterFunc. For tests.
+	// it; nil is time.AfterFunc. It must not run f before returning. For
+	// tests.
 	AfterFunc func(d time.Duration, f func()) (stop func() bool)
 }
 
@@ -67,8 +75,8 @@ type Bridge struct {
 	mu sync.Mutex
 	// send is the current connection's queue, nil between connections.
 	send func(*workerv1.WorkerMessage) bool
-	// gen counts connections, and timers check it: one from an earlier
-	// connection does nothing.
+	// gen counts connections: work from an earlier one does not take an
+	// execution up on this one.
 	gen uint64
 	// heldSent is set once HeldExecutions is queued: nothing else goes
 	// before it.
@@ -77,6 +85,15 @@ type Bridge struct {
 	streams map[string]*stream
 	// timers are the current connection's pending retries, by key.
 	timers map[string]*timer
+
+	// The work queue: what the control plane sent, and retries, applied
+	// in order by run.
+	qmu      sync.Mutex
+	queue    []func()
+	wake     chan struct{}
+	quit     chan struct{}
+	quitOnce sync.Once
+	done     chan struct{}
 }
 
 // timer is one pending retry. A retry that fires runs only while it is
@@ -102,6 +119,9 @@ type stream struct {
 	// endOnly marks an execution another instance accepted: the control
 	// plane takes only its end report from this one.
 	endOnly bool
+	// endSent is set once the end report went out since the execution was
+	// last taken up: a rewind's repeat of it is not sent again.
+	endSent bool
 }
 
 // Open builds the executor on cfg with the bridge as its Sender. cfg.Sender
@@ -116,15 +136,20 @@ func Open(cfg executor.Config, o Options) (*Bridge, error) {
 	if o.AfterFunc == nil {
 		o.AfterFunc = func(d time.Duration, f func()) func() bool { return time.AfterFunc(d, f).Stop }
 	}
-	b := &Bridge{instance: cfg.InstanceID, log: o.Log.With("component", "runbridge"), retry: o.Retry, after: o.AfterFunc}
+	b := &Bridge{
+		instance: cfg.InstanceID, log: o.Log.With("component", "runbridge"), retry: o.Retry, after: o.AfterFunc,
+		streams: map[string]*stream{}, timers: map[string]*timer{},
+		wake: make(chan struct{}, 1), quit: make(chan struct{}), done: make(chan struct{}),
+	}
 	cfg.Sender = b
 	ex, err := executor.New(cfg)
 	if err != nil {
 		return nil, err
 	}
-	// Before any connection, so before anything reads it but the Sender,
-	// which never does.
+	// Before any connection and before run, so before anything reads it
+	// but the Sender, which never does.
 	b.ex = ex
+	go b.run()
 	return b, nil
 }
 
@@ -141,20 +166,66 @@ func (b *Bridge) Busy() bool { return b.ex.Busy() }
 
 // Shutdown stops every execution for reason (StopRevoked on the exit-3
 // path, F11) and waits until each has ended and its end is recorded.
+// Control plane messages not applied yet are dropped: the control plane
+// sends them again after the next start's hello.
 func (b *Bridge) Shutdown(reason executor.StopReason) error {
 	b.mu.Lock()
 	b.resetLocked()
 	b.mu.Unlock()
+	b.quitOnce.Do(func() { close(b.quit) })
+	<-b.done
 	return b.ex.Shutdown(reason)
 }
 
 // Close is Shutdown for the worker's own shutdown.
 func (b *Bridge) Close() error { return b.Shutdown(executor.StopWorkerShutdown) }
 
+// ---- the work queue -----------------------------------------------------
+
+// enqueue adds f to the work queue. It never blocks.
+func (b *Bridge) enqueue(f func()) {
+	b.qmu.Lock()
+	b.queue = append(b.queue, f)
+	b.qmu.Unlock()
+	select {
+	case b.wake <- struct{}{}:
+	default:
+	}
+}
+
+// run applies the work queue in order until Shutdown.
+func (b *Bridge) run() {
+	defer close(b.done)
+	for {
+		select {
+		case <-b.quit:
+			return
+		case <-b.wake:
+		}
+		for {
+			b.qmu.Lock()
+			if len(b.queue) == 0 {
+				b.qmu.Unlock()
+				break
+			}
+			f := b.queue[0]
+			b.queue[0] = nil
+			b.queue = b.queue[1:]
+			b.qmu.Unlock()
+			select {
+			case <-b.quit:
+				return
+			default:
+			}
+			f()
+		}
+	}
+}
+
 // ---- connection.Hooks ---------------------------------------------------
 
 // Connected sends HeldExecutions. Nothing is taken up yet: the control
-// plane's answer, or a dispatch, does that.
+// plane's answer, or an acceptance, does that.
 func (b *Bridge) Connected(_ []string, send func(*workerv1.WorkerMessage) bool) {
 	held := b.held()
 	b.mu.Lock()
@@ -211,8 +282,8 @@ func (b *Bridge) sendLocked(msg *workerv1.WorkerMessage) bool {
 	return b.send(msg)
 }
 
-// scheduleLocked runs f after the retry delay, once per key, unless the
-// connection changes first.
+// scheduleLocked queues f on the work queue after the retry delay, once
+// per key, unless the connection changes or the retry is cancelled first.
 func (b *Bridge) scheduleLocked(key string, f func()) {
 	if _, ok := b.timers[key]; ok {
 		return
@@ -229,7 +300,7 @@ func (b *Bridge) scheduleLocked(key string, f func()) {
 		}
 		delete(b.timers, key)
 		b.mu.Unlock()
-		f()
+		b.enqueue(f)
 	})
 	b.timers[key] = t
 }
@@ -242,21 +313,27 @@ func (b *Bridge) cancelLocked(key string) {
 	}
 }
 
-// Handle applies one execution message from the control plane. It is
-// called from the connection's read loop, between Connected and
-// Disconnected.
+// Handle queues one execution message from the control plane, to be
+// applied in order. It is called from the connection's read loop, between
+// Connected and Disconnected, and never blocks.
 func (b *Bridge) Handle(msg *workerv1.ControlPlaneMessage) {
 	b.mu.Lock()
 	gen := b.gen
 	b.mu.Unlock()
+	b.enqueue(func() { b.apply(msg, gen) })
+}
+
+// apply applies one message from connection gen.
+func (b *Bridge) apply(msg *workerv1.ControlPlaneMessage, gen uint64) {
 	switch body := msg.GetBody().(type) {
 	case *workerv1.ControlPlaneMessage_ExecutionDispatch:
 		b.dispatch(body.ExecutionDispatch, gen)
 	case *workerv1.ControlPlaneMessage_HeldExecutionsReply:
 		for _, a := range body.HeldExecutionsReply.GetAnswers() {
-			b.answer(a)
+			b.answer(a, gen)
 		}
 	case *workerv1.ControlPlaneMessage_ExecutionEventsAck:
+		// What the control plane stored holds whichever connection said so.
 		b.ack(body.ExecutionEventsAck)
 	case *workerv1.ControlPlaneMessage_ExecutionCancel:
 		id := body.ExecutionCancel.GetExecutionId()
@@ -283,9 +360,12 @@ func (b *Bridge) logErr(what, id string, err error) {
 	}
 }
 
-// dispatch runs a dispatch through the executor and answers it. A
-// dispatch accepted on this connection is taken up from its acknowledged
-// seq once the acceptance is queued, so its events never precede it.
+// dispatch runs a dispatch through the executor and answers it. Once the
+// acceptance is queued, the execution is taken up again from its
+// acknowledged seq, even if it already was on this connection (by an
+// answer, or an earlier acceptance): whatever went out before the
+// acceptance goes out again after it, and the control plane ignores the
+// identical repeats.
 func (b *Bridge) dispatch(m *executionv1.ExecutionDispatch, gen uint64) {
 	id := m.GetExecutionId()
 	d, rf := fromDispatch(m)
@@ -306,7 +386,16 @@ func (b *Bridge) dispatch(m *executionv1.ExecutionDispatch, gen uint64) {
 	b.mu.Unlock()
 
 	r := b.ex.Dispatch(d)
-	if r.Refused != "" {
+	switch {
+	case r.NoAnswer:
+		b.mu.Lock()
+		if !known && b.streams[id] == st {
+			delete(b.streams, id)
+		}
+		b.mu.Unlock()
+		b.log.Warn("not answering a dispatch for an execution this worker may not report on (D-063)", "execution_id", id)
+		return
+	case r.Refused != "":
 		b.mu.Lock()
 		if !known && b.streams[id] == st {
 			delete(b.streams, id)
@@ -315,6 +404,8 @@ func (b *Bridge) dispatch(m *executionv1.ExecutionDispatch, gen uint64) {
 		b.refuse(m, gen, refusedReason(r.Reason), r.Refused)
 		return
 	}
+	// Read on the work queue, after every ack queued before this: the
+	// replay below starts here.
 	acked, err := b.ex.Acked(id)
 	if err != nil {
 		b.logErr("dispatch", id, err)
@@ -331,14 +422,9 @@ func (b *Bridge) dispatch(m *executionv1.ExecutionDispatch, gen uint64) {
 		b.mu.Unlock()
 		return
 	}
-	takeUp := st.mode == pending
-	if takeUp {
-		st.mode, st.next, st.endOnly = active, acked+1, r.InstanceID != b.instance
-	}
+	b.takeUpLocked(id, acked+1, r.InstanceID != b.instance)
 	b.mu.Unlock()
-	if takeUp {
-		b.logErr("dispatch", id, b.ex.Replay(id))
-	}
+	b.rewound(id, gen, "dispatch", b.ex.Replay(id))
 }
 
 func (b *Bridge) refuse(m *executionv1.ExecutionDispatch, gen uint64, reason executionv1.ExecutionRefused_Reason, detail string) {
@@ -355,8 +441,12 @@ func (b *Bridge) refuse(m *executionv1.ExecutionDispatch, gen uint64, reason exe
 }
 
 // answer applies the control plane's answer for one held execution
-// (design §4, step 3).
-func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer) {
+// (design §4, step 3). An answer from an earlier connection is dropped:
+// the control plane answers the current one's HeldExecutions again.
+func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer, gen uint64) {
+	if !b.current(gen) {
+		return
+	}
 	id := a.GetExecutionId()
 	switch a.GetAction() {
 	case executionv1.HeldExecutionsReply_ACTION_CONTINUE:
@@ -370,8 +460,10 @@ func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer) {
 			b.log.Warn("the control plane holds less than it acknowledged before; resending from the acknowledged seq",
 				"execution_id", id, "last_contiguous_seq", lc, "acked_seq", acked)
 		}
-		b.takeUp(id, max(lc, acked)+1, endOnly)
-		b.logErr("continue", id, b.ex.Resume(id, lc))
+		if !b.takeUp(id, gen, max(lc, acked)+1, endOnly) {
+			return
+		}
+		b.rewound(id, gen, "continue", b.ex.Resume(id, lc))
 	case executionv1.HeldExecutionsReply_ACTION_CANCEL:
 		if err := b.ex.Cancel(id); err != nil && !errors.Is(err, executor.ErrRecovering) {
 			b.logErr("cancel", id, err)
@@ -382,13 +474,21 @@ func (b *Bridge) answer(a *executionv1.HeldExecutionsReply_Answer) {
 			b.logErr("cancel", id, err)
 			return
 		}
-		b.takeUp(id, acked+1, endOnly)
-		b.logErr("cancel", id, b.ex.Replay(id))
+		if !b.takeUp(id, gen, acked+1, endOnly) {
+			return
+		}
+		b.rewound(id, gen, "cancel", b.ex.Replay(id))
 	case executionv1.HeldExecutionsReply_ACTION_UNKNOWN:
 		b.logErr("unknown", id, b.ex.Forget(id))
 	default:
 		b.log.Warn("ignoring an answer without an action", "execution_id", id, "action", a.GetAction().String())
 	}
+}
+
+func (b *Bridge) current(gen uint64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.gen == gen
 }
 
 // position is where an execution's stream starts on a new connection: the
@@ -405,20 +505,45 @@ func (b *Bridge) position(id string) (acked uint64, endOnly bool, err error) {
 	return acked, rec.InstanceID != b.instance, nil
 }
 
-// takeUp starts an execution's stream on this connection at seq next. The
-// caller then rewinds the executor (Resume or Replay), whose replay starts
-// at or before next.
-func (b *Bridge) takeUp(id string, next uint64, endOnly bool) {
+// takeUp starts an execution's stream on connection gen at seq next, and
+// says whether that connection is still the current one. The caller then
+// rewinds the executor (Resume or Replay), whose replay starts at or
+// before next.
+func (b *Bridge) takeUp(id string, gen, next uint64, endOnly bool) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.gen != gen {
+		return false
+	}
+	b.takeUpLocked(id, next, endOnly)
+	return true
+}
+
+func (b *Bridge) takeUpLocked(id string, next uint64, endOnly bool) {
 	st := b.streams[id]
 	if st == nil {
 		st = &stream{}
 		b.streams[id] = st
 	}
-	st.mode, st.next, st.endOnly = active, next, endOnly
+	st.mode, st.next, st.endOnly, st.endSent = active, next, endOnly, false
 	// The rewind that follows replays whatever a stall held back.
 	b.cancelLocked("stall/" + id)
+}
+
+// rewound handles the result of the rewind that follows a take-up. A
+// rewind that failed (its ack could not be written) did not happen: the
+// execution is stalled, and the retry replays it.
+func (b *Bridge) rewound(id string, gen uint64, what string, err error) {
+	if err == nil || errors.Is(err, executor.ErrUnknownExecution) {
+		b.logErr(what, id, err)
+		return
+	}
+	b.log.Warn("cannot rewind an execution; retrying", "message", what, "execution_id", id, "err", err, "retry_in", b.retry)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if st := b.streams[id]; b.gen == gen && st != nil {
+		b.stallLocked(id, st)
+	}
 }
 
 func (b *Bridge) ack(a *executionv1.ExecutionEventsAck) {
@@ -453,25 +578,29 @@ func (b *Bridge) SendEvent(id string, ev executor.Event) {
 }
 
 // SendEnded forwards the end report of an execution taken up on this
-// connection, once every event up to it went out on it.
+// connection, once every event up to it went out on it, and once per
+// take-up.
 func (b *Bridge) SendEnded(id string, end executor.EndReport) {
 	msg := endedMessage(id, end)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	st := b.streams[id]
-	if st == nil || st.mode != active || (!st.endOnly && st.next <= end.LastSeq) {
+	if st == nil || st.mode != active || st.endSent || (!st.endOnly && st.next <= end.LastSeq) {
 		return
 	}
 	if !b.sendLocked(msg) {
 		b.stallLocked(id, st)
+		return
 	}
+	st.endSent = true
 }
 
 // stallLocked stops sending the execution's events until the retry, which
 // replays them from the acknowledged seq.
 func (b *Bridge) stallLocked(id string, st *stream) {
 	st.mode = stalled
-	b.log.Warn("the connection's queue is full; replaying the execution's events shortly", "execution_id", id, "next_seq", st.next, "retry_in", b.retry)
+	gen := b.gen
+	b.log.Warn("cannot send an execution's events now; replaying them shortly", "execution_id", id, "next_seq", st.next, "retry_in", b.retry)
 	b.scheduleLocked("stall/"+id, func() {
 		b.mu.Lock()
 		resume := b.streams[id] == st && st.mode == stalled
@@ -480,7 +609,7 @@ func (b *Bridge) stallLocked(id string, st *stream) {
 		}
 		b.mu.Unlock()
 		if resume {
-			b.logErr("replay", id, b.ex.Replay(id))
+			b.rewound(id, gen, "replay", b.ex.Replay(id))
 		}
 	})
 }

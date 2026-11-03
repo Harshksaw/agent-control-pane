@@ -64,13 +64,15 @@ func mockAgents(t *testing.T) executor.AgentResolver {
 type env struct {
 	t    *testing.T
 	repo string
+	cfg  executor.Config
+	opts runbridge.Options
 	b    *runbridge.Bridge
 }
 
 func newEnv(t *testing.T, o runbridge.Options) *env {
 	t.Helper()
 	e := &env{t: t, repo: gittest.NewRepo(t)}
-	cfg := executor.Config{
+	e.cfg = executor.Config{
 		StateDir:      t.TempDir(),
 		WorkspaceRoot: t.TempDir(),
 		InstanceID:    instanceID,
@@ -83,13 +85,30 @@ func newEnv(t *testing.T, o runbridge.Options) *env {
 	if o.Log == nil {
 		o.Log = quietLog()
 	}
-	b, err := runbridge.Open(cfg, o)
+	e.opts = o
+	e.open()
+	return e
+}
+
+func (e *env) open() {
+	e.t.Helper()
+	b, err := runbridge.Open(e.cfg, e.opts)
 	if err != nil {
-		t.Fatal(err)
+		e.t.Fatal(err)
 	}
 	e.b = b
-	t.Cleanup(func() { _ = b.Close() })
-	return e
+	e.t.Cleanup(func() { _ = b.Close() })
+}
+
+// restartAs closes the bridge and opens a new one on the same state, as a
+// worker process restarted with a new instance id does.
+func (e *env) restartAs(instance string) {
+	e.t.Helper()
+	if err := e.b.Close(); err != nil {
+		e.t.Fatal(err)
+	}
+	e.cfg.InstanceID = instance
+	e.open()
 }
 
 func (e *env) ex() *executor.Executor { return e.b.Executor() }

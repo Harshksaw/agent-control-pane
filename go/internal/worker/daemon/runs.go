@@ -58,6 +58,9 @@ func openRuns(ctx context.Context, cfg Config, instanceID string, log *slog.Logg
 	if overlaps(root, cfg.StateDir) {
 		return nil, fmt.Errorf("RO_EXECUTIONS_DIR %s and the state directory %s overlap: an agent can read what is next to its worktree, and the state directory holds the worker's credential", root, cfg.StateDir)
 	}
+	if cfg.RunsDir != "" && overlaps(root, cfg.RunsDir) {
+		return nil, fmt.Errorf("RO_EXECUTIONS_DIR %s and RO_RUNS_DIR %s overlap: the run user's clones and the worker's own worktrees must stay apart (D-049)", root, cfg.RunsDir)
+	}
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return nil, fmt.Errorf("create the executions folder: %w", err)
 	}
@@ -104,12 +107,34 @@ func startRuns(ctx context.Context, cfg Config, instanceID string, log *slog.Log
 	return runs
 }
 
-// overlaps reports whether either folder is the other or inside it.
+// overlaps reports whether either folder is the other or inside it, once
+// symlinks in the part of each path that exists are resolved.
 func overlaps(a, b string) bool {
 	in := func(dir, parent string) bool {
 		rel, err := filepath.Rel(parent, dir)
 		return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 	}
-	a, b = filepath.Clean(a), filepath.Clean(b)
+	a, b = resolved(a), resolved(b)
 	return in(a, b) || in(b, a)
+}
+
+// resolved is path, absolute and clean, with the symlinks of its deepest
+// existing ancestor resolved: the folder it is, or will be once made.
+func resolved(path string) string {
+	p, err := filepath.Abs(path)
+	if err != nil {
+		return filepath.Clean(path)
+	}
+	var rest []string
+	for {
+		if r, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Clean(path)
+		}
+		rest = append([]string{filepath.Base(p)}, rest...)
+		p = parent
+	}
 }

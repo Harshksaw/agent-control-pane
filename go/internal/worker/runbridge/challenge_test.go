@@ -1,0 +1,307 @@
+//go:build unix
+
+package runbridge_test
+
+import (
+	"os"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/runbridge"
+)
+
+// manualTimers is an AfterFunc whose retries fire only when the test says,
+// and that counts the retries stopped.
+type manualTimers struct {
+	fired   chan func()
+	stopped atomic.Int32
+}
+
+func newManualTimers() *manualTimers { return &manualTimers{fired: make(chan func(), 16)} }
+
+func (m *manualTimers) after(_ time.Duration, f func()) func() bool {
+	m.fired <- f
+	return func() bool { m.stopped.Add(1); return true }
+}
+
+// next waits for the next retry to be scheduled and returns what fires it.
+func (m *manualTimers) next(t *testing.T) func() {
+	t.Helper()
+	select {
+	case f := <-m.fired:
+		return f
+	case <-time.After(30 * time.Second):
+		t.Fatal("no retry was scheduled")
+		return nil
+	}
+}
+
+func waitEnded(t *testing.T, q *fakeQueue) {
+	t.Helper()
+	select {
+	case <-q.ended:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("no end; the queue took %d messages", len(q.snapshot()))
+	}
+}
+
+// M1. The acceptance was lost on the first connection, so the control
+// plane both answers continue and re-sends the dispatch on the next. The
+// continue's events may go out before the acceptance; the acceptance is
+// then followed by the whole stream again, from the acknowledged seq.
+func TestAcceptanceIsFollowedByTheWholeStream(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	cp, c := e.connect()
+	c.held(t)
+	id := ids.New(ids.Execution)
+	c.send(dispatch(id, e.repo, "scenario:tool"))
+	c.recv(t)
+	_, end := c.stream(t, id, 1)
+	c.drop()
+
+	c2 := cp.next(t)
+	c2.held(t)
+	c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 0))
+	c2.stream(t, id, 1) // [held event ... end], no acceptance yet
+	c2.send(dispatch(id, e.repo, "scenario:tool"))
+	if m := c2.recv(t); m.GetExecutionAccepted() == nil {
+		t.Fatalf("got %v, want the acceptance", m)
+	}
+	_, end2 := c2.stream(t, id, 1)
+	if end2.GetLastSeq() != end.GetLastSeq() {
+		t.Fatalf("end after the acceptance = %v", end2)
+	}
+}
+
+// Each acceptance replays the execution, which may repeat what its pump
+// had just sent: on one take-up each seq, and the end, go out once.
+func TestEachSeqAndTheEndGoOutOnce(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	for range 5 {
+		q := &fakeQueue{ended: make(chan struct{})}
+		e.b.Connected(nil, q.send)
+		id := ids.New(ids.Execution)
+		e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+		waitEnded(t, q)
+		time.Sleep(100 * time.Millisecond)
+		took := q.snapshot()
+		checkContiguous(t, took, id)
+		// The pump's repeat of the end, as a rewind racing it makes, is
+		// not sent twice.
+		e.b.SendEnded(id, executor.EndReport{LastSeq: took[len(took)-1].GetExecutionEnded().GetLastSeq()})
+		if n := len(q.snapshot()); n != len(took) {
+			t.Fatalf("the end went out again: %d messages, then %d", len(took), n)
+		}
+		e.b.Disconnected()
+	}
+}
+
+// M2. A dispatch for an execution the control plane answered unknown for
+// gets no answer, while it is still stopping and after (D-063).
+func TestDispatchOfAForgottenExecutionIsNotAnswered(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	cp, c := e.connect()
+	c.held(t)
+	id := startWaiting(t, e, c)
+	c.drop()
+	c2 := cp.next(t)
+	c2.held(t)
+	c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_UNKNOWN, 0))
+	c2.send(dispatch(id, e.repo, "scenario:tool"))
+	c2.quiet(t)
+	e.wait(id)
+	c2.send(dispatch(id, e.repo, "scenario:tool"))
+	c2.quiet(t)
+}
+
+// M4. A restarted worker (a new instance) sends only the end report of an
+// execution the earlier instance accepted: the control plane takes no
+// event from it.
+func TestAnotherInstanceSendsOnlyTheEnd(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+	waitEnded(t, q)
+	e.b.Disconnected()
+
+	e.restartAs("inst_b")
+	q2 := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q2.send)
+	e.b.Handle(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 0))
+	waitEnded(t, q2)
+	time.Sleep(100 * time.Millisecond)
+	took := q2.snapshot()
+	held := took[0].GetHeldExecutions().GetExecutions()
+	if len(held) != 1 || held[0].GetExecutionId() != id || len(took) != 2 || took[1].GetExecutionEnded() == nil {
+		t.Fatalf("the new instance sent %v, want HeldExecutions and the end alone", took)
+	}
+	e.b.Disconnected()
+}
+
+// M4. The end report never goes before every event up to it.
+func TestEndNeverGoesBeforeItsEvents(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:wait file="+filepath.Join(t.TempDir(), "never")))
+	waitFor(t, func() bool { return len(q.snapshot()) >= 4 }) // held, accepted, started, tool call
+	e.b.SendEnded(id, executor.EndReport{LastSeq: 100})
+	time.Sleep(50 * time.Millisecond)
+	for _, m := range q.snapshot() {
+		if m.GetExecutionEnded() != nil {
+			t.Fatalf("an end with last seq 100 went after seq %d", len(q.snapshot())-2)
+		}
+	}
+	e.b.Disconnected()
+}
+
+// M4. Nothing goes before HeldExecutions: a dispatch that arrives while
+// the queue refused it is answered only after the HeldExecutions retry.
+func TestNothingPrecedesHeldExecutions(t *testing.T) {
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	refusedHeld := false
+	q := &fakeQueue{ended: make(chan struct{}), refuse: func(_ int, m *workerv1.WorkerMessage) bool {
+		if m.GetHeldExecutions() != nil && !refusedHeld {
+			refusedHeld = true
+			return true
+		}
+		return false
+	}}
+	e.b.Connected(nil, q.send)
+	fireHeld := timers.next(t)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+	fireDispatch := timers.next(t)
+	if took := q.snapshot(); len(took) != 0 {
+		t.Fatalf("sent before HeldExecutions: %v", took)
+	}
+	fireHeld()
+	waitFor(t, func() bool { return len(q.snapshot()) == 1 })
+	fireDispatch()
+	waitEnded(t, q)
+	checkContiguous(t, q.snapshot(), id)
+	e.b.Disconnected()
+}
+
+// M4. Events emitted while the acceptance is held back (the queue refused
+// it) are sent after it.
+func TestEventsHeldBackBeforeTheAcceptanceFollowIt(t *testing.T) {
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	refused := false
+	q := &fakeQueue{ended: make(chan struct{}), refuse: func(_ int, m *workerv1.WorkerMessage) bool {
+		if m.GetExecutionAccepted() != nil && !refused {
+			refused = true
+			return true
+		}
+		return false
+	}}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+	fire := timers.next(t)
+	e.wait(id)
+	time.Sleep(100 * time.Millisecond)
+	if took := q.snapshot(); len(took) != 1 {
+		t.Fatalf("before the acceptance the queue took %v", took)
+	}
+	fire()
+	waitEnded(t, q)
+	checkContiguous(t, q.snapshot(), id)
+	e.b.Disconnected()
+}
+
+// M4. continue with a seq below what the control plane acknowledged
+// before resends from the acknowledged seq: the buffer no longer holds
+// what is below it.
+func TestContinueBelowTheAckResendsFromTheAck(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	cp, c := e.connect()
+	c.held(t)
+	id := ids.New(ids.Execution)
+	c.send(dispatch(id, e.repo, "scenario:flood count=10"))
+	c.recv(t)
+	_, end := c.stream(t, id, 1)
+	c.send(ack(id, 5, false))
+	waitFor(t, func() bool { a, _ := e.ex().Acked(id); return a == 5 })
+	c.drop()
+	c2 := cp.next(t)
+	c2.held(t)
+	c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 2))
+	evs, end2 := c2.stream(t, id, 6)
+	if uint64(len(evs)) != end.GetLastSeq()-5 || end2.GetLastSeq() != end.GetLastSeq() {
+		t.Fatalf("resent %d events up to %d", len(evs), end2.GetLastSeq())
+	}
+}
+
+// M4. Taking an execution up again cancels its pending stall retry: the
+// rewind that follows replays what the stall held back.
+func TestTakeUpCancelsTheStallRetry(t *testing.T) {
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	refused := false
+	q := &fakeQueue{ended: make(chan struct{}), refuse: func(_ int, m *workerv1.WorkerMessage) bool {
+		if ev := m.GetExecutionEvent(); ev != nil && ev.GetSeq() == 3 && !refused {
+			refused = true
+			return true
+		}
+		return false
+	}}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	m := dispatch(id, e.repo, "scenario:tool")
+	e.b.Handle(m)
+	timers.next(t) // the stall's retry, never fired
+	e.b.Handle(m)  // a repeat dispatch takes it up again
+	waitEnded(t, q)
+	if n := timers.stopped.Load(); n != 1 {
+		t.Fatalf("%d retries stopped, want the stall's", n)
+	}
+	e.b.Disconnected()
+}
+
+// L2. A rewind that fails (the ack cannot be written) stalls the
+// execution, and the retry replays it.
+func TestFailedRewindIsRetried(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes into a read-only folder")
+	}
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+	waitEnded(t, q)
+	e.b.Disconnected()
+
+	dir := filepath.Join(e.cfg.StateDir, "executions", id)
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+	q2 := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q2.send)
+	e.b.Handle(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 3))
+	fire := timers.next(t)
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	fire()
+	waitEnded(t, q2)
+	took := q2.snapshot()
+	if len(took) != 4 || took[1].GetExecutionEvent().GetSeq() != 4 || took[2].GetExecutionEvent().GetSeq() != 5 {
+		t.Fatalf("after the retry the queue took %v, want HeldExecutions, seqs 4 and 5, and the end", took)
+	}
+	e.b.Disconnected()
+}
