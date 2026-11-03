@@ -369,6 +369,16 @@ func (t *tx) DecideApprovalRequest(_ context.Context, rep store.Reporter, id str
 	return copyApproval(t.state.approvals[id]), nil
 }
 
+func (t *tx) ListSubjectEvents(_ context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+	var out []events.Event
+	for _, e := range t.state.events {
+		if e.SubjectKind == kind && e.SubjectID == subjectID {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (t *tx) CloseApprovalRequests(_ context.Context, executionID string, at time.Time) ([]approval.Request, error) {
 	if _, err := t.lockExecution(executionID); err != nil {
 		return nil, fmt.Errorf("close approval requests of %s: %w", executionID, err)

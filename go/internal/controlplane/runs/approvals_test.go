@@ -2,12 +2,14 @@ package runs_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 )
@@ -77,13 +79,16 @@ func TestDecisionsAreSentAgainUntilAnswered(t *testing.T) {
 	if sent, err := f.svc.Decide(ctx, apprID, f.account, "allow_once"); err != nil || sent {
 		t.Fatalf("decide while away: %v, %v", sent, err)
 	}
-	// A second, different click: recorded, but the worker applies the
-	// first that reaches it, so only that one is sent again.
-	if _, err := f.svc.Decide(ctx, apprID, f.account, "deny"); err != nil {
-		t.Fatal(err)
+	// Only the first decision counts: a different one is refused, the same
+	// one again records nothing.
+	if _, err := f.svc.Decide(ctx, apprID, f.account, "deny"); !errors.Is(err, runs.ErrAlreadyDecided) {
+		t.Fatalf("a different second click: err = %v, want ErrAlreadyDecided", err)
 	}
-	if n := countType(f.events(id), events.ExecutionApprovalDecisionRequested); n != 2 {
-		t.Fatalf("%d intents, want 2", n)
+	if sent, err := f.svc.Decide(ctx, apprID, f.account, "allow_once"); err != nil || sent {
+		t.Fatalf("the same click again: %v, %v", sent, err)
+	}
+	if n := countType(f.events(id), events.ExecutionApprovalDecisionRequested); n != 1 {
+		t.Fatalf("%d intents, want 1", n)
 	}
 
 	for range 2 {

@@ -574,7 +574,7 @@ a browser must come from the dashboard's origin. The full contract is
 | `GET /api/v1/runs/<run id>` | One run: its state, outcome and stop reason, isolation and its label, its execution (branch, termination, usage, diff summary, whether the worker was heard from lately) and its approval requests |
 | `GET /api/v1/runs/<run id>/events` | Its timeline, oldest first, a page at a time (`?cursor=`, `?limit=`). A `gap` stands for events the worker had to drop; `unknown` is an event of a kind this control plane does not know |
 | `POST /api/v1/runs/<run id>/cancel` | Ask it to stop. Safe to repeat. The run shows `stopping` until the worker reports the end |
-| `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. If the worker is offline it gets your answer when it is back. An answer that reaches it after the expiry shows as `too_late` in the timeline |
+| `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. If the worker is offline it gets your answer when it is back. Only your first answer counts: a different one afterwards is refused (`409 already_decided`). An answer that reaches the worker after the expiry shows as `too_late` in the timeline |
 
 For example, from a shell with your session token in `$TOKEN`:
 

@@ -42,6 +42,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ApprovalRequestInsertedPending":     testApprovalInsertedPending,
 	"ApprovalDecidedOnlyByRunsAccount":   testApprovalDecider,
 	"ApprovalRequestsClosedAsCancelled":  testApprovalsClosed,
+	"ApprovalWritesInsideAnEventsTx":     testApprovalWritesInEventTx,
 	"ExecutionAndApprovalReadsByAccount": testRunReadsScoped,
 	"UnendedExecutionsOfAWorker":         testUnendedExecutions,
 	"ExecutionLockOrdersItsEvents":       testExecutionLockOrdersItsEvents,
@@ -1026,6 +1027,53 @@ func testApprovalsClosed(t *testing.T, s store.Store) {
 	}
 	if _, err := closeAll(ids.New(ids.Execution)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown execution: err = %v, want ErrNotFound", err)
+	}
+}
+
+// The control plane records a worker's approval_asked and approval_answered
+// in the event's own transaction: a repeated request (ErrConflict) or an
+// answer to an answered one (ErrAlreadyDecided) must leave that
+// transaction usable, and the transaction sees its own ledger appends.
+func testApprovalWritesInEventTx(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	req := newApproval(t, f, t0)
+	if err := insertApproval(s, f.rep(accepting), req); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decideApproval(s, f.rep(accepting), req.ID, approval.OutcomeAllowed, approval.ByPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	intent := events.New(events.ExecutionApprovalDecisionRequested, events.SubjectExecution, f.exec.ID, t0.Add(time.Minute),
+		map[string]any{"approval_request_id": req.ID, "decision": "deny", "account_id": f.account.ID})
+	err := s.InTx(ctx, func(tx store.Tx) error {
+		if _, err := tx.AppendExecutionEvents(ctx, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, 1, "a")); err != nil {
+			return err
+		}
+		if err := tx.InsertApprovalRequest(ctx, f.rep(accepting), req); !errors.Is(err, store.ErrConflict) {
+			t.Errorf("repeat insert: err = %v, want ErrConflict", err)
+		}
+		if _, err := tx.DecideApprovalRequest(ctx, f.rep(accepting), req.ID, approval.OutcomeDenied, approval.ByPolicy(), t0); !errors.Is(err, approval.ErrAlreadyDecided) {
+			t.Errorf("answer an answered request: err = %v, want ErrAlreadyDecided", err)
+		}
+		if err := tx.AppendEvents(ctx, intent); err != nil {
+			return err
+		}
+		got, err := tx.ListSubjectEvents(ctx, events.SubjectExecution, f.exec.ID)
+		if err != nil {
+			return err
+		}
+		if len(got) != 2 || got[0].SubjectSeq != 1 || got[1].ID != intent.ID {
+			t.Errorf("the transaction sees %+v, want its own two appends", got)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("the transaction failed after the refused writes: %v", err)
+	}
+	if got := execEvents(t, s, f.exec.ID); len(got) != 2 {
+		t.Fatalf("committed %d events, want 2", len(got))
 	}
 }
 

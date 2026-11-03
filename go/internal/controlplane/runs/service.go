@@ -85,6 +85,9 @@ var (
 	// ErrNotPending: the approval request was already answered, or its
 	// execution has ended.
 	ErrNotPending = errors.New("the approval request is no longer pending")
+	// ErrAlreadyDecided: a different decision was already recorded for the
+	// request. The first one is what the worker gets.
+	ErrAlreadyDecided = errors.New("a different decision was already made for this approval request")
 )
 
 // Config tunes the service. Zero fields take the defaults below.
@@ -376,12 +379,28 @@ func (s *Service) undecided(ctx context.Context, e execution.Execution, run exec
 	if err != nil {
 		return nil, err
 	}
-	type intent struct {
-		choice  approval.Choice
-		account string
+	var msgs []*workerv1.ControlPlaneMessage
+	for _, in := range firstIntents(evts) {
+		if pending[in.approvalID] {
+			msgs = append(msgs, decisionMsg(e.ID, in.approvalID, in.choice, in.account))
+		}
 	}
-	first := map[string]intent{}
-	var order []string
+	return msgs, nil
+}
+
+// intent is a person's decision as the ledger recorded it.
+type intent struct {
+	approvalID string
+	choice     approval.Choice
+	account    string
+}
+
+// firstIntents returns the first decision intent recorded for each
+// approval request among evts, in ledger order. Only the first counts:
+// Decide refuses a different one, and it is the one sent to the worker.
+func firstIntents(evts []events.Event) []intent {
+	seen := map[string]bool{}
+	var out []intent
 	for _, ev := range evts {
 		if ev.Type != events.ExecutionApprovalDecisionRequested {
 			continue
@@ -390,20 +409,13 @@ func (s *Service) undecided(ctx context.Context, e execution.Execution, run exec
 		choice, _ := ev.Payload["decision"].(string)
 		account, _ := ev.Payload["account_id"].(string)
 		c, err := approval.ParseChoice(choice)
-		if !pending[id] || err != nil {
+		if err != nil || seen[id] {
 			continue
 		}
-		if _, ok := first[id]; ok {
-			continue // the first click is the one the worker applies
-		}
-		first[id] = intent{c, account}
-		order = append(order, id)
+		seen[id] = true
+		out = append(out, intent{id, c, account})
 	}
-	msgs := make([]*workerv1.ControlPlaneMessage, 0, len(order))
-	for _, id := range order {
-		msgs = append(msgs, decisionMsg(e.ID, id, first[id].choice, first[id].account))
-	}
-	return msgs, nil
+	return out
 }
 
 // redecideDue sends again the decisions the worker's queue refused, once
@@ -643,10 +655,13 @@ func (s *Service) Cancel(ctx context.Context, runID, accountID string) (RunView,
 // Decide records a person's answer to a pending approval request as an
 // intent in the ledger and sends it to the worker, which applies it only if
 // the request is still pending there; the worker's answer is the record
-// (design §6). It reports whether the decision reached the worker's queue.
-// One that did not is sent again: at the worker's next hello if it is
-// offline, at the next check if its queue was full. A decision the worker
-// gets after the request's expiry is recorded as too late.
+// (design §6). Only the first decision counts: a different one afterwards
+// is ErrAlreadyDecided and records nothing, and the same one again records
+// nothing and sends the first again. It reports whether the decision
+// reached the worker's queue. One that did not is sent again: at the
+// worker's next hello if it is offline, at the next check if its queue was
+// full. A decision the worker gets after the request's expiry is recorded
+// as too late.
 func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice string) (sent bool, err error) {
 	c, err := approval.ParseChoice(choice)
 	if err != nil {
@@ -664,9 +679,11 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 	if !req.Pending() || e.State == execution.StateEnded || req.TooLate(now) {
 		return false, ErrNotPending
 	}
+	first := intent{req.ID, c, accountID}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
 		// Under the execution's lock, like every event about it (see
 		// Cancel), and checked again there: it may have ended meanwhile.
+		// The lock also orders two clicks: the second sees the first.
 		locked, err := tx.GetExecutionForUpdate(ctx, e.ID)
 		if err != nil {
 			return err
@@ -674,16 +691,30 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 		if locked.State == execution.StateEnded {
 			return ErrNotPending
 		}
+		evts, err := tx.ListSubjectEvents(ctx, events.SubjectExecution, e.ID)
+		if err != nil {
+			return err
+		}
+		for _, in := range firstIntents(evts) {
+			if in.approvalID != req.ID {
+				continue
+			}
+			if in.choice != c {
+				return ErrAlreadyDecided
+			}
+			first = in // the same decision again: nothing new to record
+			return nil
+		}
 		return tx.AppendEvents(ctx, events.New(events.ExecutionApprovalDecisionRequested, events.SubjectExecution, e.ID, now,
 			map[string]any{"approval_request_id": req.ID, "decision": string(c), "account_id": accountID}))
 	})
-	if errors.Is(err, ErrNotPending) {
+	if errors.Is(err, ErrNotPending) || errors.Is(err, ErrAlreadyDecided) {
 		return false, err
 	}
 	if err != nil {
 		return false, fmt.Errorf("record approval decision: %w", err)
 	}
-	switch err := s.send(e.WorkerID, decisionMsg(e.ID, req.ID, c, accountID)); {
+	switch err := s.send(e.WorkerID, decisionMsg(e.ID, req.ID, first.choice, first.account)); {
 	case err == nil:
 		return true, nil
 	case !errors.Is(err, errOffline):

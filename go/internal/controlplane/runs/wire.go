@@ -205,19 +205,29 @@ func answer(a *executionv1.ApprovalAnswered) (o approval.Outcome, by approval.De
 	return "", approval.Decider{}, false
 }
 
-// request translates an ApprovalAsked into a pending request. Its times
-// are the worker's clock, for display; the worker enforces the expiry
-// itself. One without a valid approval id or a positive expiry is not a
+// request translates an ApprovalAsked, received at received on the control
+// plane's clock, into a pending request. The worker enforces the expiry on
+// its own clock; expires_at is the control plane's estimate of it, so it is
+// timed from received, never from the worker's asked_unix_ms: a worker
+// clock that is off would otherwise move it (Decide refuses a click after
+// it). asked_at is the worker's time, for display, but never later than
+// received. One without a valid approval id or a positive expiry is not a
 // request the store can hold.
 func request(m *executionv1.ApprovalAsked, received time.Time) (approval.Request, error) {
+	received = received.UTC()
 	asked := received
 	if ms := m.GetAskedUnixMs(); ms > 0 {
-		asked = time.UnixMilli(ms).UTC()
+		if w := time.UnixMilli(ms).UTC(); w.Before(received) {
+			asked = w
+		}
 	}
 	tc := m.GetToolCall()
 	call := approval.ToolCall{Title: tc.GetTitle(), Kind: approval.ToolKind(tc.GetKind()), Paths: slices.Clone(tc.GetPaths())}
 	expires := time.Duration(min(m.GetExpiresAfterMs(), uint64(24*time.Hour/time.Millisecond))) * time.Millisecond
-	return approval.NewRequest(m.GetApprovalId(), m.GetExecutionId(), call, asked, asked.Add(expires))
+	if expires <= 0 {
+		return approval.Request{}, fmt.Errorf("%w: no expiry", approval.ErrInvalidRequest)
+	}
+	return approval.NewRequest(m.GetApprovalId(), m.GetExecutionId(), call, asked, received.Add(expires))
 }
 
 // storedEvent translates one ExecutionEvent into the ledger entry the store

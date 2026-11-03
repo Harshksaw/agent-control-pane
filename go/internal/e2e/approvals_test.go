@@ -151,6 +151,14 @@ func TestApprovalDecidedWhileTheWorkerIsAway(t *testing.T) {
 	if r := s.get(v.Run.ID); len(r.Approvals) != 1 || !r.Approvals[0].Pending() {
 		t.Fatalf("the outage answered the request: %+v", r.Approvals)
 	}
+	// Only the first decision counts: a different one is refused, the same
+	// one again is taken (and records nothing new).
+	if code := u.call(http.MethodPost, "/api/v1/approvals/"+pending.ID, map[string]string{"decision": "deny"}, nil); code != http.StatusConflict {
+		t.Fatalf("a different decision = %d, want 409 already_decided", code)
+	}
+	if code := u.call(http.MethodPost, "/api/v1/approvals/"+pending.ID, map[string]string{"decision": "allow_once"}, nil); code != http.StatusAccepted {
+		t.Fatalf("the same decision again = %d, want 202", code)
+	}
 	s.proxy.Resume()
 	got := s.waitEnded(v.Run.ID)
 	if got.Run.Outcome != execution.OutcomeSucceeded || len(got.Approvals) != 1 ||

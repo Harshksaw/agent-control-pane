@@ -876,12 +876,13 @@ export interface paths {
          *     (30 minutes). delivered false means the worker was not connected or
          *     its queue was full: the decision is kept and sent again, after the
          *     worker's next hello or at the control plane's next check, for as
-         *     long as the request is pending. The first decision that reaches the
-         *     worker is the one applied; a later one, or one that arrives after
-         *     the expiry (the worker then denies the request, outcome expired),
-         *     shows in the run's timeline as approval_answered with outcome
-         *     too_late. Approvals are advisory on a worker's host: the agent
-         *     decides what it asks about.
+         *     long as the request is pending. Only the first decision counts: a
+         *     different one afterwards answers 409 already_decided, and the same
+         *     one again answers 202, records nothing new and sends the first
+         *     again. A decision that reaches the worker after the expiry (the
+         *     worker then denies the request, outcome expired) shows in the run's
+         *     timeline as approval_answered with outcome too_late. Approvals are
+         *     advisory on a worker's host: the agent decides what it asks about.
          */
         post: operations["decideApproval"];
         delete?: never;
@@ -1670,7 +1671,7 @@ export interface components {
             asked_at: string;
             /**
              * Format: date-time
-             * @description At expiry the worker denies it (outcome expired).
+             * @description When the control plane received the request plus the worker's expiry: the worker times the expiry itself, on its own clock, and then denies the request (outcome expired); a decision at or after expires_at is refused. asked_at is the worker's time, never later than receipt.
              */
             expires_at: string;
             /** @enum {string|null} */
@@ -3449,8 +3450,9 @@ export interface operations {
             };
             /**
              * @description code not_pending: the request was answered already (closed as
-             *     cancelled included), its expiry has passed, or its execution has
-             *     ended.
+             *     cancelled included), its expires_at has passed, or its execution
+             *     has ended. code already_decided: a different decision was made
+             *     for it first; that one stands.
              */
             409: {
                 headers: {

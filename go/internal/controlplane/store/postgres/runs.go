@@ -308,11 +308,20 @@ func (t *tx) InsertApprovalRequest(ctx context.Context, rep store.Reporter, r ap
 		return err
 	}
 	// The answer columns are left null: a request is always stored pending.
-	_, err := t.Exec(ctx, `
+	// A repeat does nothing rather than fail, so it does not abort the
+	// transaction it is part of (an event's).
+	tag, err := t.Exec(ctx, `
 		INSERT INTO approval_requests (id, execution_id, tool_title, tool_kind, paths, asked_at, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		ON CONFLICT (id) DO NOTHING`,
 		r.ID, r.ExecutionID, r.Call.Title, string(r.Call.Kind), texts(r.Call.Paths), r.AskedAt, r.ExpiresAt)
-	return insertErr("insert approval request", err)
+	if err != nil {
+		return insertErr("insert approval request", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("insert approval request %s: %w", r.ID, store.ErrConflict)
+	}
+	return nil
 }
 
 func (t *tx) DecideApprovalRequest(ctx context.Context, rep store.Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error) {
@@ -361,6 +370,15 @@ func (t *tx) DecideApprovalRequest(ctx context.Context, rep store.Reporter, id s
 		return r, fmt.Errorf("%w: %s: no pending request matched the update", approval.ErrAlreadyDecided, id)
 	}
 	return one(scanApproval, "get approval request")(t.Query(ctx, `SELECT `+approvalCols+` FROM approval_requests WHERE id = $1`, id))
+}
+
+func (t *tx) ListSubjectEvents(ctx context.Context, kind events.SubjectKind, subjectID string) ([]events.Event, error) {
+	rows, err := t.Query(ctx, `
+		SELECT `+eventCols+` FROM events WHERE subject_kind = $1 AND subject_id = $2 ORDER BY seq`, kind, subjectID)
+	if err != nil {
+		return nil, fmt.Errorf("list events: %w", err)
+	}
+	return pgx.CollectRows(rows, scanEvent)
 }
 
 func (t *tx) CloseApprovalRequests(ctx context.Context, executionID string, at time.Time) ([]approval.Request, error) {

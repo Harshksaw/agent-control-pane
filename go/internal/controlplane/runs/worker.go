@@ -491,18 +491,6 @@ func (s *Service) event(ctx context.Context, from gateway.Sender, m *executionv1
 		if len(ing.Accepted) == 0 {
 			return nil
 		}
-		if before.State == execution.StateEnded {
-			// The events an end stored ahead of them was waiting for: once
-			// they are all here, close what they left unanswered.
-			s.mu.Lock()
-			lastSeq, waiting := s.ends[id]
-			s.mu.Unlock()
-			if waiting && ing.LastContiguousSeq >= lastSeq {
-				if err := s.closeApprovals(ctx, tx, id, now); err != nil {
-					return err
-				}
-			}
-		}
 		var state execution.Report
 		switch k := m.GetKind().(type) {
 		case *executionv1.ExecutionEvent_Started:
@@ -510,19 +498,38 @@ func (s *Service) event(ctx context.Context, from gateway.Sender, m *executionv1
 		case *executionv1.ExecutionEvent_LimitReached:
 			state = execution.Stopping{}
 		}
-		if state == nil {
-			return nil
+		if state != nil {
+			// Already there, or past it, is fine: the event is the record.
+			e, err := tx.ReportExecution(ctx, id, rep, state, now)
+			switch {
+			case errors.Is(err, execution.ErrIllegalTransition):
+			case err != nil:
+				return err
+			default:
+				after = e
+				if err := s.followRun(ctx, tx, e, now); err != nil {
+					return err
+				}
+			}
 		}
-		// Already there, or past it, is fine: the event is the record.
-		e, err := tx.ReportExecution(ctx, id, rep, state, now)
-		switch {
-		case errors.Is(err, execution.ErrIllegalTransition):
-			return nil
-		case err != nil:
+		// The request or answer the event carries, in the event's own
+		// transaction: stored with it or not at all, so a replay of the
+		// event redoes it. After the run's lock (store.Tx's order).
+		if err := s.approvalEffects(ctx, tx, from, m, now, log); err != nil {
 			return err
 		}
-		after = e
-		return s.followRun(ctx, tx, e, now)
+		if before.State == execution.StateEnded {
+			// The events an end stored ahead of them was waiting for: once
+			// they are all here, and their answers recorded just above,
+			// close what they left unanswered.
+			s.mu.Lock()
+			lastSeq, waiting := s.ends[id]
+			s.mu.Unlock()
+			if waiting && ing.LastContiguousSeq >= lastSeq {
+				return s.closeApprovals(ctx, tx, id, now)
+			}
+		}
+		return nil
 	})
 	switch {
 	case err == nil:
@@ -555,47 +562,54 @@ func (s *Service) event(ctx context.Context, from gateway.Sender, m *executionv1
 		// for everything from what is stored.
 		s.askReplay(id, from.WorkerID)
 	}
-	if len(ing.Accepted) > 0 {
-		s.approvalSideEffects(ctx, from, m, log)
-	}
 	_ = s.send(from.WorkerID, ackMsg(id, ing.LastContiguousSeq, s.endRecorded(id, ing.LastContiguousSeq)))
 }
 
-// approvalSideEffects stores the approval request an approval_asked event
-// carries, and records the worker's answer an approval_answered event
-// carries, each in its own transaction after the event's: a request already
-// stored (it also arrives on its own) or already answered is not an error,
-// and must not undo the event. A too-late decision is in the event alone:
-// it answers nothing.
-func (s *Service) approvalSideEffects(ctx context.Context, from gateway.Sender, m *executionv1.ExecutionEvent, log *slog.Logger) {
+// approvalEffects stores, in tx (the event's), the approval request an
+// approval_asked event carries and the worker's answer an approval_answered
+// event carries. What the worker got wrong, or what is already there (a
+// request that also arrived on its own, an answer to a request already
+// answered or closed), is logged and leaves the event standing; only the
+// store failing fails tx, and with it the event, which the worker then
+// sends again. A too-late decision is in the event alone: it answers
+// nothing.
+func (s *Service) approvalEffects(ctx context.Context, tx store.Tx, from gateway.Sender, m *executionv1.ExecutionEvent, now time.Time, log *slog.Logger) error {
 	switch k := m.GetKind().(type) {
 	case *executionv1.ExecutionEvent_ApprovalAsked:
-		s.storeRequest(ctx, from, k.ApprovalAsked, log)
+		if k.ApprovalAsked.GetExecutionId() != m.GetExecutionId() {
+			log.Warn("approval request names another execution than its event; not stored",
+				slog.String(logging.ExecutionID, m.GetExecutionId()), slog.String("approval_request_id", k.ApprovalAsked.GetApprovalId()))
+			return nil
+		}
+		return s.insertRequest(ctx, tx, from, k.ApprovalAsked, now, log)
 	case *executionv1.ExecutionEvent_ApprovalAnswered:
 		a := k.ApprovalAnswered
 		if a.GetApprovalId() == "" {
-			return
+			return nil
 		}
 		if a.GetOutcome() == executionv1.ApprovalOutcome_APPROVAL_OUTCOME_TOO_LATE {
 			log.Info("a person's approval decision reached the worker too late", slog.String(logging.ExecutionID, m.GetExecutionId()),
 				slog.String("approval_request_id", a.GetApprovalId()))
-			return
+			return nil
 		}
 		o, by, ok := answer(a)
 		if !ok {
 			log.Warn("approval answer cannot be recorded as reported", slog.String("approval_request_id", a.GetApprovalId()),
 				slog.String("outcome", a.GetOutcome().String()))
-			return
+			return nil
 		}
 		at := time.UnixMilli(m.GetTimeUnixMs()).UTC()
-		err := s.store.InTx(ctx, func(tx store.Tx) error {
-			_, err := tx.DecideApprovalRequest(ctx, reporter(from), a.GetApprovalId(), o, by, at)
-			return err
-		})
-		if err != nil && !errors.Is(err, approval.ErrAlreadyDecided) && !errors.Is(err, store.ErrNotFound) {
+		_, err := tx.DecideApprovalRequest(ctx, reporter(from), a.GetApprovalId(), o, by, at)
+		switch {
+		case err == nil, errors.Is(err, approval.ErrAlreadyDecided), errors.Is(err, store.ErrNotFound):
+			return nil
+		case errors.Is(err, store.ErrForbidden), errors.Is(err, approval.ErrInvalidDecision), permanent(err):
 			refusedLog(log, "approval answer", m.GetExecutionId(), err)
+			return nil
 		}
+		return err
 	}
+	return nil
 }
 
 // closeApprovals closes, in tx, the execution's requests still pending:
@@ -617,15 +631,32 @@ func (s *Service) approvalAsked(ctx context.Context, from gateway.Sender, m *exe
 	s.heardAbout(m.GetExecutionId(), from.WorkerID, s.clock.Now())
 }
 
-// storeRequest stores a pending approval request, once.
+// storeRequest stores a pending approval request that arrived on its own,
+// once. One the store fails to take comes again with the next take-up, and
+// in its event.
 func (s *Service) storeRequest(ctx context.Context, from gateway.Sender, m *executionv1.ApprovalAsked, log *slog.Logger) {
-	req, err := request(m, s.clock.Now())
+	err := s.store.InTx(ctx, func(tx store.Tx) error { return s.insertRequest(ctx, tx, from, m, s.clock.Now(), log) })
+	if err != nil {
+		refusedLog(log, "approval request", m.GetExecutionId(), err)
+	}
+}
+
+// insertRequest stores, in tx, a pending request received at now. Only
+// the store failing is an error: a request already stored, one the worker
+// got wrong, or one refused as not from the execution's writer is logged.
+func (s *Service) insertRequest(ctx context.Context, tx store.Tx, from gateway.Sender, m *executionv1.ApprovalAsked, now time.Time, log *slog.Logger) error {
+	req, err := request(m, now)
 	if err != nil {
 		log.Warn("approval request not stored", slog.String(logging.ExecutionID, m.GetExecutionId()), slog.Any("error", err))
-		return
+		return nil
 	}
-	err = s.store.InTx(ctx, func(tx store.Tx) error { return tx.InsertApprovalRequest(ctx, reporter(from), req) })
-	if err != nil && !errors.Is(err, store.ErrConflict) {
+	err = tx.InsertApprovalRequest(ctx, reporter(from), req)
+	switch {
+	case err == nil, errors.Is(err, store.ErrConflict):
+		return nil
+	case errors.Is(err, approval.ErrInvalidRequest), permanent(err), errors.Is(err, store.ErrNotFound):
 		refusedLog(log, "approval request", req.ExecutionID, err)
+		return nil
 	}
+	return err
 }
