@@ -136,17 +136,59 @@ dies.
 
 Stated plainly, as `docs/product.md` asks:
 
-- **Host isolation is not a sandbox.** An agent on the host can do
-  anything its user can: read your files, use your network, reach other
-  machines, and read the shared `.git` of the repository (hooks and other
-  branches included). Its own cgroup makes a stop complete; it confines
-  nothing. Use container isolation for anything you would not run
-  yourself.
-- **Approvals are advisory on the host.** The agent decides when to ask.
+**The run user is the boundary, and only for supervised runs (D-049).** A
+supervised real agent runs as `ro-run`, a second user with no sudo, in its
+own clone of one branch. That keeps out the worker user's home, its state
+directory and `rowk_` key, your git, SSH and `gh` credentials, your tmux
+server, the worker user's systemd manager, the worker's
+`/proc/<pid>/environ`, and every other cgroup. It does not keep out:
+
+- **The network.** A run can reach anything the machine can, and so it can
+  send its own provider token anywhere. Nothing filters egress.
+- **World-readable files** on the machine, as for any user.
+- **Other runs on the same worker.** They all run as `ro-run` with the same
+  group, so one run can read another's clone and its copy of the provider
+  sign-in. All runs on a worker belong to one owner. Per-run users are later
+  work.
+- **What you merge.** The run's branch comes back through a fetch, and the
+  worker never runs git inside the run's clone. But a hook, a build script
+  or a CI file in that branch runs with *your* rights once you check it out
+  or merge it. Review it as you would a stranger's pull request.
+
+**Where there is no boundary:**
+
+- **Interactive terminals and the Home agent** run as the worker's user, with
+  its environment (D-045, D-046). That is on purpose: you work there. Such an
+  agent can do anything that user can: read the worker's key
+  (`credential.json`), your sign-ins and keys, and reach the network.
+  `ro-worker` is not dumpable, so they cannot read its memory or environment
+  through `/proc`, but its files are theirs.
+- **Host isolation** (`ISOLATION_HOST`) runs the agent as the worker's user
+  in a worktree that shares the repository's `.git`. It is for tests and the
+  mock agent only. The control plane never chooses it for a real agent, and
+  the worker refuses it for one. A machine without the run user (macOS, or
+  Linux installed without root and without `sudo ro-worker setup-run-user`)
+  gets no supervised real-agent runs. Containers (Milestone C) are not
+  built yet.
+- **Approvals are advisory.** The agent decides when to ask.
+- **The production host is the operator's.** The hosted services run under
+  their own users, none in `sudo`, `docker` or `adm`, only once the operator
+  has applied that stage (`infra/deploy/README.md`). Builds still run as the
+  administrator user, so a compromised build dependency reaches root there.
+
+**Limits and the record:**
+
 - **Token and money limits are not hard ceilings.** Wall clock is.
 - **The record is not tamper-evident in v1.** Whoever controls the
   database can edit it.
-- **Provider credentials live on the worker,** and an agent with network
-  egress can read its own provider token and send it anywhere.
 - **Verified stops need Linux with systemd** and lingering, or the worker
-  as a delegated system service. On macOS, stops are reported as unverified.
+  as a delegated system service, and for a run user Linux 5.14 or later
+  (`cgroup.kill`). A run user's stop is verified: it cannot leave its scope,
+  and the scope's stop reaches it whatever it runs as. **A host stop is
+  never reported verified,** since an agent of the worker's own user can
+  move itself into another of that user's cgroups and survive it. On macOS,
+  stops are reported as unverified.
+- **One gap in the backstop.** A worker that dies between starting a run's
+  scope and arming its kill timer leaves only systemd's own limit, which
+  cannot kill the run user's processes. The run then lives until the worker
+  is restarted and recovers it.
