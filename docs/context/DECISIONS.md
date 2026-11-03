@@ -1582,3 +1582,55 @@ of old records, systemd and sudo probes) on every worker, for a feature
 no control plane can use yet (A8 is not on `main`).
 **Rules out:** advertising `managed_runs` from every worker before runs can
 succeed; a control-plane switch for it (the worker decides what it offers).
+
+## D-063 · 2026-11-02 · A dispatch the worker may not report on gets no answer
+
+From the challenge of #154 (A4b, M3 and M2). Some dispatches reach a
+worker that holds a record for the execution but may not say how it went:
+
+- an execution whose recovery after a restart could not verify the end
+  (a silent end, failure model F4);
+- a record whose host `machine_id` is another machine's (a copied state
+  directory, F12);
+- an execution the control plane answered `unknown` and the worker
+  forgot, or is forgetting.
+
+**The worker sends nothing for such a dispatch:** neither
+`ExecutionAccepted` nor `ExecutionRefused`. The control plane keeps the
+execution `dispatched`, re-sends it on each hello, and judges it `lost`
+after its deadline plus grace, as F3 and F4 describe.
+`ExecutionRefused` stays for dispatches where nothing was started on this
+worker: invalid, unknown agent, no such repository, isolation unavailable,
+shutting down, no room for state.
+
+**Why:** a refusal means "nothing was started", and the control plane may
+then start another attempt. Here an agent may still be alive (an
+unverified stop), and its branch `ro/<id>` exists.
+**Rules out:** refusing these with a reason; reusing an execution id the
+control plane once answered `unknown` for.
+
+## D-064 · 2026-11-02 · Which ends a restarted worker may report
+
+From the third challenge of #154 (A4b), which found the code, the proto
+and failure model F12 giving three different rules. One rule now:
+
+- **A record from another machine** (its `machine_id` is not this one's)
+  gets no answer and reports nothing, **whatever its state**, ended
+  included (D-063). It is not listed in `HeldExecutions`.
+- **On the same machine,** a restarted instance reports one of two ends,
+  flagged `recovery`:
+  - an end it determined and verified itself: it stopped the scope,
+    found `Result=timeout`, or saw a new boot;
+  - the end the accepting instance (or an earlier restarted one) had
+    recorded before it stopped, relayed unchanged, with that end's own
+    termination, unverified included.
+  Anything else, such as an end it cannot verify itself, is silent.
+- Identical repeats of that one end (per connection, take-up or restart)
+  are allowed; the control plane ignores them.
+
+**Why:** a recorded end is the accepting process's own report; relaying
+it is more truthful than letting the run become `lost`, and the control
+plane reads its termination. A copied state directory on another machine
+knows nothing about what still runs where the record was made.
+**Amends:** D-063 (ended records from another machine included) and
+failure model F12 (the relayed end).
