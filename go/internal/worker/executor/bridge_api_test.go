@@ -79,6 +79,8 @@ func TestForgetReleasesAnEndedExecution(t *testing.T) {
 	if held := h.ex.Held(); len(held) != 0 {
 		t.Fatalf("held after it was forgotten: %+v", held)
 	}
+	// The containment is released in the background.
+	waitFor(t, func() bool { r, _ := h.ex.Record(d.ExecutionID); return r.Released })
 	rec, _ := h.ex.Record(d.ExecutionID)
 	if !rec.Forgotten || !rec.Released {
 		t.Fatalf("record = forgotten %v released %v", rec.Forgotten, rec.Released)
@@ -160,9 +162,63 @@ func TestUnreadableRecordIsQuarantined(t *testing.T) {
 	if r := h.ex.Dispatch(bad); !r.NoAnswer || r.State != "" || r.Refused != "" {
 		t.Fatalf("dispatch of a quarantined execution = %+v", r)
 	}
-	// The next start finds the moved directory and leaves it be.
+	// The next start finds the moved directory and still leaves it be: a
+	// dispatch for it gets no answer, and nothing starts.
 	h.restart()
 	if held := h.ex.Held(); len(held) != 1 {
+		t.Fatalf("held after a second restart = %+v", held)
+	}
+	if r := h.ex.Dispatch(bad); !r.NoAnswer || r.State != "" || r.Refused != "" {
+		t.Fatalf("dispatch of a quarantined execution after a second restart = %+v", r)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Fatal("a dispatch after the second restart made the execution again")
+	}
+}
+
+// A record that reads with a buffer that does not: the buffer is set
+// aside, the execution is still recovered (its containment stopped), and
+// its end is recorded silent, never reported, even one a new boot
+// verifies, which would otherwise be the recovery end report (D-063).
+func TestLostBufferRecoversSilently(t *testing.T) {
+	h := newHarness(t)
+	running := h.staged("", executor.HostIDs{MachineID: "machine-a", BootID: "boot-0"}, nil)
+	ended, _ := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	if err := h.ex.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{running.ExecutionID, ended.ExecutionID} {
+		if err := os.WriteFile(filepath.Join(h.cfg.StateDir, "executions", id, "acked"), []byte("not a number\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.sender.reset()
+	h.start()
+	for _, d := range []executor.Dispatch{running, ended} {
+		rec := h.wait(d.ExecutionID)
+		if !rec.BufferLost || !rec.Silent || rec.End == nil {
+			t.Fatalf("record %s = %+v", d.ExecutionID, rec)
+		}
+		if _, err := os.Stat(filepath.Join(h.cfg.StateDir, "executions", d.ExecutionID, "acked.bad")); err != nil {
+			t.Fatalf("the buffer was not set aside: %v", err)
+		}
+		if r := h.ex.Dispatch(d); !r.NoAnswer {
+			t.Fatalf("dispatch = %+v", r)
+		}
+	}
+	if rec, _ := h.ex.Record(running.ExecutionID); rec.End.Termination != executor.TerminationVerified {
+		t.Fatalf("the new boot did not end it verified: %+v", rec.End)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if _, ends := h.sender.snapshot(); len(ends) != 0 {
+		t.Fatalf("an end without its buffer was reported: %+v", ends)
+	}
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held = %+v", held)
+	}
+	h.restart()
+	if held := h.ex.Held(); len(held) != 0 {
 		t.Fatalf("held after a second restart = %+v", held)
 	}
 }

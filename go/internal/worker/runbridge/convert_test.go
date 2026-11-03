@@ -96,7 +96,7 @@ func TestFramesFit(t *testing.T) {
 	if m.GetExecutionEvent().GetToolCall() == nil {
 		t.Fatal("the tool call was dropped instead of capped")
 	}
-	end := endedMessage("exec_x", executor.EndReport{Error: strings.Repeat("e", 1<<20), LeftoverPIDs: make([]int, 100_000)})
+	end := endedMessage("exec_x", executor.EndReport{Error: strings.Repeat("e", 1<<20), LeftoverPIDs: make([]int, 100_000)}, false)
 	if n := proto.Size(end); n > maxFrame {
 		t.Fatalf("end frame of %d bytes", n)
 	}

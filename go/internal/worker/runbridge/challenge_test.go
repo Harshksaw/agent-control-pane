@@ -143,6 +143,118 @@ func TestAnotherInstanceSendsOnlyTheEnd(t *testing.T) {
 	if len(held) != 1 || held[0].GetExecutionId() != id || len(took) != 2 || took[1].GetExecutionEnded() == nil {
 		t.Fatalf("the new instance sent %v, want HeldExecutions and the end alone", took)
 	}
+	// NIT-1: from another instance it is the recovery end report.
+	if !took[1].GetExecutionEnded().GetRecovery() {
+		t.Fatalf("end from the new instance = %v, want recovery set", took[1])
+	}
+	e.b.Disconnected()
+}
+
+// LOW-3 (b14). A restarted instance answers a repeat dispatch (not a
+// continue) with the record's acceptance, naming the earlier instance, and
+// then the end: only the end, as the recovery end report.
+func TestRestartedInstanceAnswersARepeatDispatchWithTheEnd(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	m := dispatch(id, e.repo, "scenario:tool")
+	e.b.Handle(m)
+	waitEnded(t, q)
+	e.b.Disconnected()
+
+	e.restartAs("inst_b")
+	q2 := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q2.send)
+	e.b.Handle(m)
+	waitEnded(t, q2)
+	time.Sleep(100 * time.Millisecond)
+	took := q2.snapshot()
+	if len(took) != 3 || took[1].GetExecutionAccepted().GetInstanceId() != instanceID ||
+		took[1].GetExecutionAccepted().GetState() != executionv1.ExecutionAccepted_STATE_ENDED ||
+		!took[2].GetExecutionEnded().GetRecovery() {
+		t.Fatalf("the new instance sent %v, want HeldExecutions, the acceptance naming %s, and the recovery end", took, instanceID)
+	}
+	e.b.Disconnected()
+}
+
+// LOW-3 (b4, b5). Work queued on one connection does not answer on the
+// next: a dispatch and an answer that wait in the queue while the
+// connection changes are dropped, and the control plane sends them again.
+func TestWorkFromAnEarlierConnectionIsDropped(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	held := ids.New(ids.Execution)
+	e.b.Handle(dispatch(held, e.repo, "scenario:tool"))
+	waitEnded(t, q)
+
+	release := make(chan struct{})
+	e.b.EnqueueForTest(func() { <-release })
+	e.b.Handle(dispatch(ids.New(ids.Execution), e.repo, "scenario:tool"))
+	e.b.Handle(reply(held, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 0))
+	e.b.Disconnected()
+	q2 := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q2.send)
+	close(release)
+	time.Sleep(300 * time.Millisecond)
+	if took := q2.snapshot(); len(took) != 1 || took[0].GetHeldExecutions() == nil {
+		t.Fatalf("the new connection took %v, want HeldExecutions alone", took)
+	}
+	e.b.Disconnected()
+}
+
+// LOW-1. Acks waiting in the queue are merged per execution: the highest
+// seq, and end_recorded if any said it.
+func TestQueuedAcksAreMerged(t *testing.T) {
+	e := newEnv(t, runbridge.Options{})
+	q := &fakeQueue{ended: make(chan struct{})}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	e.b.Handle(dispatch(id, e.repo, "scenario:tool"))
+	waitEnded(t, q)
+	release := make(chan struct{})
+	e.b.EnqueueForTest(func() { <-release })
+	e.b.Handle(ack(id, 2, false))
+	e.b.Handle(ack(id, 5, false))
+	e.b.Handle(ack(id, 3, true))
+	close(release)
+	waitFor(t, func() bool { return len(e.ex().Held()) == 0 })
+	if a, _ := e.ex().Acked(id); a != 5 {
+		t.Fatalf("acked = %d, want 5", a)
+	}
+	e.b.Disconnected()
+}
+
+// LOW-3 (b12), NIT-3. A dispatch the queue refuses gets one retry however
+// often it is re-sent, and an acceptance for it cancels the retry.
+func TestOneRetryPerDispatchCancelledByItsAcceptance(t *testing.T) {
+	timers := newManualTimers()
+	e := newEnv(t, runbridge.Options{AfterFunc: timers.after})
+	refusals := 2
+	q := &fakeQueue{ended: make(chan struct{}), refuse: func(_ int, m *workerv1.WorkerMessage) bool {
+		if m.GetExecutionAccepted() != nil && refusals > 0 {
+			refusals--
+			return true
+		}
+		return false
+	}}
+	e.b.Connected(nil, q.send)
+	id := ids.New(ids.Execution)
+	m := dispatch(id, e.repo, "scenario:tool")
+	e.b.Handle(m)
+	e.b.Handle(m)
+	timers.next(t)
+	waitFor(t, func() bool { q.mu.Lock(); defer q.mu.Unlock(); return refusals == 0 })
+	time.Sleep(100 * time.Millisecond)
+	if n := len(timers.fired); n != 0 {
+		t.Fatalf("%d more retries for the same dispatch", n)
+	}
+	e.b.Handle(m) // accepted now
+	waitEnded(t, q)
+	if n := timers.stopped.Load(); n != 1 {
+		t.Fatalf("%d retries stopped, want the dispatch's", n)
+	}
 	e.b.Disconnected()
 }
 
@@ -221,9 +333,10 @@ func TestEventsHeldBackBeforeTheAcceptanceFollowIt(t *testing.T) {
 	e.b.Disconnected()
 }
 
-// M4. continue with a seq below what the control plane acknowledged
-// before resends from the acknowledged seq: the buffer no longer holds
-// what is below it.
+// M4, LOW-5. continue with a seq below what the control plane
+// acknowledged before: the control plane takes only lc+1, and the buffer
+// no longer holds lc+1..acked, so a gap covering them goes first, then the
+// events from acked+1.
 func TestContinueBelowTheAckResendsFromTheAck(t *testing.T) {
 	e := newEnv(t, runbridge.Options{})
 	cp, c := e.connect()
@@ -238,8 +351,11 @@ func TestContinueBelowTheAckResendsFromTheAck(t *testing.T) {
 	c2 := cp.next(t)
 	c2.held(t)
 	c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 2))
-	evs, end2 := c2.stream(t, id, 6)
-	if uint64(len(evs)) != end.GetLastSeq()-5 || end2.GetLastSeq() != end.GetLastSeq() {
+	evs, end2 := c2.stream(t, id, 3)
+	if g := evs[0].GetGap(); g == nil || evs[0].GetSeq() != 3 || g.GetCoversFrom() != 3 || g.GetCoversTo() != 5 {
+		t.Fatalf("first event = %v, want a gap covering 3..5", evs[0])
+	}
+	if uint64(len(evs)) != end.GetLastSeq()-5+1 || end2.GetLastSeq() != end.GetLastSeq() {
 		t.Fatalf("resent %d events up to %d", len(evs), end2.GetLastSeq())
 	}
 }

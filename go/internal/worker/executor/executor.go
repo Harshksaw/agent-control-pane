@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -209,6 +210,15 @@ func New(cfg Config) (*Executor, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Executions moved aside by an earlier start stay left alone.
+	set, err := e.store.quarantined()
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range set {
+		e.log.Warn("leaving an execution whose record was moved aside alone", "execution_id", id)
+		e.foreign[id] = true
+	}
 	for _, id := range ids {
 		// load fails before it starts anything for the execution, so a
 		// bad record never leaves a recovery running unheld.
@@ -252,9 +262,13 @@ func (e *Executor) load(id string) error {
 		e.foreign[id] = true
 		return nil
 	}
+	if rec.BufferLost && !rec.Silent {
+		// Set aside at an earlier start, which stopped before the end.
+		return e.loadWithoutBuffer(rec, nil)
+	}
 	releasable, err := e.releasable(rec)
 	if err != nil {
-		return err
+		return e.loadWithoutBuffer(rec, err)
 	}
 	if releasable {
 		// Nothing more is sent or acknowledged for it: only its record
@@ -276,7 +290,7 @@ func (e *Executor) load(id string) error {
 	}
 	buf, err := openBuffer(e.store.dir(id), e.cfg.Buffer, e.log, e.cfg.Now)
 	if err != nil {
-		return err
+		return e.loadWithoutBuffer(rec, err)
 	}
 	x := newExecution(e, rec, buf)
 	x.recovering = rec.State != StateEnded
@@ -286,6 +300,56 @@ func (e *Executor) load(id string) error {
 		close(x.done)
 		return nil
 	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.recover(x)
+	}()
+	return nil
+}
+
+// loadWithoutBuffer loads an execution whose record reads but whose event
+// buffer does not (cause; nil when an earlier start already set it aside).
+// The buffer's files are set aside and the record says so (BufferLost):
+// what was sent of its events is unknown, so its end is recorded silent,
+// never reported, and a dispatch for it gets no answer (D-063). One that
+// was running is still recovered, which stops what is left of it. An error
+// returned here quarantines the whole execution.
+func (e *Executor) loadWithoutBuffer(rec *Record, cause error) error {
+	id := rec.Dispatch.ExecutionID
+	if !rec.BufferLost {
+		dir := e.store.dir(id)
+		for _, f := range []string{eventsFile, ackedFile} {
+			p := filepath.Join(dir, f)
+			if err := os.Rename(p, p+quarantineSuffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return errors.Join(cause, err)
+			}
+		}
+		rec.BufferLost = true
+		if err := e.store.write(rec); err != nil {
+			return errors.Join(cause, err)
+		}
+		e.log.Error("cannot load an execution's event buffer: set it aside; its end will not be reported (D-063)", "execution_id", id, "err", cause)
+	}
+	var last uint64
+	if rec.End != nil {
+		last = rec.End.LastSeq
+	}
+	x := newExecution(e, rec, releasedBuffer(last))
+	e.execs[id] = x
+	if rec.State == StateEnded {
+		if err := x.update(func(r *Record) { r.Silent = true }); err != nil {
+			e.log.Error("cannot record an execution's end silent", "execution_id", id, "err", err)
+		}
+		x.markReleased()
+		close(x.done)
+		if !rec.Released {
+			e.releaseContainment(x)
+		}
+		return nil
+	}
+	x.recovering = true
+	x.startPump()
 	e.wg.Add(1)
 	go func() {
 		defer e.wg.Done()
@@ -335,7 +399,8 @@ func (e *Executor) recover(x *execution) {
 		if end.Termination == TerminationVerified {
 			e.collect(ctx, x, &end)
 		}
-		e.finish(x, end, silent)
+		// Without its buffer nothing says what was sent of its events.
+		e.finish(x, end, silent || x.record().BufferLost)
 	}
 	rec := x.record()
 	end := EndReport{
@@ -670,14 +735,20 @@ func (e *Executor) maybeRelease(x *execution, warn bool) bool {
 
 // release drops what an ended execution holds once nothing more will be
 // sent or acknowledged for it: the sender pump, the buffer's file and the
-// containment's leftovers. It runs once.
+// containment's leftovers. It runs once. The containment is released in
+// the background (a systemctl call, up to ReleaseTimeout), so a caller
+// acknowledging an end is not held up by it; Shutdown waits for it.
 func (e *Executor) release(x *execution) {
 	x.releaseOnce.Do(func() {
 		x.stopPump()
 		if err := x.buf.close(); err != nil {
 			e.log.Error("cannot close an execution's event buffer", "execution_id", x.id, "err", err)
 		}
-		e.releaseContainment(x)
+		e.wg.Add(1)
+		go func() {
+			defer e.wg.Done()
+			e.releaseContainment(x)
+		}()
 	})
 }
 

@@ -1173,7 +1173,10 @@ func (x *HeldExecutionsReply) GetAnswers() []*HeldExecutionsReply_Answer {
 // The worker has a record for the dispatched execution. The reply to every
 // ExecutionDispatch, repeats included, that is not refused, nor left
 // unanswered because the worker may not report on it (see
-// ExecutionDispatch, D-063).
+// ExecutionDispatch, D-063). After it, the worker sends the execution's
+// events again from its acknowledged seq, and the end report if it has
+// ended, on the same connection: events that went out before it (see
+// ExecutionEvent) are dropped by the control plane.
 type ExecutionAccepted struct {
 	state       protoimpl.MessageState  `protogen:"open.v1"`
 	ExecutionId string                  `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
@@ -1322,6 +1325,12 @@ func (x *ExecutionRefused) GetDetail() string {
 // field for yet (today mode_changed and cancel_requested). Such an event
 // still takes its seq and counts toward last_contiguous_seq; the control
 // plane stores it as an event of unknown kind.
+//
+// An event can arrive on a connection before the execution's acceptance
+// does: after an acceptance lost with the previous connection, the worker
+// answers ACTION_CONTINUE with events before the re-sent dispatch is
+// accepted. The control plane drops such an event without closing the
+// connection; the worker sends every event again after each acceptance.
 type ExecutionEvent struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	ExecutionId string                 `protobuf:"bytes,1,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`

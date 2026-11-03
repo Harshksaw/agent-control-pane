@@ -190,8 +190,18 @@ func acceptedMessage(r executor.Reply) *workerv1.WorkerMessage {
 	return wrap(m)
 }
 
-func endedMessage(id string, end executor.EndReport) *workerv1.WorkerMessage {
-	return wrap(ended(id, end))
+// endedMessage is the end report as sent; recovery marks it the recovery
+// end report, as from an instance other than the accepting one.
+func endedMessage(id string, end executor.EndReport, recovery bool) *workerv1.WorkerMessage {
+	m := ended(id, end)
+	m.Recovery = m.Recovery || recovery
+	return wrap(m)
+}
+
+// gapMessage is a gap event covering from..to, for seqs the control plane
+// lacks and the buffer no longer holds.
+func gapMessage(id string, from, to uint64, at time.Time) *workerv1.WorkerMessage {
+	return eventMessage(id, executor.Event{Seq: from, Time: at, Kind: executor.KindGap, Gap: &executor.Gap{Through: to, Events: int(to - from + 1)}})
 }
 
 func ended(id string, end executor.EndReport) *executionv1.ExecutionEnded {
