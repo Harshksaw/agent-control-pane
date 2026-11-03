@@ -1662,3 +1662,40 @@ conflicts.
 
 **Changes against D-017:** only these two tasks. D-017 stands generally:
 Gemini or Codex still own dashboard UI; future UI tasks default to them.
+
+## D-066 · 2026-11-03 · The runs API's shape (A9)
+
+The choices #156 made where plan A9 left them open, recorded from its
+challenge (L5):
+
+- **A run's timeline is paged in ledger order,** with the cursor being the
+  last event's id. Each event carries its worker `seq`, or null for the
+  control plane's own events (cancel requested, decision requested, ended).
+  A gap shows as `kind: gap` with its range, and an event of a kind this
+  control plane does not know as `kind: unknown` with its raw type.
+  `next_cursor` comes back on the last page too, so a live reader keeps
+  polling. Every write to an execution's timeline happens under that
+  execution's row lock, so ledger order is commit order per execution and
+  a live reader misses nothing (fixed in #156 from its challenge).
+- **The run list** pages by run id within the account's list, filtered by
+  `state` and `worker_id`, with `limit` 50 by default and 200 at most.
+- **Status codes:** 400 for a malformed body or query (`bad_request`,
+  `invalid_cursor`), 422 for a request that is well formed but invalid
+  (`invalid_run`, `invalid_decision`), 404 for anything unknown or another
+  account's (D-038), 409 for the worker's state (`worker_offline`,
+  `not_supported`, `isolation_unavailable`) or a decision too late
+  (`not_pending`).
+- **Decisions are `allow_once` and `deny`:** v1 answers "this once" only.
+  The route answers 202 with whether the decision was delivered.
+- **Cancel answers 202 with the run, every time:** the intent is recorded
+  once, and the cancel is sent to the worker again on each call. The
+  worker ignores repeats.
+- **No idempotency key on create** for now: a retried POST makes a second
+  run, and the docs say so. Revisit when the dashboard's New run form (B2)
+  shows a need.
+
+**Why:** consistent with the terminal and worker routes, and nothing in
+the timeline can be missed by a reader who keeps polling.
+**Rules out:** paging a timeline by worker seq alone (the control plane's
+own events have none); answering another account's ids with anything but
+404.
