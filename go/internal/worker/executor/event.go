@@ -69,6 +69,12 @@ type Started struct {
 	Mode         string `json:"mode"`
 	Containment  string `json:"containment"`
 	Isolation    string `json:"isolation"`
+	// Worktree is where the agent works: the worktree (IsolationHost) or
+	// the run user's clone (IsolationRunUser). Branch is the execution's
+	// branch, and BaseCommit what the base ref resolved to.
+	Worktree   string `json:"worktree,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	BaseCommit string `json:"base_commit,omitempty"`
 }
 
 // ToolCall is a tool call starting or changing. Tool output bodies are never

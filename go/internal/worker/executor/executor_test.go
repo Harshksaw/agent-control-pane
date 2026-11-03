@@ -268,20 +268,27 @@ func TestRepeatDispatchNeverStartsTwice(t *testing.T) {
 
 func TestDispatchRefusals(t *testing.T) {
 	h := newHarness(t)
-	cases := map[string]func(*executor.Dispatch){
-		"bad id":         func(d *executor.Dispatch) { d.ExecutionID = "exec_../../etc" },
-		"no task":        func(d *executor.Dispatch) { d.Task = " " },
-		"no duration":    func(d *executor.Dispatch) { d.Limits.Duration = 0 },
-		"no repo":        func(d *executor.Dispatch) { d.Workspace.RepoPath = filepath.Join(t.TempDir(), "missing") },
-		"relative repo":  func(d *executor.Dispatch) { d.Workspace.RepoPath = "repo" },
-		"not a git repo": func(d *executor.Dispatch) { d.Workspace.RepoPath = t.TempDir() },
-		"no base ref":    func(d *executor.Dispatch) { d.Workspace.BaseRef = "" },
+	type refusal struct {
+		mutate func(*executor.Dispatch)
+		reason executor.RefusalReason
 	}
-	for name, mutate := range cases {
+	cases := map[string]refusal{
+		"bad id":          {func(d *executor.Dispatch) { d.ExecutionID = "exec_../../etc" }, executor.RefusedInvalid},
+		"no task":         {func(d *executor.Dispatch) { d.Task = " " }, executor.RefusedInvalid},
+		"no duration":     {func(d *executor.Dispatch) { d.Limits.Duration = 0 }, executor.RefusedInvalid},
+		"no repo":         {func(d *executor.Dispatch) { d.Workspace.RepoPath = filepath.Join(t.TempDir(), "missing") }, executor.RefusedNoSuchRepo},
+		"relative repo":   {func(d *executor.Dispatch) { d.Workspace.RepoPath = "repo" }, executor.RefusedNoSuchRepo},
+		"not a git repo":  {func(d *executor.Dispatch) { d.Workspace.RepoPath = t.TempDir() }, executor.RefusedNoSuchRepo},
+		"no base ref":     {func(d *executor.Dispatch) { d.Workspace.BaseRef = "" }, executor.RefusedInvalid},
+		"unknown iso":     {func(d *executor.Dispatch) { d.Isolation = "container" }, executor.RefusedInvalid},
+		"real agent host": {func(d *executor.Dispatch) { d.AgentType = "claude-code" }, executor.RefusedIsolationUnavailable},
+		"no run user":     {func(d *executor.Dispatch) { d.Isolation = executor.IsolationRunUser }, executor.RefusedIsolationUnavailable},
+	}
+	for name, c := range cases {
 		d := h.dispatch("scenario:tool")
-		mutate(&d)
-		if r := h.ex.Dispatch(d); r.Refused == "" || r.State != "" {
-			t.Fatalf("%s: reply = %+v", name, r)
+		c.mutate(&d)
+		if r := h.ex.Dispatch(d); r.Refused == "" || r.State != "" || r.Reason != c.reason {
+			t.Fatalf("%s: reply = %+v, want reason %s", name, r, c.reason)
 		}
 	}
 	// A base ref that does not resolve is found only once the worktree is
@@ -360,8 +367,10 @@ func assertWithheld(t *testing.T, env []string) {
 // adapter that maps it to a mode.
 func TestAdapterAgentsRefusesAnUnknownPolicy(t *testing.T) {
 	for _, policy := range []string{"", "readonly", "Trusted"} {
-		if _, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: policy}); err == nil {
-			t.Fatalf("policy %q was accepted", policy)
+		_, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: policy})
+		var rf *executor.RefusalError
+		if !errors.As(err, &rf) || rf.Reason != executor.RefusedInvalid {
+			t.Fatalf("policy %q: err = %v, want a refusal as invalid", policy, err)
 		}
 	}
 	spec, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: "read-only"})
@@ -374,8 +383,13 @@ func TestAdapterAgentsRefusesAnUnknownPolicy(t *testing.T) {
 // something that has not been through the ACP matrix.
 func TestAdapterAgentsRefusesATerminalOnlyAgent(t *testing.T) {
 	_, err := executor.AdapterAgents(executor.Dispatch{AgentType: "opencode", Policy: "read-only"})
-	if err == nil || !strings.Contains(err.Error(), "cannot run supervised") {
-		t.Fatalf("opencode dispatch: err = %v, want cannot run supervised", err)
+	var rf *executor.RefusalError
+	if !errors.As(err, &rf) || rf.Reason != executor.RefusedUnknownAgent || !strings.Contains(err.Error(), "cannot run supervised") {
+		t.Fatalf("opencode dispatch: err = %v, want cannot run supervised, as an unknown agent", err)
+	}
+	_, err = executor.AdapterAgents(executor.Dispatch{AgentType: "no-such-agent", Policy: "read-only"})
+	if !errors.As(err, &rf) || rf.Reason != executor.RefusedUnknownAgent {
+		t.Fatalf("unknown agent: err = %v, want a refusal as an unknown agent", err)
 	}
 }
 

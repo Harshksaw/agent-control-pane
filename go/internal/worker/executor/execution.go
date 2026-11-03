@@ -74,6 +74,14 @@ type execution struct {
 
 	// releaseOnce guards release (executor.go).
 	releaseOnce sync.Once
+
+	// forget marks an execution the control plane does not know (Forget):
+	// its end is never sent, and once it has ended it is forgotten.
+	// finished is set once finish has recorded the end, or for a record
+	// loaded ended. Both are guarded by mu, so exactly one of Forget and
+	// finish sees the other and forgets it.
+	forget   bool
+	finished bool
 }
 
 func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
@@ -84,6 +92,7 @@ func newExecution(e *Executor, rec *Record, buf *buffer) *execution {
 		// A record loaded ended takes no event and no stop.
 		ended:      rec.State == StateEnded,
 		settled:    rec.State == StateEnded,
+		finished:   rec.State == StateEnded,
 		done:       make(chan struct{}),
 		wake:       make(chan struct{}, 1),
 		quit:       make(chan struct{}),
@@ -111,7 +120,7 @@ func (x *execution) update(fn func(*Record)) error {
 func (x *execution) reply() Reply {
 	r := x.record()
 	if r.Silent {
-		return Reply{ExecutionID: x.id, Refused: "the execution ended under an earlier worker process, and its end could not be verified"}
+		return Reply{ExecutionID: x.id, Reason: RefusedUnavailable, Refused: "the execution ended under an earlier worker process, and its end could not be verified"}
 	}
 	return Reply{ExecutionID: x.id, State: r.State, InstanceID: r.InstanceID, End: r.End}
 }
@@ -182,7 +191,7 @@ func (x *execution) pump() {
 func (x *execution) maybeSendEnd() {
 	x.mu.Lock()
 	r := x.rec
-	ready := r.End != nil && !r.Silent && !r.EndAcked && !x.endSent && (x.otherInstance || x.cursor >= x.buf.lastSeq())
+	ready := r.End != nil && !r.Silent && !r.Forgotten && !x.forget && !r.EndAcked && !x.endSent && (x.otherInstance || x.cursor >= x.buf.lastSeq())
 	if ready {
 		x.endSent = true
 	}
@@ -238,7 +247,14 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	}
 	close(x.done)
 	x.signalWake()
-	if silent {
+	x.mu.Lock()
+	x.finished = true
+	forget := x.forget
+	x.mu.Unlock()
+	switch {
+	case forget:
+		e.forgetEnded(x)
+	case silent:
 		// A silent end is never reported, so nothing will acknowledge it.
 		e.release(x)
 	}
@@ -478,7 +494,11 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 	if err := x.update(func(r *Record) { r.SessionID = string(sess.SessionId) }); err != nil {
 		e.log.Error("cannot record the session", "execution_id", x.id, "err", err)
 	}
-	st := &Started{SessionID: string(sess.SessionId), Mode: mode, Containment: string(e.cfg.Containment.Kind()), Isolation: isolationOf(x.record().Dispatch)}
+	rec := x.record()
+	st := &Started{
+		SessionID: string(sess.SessionId), Mode: mode, Containment: string(e.cfg.Containment.Kind()), Isolation: isolationOf(rec.Dispatch),
+		Worktree: cwd, Branch: rec.Branch, BaseCommit: rec.BaseCommit,
+	}
 	if init.AgentInfo != nil {
 		st.AgentName, st.AgentVersion = init.AgentInfo.Name, init.AgentInfo.Version
 	}

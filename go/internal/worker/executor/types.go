@@ -2,6 +2,7 @@ package executor
 
 import (
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
@@ -198,10 +199,54 @@ type Reply struct {
 	// F12). Empty when the dispatch is refused.
 	InstanceID string `json:"instance_id,omitempty"`
 	// Refused says why nothing was accepted (unknown agent, no such
-	// repository, invalid dispatch).
+	// repository, invalid dispatch), for a human. Empty when accepted.
 	Refused string `json:"refused,omitempty"`
+	// Reason is Refused's kind, set with it: what the connection reports
+	// as ExecutionRefused.reason, so nothing parses Refused.
+	Reason RefusalReason `json:"reason,omitempty"`
 	// End is the end report once the execution has ended.
 	End *EndReport `json:"end,omitempty"`
+}
+
+// RefusalReason is why a dispatch was refused, as the protocol's
+// ExecutionRefused.Reason has it.
+type RefusalReason string
+
+// Refusal reasons.
+const (
+	// A required field is empty or malformed.
+	RefusedInvalid RefusalReason = "invalid"
+	// The agent type is not an adapter this worker can run supervised.
+	RefusedUnknownAgent RefusalReason = "unknown_agent"
+	// The repository is not one, or is not where the dispatch says.
+	RefusedNoSuchRepo RefusalReason = "no_such_repo"
+	// The isolation asked for is not available on this worker.
+	RefusedIsolationUnavailable RefusalReason = "isolation_unavailable"
+	// Host isolation needs systemd user lingering, and it is off. The
+	// executor never refuses with it today: a worker without lingering
+	// builds no executor at all (D-062), so it never offers managed runs.
+	RefusedLingeringUnavailable RefusalReason = "lingering_unavailable"
+	// The worker cannot take it now, or its record says it cannot be
+	// answered here: shutting down, a record from another machine, an end
+	// an earlier process could not verify, no room for its state. The
+	// protocol has no reason for these (REASON_UNSPECIFIED, with Refused as
+	// the detail).
+	RefusedUnavailable RefusalReason = "unavailable"
+)
+
+// RefusalError refuses a dispatch for Reason. An AgentResolver returns one
+// to say why; any other error it returns refuses as RefusedUnknownAgent.
+type RefusalError struct {
+	Reason RefusalReason
+	Err    error
+}
+
+func (e *RefusalError) Error() string { return e.Err.Error() }
+func (e *RefusalError) Unwrap() error { return e.Err }
+
+// refuse is a RefusalError for reason.
+func refuse(reason RefusalReason, format string, args ...any) error {
+	return &RefusalError{Reason: reason, Err: fmt.Errorf(format, args...)}
 }
 
 // Held is one execution the worker holds, for the reconnect sequence

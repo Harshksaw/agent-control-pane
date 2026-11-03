@@ -1,0 +1,152 @@
+//go:build unix
+
+package executor_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
+)
+
+// What the connection's bridge (runbridge, plan task A4b) needs of the
+// executor beyond dispatch, ack and resume: Forget, Replay, Acked and Busy.
+
+// An execution the control plane does not know is stopped, keeps its
+// worktree, and once ended is forgotten: its end is never sent, it is not
+// held, and a restart does not hold it again.
+func TestForgetStopsAndReleasesARunningExecution(t *testing.T) {
+	h := newHarness(t)
+	d := h.dispatch("scenario:wait file=" + filepath.Join(t.TempDir(), "never"))
+	h.ex.Dispatch(d)
+	h.waitInTurn(d.ExecutionID)
+	if !h.ex.Busy() {
+		t.Fatal("not busy while an execution runs")
+	}
+	if err := h.ex.Forget(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	_ = h.ex.Forget(d.ExecutionID) // a repeat is harmless
+	rec := h.wait(d.ExecutionID)
+	if rec.End.StopReason != executor.StopUnknownExecution || rec.End.Outcome != executor.OutcomeCancelled {
+		t.Fatalf("end = %+v", rec.End)
+	}
+	waitFor(t, func() bool { r, _ := h.ex.Record(d.ExecutionID); return r.Forgotten })
+	if _, err := os.Stat(rec.Worktree); err != nil {
+		t.Fatalf("worktree gone after an unknown answer: %v", err)
+	}
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held after it was forgotten: %+v", held)
+	}
+	if h.ex.Busy() {
+		t.Fatal("busy after the execution ended")
+	}
+	time.Sleep(200 * time.Millisecond)
+	if _, ends := h.sender.snapshot(); len(ends) != 0 {
+		t.Fatalf("a forgotten execution's end was sent: %+v", ends)
+	}
+
+	h.restart()
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held again after a restart: %+v", held)
+	}
+	if r := h.ex.Dispatch(d); r.State != executor.StateEnded || r.End == nil {
+		t.Fatalf("repeat dispatch = %+v", r)
+	}
+}
+
+// An execution that had ended when the control plane answered unknown is
+// forgotten at once: no longer held, released, and not held after a
+// restart (#87's follow-up: it used to stay held forever).
+func TestForgetReleasesAnEndedExecution(t *testing.T) {
+	h := newHarness(t)
+	d, _ := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	if held := h.ex.Held(); len(held) != 1 {
+		t.Fatalf("held = %+v, want the ended execution", held)
+	}
+	if err := h.ex.Forget(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held after it was forgotten: %+v", held)
+	}
+	rec, _ := h.ex.Record(d.ExecutionID)
+	if !rec.Forgotten || !rec.Released {
+		t.Fatalf("record = forgotten %v released %v", rec.Forgotten, rec.Released)
+	}
+	h.restart()
+	if held := h.ex.Held(); len(held) != 0 {
+		t.Fatalf("held again after a restart: %+v", held)
+	}
+	if err := h.ex.Forget("exec_00000000000000000000000000"); err == nil {
+		t.Fatal("forgot an execution the worker does not have")
+	}
+}
+
+// Replay hands everything after the acknowledged seq to the sender again,
+// then the end, and Acked says where it starts.
+func TestReplayResendsFromTheAck(t *testing.T) {
+	h := newHarness(t)
+	d, _ := h.run("scenario:tool")
+	h.sender.waitEnds(t, 1)
+	if err := h.ex.Ack(d.ExecutionID, 2); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := h.ex.Acked(d.ExecutionID); err != nil || a != 2 {
+		t.Fatalf("acked = %d, %v", a, err)
+	}
+	h.sender.reset()
+	if err := h.ex.Replay(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	ends := h.sender.waitEnds(t, 1)
+	sent, _ := h.sender.snapshot()
+	if len(sent) != 3 || sent[0].Seq != 3 || ends[0].LastSeq != 5 {
+		t.Fatalf("replay = %v (first %+v)", kinds(sent), sent)
+	}
+
+	// Once the control plane holds everything, a replay sends nothing.
+	if err := h.ex.Ack(d.ExecutionID, 5); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.EndAcked(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	h.sender.reset()
+	if err := h.ex.Replay(d.ExecutionID); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if evs, ends := h.sender.snapshot(); len(evs)+len(ends) != 0 {
+		t.Fatalf("replayed a released execution: %v %v", kinds(evs), ends)
+	}
+}
+
+// A resolver's own error refuses as an unknown agent; a RefusalError
+// keeps its reason.
+func TestResolverErrorsAreTyped(t *testing.T) {
+	h := newHarness(t)
+	h.cfg.Agents = func(d executor.Dispatch) (executor.AgentSpec, error) {
+		if d.Task == "typed" {
+			return executor.AgentSpec{}, &executor.RefusalError{Reason: executor.RefusedInvalid, Err: errors.New("bad policy")}
+		}
+		return executor.AgentSpec{}, errors.New("no such adapter")
+	}
+	h.restart()
+	if r := h.ex.Dispatch(h.dispatch("untyped")); r.Reason != executor.RefusedUnknownAgent || r.Refused != "no such adapter" {
+		t.Fatalf("untyped = %+v", r)
+	}
+	if r := h.ex.Dispatch(h.dispatch("typed")); r.Reason != executor.RefusedInvalid {
+		t.Fatalf("typed = %+v", r)
+	}
+	if err := h.ex.Shutdown(executor.StopWorkerShutdown); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.ex.Dispatch(h.dispatch("scenario:tool")); r.Reason != executor.RefusedUnavailable {
+		t.Fatalf("after shutdown = %+v", r)
+	}
+}
