@@ -528,6 +528,56 @@ as the same user, which can type into the `ro-home` tmux session as you
 can. The real boundary between agents of one user, a separate user for the
 agents, comes later.
 
+## Supervised runs (preview, API only)
+
+A supervised run gives an agent one task in its own copy of a repository,
+with a hard time limit, a record of what it did, and a stop you can trust.
+The dashboard's pages for runs are not built yet; until they are, the API
+below is the way in. It is a preview: a worker refuses runs unless you turn
+them on, and approvals do not reach you yet. Today's worker answers every
+request to use a tool by the run's policy, and denies what the policy
+would ask you about; the run's timeline shows each request and its answer.
+
+**Turn it on for a worker.** Add `RO_MANAGED_RUNS=on` to the worker's
+environment (usually `~/.config/remote-orchestrator/worker.env`) and
+restart the worker. A real agent also needs the run user (see
+[Running it as root](#running-it-as-root), or
+`sudo ro-worker setup-run-user`); without it only the test agent, `mock`,
+runs. The worker's page in the API says what it offers:
+`GET /api/v1/workers/<worker id>` has `supervised_runs`, null while it is
+offline, else `available` (it takes runs) and `run_user`.
+
+**The Runs API.** With your session (the dashboard's cookie, or
+`Authorization: Bearer` as the CLI sends it); a state-changing request from
+a browser must come from the dashboard's origin. The full contract is
+`protocol/openapi/public/v1/openapi.yaml`.
+
+| Request | What it does |
+|---|---|
+| `POST /api/v1/runs` | Start a run: `worker_id`, `agent_type`, `repo_path` (absolute, on the worker), `base_ref`, `task`; optional `wall_clock_seconds` (default 1800, at most 86400), `token_limit`, `policy` (`read-only`, `ask` (default), `trusted`). Answers 201 with the run, queued |
+| `GET /api/v1/runs` | Your runs, newest first; `?state=`, `?worker_id=`, `?limit=` (50, at most 200), and `?cursor=` with the last page's `next_cursor` |
+| `GET /api/v1/runs/<run id>` | One run: its state, outcome and stop reason, isolation and its label, its execution (branch, termination, usage, diff summary, whether the worker was heard from lately) and its approval requests |
+| `GET /api/v1/runs/<run id>/events` | Its timeline, oldest first, a page at a time (`?cursor=`, `?limit=`). A `gap` stands for events the worker had to drop; `unknown` is an event of a kind this control plane does not know |
+| `POST /api/v1/runs/<run id>/cancel` | Ask it to stop. Safe to repeat. The run shows `stopping` until the worker reports the end |
+| `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. Ready for when workers send requests to you |
+
+For example, from a shell with your session token in `$TOKEN`:
+
+```sh
+curl -s https://ro.example.com/api/v1/runs -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"worker_id":"worker_…","agent_type":"claude-code","repo_path":"/home/you/web","base_ref":"main","task":"Fix the failing date test"}'
+```
+
+A run on another account, or on a worker that is not yours, answers 404,
+the same as one that does not exist. Creating a run is refused with a code
+when the worker is offline (`worker_offline`), does not take runs
+(`not_supported`: turn `RO_MANAGED_RUNS` on), or has no run user for a
+real agent (`isolation_unavailable`). Not yet there: idempotent create (a
+retried POST makes a second run), approval requests sent to you and a list
+of them across runs, a decision sent again after the worker missed it, and
+the diff itself.
+
 ## When something fails
 
 | Message | Cause | Fix |

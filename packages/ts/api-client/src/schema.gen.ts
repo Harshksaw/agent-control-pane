@@ -871,11 +871,13 @@ export interface paths {
          *     §6). There is no "always": allow_once and deny only.
          *
          *     Built before plan task A7 (the worker's approvals), so only what the
-         *     control plane stores today: a request the worker sent, its answer,
-         *     and this intent, forwarded once. delivered false means the worker
-         *     was not connected or its queue was full; such a decision is not yet
-         *     sent again (A7), and the request expires at its expires_at, which
-         *     the worker answers as denied.
+         *     control plane stores today: a request the worker sent with an id,
+         *     its answer, and this intent, forwarded once. Until A7, workers
+         *     answer every request by the run's policy and send none with an id,
+         *     so no request is pending for this route yet. delivered false means
+         *     the worker was not connected or its queue was full; such a decision
+         *     is not yet sent again (A7), and the request expires at its
+         *     expires_at, which the worker answers as denied.
          */
         post: operations["decideApproval"];
         delete?: never;
