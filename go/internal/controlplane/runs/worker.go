@@ -405,7 +405,8 @@ func (s *Service) ended(ctx context.Context, from gateway.Sender, m *executionv1
 		return
 	}
 	after := before
-	if before.RepeatsEnd(from.WorkerID, from.InstanceID, r) {
+	repeat := before.RepeatsEnd(from.WorkerID, from.InstanceID, r)
+	if repeat {
 		s.heardAbout(id, from.WorkerID, s.clock.Now())
 	} else {
 		if m.GetRecovery() != (before.InstanceID != "" && before.InstanceID != from.InstanceID) {
@@ -437,6 +438,16 @@ func (s *Service) ended(ctx context.Context, from gateway.Sender, m *executionv1
 		s.ends[id] = m.GetLastSeq()
 	}
 	s.mu.Unlock()
+	if recorded && repeat {
+		// A repeat of an end stored before all its events, whose events
+		// may have completed when this service was not waiting for them
+		// (it restarted since): close what they left unanswered now. A
+		// repeat after the close finds nothing.
+		err := s.store.InTx(ctx, func(tx store.Tx) error { return s.closeApprovals(ctx, tx, id, s.clock.Now()) })
+		if err != nil {
+			log.Error("close the approval requests of an ended execution", slog.String(logging.ExecutionID, id), slog.Any("error", err))
+		}
+	}
 	if !recorded {
 		log.Info("end stored before all its events; end_recorded waits for them", slog.String(logging.ExecutionID, id),
 			slog.Uint64("last_contiguous_seq", after.LastContiguousSeq), slog.Uint64("last_seq", m.GetLastSeq()))

@@ -229,6 +229,28 @@ func TestUnanswerableRequestsAreClosed(t *testing.T) {
 		}
 	})
 
+	t.Run("complete across a control plane restart", func(t *testing.T) {
+		f := newFixture(t)
+		_, id := f.running(time.Hour)
+		apprID := ids.New(ids.ApprovalRequest)
+		f.send(instA, event(id, 2, askedMsg(id, apprID)))
+		f.send(instA, succeeded(id, 3))
+		// A new control plane does not know it waits for seq 3; the worker
+		// sends the events again, then the end again.
+		f.svc = f.newService()
+		if err := f.svc.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		f.send(instA, event(id, 3, tool("ls")))
+		if r := f.request(id, apprID); !r.Pending() {
+			t.Fatalf("closed before the end came again: %+v", r)
+		}
+		f.send(instA, succeeded(id, 3))
+		if !cancelled(f, id, apprID) {
+			t.Fatalf("after the repeated end: %+v", f.request(id, apprID))
+		}
+	})
+
 	t.Run("end with everything stored", func(t *testing.T) {
 		f := newFixture(t)
 		_, id := f.running(time.Hour)
