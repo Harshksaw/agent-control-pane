@@ -1568,3 +1568,29 @@ then start another attempt. Here an agent may still be alive (an
 unverified stop), and its branch `ro/<id>` exists.
 **Rules out:** refusing these with a reason; reusing an execution id the
 control plane once answered `unknown` for.
+
+## D-064 · 2026-11-02 · Which ends a restarted worker may report
+
+From the third challenge of #154 (A4b), which found the code, the proto
+and failure model F12 giving three different rules. One rule now:
+
+- **A record from another machine** (its `machine_id` is not this one's)
+  gets no answer and reports nothing, **whatever its state**, ended
+  included (D-063). It is not listed in `HeldExecutions`.
+- **On the same machine,** a restarted instance reports one of two ends,
+  flagged `recovery`:
+  - an end it determined and verified itself: it stopped the scope,
+    found `Result=timeout`, or saw a new boot;
+  - the end the accepting instance (or an earlier restarted one) had
+    recorded before it stopped, relayed unchanged, with that end's own
+    termination, unverified included.
+  Anything else, such as an end it cannot verify itself, is silent.
+- Identical repeats of that one end (per connection, take-up or restart)
+  are allowed; the control plane ignores them.
+
+**Why:** a recorded end is the accepting process's own report; relaying
+it is more truthful than letting the run become `lost`, and the control
+plane reads its termination. A copied state directory on another machine
+knows nothing about what still runs where the record was made.
+**Amends:** D-063 (ended records from another machine included) and
+failure model F12 (the relayed end).
