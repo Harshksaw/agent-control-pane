@@ -69,7 +69,7 @@ func toIsolationJSON(i execution.Isolation) *isolationJSON {
 	switch i {
 	case execution.IsolationRunUser:
 		return &isolationJSON{Mode: string(i), Boundary: true,
-			Label: "Runs as the worker's run user (ro-run), in its own clone: the agent cannot read the worker's or the owner's credentials."}
+			Label: "Runs as the worker's run user (ro-run), in its own clone: out of reach of your and the worker's git, SSH and gh credentials, and the worker's secret. Not of the network."}
 	case execution.IsolationHost:
 		return &isolationJSON{Mode: string(i), Boundary: false,
 			Label: "Same user: not a boundary, stop not guaranteed. For tests and the mock agent only."}

@@ -244,7 +244,11 @@ Milestones, in order of payoff:
     timeline pages in stored order, not by the worker's seq alone, since
     the control plane's own events (cancel, decision, end) have none;
     each event carries its `seq` (null for those), a gap its range, and
-    a kind this control plane does not know shows as `unknown`.
+    a kind this control plane does not know shows as `unknown`. Cancel
+    and Decide write their event under the execution's row lock
+    (`Tx.GetExecutionForUpdate`, taken before the run's), as the worker's
+    events are, so ledger order is commit order per execution and a live
+    reader misses nothing (D-066).
   - Cancel answers `202` with the run however often it is asked; the
     intent is recorded once and the cancel re-sent each time. A decision
     answers `202` with `delivered`.

@@ -811,11 +811,10 @@ export interface paths {
          *     Paging: next_cursor is where the following page starts, also on the
          *     last page, so a reader following a live run keeps passing it as
          *     cursor; has_more says whether more events are stored already. A
-         *     cursor is an event id of this run. Rarely, an event the control
-         *     plane records at the same moment as a worker's report can be stored
-         *     just before the cursor of a reader that has passed it; read the
-         *     timeline from the start once the run has ended for the complete
-         *     record.
+         *     cursor is an event id of this run. Every event about an execution,
+         *     the worker's and the control plane's, is written under that
+         *     execution's row lock, so the timeline only ever grows after a
+         *     cursor: a reader following it misses nothing.
          */
         get: operations["listRunEvents"];
         put?: never;
@@ -1412,7 +1411,7 @@ export interface components {
          *     an agent as its run user (D-049), which every real agent needs;
          *     without it the New run form should say the worker needs
          *     `sudo ro-worker setup-run-user`. run_user is false whenever
-         *     available is.
+         *     available is false.
          */
         WorkerRuns: {
             available: boolean;
@@ -1466,8 +1465,12 @@ export interface components {
         /**
          * @description How the agent is kept from the worker's and the owner's credentials
          *     (D-049), with the label to show. run_user: the worker's run user
-         *     (ro-run), in its own clone; a boundary. host: the worker's own user;
-         *     not a boundary, for tests and the mock agent only.
+         *     (ro-run), in its own clone; a boundary that keeps the agent from your
+         *     and the worker's git, SSH and gh credentials and the worker's
+         *     secret, though not from the network, its own copied provider
+         *     sign-in, or files any user can read. host: the worker's own user;
+         *     not a boundary, for tests and the mock agent only. label is meant
+         *     to be shown as it is.
          */
         RunIsolation: {
             /** @enum {string} */
@@ -1496,7 +1499,7 @@ export interface components {
          *       "isolation": {
          *         "mode": "run_user",
          *         "boundary": true,
-         *         "label": "Runs as the worker's run user (ro-run), in its own clone: the agent cannot read the worker's or the owner's credentials."
+         *         "label": "Runs as the worker's run user (ro-run), in its own clone: out of reach of your and the worker's git, SSH and gh credentials, and the worker's secret. Not of the network."
          *       },
          *       "execution": {
          *         "id": "exec_01jbx4a7d1f3h5k7m9p1r3t5v7",
