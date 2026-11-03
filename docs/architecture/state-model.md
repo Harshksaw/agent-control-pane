@@ -180,9 +180,12 @@ dispatched to, presenting that worker's live credential. The process is
 named by the `instance_id` it sends in its hello; a second process with the
 same identity, such as a copied state directory on another machine, is
 refused while the first is connected (failure model F12). After a restart
-on the same machine, the new process may send one recovery end report for
-an execution it verified as ended (failure model F4, F12); it is recorded
-as the recovering instance, and nothing else from it is accepted. There is
+on the same machine, the new process may send one recovery end report: an
+end it verified itself, or the end an earlier process had recorded,
+relayed unchanged (failure model F4, F12; D-064). It is recorded as the
+recovering instance, and nothing else from it is accepted. An identical
+repeat of the stored end, from it or a later process on the same worker,
+is acknowledged (`end_recorded`) and changes nothing. There is
 nothing to fence between writers, so v1 has no lease generation. A retry's new id is what keeps an old attempt's reports apart.
 
 Liveness is not stored. The control plane keeps "last heard" per execution
