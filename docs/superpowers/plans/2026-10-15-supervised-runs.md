@@ -147,7 +147,7 @@ Milestones, in order of payoff:
   - a child that ignores SIGTERM: the cgroup is empty within
     `RuntimeMaxSec + TimeoutStopSec`;
   - in the fallback, the child is reported as `unverified` with its PID.
-- [ ] **A7. Worker executor: approvals.** Policy evaluated locally; "ask"
+- [x] **A7. Worker executor: approvals.** Policy evaluated locally; "ask"
   goes to the control plane (queued while it is away). One expiry rule:
   deny at expiry, never on a blip. A human's decision is applied only if
   the request is still pending, and the worker's answer is the record.
@@ -157,6 +157,39 @@ Milestones, in order of payoff:
   - allow, deny, repeated, and cancelled while pending;
   - a 10 s blip during a pending request does not deny it;
   - a decision arriving after expiry is recorded as too late.
+
+  **Done** (stacked on #156): `executor/approvals.go`, the bridge, and
+  the runs service.
+  - Every permission request is decided through `executor.Classify`
+    (review A2-1 and A2-3 fixed on real tool calls: a committed symlink is
+    followed, a path-less read or search goes to a person). Allow and deny
+    are answered at once by `policy`; ask gets an `appr_` id and a 30 min
+    expiry (`Config.ApprovalExpiry`), its `approval_asked` event is
+    buffered, and it goes out as an `ApprovalAsked` of its own after the
+    event and after each take-up. Only `allow_once` / `reject_once` are
+    chosen; `Approver` and `DenyAll` are gone, and an unknown policy is
+    refused at dispatch.
+  - Expiry runs on the worker's clock (`Config.AfterFunc` in tests); a
+    lost connection answers nothing. A decision is applied only while
+    pending; a repeat of the applied one is ignored, any other after the
+    answer is recorded once as `APPROVAL_OUTCOME_TOO_LATE` (protocol,
+    additive). A stop or the agent withdrawing answers `cancelled`.
+  - Control plane: decisions are sent again after every hello (the
+    `HeldExecutions` continue) and at the next check after a full queue,
+    the first click per request, while the request is pending; pending
+    requests are closed as cancelled when the execution is lost, ends by a
+    recovery end, or ends with its whole timeline stored
+    (`Tx.CloseApprovalRequests`, contract case on both stores).
+  - Agent settings: claude-code gets session/new `_meta`
+    `settingSources: ["user"]`, so the repository's `.claude/settings*.json`
+    are not loaded (from claude-agent-acp 0.90.0's source; A0 still to
+    confirm with a real prompt); codex has no such option, so a base ref
+    carrying `.codex/` is refused (`REASON_AGENT_SETTINGS`); OpenCode has
+    no ACP adapter here.
+  - Tests: `executor/approvals_test.go`, `runbridge/approvals_test.go`
+    (10 s blip, expiry while away, too late), `runs/approvals_test.go`,
+    `e2e/approvals_test.go` (HTTP allow, a decision while the worker is
+    away, a worker restart while pending).
 - [x] **A8. Control plane: runs service.**
   - Create run → choose the worker (v1: the owner names it) → dispatch.
   - Ingest events (contiguous, ack, integrity errors).
