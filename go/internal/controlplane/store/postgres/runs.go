@@ -44,7 +44,7 @@ func (s *Store) ListAgentRuns(ctx context.Context, accountID string) ([]executio
 const execCols = `id, run_id, attempt, worker_id, coalesce(instance_id, ''), coalesce(recovering_instance_id, ''),
 	state, last_contiguous_seq, worktree_path, branch, dispatched_at, accepted_at, ended_at,
 	coalesce(outcome, ''), coalesce(stop_reason, ''), coalesce(termination, ''), leftover_pids,
-	input_tokens, output_tokens, diff_summary, received_late, integrity_errors`
+	input_tokens, output_tokens, diff_summary, received_late, integrity_errors, coalesce(isolation, '')`
 
 // ownedRun limits a query on executions to accountID's runs. An empty
 // accountID matches no run.
@@ -71,6 +71,16 @@ func (s *Store) ListExecutions(ctx context.Context, runID, accountID string) ([]
 		WHERE run_id = $1 AND `+ownedRun+` ORDER BY attempt`, runID, accountID)
 	if err != nil {
 		return nil, fmt.Errorf("list executions: %w", err)
+	}
+	return pgx.CollectRows(rows, scanExecution)
+}
+
+// ListUnendedExecutionsUnscoped implements store.Store.
+func (s *Store) ListUnendedExecutionsUnscoped(ctx context.Context) ([]execution.Execution, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+execCols+` FROM executions
+		WHERE ended_at IS NULL ORDER BY dispatched_at, id`)
+	if err != nil {
+		return nil, fmt.Errorf("list unended executions: %w", err)
 	}
 	return pgx.CollectRows(rows, scanExecution)
 }
@@ -141,6 +151,9 @@ func (t *tx) UpdateAgentRun(ctx context.Context, r execution.AgentRun) error {
 }
 
 func (t *tx) InsertExecution(ctx context.Context, e execution.Execution) error {
+	if e.Isolation == "" {
+		return fmt.Errorf("insert execution %s: %w: no isolation", e.ID, execution.ErrInvalidExecution)
+	}
 	diff, err := diffJSON(e.Diff)
 	if err != nil {
 		return err
@@ -149,13 +162,13 @@ func (t *tx) InsertExecution(ctx context.Context, e execution.Execution) error {
 		INSERT INTO executions (id, run_id, attempt, worker_id, instance_id, recovering_instance_id,
 			state, last_contiguous_seq, worktree_path, branch, dispatched_at, accepted_at, ended_at,
 			outcome, stop_reason, termination, leftover_pids, input_tokens, output_tokens, diff_summary,
-			received_late, integrity_errors)
+			received_late, integrity_errors, isolation)
 		VALUES ($1, $2, $3, $4, NULLIF($5, ''), NULLIF($6, ''), $7, $8, $9, $10, $11, $12, $13,
-			NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22)`,
+			NULLIF($14, ''), NULLIF($15, ''), NULLIF($16, ''), $17, $18, $19, $20, $21, $22, $23)`,
 		e.ID, e.RunID, e.Attempt, e.WorkerID, e.InstanceID, e.RecoveringInstanceID,
 		string(e.State), int64(e.LastContiguousSeq), e.WorktreePath, e.Branch, e.DispatchedAt, e.AcceptedAt, e.EndedAt,
 		string(e.Outcome), string(e.StopReason), string(e.Termination), pids(e.LeftoverPIDs),
-		e.Usage.InputTokens, e.Usage.OutputTokens, diff, e.ReceivedLate, e.IntegrityErrors)
+		e.Usage.InputTokens, e.Usage.OutputTokens, diff, e.ReceivedLate, e.IntegrityErrors, string(e.Isolation))
 	return insertErr("insert execution", err)
 }
 
@@ -372,6 +385,7 @@ func scanExecution(row pgx.CollectableRow) (execution.Execution, error) {
 	var (
 		e                            execution.Execution
 		state, outcome, reason, term string
+		isolation                    string
 		seq                          int64
 		leftover                     []int32
 		diff                         []byte
@@ -379,10 +393,11 @@ func scanExecution(row pgx.CollectableRow) (execution.Execution, error) {
 	err := row.Scan(&e.ID, &e.RunID, &e.Attempt, &e.WorkerID, &e.InstanceID, &e.RecoveringInstanceID,
 		&state, &seq, &e.WorktreePath, &e.Branch, &e.DispatchedAt, &e.AcceptedAt, &e.EndedAt,
 		&outcome, &reason, &term, &leftover, &e.Usage.InputTokens, &e.Usage.OutputTokens, &diff,
-		&e.ReceivedLate, &e.IntegrityErrors)
+		&e.ReceivedLate, &e.IntegrityErrors, &isolation)
 	if err != nil {
 		return e, err
 	}
+	e.Isolation = execution.Isolation(isolation)
 	e.State, e.LastContiguousSeq = execution.State(state), uint64(seq)
 	e.Outcome, e.StopReason, e.Termination = execution.Outcome(outcome), execution.StopReason(reason), execution.Termination(term)
 	for _, p := range leftover {

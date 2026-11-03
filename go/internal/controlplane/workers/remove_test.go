@@ -155,6 +155,7 @@ func TestRemoveRefusesAWorkerWithAnUnendedExecution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ex.Isolation = execution.IsolationRunUser
 	if err := f.store.InTx(ctx, func(tx store.Tx) error {
 		if err := tx.InsertAgentRun(ctx, run); err != nil {
 			return err

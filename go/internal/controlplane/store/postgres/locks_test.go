@@ -57,6 +57,7 @@ func newLockFixture(t *testing.T, s store.Store) lockFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.Isolation = execution.IsolationRunUser
 	req, err := approval.NewRequest(ids.New(ids.ApprovalRequest), e.ID,
 		approval.ToolCall{Title: "go test ./...", Kind: approval.KindExecute}, lockT0, lockT0.Add(30*time.Minute))
 	if err != nil {

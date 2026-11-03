@@ -43,6 +43,11 @@ type Execution struct {
 	// recovery end report, if any (failure model F12).
 	RecoveringInstanceID string
 
+	// Isolation is how its agent is kept from the worker, chosen once at
+	// dispatch (ChooseIsolation) and never changed: the dispatch is re-sent
+	// on every hello and must say the same each time.
+	Isolation Isolation
+
 	State             State
 	LastContiguousSeq uint64
 	WorktreePath      string
@@ -104,8 +109,14 @@ type Accepted struct {
 // isolation unavailable). Nothing was started.
 type Refused struct{}
 
-// Running: the agent has started.
-type Running struct{}
+// Running: the agent has started, in the worktree and on the branch the
+// worker reports (empty keeps what is recorded). Reported again while
+// running, it only fills those in: a repeated acceptance can say running
+// before the started event, which carries them, is replayed.
+type Running struct {
+	WorktreePath string
+	Branch       string
+}
 
 // Stopping: the worker has begun the stop escalation.
 type Stopping struct{}
@@ -120,10 +131,17 @@ func (EndReport) report() {}
 // workerID. A report from anyone but the execution's writer is
 // ErrReportRefused (see CheckSender); a report its state does not allow is
 // ErrIllegalTransition.
+//
+// An end report identical to the stored end, from any instance of the
+// execution's worker, changes nothing and is not an error (RepeatsEnd,
+// D-064): the worker re-sends its end until it hears end_recorded.
 func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (Execution, error) {
 	recovery, err := e.CheckSender(workerID, instanceID, r)
 	if err != nil {
 		return e, err
+	}
+	if e.RepeatsEnd(workerID, instanceID, r) {
+		return e, nil
 	}
 	switch r := r.(type) {
 	case Accepted:
@@ -146,7 +164,17 @@ func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (E
 		e.State, e.EndedAt = StateEnded, &at
 		e.Outcome, e.StopReason, e.Termination = OutcomeFailed, StopRefused, TerminationVerified
 	case Running:
-		return e.moveTo(StateRunning)
+		if e.State != StateRunning {
+			if e, err = e.moveTo(StateRunning); err != nil {
+				return e, err
+			}
+		}
+		if r.WorktreePath != "" {
+			e.WorktreePath = r.WorktreePath
+		}
+		if r.Branch != "" {
+			e.Branch = r.Branch
+		}
 	case Stopping:
 		return e.moveTo(StateStopping)
 	case EndReport:
@@ -175,10 +203,17 @@ func (e Execution) Apply(workerID, instanceID string, r Report, at time.Time) (E
 // dispatched to may report on it. Before acceptance, any of that worker's
 // instances may accept or refuse it; an acceptance must name the instance
 // that accepted it (Accepted.InstanceID), which need not be the sender.
-// Afterwards only the accepting instance may report, with one exception:
-// one EndReport from a different instance is accepted as the recovery end report of a restarted worker (failure
-// model F4, F12), and recovery is true. After that, nothing more from the
-// recovering instance, or from any third instance, is accepted.
+// Afterwards only the accepting instance may report, with two exceptions
+// for a restarted worker (failure model F4, F12, D-064):
+//
+//   - one EndReport from a different instance is accepted as the recovery
+//     end report, and recovery is true. After that, nothing new from the
+//     recovering instance, or from any third instance, is accepted;
+//   - an EndReport identical to the stored end (RepeatsEnd) is allowed
+//     from any instance of the worker, the recovering one and later ones
+//     included, and changes nothing. A restarted worker relays its
+//     recorded end until it hears end_recorded, so refusing the repeat
+//     would leave it holding the execution forever.
 //
 // Which connection a report came on is not known here; the caller checks
 // that it is the worker's current one.
@@ -191,6 +226,8 @@ func (e Execution) CheckSender(workerID, instanceID string, r Report) (recovery 
 		return refuse("from worker " + workerID + ", not its own")
 	case instanceID == "":
 		return refuse("from no instance")
+	case e.RepeatsEnd(workerID, instanceID, r):
+		return false, nil
 	case e.InstanceID == "":
 		switch r := r.(type) {
 		case Accepted:
@@ -213,6 +250,29 @@ func (e Execution) CheckSender(workerID, instanceID string, r Report) (recovery 
 		return true, nil
 	}
 	return refuse("from an instance other than the one that accepted it; only an end report may recover it")
+}
+
+// RepeatsEnd reports whether r is an end report identical to the end this
+// execution has stored, from an instance of its own worker: a re-sent end
+// whose acknowledgement was lost, or the end a restarted instance relays
+// unchanged (D-064). The recovery flag is not part of it, and a recorded
+// lost is never repeated: no worker reports lost.
+func (e Execution) RepeatsEnd(workerID, instanceID string, r Report) bool {
+	end, ok := r.(EndReport)
+	return ok && workerID == e.WorkerID && instanceID != "" && e.InstanceID != "" &&
+		e.State == StateEnded && !e.lost() && e.sameEnd(end)
+}
+
+// sameEnd reports whether e records exactly the end r reports.
+func (e Execution) sameEnd(r EndReport) bool {
+	if e.Outcome != r.Outcome || e.StopReason != r.StopReason || e.Termination != r.Termination ||
+		!slices.Equal(e.LeftoverPIDs, r.LeftoverPIDs) || e.Usage != r.Usage {
+		return false
+	}
+	if e.Diff == nil || r.Diff == nil {
+		return e.Diff == nil && r.Diff == nil
+	}
+	return *e.Diff == *r.Diff
 }
 
 // CheckEventSender decides whether the worker process instanceID of worker
