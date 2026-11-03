@@ -263,6 +263,7 @@ func (x *execution) markReleased() {
 
 // finish records the end, then lets the pump send it.
 func (e *Executor) finish(x *execution, end EndReport, silent bool) {
+	e.summarize(x, &end)
 	x.mu.Lock()
 	x.ended = true
 	x.mu.Unlock()
@@ -287,6 +288,41 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	case silent:
 		// A silent end is never reported, so nothing will acknowledge it.
 		e.release(x)
+	}
+}
+
+// diffTimeout bounds committing a host worktree's leftover work and
+// summarizing the branch at an execution's end.
+const diffTimeout = 2 * time.Minute
+
+// summarize puts the branch's diff summary in the end report (plan task
+// A10). A host execution's worktree is the worker's: what the agent left
+// uncommitted in it, untracked files included, is committed onto the
+// branch first (git.Snapshot, hardened: no filter, hook or fsmonitor
+// runs). The run user's leftovers were committed in its own clone, as the
+// run user, before the fetch back (collect), and the worker never runs git
+// in that clone (S8); a clone kept because the fetch failed is left alone
+// too. The summary is computed in the worker's own repository.
+func (e *Executor) summarize(x *execution, end *EndReport) {
+	if end.Branch == "" || end.BaseCommit == "" {
+		return
+	}
+	rec := x.record()
+	ctx, cancel := context.WithTimeout(context.Background(), diffTimeout)
+	defer cancel()
+	if rec.Dispatch.Isolation != IsolationRunUser && end.Worktree != "" {
+		if _, err := git.Snapshot(ctx, end.Worktree, end.Branch, x.id); err != nil {
+			e.log.Warn("cannot commit the work left in an execution's worktree", "execution_id", x.id, "err", err)
+		}
+	}
+	s, err := git.Summarize(ctx, rec.Dispatch.Workspace.RepoPath, end.BaseCommit, end.Branch)
+	if err != nil {
+		e.log.Warn("cannot summarize an execution's diff", "execution_id", x.id, "err", err)
+		return
+	}
+	end.Diff = &DiffSummary{
+		BaseCommit: s.BaseCommit, HeadCommit: s.HeadCommit, FilesChanged: s.FilesChanged,
+		LinesAdded: s.LinesAdded, LinesDeleted: s.LinesDeleted, Bytes: s.Bytes, SHA256: s.SHA256,
 	}
 }
 

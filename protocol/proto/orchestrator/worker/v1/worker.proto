@@ -50,6 +50,9 @@ message WorkerMessage {
     // Home agent (D-046). Sent only on a connection where the hello and the
     // welcome both listed "home_agent".
     HomeCommand home_command = 19;
+    // Run diffs (plan task A10). Sent only on a connection where the hello
+    // and the welcome both listed "managed_runs" and "run_diffs".
+    DiffReply diff_reply = 20;
   }
 }
 
@@ -86,6 +89,9 @@ message ControlPlaneMessage {
     // Home agent (D-046). Sent only on a connection where the hello and the
     // welcome both listed "home_agent".
     HomeCommandResult home_command_result = 18;
+    // Run diffs (plan task A10). Sent only on a connection where the hello
+    // and the welcome both listed "managed_runs" and "run_diffs".
+    DiffRequest diff_request = 19;
   }
 }
 
@@ -814,5 +820,75 @@ message HomeCommandResult {
     STATE_DENIED = 5;
     // The owner did not answer within 5 minutes; nothing ended.
     STATE_EXPIRED = 6;
+  }
+}
+
+// Asks the worker for an ended execution's diff, for the review page (plan
+// task A10, design §10): pull-through, never stored on the control plane.
+//
+// The diff is the canonical one (git.Diff in the worker): the branch
+// ro/<execution_id> as it is now, against the base commit the execution's
+// record holds, computed in the worker's own repository, never in a run's
+// clone (credential boundary S8), with no external diff, textconv, filter,
+// attribute or hook of anyone's. Renames are detected; a binary file is
+// marked ("Binary files ... differ") and its content is not sent. Unless
+// the branch moved since, the bytes are those the end report's
+// DiffSummary.sha256 was taken over.
+//
+// Replies are matched by connection and request_id, as FilesRequest's.
+message DiffRequest {
+  // Made by the control plane; every reply carries it.
+  string request_id = 1;
+  string execution_id = 2;
+  // The most diff bytes to send. A longer diff is cut at the last file
+  // boundary within it (else the last line break, else exactly), and the
+  // last reply says truncated. Zero is the worker's default, 20 MiB, which
+  // is also the most it sends whatever is asked.
+  uint64 max_bytes = 3;
+}
+
+// Answers a DiffRequest in one or more replies with its request_id, by the
+// rules FilesReply has: parts count from 0, the final one has last set, an
+// error is a single final reply that discards any parts before it, and each
+// part, encoded as a whole WorkerMessage, is at most
+// workerws.MaxFilesPartBytes (48 KiB) by proto.Size. The worker queues the
+// parts behind everything else it sends (its bulk queue), so neither
+// heartbeats nor terminal output wait for a diff.
+message DiffReply {
+  string request_id = 1;
+  uint32 part = 2;
+  bool last = 3;
+  // This part's diff bytes, in order. Any bytes: a diff holds files'
+  // contents as they are.
+  bytes data = 4;
+  // On the last part only: the summary of the whole diff, as the end report
+  // has it (sha256 and bytes of the whole canonical diff, not only of what
+  // was sent), with head_commit the branch's commit now.
+  orchestrator.execution.v1.DiffSummary summary = 5;
+  // On the last part only: the diff is longer than max_bytes, and only its
+  // start was sent.
+  bool truncated = 6;
+  DiffError error = 7;
+}
+
+message DiffError {
+  Code code = 1;
+  // For a person: relayed, never logged.
+  string detail = 2;
+
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    // No record of this execution on this worker (or only another
+    // machine's).
+    CODE_UNKNOWN_EXECUTION = 1;
+    // The execution has not ended: its branch is not final yet.
+    CODE_NOT_ENDED = 2;
+    // The execution's branch or base commit is not in the repository: it
+    // was never made, or was deleted or pruned since.
+    CODE_NO_BRANCH = 3;
+    // The worker is computing as many diffs as it allows at once.
+    CODE_BUSY = 4;
+    // Anything else: git failed or timed out.
+    CODE_FAILED = 5;
   }
 }

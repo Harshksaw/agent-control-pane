@@ -242,11 +242,22 @@ func ended(id string, end executor.EndReport) *executionv1.ExecutionEnded {
 		}
 		m.LeftoverPids = append(m.LeftoverPids, int32(pid))
 	}
-	// TODO(A10): the head commit, files, lines, bytes and sha256.
 	if end.Branch != "" || end.BaseCommit != "" {
 		m.Diff = &executionv1.DiffSummary{BaseCommit: clean(end.BaseCommit, maxTitle), Branch: clean(end.Branch, maxTitle)}
+		if d := end.Diff; d != nil {
+			m.Diff = DiffSummary(*d, end.Branch)
+		}
 	}
 	return m
+}
+
+// DiffSummary is the protocol's DiffSummary of d, on branch.
+func DiffSummary(d executor.DiffSummary, branch string) *executionv1.DiffSummary {
+	return &executionv1.DiffSummary{
+		BaseCommit: clean(d.BaseCommit, maxTitle), HeadCommit: clean(d.HeadCommit, maxTitle), Branch: clean(branch, maxTitle),
+		FilesChanged: uint32(min(max(d.FilesChanged, 0), 1<<31)), LinesAdded: uint64(max(d.LinesAdded, 0)),
+		LinesDeleted: uint64(max(d.LinesDeleted, 0)), Bytes: uint64(max(d.Bytes, 0)), Sha256: clean(d.SHA256, maxTitle),
+	}
 }
 
 func outcome(o executor.Outcome) executionv1.Outcome {

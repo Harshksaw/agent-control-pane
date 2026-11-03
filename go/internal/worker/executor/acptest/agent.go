@@ -615,6 +615,16 @@ func (t *turn) commit(ctx context.Context, args map[string]string) (acp.PromptRe
 			return acp.PromptResponse{}, fmt.Errorf("git %v: %w: %s", a, err, out)
 		}
 	}
+	// leave=<name>: a file written after the commit and never committed,
+	// with its name as its content.
+	if l := args["leave"]; l != "" {
+		if strings.ContainsRune(l, '/') {
+			return acp.PromptResponse{}, errors.New("leave is a plain name")
+		}
+		if err := os.WriteFile(l, []byte(l+"\n"), 0o644); err != nil {
+			return acp.PromptResponse{}, err
+		}
+	}
 	if err := t.say(ctx, "committed "+name); err != nil {
 		return acp.PromptResponse{}, err
 	}

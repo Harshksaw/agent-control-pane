@@ -43,6 +43,19 @@ const FeatureManagedRuns = "managed_runs"
 // CB4).
 const FeatureIsolationRunUser = "isolation_run_user"
 
+// FeatureRunDiffs names run diffs (plan task A10): the control plane asks
+// for an ended execution's diff with DiffRequest and the worker streams it
+// back in DiffReply parts. It rides on managed_runs: a worker lists it with
+// managed_runs only, a control plane lists it with managed_runs in
+// WorkerWelcome.features, and DiffRequest and DiffReply flow only on a
+// connection where both sides listed both.
+const FeatureRunDiffs = "run_diffs"
+
+// MaxDiffBytes is the most diff bytes a worker sends for one DiffRequest,
+// and its default (design §10's 20 MiB cap). A longer diff is cut and
+// marked truncated.
+const MaxDiffBytes = 20 << 20
+
 // FeatureParallelTerminals names parallel terminal sessions (D-035): several
 // agents at once, each in its own tmux session and folder, started and
 // ended by SessionStart and SessionEnd. A worker lists it in

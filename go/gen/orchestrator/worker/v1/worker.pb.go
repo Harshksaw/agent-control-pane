@@ -815,6 +815,71 @@ func (HomeCommandResult_State) EnumDescriptor() ([]byte, []int) {
 	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{37, 0}
 }
 
+type DiffError_Code int32
+
+const (
+	DiffError_CODE_UNSPECIFIED DiffError_Code = 0
+	// No record of this execution on this worker (or only another
+	// machine's).
+	DiffError_CODE_UNKNOWN_EXECUTION DiffError_Code = 1
+	// The execution has not ended: its branch is not final yet.
+	DiffError_CODE_NOT_ENDED DiffError_Code = 2
+	// The execution's branch or base commit is not in the repository: it
+	// was never made, or was deleted or pruned since.
+	DiffError_CODE_NO_BRANCH DiffError_Code = 3
+	// The worker is computing as many diffs as it allows at once.
+	DiffError_CODE_BUSY DiffError_Code = 4
+	// Anything else: git failed or timed out.
+	DiffError_CODE_FAILED DiffError_Code = 5
+)
+
+// Enum value maps for DiffError_Code.
+var (
+	DiffError_Code_name = map[int32]string{
+		0: "CODE_UNSPECIFIED",
+		1: "CODE_UNKNOWN_EXECUTION",
+		2: "CODE_NOT_ENDED",
+		3: "CODE_NO_BRANCH",
+		4: "CODE_BUSY",
+		5: "CODE_FAILED",
+	}
+	DiffError_Code_value = map[string]int32{
+		"CODE_UNSPECIFIED":       0,
+		"CODE_UNKNOWN_EXECUTION": 1,
+		"CODE_NOT_ENDED":         2,
+		"CODE_NO_BRANCH":         3,
+		"CODE_BUSY":              4,
+		"CODE_FAILED":            5,
+	}
+)
+
+func (x DiffError_Code) Enum() *DiffError_Code {
+	p := new(DiffError_Code)
+	*p = x
+	return p
+}
+
+func (x DiffError_Code) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (DiffError_Code) Descriptor() protoreflect.EnumDescriptor {
+	return file_orchestrator_worker_v1_worker_proto_enumTypes[12].Descriptor()
+}
+
+func (DiffError_Code) Type() protoreflect.EnumType {
+	return &file_orchestrator_worker_v1_worker_proto_enumTypes[12]
+}
+
+func (x DiffError_Code) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use DiffError_Code.Descriptor instead.
+func (DiffError_Code) EnumDescriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{40, 0}
+}
+
 // Every frame a worker sends.
 type WorkerMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -839,6 +904,7 @@ type WorkerMessage struct {
 	//	*WorkerMessage_UsageReport
 	//	*WorkerMessage_WorkerRestartReply
 	//	*WorkerMessage_HomeCommand
+	//	*WorkerMessage_DiffReply
 	Body          isWorkerMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1052,6 +1118,15 @@ func (x *WorkerMessage) GetHomeCommand() *HomeCommand {
 	return nil
 }
 
+func (x *WorkerMessage) GetDiffReply() *DiffReply {
+	if x != nil {
+		if x, ok := x.Body.(*WorkerMessage_DiffReply); ok {
+			return x.DiffReply
+		}
+	}
+	return nil
+}
+
 type isWorkerMessage_Body interface {
 	isWorkerMessage_Body()
 }
@@ -1145,6 +1220,12 @@ type WorkerMessage_HomeCommand struct {
 	HomeCommand *HomeCommand `protobuf:"bytes,19,opt,name=home_command,json=homeCommand,proto3,oneof"`
 }
 
+type WorkerMessage_DiffReply struct {
+	// Run diffs (plan task A10). Sent only on a connection where the hello
+	// and the welcome both listed "managed_runs" and "run_diffs".
+	DiffReply *DiffReply `protobuf:"bytes,20,opt,name=diff_reply,json=diffReply,proto3,oneof"`
+}
+
 func (*WorkerMessage_Hello) isWorkerMessage_Body() {}
 
 func (*WorkerMessage_Heartbeat) isWorkerMessage_Body() {}
@@ -1183,6 +1264,8 @@ func (*WorkerMessage_WorkerRestartReply) isWorkerMessage_Body() {}
 
 func (*WorkerMessage_HomeCommand) isWorkerMessage_Body() {}
 
+func (*WorkerMessage_DiffReply) isWorkerMessage_Body() {}
+
 // Every frame the control plane sends to a worker.
 type ControlPlaneMessage struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1206,6 +1289,7 @@ type ControlPlaneMessage struct {
 	//	*ControlPlaneMessage_UpdateCommand
 	//	*ControlPlaneMessage_WorkerRestart
 	//	*ControlPlaneMessage_HomeCommandResult
+	//	*ControlPlaneMessage_DiffRequest
 	Body          isControlPlaneMessage_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1410,6 +1494,15 @@ func (x *ControlPlaneMessage) GetHomeCommandResult() *HomeCommandResult {
 	return nil
 }
 
+func (x *ControlPlaneMessage) GetDiffRequest() *DiffRequest {
+	if x != nil {
+		if x, ok := x.Body.(*ControlPlaneMessage_DiffRequest); ok {
+			return x.DiffRequest
+		}
+	}
+	return nil
+}
+
 type isControlPlaneMessage_Body interface {
 	isControlPlaneMessage_Body()
 }
@@ -1498,6 +1591,12 @@ type ControlPlaneMessage_HomeCommandResult struct {
 	HomeCommandResult *HomeCommandResult `protobuf:"bytes,18,opt,name=home_command_result,json=homeCommandResult,proto3,oneof"`
 }
 
+type ControlPlaneMessage_DiffRequest struct {
+	// Run diffs (plan task A10). Sent only on a connection where the hello
+	// and the welcome both listed "managed_runs" and "run_diffs".
+	DiffRequest *DiffRequest `protobuf:"bytes,19,opt,name=diff_request,json=diffRequest,proto3,oneof"`
+}
+
 func (*ControlPlaneMessage_Welcome) isControlPlaneMessage_Body() {}
 
 func (*ControlPlaneMessage_Rejected) isControlPlaneMessage_Body() {}
@@ -1533,6 +1632,8 @@ func (*ControlPlaneMessage_UpdateCommand) isControlPlaneMessage_Body() {}
 func (*ControlPlaneMessage_WorkerRestart) isControlPlaneMessage_Body() {}
 
 func (*ControlPlaneMessage_HomeCommandResult) isControlPlaneMessage_Body() {}
+
+func (*ControlPlaneMessage_DiffRequest) isControlPlaneMessage_Body() {}
 
 // First frame on every connection. Opens a new worker session.
 type WorkerHello struct {
@@ -4244,6 +4345,243 @@ func (x *HomeCommandResult) GetSessionId() string {
 	return ""
 }
 
+// Asks the worker for an ended execution's diff, for the review page (plan
+// task A10, design §10): pull-through, never stored on the control plane.
+//
+// The diff is the canonical one (git.Diff in the worker): the branch
+// ro/<execution_id> as it is now, against the base commit the execution's
+// record holds, computed in the worker's own repository, never in a run's
+// clone (credential boundary S8), with no external diff, textconv, filter,
+// attribute or hook of anyone's. Renames are detected; a binary file is
+// marked ("Binary files ... differ") and its content is not sent. Unless
+// the branch moved since, the bytes are those the end report's
+// DiffSummary.sha256 was taken over.
+//
+// Replies are matched by connection and request_id, as FilesRequest's.
+type DiffRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Made by the control plane; every reply carries it.
+	RequestId   string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	ExecutionId string `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
+	// The most diff bytes to send. A longer diff is cut at the last file
+	// boundary within it (else the last line break, else exactly), and the
+	// last reply says truncated. Zero is the worker's default, 20 MiB, which
+	// is also the most it sends whatever is asked.
+	MaxBytes      uint64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiffRequest) Reset() {
+	*x = DiffRequest{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiffRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiffRequest) ProtoMessage() {}
+
+func (x *DiffRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiffRequest.ProtoReflect.Descriptor instead.
+func (*DiffRequest) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *DiffRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *DiffRequest) GetExecutionId() string {
+	if x != nil {
+		return x.ExecutionId
+	}
+	return ""
+}
+
+func (x *DiffRequest) GetMaxBytes() uint64 {
+	if x != nil {
+		return x.MaxBytes
+	}
+	return 0
+}
+
+// Answers a DiffRequest in one or more replies with its request_id, by the
+// rules FilesReply has: parts count from 0, the final one has last set, an
+// error is a single final reply that discards any parts before it, and each
+// part, encoded as a whole WorkerMessage, is at most
+// workerws.MaxFilesPartBytes (48 KiB) by proto.Size. The worker queues the
+// parts behind everything else it sends (its bulk queue), so neither
+// heartbeats nor terminal output wait for a diff.
+type DiffReply struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	RequestId string                 `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Part      uint32                 `protobuf:"varint,2,opt,name=part,proto3" json:"part,omitempty"`
+	Last      bool                   `protobuf:"varint,3,opt,name=last,proto3" json:"last,omitempty"`
+	// This part's diff bytes, in order. Any bytes: a diff holds files'
+	// contents as they are.
+	Data []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
+	// On the last part only: the summary of the whole diff, as the end report
+	// has it (sha256 and bytes of the whole canonical diff, not only of what
+	// was sent), with head_commit the branch's commit now.
+	Summary *v1.DiffSummary `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
+	// On the last part only: the diff is longer than max_bytes, and only its
+	// start was sent.
+	Truncated     bool       `protobuf:"varint,6,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	Error         *DiffError `protobuf:"bytes,7,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiffReply) Reset() {
+	*x = DiffReply{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiffReply) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiffReply) ProtoMessage() {}
+
+func (x *DiffReply) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiffReply.ProtoReflect.Descriptor instead.
+func (*DiffReply) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *DiffReply) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *DiffReply) GetPart() uint32 {
+	if x != nil {
+		return x.Part
+	}
+	return 0
+}
+
+func (x *DiffReply) GetLast() bool {
+	if x != nil {
+		return x.Last
+	}
+	return false
+}
+
+func (x *DiffReply) GetData() []byte {
+	if x != nil {
+		return x.Data
+	}
+	return nil
+}
+
+func (x *DiffReply) GetSummary() *v1.DiffSummary {
+	if x != nil {
+		return x.Summary
+	}
+	return nil
+}
+
+func (x *DiffReply) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *DiffReply) GetError() *DiffError {
+	if x != nil {
+		return x.Error
+	}
+	return nil
+}
+
+type DiffError struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Code  DiffError_Code         `protobuf:"varint,1,opt,name=code,proto3,enum=orchestrator.worker.v1.DiffError_Code" json:"code,omitempty"`
+	// For a person: relayed, never logged.
+	Detail        string `protobuf:"bytes,2,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DiffError) Reset() {
+	*x = DiffError{}
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DiffError) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DiffError) ProtoMessage() {}
+
+func (x *DiffError) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DiffError.ProtoReflect.Descriptor instead.
+func (*DiffError) Descriptor() ([]byte, []int) {
+	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{40}
+}
+
+func (x *DiffError) GetCode() DiffError_Code {
+	if x != nil {
+		return x.Code
+	}
+	return DiffError_CODE_UNSPECIFIED
+}
+
+func (x *DiffError) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
 type ProjectsReport_Project struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Absolute and resolved.
@@ -4256,7 +4594,7 @@ type ProjectsReport_Project struct {
 
 func (x *ProjectsReport_Project) Reset() {
 	*x = ProjectsReport_Project{}
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4268,7 +4606,7 @@ func (x *ProjectsReport_Project) String() string {
 func (*ProjectsReport_Project) ProtoMessage() {}
 
 func (x *ProjectsReport_Project) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[38]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4325,7 +4663,7 @@ type DirectoryListing_Entry struct {
 
 func (x *DirectoryListing_Entry) Reset() {
 	*x = DirectoryListing_Entry{}
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4337,7 +4675,7 @@ func (x *DirectoryListing_Entry) String() string {
 func (*DirectoryListing_Entry) ProtoMessage() {}
 
 func (x *DirectoryListing_Entry) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[39]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4446,7 +4784,7 @@ type UsageReport_AgentUsage struct {
 
 func (x *UsageReport_AgentUsage) Reset() {
 	*x = UsageReport_AgentUsage{}
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4458,7 +4796,7 @@ func (x *UsageReport_AgentUsage) String() string {
 func (*UsageReport_AgentUsage) ProtoMessage() {}
 
 func (x *UsageReport_AgentUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[40]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4536,7 +4874,7 @@ type UsageReport_Today struct {
 
 func (x *UsageReport_Today) Reset() {
 	*x = UsageReport_Today{}
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[41]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4548,7 +4886,7 @@ func (x *UsageReport_Today) String() string {
 func (*UsageReport_Today) ProtoMessage() {}
 
 func (x *UsageReport_Today) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[41]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4641,7 +4979,7 @@ type UsageReport_QuotaWindow struct {
 
 func (x *UsageReport_QuotaWindow) Reset() {
 	*x = UsageReport_QuotaWindow{}
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[42]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4653,7 +4991,7 @@ func (x *UsageReport_QuotaWindow) String() string {
 func (*UsageReport_QuotaWindow) ProtoMessage() {}
 
 func (x *UsageReport_QuotaWindow) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[42]
+	mi := &file_orchestrator_worker_v1_worker_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4694,7 +5032,7 @@ var File_orchestrator_worker_v1_worker_proto protoreflect.FileDescriptor
 
 const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\n" +
-	"#orchestrator/worker/v1/worker.proto\x12\x16orchestrator.worker.v1\x1a)orchestrator/execution/v1/execution.proto\"\xbd\f\n" +
+	"#orchestrator/worker/v1/worker.proto\x12\x16orchestrator.worker.v1\x1a)orchestrator/execution/v1/execution.proto\"\x81\r\n" +
 	"\rWorkerMessage\x12;\n" +
 	"\x05hello\x18\x01 \x01(\v2#.orchestrator.worker.v1.WorkerHelloH\x00R\x05hello\x12G\n" +
 	"\theartbeat\x18\x02 \x01(\v2'.orchestrator.worker.v1.WorkerHeartbeatH\x00R\theartbeat\x12N\n" +
@@ -4716,8 +5054,10 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\rupdate_status\x18\x10 \x01(\v2$.orchestrator.worker.v1.UpdateStatusH\x00R\fupdateStatus\x12H\n" +
 	"\fusage_report\x18\x11 \x01(\v2#.orchestrator.worker.v1.UsageReportH\x00R\vusageReport\x12^\n" +
 	"\x14worker_restart_reply\x18\x12 \x01(\v2*.orchestrator.worker.v1.WorkerRestartReplyH\x00R\x12workerRestartReply\x12H\n" +
-	"\fhome_command\x18\x13 \x01(\v2#.orchestrator.worker.v1.HomeCommandH\x00R\vhomeCommandB\x06\n" +
-	"\x04body\"\xf7\v\n" +
+	"\fhome_command\x18\x13 \x01(\v2#.orchestrator.worker.v1.HomeCommandH\x00R\vhomeCommand\x12B\n" +
+	"\n" +
+	"diff_reply\x18\x14 \x01(\v2!.orchestrator.worker.v1.DiffReplyH\x00R\tdiffReplyB\x06\n" +
+	"\x04body\"\xc1\f\n" +
 	"\x13ControlPlaneMessage\x12A\n" +
 	"\awelcome\x18\x01 \x01(\v2%.orchestrator.worker.v1.WorkerWelcomeH\x00R\awelcome\x12D\n" +
 	"\brejected\x18\x02 \x01(\v2&.orchestrator.worker.v1.WorkerRejectedH\x00R\brejected\x12Q\n" +
@@ -4738,7 +5078,8 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\rfiles_request\x18\x0f \x01(\v2$.orchestrator.worker.v1.FilesRequestH\x00R\ffilesRequest\x12N\n" +
 	"\x0eupdate_command\x18\x10 \x01(\v2%.orchestrator.worker.v1.UpdateCommandH\x00R\rupdateCommand\x12N\n" +
 	"\x0eworker_restart\x18\x11 \x01(\v2%.orchestrator.worker.v1.WorkerRestartH\x00R\rworkerRestart\x12[\n" +
-	"\x13home_command_result\x18\x12 \x01(\v2).orchestrator.worker.v1.HomeCommandResultH\x00R\x11homeCommandResultB\x06\n" +
+	"\x13home_command_result\x18\x12 \x01(\v2).orchestrator.worker.v1.HomeCommandResultH\x00R\x11homeCommandResult\x12H\n" +
+	"\fdiff_request\x18\x13 \x01(\v2#.orchestrator.worker.v1.DiffRequestH\x00R\vdiffRequestB\x06\n" +
 	"\x04body\"\xd9\x02\n" +
 	"\vWorkerHello\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12%\n" +
@@ -5072,7 +5413,31 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"STATE_DONE\x10\x03\x12\x11\n" +
 	"\rSTATE_REFUSED\x10\x04\x12\x10\n" +
 	"\fSTATE_DENIED\x10\x05\x12\x11\n" +
-	"\rSTATE_EXPIRED\x10\x06*B\n" +
+	"\rSTATE_EXPIRED\x10\x06\"l\n" +
+	"\vDiffRequest\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12!\n" +
+	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x1b\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\"\xff\x01\n" +
+	"\tDiffReply\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +
+	"\x04part\x18\x02 \x01(\rR\x04part\x12\x12\n" +
+	"\x04last\x18\x03 \x01(\bR\x04last\x12\x12\n" +
+	"\x04data\x18\x04 \x01(\fR\x04data\x12@\n" +
+	"\asummary\x18\x05 \x01(\v2&.orchestrator.execution.v1.DiffSummaryR\asummary\x12\x1c\n" +
+	"\ttruncated\x18\x06 \x01(\bR\ttruncated\x127\n" +
+	"\x05error\x18\a \x01(\v2!.orchestrator.worker.v1.DiffErrorR\x05error\"\xe2\x01\n" +
+	"\tDiffError\x12:\n" +
+	"\x04code\x18\x01 \x01(\x0e2&.orchestrator.worker.v1.DiffError.CodeR\x04code\x12\x16\n" +
+	"\x06detail\x18\x02 \x01(\tR\x06detail\"\x80\x01\n" +
+	"\x04Code\x12\x14\n" +
+	"\x10CODE_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16CODE_UNKNOWN_EXECUTION\x10\x01\x12\x12\n" +
+	"\x0eCODE_NOT_ENDED\x10\x02\x12\x12\n" +
+	"\x0eCODE_NO_BRANCH\x10\x03\x12\r\n" +
+	"\tCODE_BUSY\x10\x04\x12\x0f\n" +
+	"\vCODE_FAILED\x10\x05*B\n" +
 	"\vSessionRole\x12\x1c\n" +
 	"\x18SESSION_ROLE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11SESSION_ROLE_HOME\x10\x01B\xf3\x01\n" +
@@ -5090,8 +5455,8 @@ func file_orchestrator_worker_v1_worker_proto_rawDescGZIP() []byte {
 	return file_orchestrator_worker_v1_worker_proto_rawDescData
 }
 
-var file_orchestrator_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_orchestrator_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
+var file_orchestrator_worker_v1_worker_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
+var file_orchestrator_worker_v1_worker_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
 var file_orchestrator_worker_v1_worker_proto_goTypes = []any{
 	(SessionRole)(0),                  // 0: orchestrator.worker.v1.SessionRole
 	(WorkerRejected_Reason)(0),        // 1: orchestrator.worker.v1.WorkerRejected.Reason
@@ -5105,132 +5470,142 @@ var file_orchestrator_worker_v1_worker_proto_goTypes = []any{
 	(UpdateStatus_State)(0),           // 9: orchestrator.worker.v1.UpdateStatus.State
 	(UsageReport_Status)(0),           // 10: orchestrator.worker.v1.UsageReport.Status
 	(HomeCommandResult_State)(0),      // 11: orchestrator.worker.v1.HomeCommandResult.State
-	(*WorkerMessage)(nil),             // 12: orchestrator.worker.v1.WorkerMessage
-	(*ControlPlaneMessage)(nil),       // 13: orchestrator.worker.v1.ControlPlaneMessage
-	(*WorkerHello)(nil),               // 14: orchestrator.worker.v1.WorkerHello
-	(*WorkerCapabilities)(nil),        // 15: orchestrator.worker.v1.WorkerCapabilities
-	(*WorkerResources)(nil),           // 16: orchestrator.worker.v1.WorkerResources
-	(*WorkerWelcome)(nil),             // 17: orchestrator.worker.v1.WorkerWelcome
-	(*WorkerRejected)(nil),            // 18: orchestrator.worker.v1.WorkerRejected
-	(*WorkerHeartbeat)(nil),           // 19: orchestrator.worker.v1.WorkerHeartbeat
-	(*WorkerHeartbeatAck)(nil),        // 20: orchestrator.worker.v1.WorkerHeartbeatAck
-	(*SessionAnnounce)(nil),           // 21: orchestrator.worker.v1.SessionAnnounce
-	(*SessionAssigned)(nil),           // 22: orchestrator.worker.v1.SessionAssigned
-	(*SessionOutput)(nil),             // 23: orchestrator.worker.v1.SessionOutput
-	(*SessionSnapshot)(nil),           // 24: orchestrator.worker.v1.SessionSnapshot
-	(*SessionStatus)(nil),             // 25: orchestrator.worker.v1.SessionStatus
-	(*SessionAttach)(nil),             // 26: orchestrator.worker.v1.SessionAttach
-	(*SessionInput)(nil),              // 27: orchestrator.worker.v1.SessionInput
-	(*SessionResize)(nil),             // 28: orchestrator.worker.v1.SessionResize
-	(*SessionStart)(nil),              // 29: orchestrator.worker.v1.SessionStart
-	(*SessionEnd)(nil),                // 30: orchestrator.worker.v1.SessionEnd
-	(*SessionCommandRefused)(nil),     // 31: orchestrator.worker.v1.SessionCommandRefused
-	(*ProjectsReport)(nil),            // 32: orchestrator.worker.v1.ProjectsReport
-	(*FilesRequest)(nil),              // 33: orchestrator.worker.v1.FilesRequest
-	(*ListDirectory)(nil),             // 34: orchestrator.worker.v1.ListDirectory
-	(*ReadFile)(nil),                  // 35: orchestrator.worker.v1.ReadFile
-	(*FilesReply)(nil),                // 36: orchestrator.worker.v1.FilesReply
-	(*DirectoryListing)(nil),          // 37: orchestrator.worker.v1.DirectoryListing
-	(*GitInfo)(nil),                   // 38: orchestrator.worker.v1.GitInfo
-	(*FileContent)(nil),               // 39: orchestrator.worker.v1.FileContent
-	(*FilesError)(nil),                // 40: orchestrator.worker.v1.FilesError
-	(*UpdateCommand)(nil),             // 41: orchestrator.worker.v1.UpdateCommand
-	(*UpdateStatus)(nil),              // 42: orchestrator.worker.v1.UpdateStatus
-	(*WorkerRestart)(nil),             // 43: orchestrator.worker.v1.WorkerRestart
-	(*WorkerRestartReply)(nil),        // 44: orchestrator.worker.v1.WorkerRestartReply
-	(*UsageReport)(nil),               // 45: orchestrator.worker.v1.UsageReport
-	(*HomeCommand)(nil),               // 46: orchestrator.worker.v1.HomeCommand
-	(*OpenAgent)(nil),                 // 47: orchestrator.worker.v1.OpenAgent
-	(*EndAgent)(nil),                  // 48: orchestrator.worker.v1.EndAgent
-	(*HomeCommandResult)(nil),         // 49: orchestrator.worker.v1.HomeCommandResult
-	(*ProjectsReport_Project)(nil),    // 50: orchestrator.worker.v1.ProjectsReport.Project
-	(*DirectoryListing_Entry)(nil),    // 51: orchestrator.worker.v1.DirectoryListing.Entry
-	(*UsageReport_AgentUsage)(nil),    // 52: orchestrator.worker.v1.UsageReport.AgentUsage
-	(*UsageReport_Today)(nil),         // 53: orchestrator.worker.v1.UsageReport.Today
-	(*UsageReport_QuotaWindow)(nil),   // 54: orchestrator.worker.v1.UsageReport.QuotaWindow
-	(*v1.ExecutionAccepted)(nil),      // 55: orchestrator.execution.v1.ExecutionAccepted
-	(*v1.ExecutionRefused)(nil),       // 56: orchestrator.execution.v1.ExecutionRefused
-	(*v1.ExecutionEvent)(nil),         // 57: orchestrator.execution.v1.ExecutionEvent
-	(*v1.ApprovalAsked)(nil),          // 58: orchestrator.execution.v1.ApprovalAsked
-	(*v1.ExecutionEnded)(nil),         // 59: orchestrator.execution.v1.ExecutionEnded
-	(*v1.HeldExecutions)(nil),         // 60: orchestrator.execution.v1.HeldExecutions
-	(*v1.ExecutionDispatch)(nil),      // 61: orchestrator.execution.v1.ExecutionDispatch
-	(*v1.ExecutionEventsAck)(nil),     // 62: orchestrator.execution.v1.ExecutionEventsAck
-	(*v1.ApprovalDecision)(nil),       // 63: orchestrator.execution.v1.ApprovalDecision
-	(*v1.ExecutionCancel)(nil),        // 64: orchestrator.execution.v1.ExecutionCancel
-	(*v1.HeldExecutionsReply)(nil),    // 65: orchestrator.execution.v1.HeldExecutionsReply
+	(DiffError_Code)(0),               // 12: orchestrator.worker.v1.DiffError.Code
+	(*WorkerMessage)(nil),             // 13: orchestrator.worker.v1.WorkerMessage
+	(*ControlPlaneMessage)(nil),       // 14: orchestrator.worker.v1.ControlPlaneMessage
+	(*WorkerHello)(nil),               // 15: orchestrator.worker.v1.WorkerHello
+	(*WorkerCapabilities)(nil),        // 16: orchestrator.worker.v1.WorkerCapabilities
+	(*WorkerResources)(nil),           // 17: orchestrator.worker.v1.WorkerResources
+	(*WorkerWelcome)(nil),             // 18: orchestrator.worker.v1.WorkerWelcome
+	(*WorkerRejected)(nil),            // 19: orchestrator.worker.v1.WorkerRejected
+	(*WorkerHeartbeat)(nil),           // 20: orchestrator.worker.v1.WorkerHeartbeat
+	(*WorkerHeartbeatAck)(nil),        // 21: orchestrator.worker.v1.WorkerHeartbeatAck
+	(*SessionAnnounce)(nil),           // 22: orchestrator.worker.v1.SessionAnnounce
+	(*SessionAssigned)(nil),           // 23: orchestrator.worker.v1.SessionAssigned
+	(*SessionOutput)(nil),             // 24: orchestrator.worker.v1.SessionOutput
+	(*SessionSnapshot)(nil),           // 25: orchestrator.worker.v1.SessionSnapshot
+	(*SessionStatus)(nil),             // 26: orchestrator.worker.v1.SessionStatus
+	(*SessionAttach)(nil),             // 27: orchestrator.worker.v1.SessionAttach
+	(*SessionInput)(nil),              // 28: orchestrator.worker.v1.SessionInput
+	(*SessionResize)(nil),             // 29: orchestrator.worker.v1.SessionResize
+	(*SessionStart)(nil),              // 30: orchestrator.worker.v1.SessionStart
+	(*SessionEnd)(nil),                // 31: orchestrator.worker.v1.SessionEnd
+	(*SessionCommandRefused)(nil),     // 32: orchestrator.worker.v1.SessionCommandRefused
+	(*ProjectsReport)(nil),            // 33: orchestrator.worker.v1.ProjectsReport
+	(*FilesRequest)(nil),              // 34: orchestrator.worker.v1.FilesRequest
+	(*ListDirectory)(nil),             // 35: orchestrator.worker.v1.ListDirectory
+	(*ReadFile)(nil),                  // 36: orchestrator.worker.v1.ReadFile
+	(*FilesReply)(nil),                // 37: orchestrator.worker.v1.FilesReply
+	(*DirectoryListing)(nil),          // 38: orchestrator.worker.v1.DirectoryListing
+	(*GitInfo)(nil),                   // 39: orchestrator.worker.v1.GitInfo
+	(*FileContent)(nil),               // 40: orchestrator.worker.v1.FileContent
+	(*FilesError)(nil),                // 41: orchestrator.worker.v1.FilesError
+	(*UpdateCommand)(nil),             // 42: orchestrator.worker.v1.UpdateCommand
+	(*UpdateStatus)(nil),              // 43: orchestrator.worker.v1.UpdateStatus
+	(*WorkerRestart)(nil),             // 44: orchestrator.worker.v1.WorkerRestart
+	(*WorkerRestartReply)(nil),        // 45: orchestrator.worker.v1.WorkerRestartReply
+	(*UsageReport)(nil),               // 46: orchestrator.worker.v1.UsageReport
+	(*HomeCommand)(nil),               // 47: orchestrator.worker.v1.HomeCommand
+	(*OpenAgent)(nil),                 // 48: orchestrator.worker.v1.OpenAgent
+	(*EndAgent)(nil),                  // 49: orchestrator.worker.v1.EndAgent
+	(*HomeCommandResult)(nil),         // 50: orchestrator.worker.v1.HomeCommandResult
+	(*DiffRequest)(nil),               // 51: orchestrator.worker.v1.DiffRequest
+	(*DiffReply)(nil),                 // 52: orchestrator.worker.v1.DiffReply
+	(*DiffError)(nil),                 // 53: orchestrator.worker.v1.DiffError
+	(*ProjectsReport_Project)(nil),    // 54: orchestrator.worker.v1.ProjectsReport.Project
+	(*DirectoryListing_Entry)(nil),    // 55: orchestrator.worker.v1.DirectoryListing.Entry
+	(*UsageReport_AgentUsage)(nil),    // 56: orchestrator.worker.v1.UsageReport.AgentUsage
+	(*UsageReport_Today)(nil),         // 57: orchestrator.worker.v1.UsageReport.Today
+	(*UsageReport_QuotaWindow)(nil),   // 58: orchestrator.worker.v1.UsageReport.QuotaWindow
+	(*v1.ExecutionAccepted)(nil),      // 59: orchestrator.execution.v1.ExecutionAccepted
+	(*v1.ExecutionRefused)(nil),       // 60: orchestrator.execution.v1.ExecutionRefused
+	(*v1.ExecutionEvent)(nil),         // 61: orchestrator.execution.v1.ExecutionEvent
+	(*v1.ApprovalAsked)(nil),          // 62: orchestrator.execution.v1.ApprovalAsked
+	(*v1.ExecutionEnded)(nil),         // 63: orchestrator.execution.v1.ExecutionEnded
+	(*v1.HeldExecutions)(nil),         // 64: orchestrator.execution.v1.HeldExecutions
+	(*v1.ExecutionDispatch)(nil),      // 65: orchestrator.execution.v1.ExecutionDispatch
+	(*v1.ExecutionEventsAck)(nil),     // 66: orchestrator.execution.v1.ExecutionEventsAck
+	(*v1.ApprovalDecision)(nil),       // 67: orchestrator.execution.v1.ApprovalDecision
+	(*v1.ExecutionCancel)(nil),        // 68: orchestrator.execution.v1.ExecutionCancel
+	(*v1.HeldExecutionsReply)(nil),    // 69: orchestrator.execution.v1.HeldExecutionsReply
+	(*v1.DiffSummary)(nil),            // 70: orchestrator.execution.v1.DiffSummary
 }
 var file_orchestrator_worker_v1_worker_proto_depIdxs = []int32{
-	14, // 0: orchestrator.worker.v1.WorkerMessage.hello:type_name -> orchestrator.worker.v1.WorkerHello
-	19, // 1: orchestrator.worker.v1.WorkerMessage.heartbeat:type_name -> orchestrator.worker.v1.WorkerHeartbeat
-	23, // 2: orchestrator.worker.v1.WorkerMessage.session_output:type_name -> orchestrator.worker.v1.SessionOutput
-	24, // 3: orchestrator.worker.v1.WorkerMessage.session_snapshot:type_name -> orchestrator.worker.v1.SessionSnapshot
-	25, // 4: orchestrator.worker.v1.WorkerMessage.session_status:type_name -> orchestrator.worker.v1.SessionStatus
-	21, // 5: orchestrator.worker.v1.WorkerMessage.session_announce:type_name -> orchestrator.worker.v1.SessionAnnounce
-	55, // 6: orchestrator.worker.v1.WorkerMessage.execution_accepted:type_name -> orchestrator.execution.v1.ExecutionAccepted
-	56, // 7: orchestrator.worker.v1.WorkerMessage.execution_refused:type_name -> orchestrator.execution.v1.ExecutionRefused
-	57, // 8: orchestrator.worker.v1.WorkerMessage.execution_event:type_name -> orchestrator.execution.v1.ExecutionEvent
-	58, // 9: orchestrator.worker.v1.WorkerMessage.approval_asked:type_name -> orchestrator.execution.v1.ApprovalAsked
-	59, // 10: orchestrator.worker.v1.WorkerMessage.execution_ended:type_name -> orchestrator.execution.v1.ExecutionEnded
-	60, // 11: orchestrator.worker.v1.WorkerMessage.held_executions:type_name -> orchestrator.execution.v1.HeldExecutions
-	31, // 12: orchestrator.worker.v1.WorkerMessage.session_command_refused:type_name -> orchestrator.worker.v1.SessionCommandRefused
-	32, // 13: orchestrator.worker.v1.WorkerMessage.projects_report:type_name -> orchestrator.worker.v1.ProjectsReport
-	36, // 14: orchestrator.worker.v1.WorkerMessage.files_reply:type_name -> orchestrator.worker.v1.FilesReply
-	42, // 15: orchestrator.worker.v1.WorkerMessage.update_status:type_name -> orchestrator.worker.v1.UpdateStatus
-	45, // 16: orchestrator.worker.v1.WorkerMessage.usage_report:type_name -> orchestrator.worker.v1.UsageReport
-	44, // 17: orchestrator.worker.v1.WorkerMessage.worker_restart_reply:type_name -> orchestrator.worker.v1.WorkerRestartReply
-	46, // 18: orchestrator.worker.v1.WorkerMessage.home_command:type_name -> orchestrator.worker.v1.HomeCommand
-	17, // 19: orchestrator.worker.v1.ControlPlaneMessage.welcome:type_name -> orchestrator.worker.v1.WorkerWelcome
-	18, // 20: orchestrator.worker.v1.ControlPlaneMessage.rejected:type_name -> orchestrator.worker.v1.WorkerRejected
-	20, // 21: orchestrator.worker.v1.ControlPlaneMessage.heartbeat_ack:type_name -> orchestrator.worker.v1.WorkerHeartbeatAck
-	26, // 22: orchestrator.worker.v1.ControlPlaneMessage.session_attach:type_name -> orchestrator.worker.v1.SessionAttach
-	27, // 23: orchestrator.worker.v1.ControlPlaneMessage.session_input:type_name -> orchestrator.worker.v1.SessionInput
-	28, // 24: orchestrator.worker.v1.ControlPlaneMessage.session_resize:type_name -> orchestrator.worker.v1.SessionResize
-	22, // 25: orchestrator.worker.v1.ControlPlaneMessage.session_assigned:type_name -> orchestrator.worker.v1.SessionAssigned
-	61, // 26: orchestrator.worker.v1.ControlPlaneMessage.execution_dispatch:type_name -> orchestrator.execution.v1.ExecutionDispatch
-	62, // 27: orchestrator.worker.v1.ControlPlaneMessage.execution_events_ack:type_name -> orchestrator.execution.v1.ExecutionEventsAck
-	63, // 28: orchestrator.worker.v1.ControlPlaneMessage.approval_decision:type_name -> orchestrator.execution.v1.ApprovalDecision
-	64, // 29: orchestrator.worker.v1.ControlPlaneMessage.execution_cancel:type_name -> orchestrator.execution.v1.ExecutionCancel
-	65, // 30: orchestrator.worker.v1.ControlPlaneMessage.held_executions_reply:type_name -> orchestrator.execution.v1.HeldExecutionsReply
-	29, // 31: orchestrator.worker.v1.ControlPlaneMessage.session_start:type_name -> orchestrator.worker.v1.SessionStart
-	30, // 32: orchestrator.worker.v1.ControlPlaneMessage.session_end:type_name -> orchestrator.worker.v1.SessionEnd
-	33, // 33: orchestrator.worker.v1.ControlPlaneMessage.files_request:type_name -> orchestrator.worker.v1.FilesRequest
-	41, // 34: orchestrator.worker.v1.ControlPlaneMessage.update_command:type_name -> orchestrator.worker.v1.UpdateCommand
-	43, // 35: orchestrator.worker.v1.ControlPlaneMessage.worker_restart:type_name -> orchestrator.worker.v1.WorkerRestart
-	49, // 36: orchestrator.worker.v1.ControlPlaneMessage.home_command_result:type_name -> orchestrator.worker.v1.HomeCommandResult
-	15, // 37: orchestrator.worker.v1.WorkerHello.capabilities:type_name -> orchestrator.worker.v1.WorkerCapabilities
-	16, // 38: orchestrator.worker.v1.WorkerCapabilities.resources:type_name -> orchestrator.worker.v1.WorkerResources
-	1,  // 39: orchestrator.worker.v1.WorkerRejected.reason:type_name -> orchestrator.worker.v1.WorkerRejected.Reason
-	0,  // 40: orchestrator.worker.v1.SessionAnnounce.role:type_name -> orchestrator.worker.v1.SessionRole
-	2,  // 41: orchestrator.worker.v1.SessionAssigned.refusal:type_name -> orchestrator.worker.v1.SessionAssigned.Refusal
-	3,  // 42: orchestrator.worker.v1.SessionStatus.state:type_name -> orchestrator.worker.v1.SessionStatus.State
-	0,  // 43: orchestrator.worker.v1.SessionStart.role:type_name -> orchestrator.worker.v1.SessionRole
-	4,  // 44: orchestrator.worker.v1.SessionCommandRefused.reason:type_name -> orchestrator.worker.v1.SessionCommandRefused.Reason
-	50, // 45: orchestrator.worker.v1.ProjectsReport.projects:type_name -> orchestrator.worker.v1.ProjectsReport.Project
-	34, // 46: orchestrator.worker.v1.FilesRequest.list:type_name -> orchestrator.worker.v1.ListDirectory
-	35, // 47: orchestrator.worker.v1.FilesRequest.read:type_name -> orchestrator.worker.v1.ReadFile
-	37, // 48: orchestrator.worker.v1.FilesReply.listing:type_name -> orchestrator.worker.v1.DirectoryListing
-	39, // 49: orchestrator.worker.v1.FilesReply.content:type_name -> orchestrator.worker.v1.FileContent
-	40, // 50: orchestrator.worker.v1.FilesReply.error:type_name -> orchestrator.worker.v1.FilesError
-	51, // 51: orchestrator.worker.v1.DirectoryListing.entries:type_name -> orchestrator.worker.v1.DirectoryListing.Entry
-	38, // 52: orchestrator.worker.v1.DirectoryListing.git:type_name -> orchestrator.worker.v1.GitInfo
-	7,  // 53: orchestrator.worker.v1.FilesError.code:type_name -> orchestrator.worker.v1.FilesError.Code
-	8,  // 54: orchestrator.worker.v1.UpdateCommand.mode:type_name -> orchestrator.worker.v1.UpdateCommand.Mode
-	9,  // 55: orchestrator.worker.v1.UpdateStatus.state:type_name -> orchestrator.worker.v1.UpdateStatus.State
-	10, // 56: orchestrator.worker.v1.UsageReport.status:type_name -> orchestrator.worker.v1.UsageReport.Status
-	52, // 57: orchestrator.worker.v1.UsageReport.agents:type_name -> orchestrator.worker.v1.UsageReport.AgentUsage
-	47, // 58: orchestrator.worker.v1.HomeCommand.open:type_name -> orchestrator.worker.v1.OpenAgent
-	48, // 59: orchestrator.worker.v1.HomeCommand.end:type_name -> orchestrator.worker.v1.EndAgent
-	11, // 60: orchestrator.worker.v1.HomeCommandResult.state:type_name -> orchestrator.worker.v1.HomeCommandResult.State
-	5,  // 61: orchestrator.worker.v1.DirectoryListing.Entry.kind:type_name -> orchestrator.worker.v1.DirectoryListing.Kind
-	6,  // 62: orchestrator.worker.v1.DirectoryListing.Entry.git:type_name -> orchestrator.worker.v1.DirectoryListing.GitState
-	53, // 63: orchestrator.worker.v1.UsageReport.AgentUsage.today:type_name -> orchestrator.worker.v1.UsageReport.Today
-	54, // 64: orchestrator.worker.v1.UsageReport.AgentUsage.quota:type_name -> orchestrator.worker.v1.UsageReport.QuotaWindow
-	65, // [65:65] is the sub-list for method output_type
-	65, // [65:65] is the sub-list for method input_type
-	65, // [65:65] is the sub-list for extension type_name
-	65, // [65:65] is the sub-list for extension extendee
-	0,  // [0:65] is the sub-list for field type_name
+	15, // 0: orchestrator.worker.v1.WorkerMessage.hello:type_name -> orchestrator.worker.v1.WorkerHello
+	20, // 1: orchestrator.worker.v1.WorkerMessage.heartbeat:type_name -> orchestrator.worker.v1.WorkerHeartbeat
+	24, // 2: orchestrator.worker.v1.WorkerMessage.session_output:type_name -> orchestrator.worker.v1.SessionOutput
+	25, // 3: orchestrator.worker.v1.WorkerMessage.session_snapshot:type_name -> orchestrator.worker.v1.SessionSnapshot
+	26, // 4: orchestrator.worker.v1.WorkerMessage.session_status:type_name -> orchestrator.worker.v1.SessionStatus
+	22, // 5: orchestrator.worker.v1.WorkerMessage.session_announce:type_name -> orchestrator.worker.v1.SessionAnnounce
+	59, // 6: orchestrator.worker.v1.WorkerMessage.execution_accepted:type_name -> orchestrator.execution.v1.ExecutionAccepted
+	60, // 7: orchestrator.worker.v1.WorkerMessage.execution_refused:type_name -> orchestrator.execution.v1.ExecutionRefused
+	61, // 8: orchestrator.worker.v1.WorkerMessage.execution_event:type_name -> orchestrator.execution.v1.ExecutionEvent
+	62, // 9: orchestrator.worker.v1.WorkerMessage.approval_asked:type_name -> orchestrator.execution.v1.ApprovalAsked
+	63, // 10: orchestrator.worker.v1.WorkerMessage.execution_ended:type_name -> orchestrator.execution.v1.ExecutionEnded
+	64, // 11: orchestrator.worker.v1.WorkerMessage.held_executions:type_name -> orchestrator.execution.v1.HeldExecutions
+	32, // 12: orchestrator.worker.v1.WorkerMessage.session_command_refused:type_name -> orchestrator.worker.v1.SessionCommandRefused
+	33, // 13: orchestrator.worker.v1.WorkerMessage.projects_report:type_name -> orchestrator.worker.v1.ProjectsReport
+	37, // 14: orchestrator.worker.v1.WorkerMessage.files_reply:type_name -> orchestrator.worker.v1.FilesReply
+	43, // 15: orchestrator.worker.v1.WorkerMessage.update_status:type_name -> orchestrator.worker.v1.UpdateStatus
+	46, // 16: orchestrator.worker.v1.WorkerMessage.usage_report:type_name -> orchestrator.worker.v1.UsageReport
+	45, // 17: orchestrator.worker.v1.WorkerMessage.worker_restart_reply:type_name -> orchestrator.worker.v1.WorkerRestartReply
+	47, // 18: orchestrator.worker.v1.WorkerMessage.home_command:type_name -> orchestrator.worker.v1.HomeCommand
+	52, // 19: orchestrator.worker.v1.WorkerMessage.diff_reply:type_name -> orchestrator.worker.v1.DiffReply
+	18, // 20: orchestrator.worker.v1.ControlPlaneMessage.welcome:type_name -> orchestrator.worker.v1.WorkerWelcome
+	19, // 21: orchestrator.worker.v1.ControlPlaneMessage.rejected:type_name -> orchestrator.worker.v1.WorkerRejected
+	21, // 22: orchestrator.worker.v1.ControlPlaneMessage.heartbeat_ack:type_name -> orchestrator.worker.v1.WorkerHeartbeatAck
+	27, // 23: orchestrator.worker.v1.ControlPlaneMessage.session_attach:type_name -> orchestrator.worker.v1.SessionAttach
+	28, // 24: orchestrator.worker.v1.ControlPlaneMessage.session_input:type_name -> orchestrator.worker.v1.SessionInput
+	29, // 25: orchestrator.worker.v1.ControlPlaneMessage.session_resize:type_name -> orchestrator.worker.v1.SessionResize
+	23, // 26: orchestrator.worker.v1.ControlPlaneMessage.session_assigned:type_name -> orchestrator.worker.v1.SessionAssigned
+	65, // 27: orchestrator.worker.v1.ControlPlaneMessage.execution_dispatch:type_name -> orchestrator.execution.v1.ExecutionDispatch
+	66, // 28: orchestrator.worker.v1.ControlPlaneMessage.execution_events_ack:type_name -> orchestrator.execution.v1.ExecutionEventsAck
+	67, // 29: orchestrator.worker.v1.ControlPlaneMessage.approval_decision:type_name -> orchestrator.execution.v1.ApprovalDecision
+	68, // 30: orchestrator.worker.v1.ControlPlaneMessage.execution_cancel:type_name -> orchestrator.execution.v1.ExecutionCancel
+	69, // 31: orchestrator.worker.v1.ControlPlaneMessage.held_executions_reply:type_name -> orchestrator.execution.v1.HeldExecutionsReply
+	30, // 32: orchestrator.worker.v1.ControlPlaneMessage.session_start:type_name -> orchestrator.worker.v1.SessionStart
+	31, // 33: orchestrator.worker.v1.ControlPlaneMessage.session_end:type_name -> orchestrator.worker.v1.SessionEnd
+	34, // 34: orchestrator.worker.v1.ControlPlaneMessage.files_request:type_name -> orchestrator.worker.v1.FilesRequest
+	42, // 35: orchestrator.worker.v1.ControlPlaneMessage.update_command:type_name -> orchestrator.worker.v1.UpdateCommand
+	44, // 36: orchestrator.worker.v1.ControlPlaneMessage.worker_restart:type_name -> orchestrator.worker.v1.WorkerRestart
+	50, // 37: orchestrator.worker.v1.ControlPlaneMessage.home_command_result:type_name -> orchestrator.worker.v1.HomeCommandResult
+	51, // 38: orchestrator.worker.v1.ControlPlaneMessage.diff_request:type_name -> orchestrator.worker.v1.DiffRequest
+	16, // 39: orchestrator.worker.v1.WorkerHello.capabilities:type_name -> orchestrator.worker.v1.WorkerCapabilities
+	17, // 40: orchestrator.worker.v1.WorkerCapabilities.resources:type_name -> orchestrator.worker.v1.WorkerResources
+	1,  // 41: orchestrator.worker.v1.WorkerRejected.reason:type_name -> orchestrator.worker.v1.WorkerRejected.Reason
+	0,  // 42: orchestrator.worker.v1.SessionAnnounce.role:type_name -> orchestrator.worker.v1.SessionRole
+	2,  // 43: orchestrator.worker.v1.SessionAssigned.refusal:type_name -> orchestrator.worker.v1.SessionAssigned.Refusal
+	3,  // 44: orchestrator.worker.v1.SessionStatus.state:type_name -> orchestrator.worker.v1.SessionStatus.State
+	0,  // 45: orchestrator.worker.v1.SessionStart.role:type_name -> orchestrator.worker.v1.SessionRole
+	4,  // 46: orchestrator.worker.v1.SessionCommandRefused.reason:type_name -> orchestrator.worker.v1.SessionCommandRefused.Reason
+	54, // 47: orchestrator.worker.v1.ProjectsReport.projects:type_name -> orchestrator.worker.v1.ProjectsReport.Project
+	35, // 48: orchestrator.worker.v1.FilesRequest.list:type_name -> orchestrator.worker.v1.ListDirectory
+	36, // 49: orchestrator.worker.v1.FilesRequest.read:type_name -> orchestrator.worker.v1.ReadFile
+	38, // 50: orchestrator.worker.v1.FilesReply.listing:type_name -> orchestrator.worker.v1.DirectoryListing
+	40, // 51: orchestrator.worker.v1.FilesReply.content:type_name -> orchestrator.worker.v1.FileContent
+	41, // 52: orchestrator.worker.v1.FilesReply.error:type_name -> orchestrator.worker.v1.FilesError
+	55, // 53: orchestrator.worker.v1.DirectoryListing.entries:type_name -> orchestrator.worker.v1.DirectoryListing.Entry
+	39, // 54: orchestrator.worker.v1.DirectoryListing.git:type_name -> orchestrator.worker.v1.GitInfo
+	7,  // 55: orchestrator.worker.v1.FilesError.code:type_name -> orchestrator.worker.v1.FilesError.Code
+	8,  // 56: orchestrator.worker.v1.UpdateCommand.mode:type_name -> orchestrator.worker.v1.UpdateCommand.Mode
+	9,  // 57: orchestrator.worker.v1.UpdateStatus.state:type_name -> orchestrator.worker.v1.UpdateStatus.State
+	10, // 58: orchestrator.worker.v1.UsageReport.status:type_name -> orchestrator.worker.v1.UsageReport.Status
+	56, // 59: orchestrator.worker.v1.UsageReport.agents:type_name -> orchestrator.worker.v1.UsageReport.AgentUsage
+	48, // 60: orchestrator.worker.v1.HomeCommand.open:type_name -> orchestrator.worker.v1.OpenAgent
+	49, // 61: orchestrator.worker.v1.HomeCommand.end:type_name -> orchestrator.worker.v1.EndAgent
+	11, // 62: orchestrator.worker.v1.HomeCommandResult.state:type_name -> orchestrator.worker.v1.HomeCommandResult.State
+	70, // 63: orchestrator.worker.v1.DiffReply.summary:type_name -> orchestrator.execution.v1.DiffSummary
+	53, // 64: orchestrator.worker.v1.DiffReply.error:type_name -> orchestrator.worker.v1.DiffError
+	12, // 65: orchestrator.worker.v1.DiffError.code:type_name -> orchestrator.worker.v1.DiffError.Code
+	5,  // 66: orchestrator.worker.v1.DirectoryListing.Entry.kind:type_name -> orchestrator.worker.v1.DirectoryListing.Kind
+	6,  // 67: orchestrator.worker.v1.DirectoryListing.Entry.git:type_name -> orchestrator.worker.v1.DirectoryListing.GitState
+	57, // 68: orchestrator.worker.v1.UsageReport.AgentUsage.today:type_name -> orchestrator.worker.v1.UsageReport.Today
+	58, // 69: orchestrator.worker.v1.UsageReport.AgentUsage.quota:type_name -> orchestrator.worker.v1.UsageReport.QuotaWindow
+	70, // [70:70] is the sub-list for method output_type
+	70, // [70:70] is the sub-list for method input_type
+	70, // [70:70] is the sub-list for extension type_name
+	70, // [70:70] is the sub-list for extension extendee
+	0,  // [0:70] is the sub-list for field type_name
 }
 
 func init() { file_orchestrator_worker_v1_worker_proto_init() }
@@ -5258,6 +5633,7 @@ func file_orchestrator_worker_v1_worker_proto_init() {
 		(*WorkerMessage_UsageReport)(nil),
 		(*WorkerMessage_WorkerRestartReply)(nil),
 		(*WorkerMessage_HomeCommand)(nil),
+		(*WorkerMessage_DiffReply)(nil),
 	}
 	file_orchestrator_worker_v1_worker_proto_msgTypes[1].OneofWrappers = []any{
 		(*ControlPlaneMessage_Welcome)(nil),
@@ -5278,6 +5654,7 @@ func file_orchestrator_worker_v1_worker_proto_init() {
 		(*ControlPlaneMessage_UpdateCommand)(nil),
 		(*ControlPlaneMessage_WorkerRestart)(nil),
 		(*ControlPlaneMessage_HomeCommandResult)(nil),
+		(*ControlPlaneMessage_DiffRequest)(nil),
 	}
 	file_orchestrator_worker_v1_worker_proto_msgTypes[21].OneofWrappers = []any{
 		(*FilesRequest_List)(nil),
@@ -5298,8 +5675,8 @@ func file_orchestrator_worker_v1_worker_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchestrator_worker_v1_worker_proto_rawDesc), len(file_orchestrator_worker_v1_worker_proto_rawDesc)),
-			NumEnums:      12,
-			NumMessages:   43,
+			NumEnums:      13,
+			NumMessages:   46,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
