@@ -724,6 +724,166 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's supervised runs, newest first, a page at a time.
+         * @description Only the signed-in account's runs: another account's are never
+         *     listed, and a worker_id of another account's worker lists nothing.
+         *     Runs here carry no approvals; GET /api/v1/runs/{id} has them.
+         *
+         *     Paging: pass next_cursor as cursor to read the next page; null means
+         *     there is none. A cursor places the page in the list of all the
+         *     account's runs, so a run whose state changed between pages is
+         *     neither repeated nor skipped; the filters apply to each page as it is
+         *     read.
+         */
+        get: operations["listRuns"];
+        put?: never;
+        /**
+         * Start a supervised run on a worker the owner names (plan task A9).
+         * @description Stores the run and its one execution and dispatches it to the
+         *     worker, then answers 201 at once: the run is queued, not started.
+         *     The worker's acceptance, its events and its end arrive later; read
+         *     them from GET /api/v1/runs/{id} and its events.
+         *
+         *     The worker must be the caller's and connected, and its connection
+         *     must offer supervised runs (Worker.supervised_runs.available: the
+         *     worker runs with RO_MANAGED_RUNS=on, D-062). The isolation is chosen
+         *     here, once, from what the connection offers, and stored: the run
+         *     user whenever the worker has it (supervised_runs.run_user); without
+         *     it only the mock agent runs, on the host, and any real agent is
+         *     refused with 409 isolation_unavailable (D-049; the fix is
+         *     `sudo ro-worker setup-run-user` on the worker).
+         *
+         *     Not idempotent: the API has no idempotency keys yet, so a retried
+         *     POST creates a second run.
+         */
+        post: operations["createRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One run, with its execution and approval requests. */
+        get: operations["getRun"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run's timeline, oldest first, a page at a time.
+         * @description From the ledger, in the order the control plane stored it: the
+         *     worker's events in their seq order, and the control plane's own
+         *     (cancel_requested, approval_decision_requested, ended) where they
+         *     were recorded, with seq null. Tool output and the agent's
+         *     intermediate messages are never stored, so never shown.
+         *
+         *     A gap (kind gap) stands for events the worker's buffer had to drop;
+         *     gap.from and gap.to give the seqs it covers. An event of a kind this
+         *     control plane does not know (a newer worker's) has kind unknown: it
+         *     is shown, never dropped, so the seqs stay contiguous.
+         *
+         *     Paging: next_cursor is where the following page starts, also on the
+         *     last page, so a reader following a live run keeps passing it as
+         *     cursor; has_more says whether more events are stored already. A
+         *     cursor is an event id of this run. Rarely, an event the control
+         *     plane records at the same moment as a worker's report can be stored
+         *     just before the cursor of a reader that has passed it; read the
+         *     timeline from the start once the run has ended for the complete
+         *     record.
+         */
+        get: operations["listRunEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/runs/{id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask for the run to stop. Idempotent.
+         * @description Records the cancel intent (execution.cancel_requested in the ledger)
+         *     and sends it to the worker, then answers 202 at once: the run shows
+         *     stopping until the worker reports how it ended, and the intent is
+         *     sent again on every reconnect until then. Asking again keeps the
+         *     first request's time and records nothing more; it sends the cancel
+         *     to the worker again, which ignores a repeat. An ended run is
+         *     returned unchanged.
+         */
+        post: operations["cancelRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/approvals/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Allow or deny a pending approval request, this once.
+         * @description A person's answer is an intent: it is recorded in the ledger
+         *     (execution.approval_decision_requested) and sent to the worker,
+         *     which applies it only if the request is still pending there. The
+         *     worker's answer is the record: the request's outcome changes when
+         *     its approval_answered event arrives, not when this answers (design
+         *     §6). There is no "always": allow_once and deny only.
+         *
+         *     Built before plan task A7 (the worker's approvals), so only what the
+         *     control plane stores today: a request the worker sent, its answer,
+         *     and this intent, forwarded once. delivered false means the worker
+         *     was not connected or its queue was full; such a decision is not yet
+         *     sent again (A7), and the request expires at its expires_at, which
+         *     the worker answers as denied.
+         */
+        post: operations["decideApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -911,6 +1071,12 @@ export interface components {
              *     supported false and state unknown.
              */
             update?: components["schemas"]["UpdateInfo"] | null;
+            /**
+             * @description On GET /api/v1/workers and GET /api/v1/workers/{id}, when runs are
+             *     served. What the worker's live connection offers for supervised
+             *     runs (createRun): null while the worker is offline.
+             */
+            supervised_runs?: components["schemas"]["WorkerRuns"] | null;
         };
         WorkerUsage: {
             /**
@@ -1237,6 +1403,389 @@ export interface components {
             /** @description The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary. */
             text: string | null;
         };
+        /**
+         * @description What the worker's live connection offers for supervised runs (plan
+         *     task A9, CB4). available: it takes them (it negotiated managed_runs;
+         *     the worker runs with RO_MANAGED_RUNS=on, D-062). run_user: it can run
+         *     an agent as its run user (D-049), which every real agent needs;
+         *     without it the New run form should say the worker needs
+         *     `sudo ro-worker setup-run-user`. run_user is false whenever
+         *     available is.
+         */
+        WorkerRuns: {
+            available: boolean;
+            run_user: boolean;
+        };
+        CreateRun: {
+            /** @description The worker to run on, one of the caller's (v1: the owner names it). */
+            worker_id: string;
+            /** @description The adapter, as in TerminalSession.agent_type, e.g. claude-code or codex. The worker refuses one it does not have (outcome failed, stop reason refused). */
+            agent_type: string;
+            /** @description Absolute path of the repository on the worker. */
+            repo_path: string;
+            /** @description What the run's branch starts from: a branch, tag or commit. */
+            base_ref: string;
+            /** @description The owner's instruction, given to the agent as its prompt. Not blank. */
+            task: string;
+            /** @description The hard limit, from the execution's start. 1800 (30 minutes) when left out. */
+            wall_clock_seconds?: number;
+            /** @description Best effort: checked as the adapter reports usage, so it can overshoot by a turn. Null or 0 for none. */
+            token_limit?: number | null;
+            /**
+             * @description Which tool calls the agent may make without asking a person
+             *     (design §6); ask when left out. On the host it is advisory: it
+             *     governs what the agent asks about. trusted allows everything the
+             *     agent asks about.
+             * @enum {string}
+             */
+            policy?: "read-only" | "ask" | "trusted";
+        };
+        /**
+         * @description queued until the worker accepts; stopping once a cancel was asked for, until the worker reports the end.
+         * @enum {string}
+         */
+        RunState: "queued" | "running" | "stopping" | "ended";
+        /**
+         * @description lost: nothing was heard from the worker by the deadline plus a grace
+         *     period; termination unverified. A late report from the worker
+         *     replaces it (execution.received_late).
+         * @enum {string}
+         */
+        RunOutcome: "succeeded" | "failed" | "cancelled" | "limit_reached" | "lost";
+        /**
+         * @description Why it ended, within its outcome: succeeded/completed;
+         *     failed/agent_failed, refused (the worker refused the dispatch;
+         *     nothing started), worker_restarted, worker_shutdown;
+         *     cancelled/cancel_requested, worker_shutdown;
+         *     limit_reached/wall_clock, token_limit; lost/unreachable.
+         * @enum {string}
+         */
+        StopReason: "completed" | "agent_failed" | "refused" | "worker_restarted" | "worker_shutdown" | "cancel_requested" | "wall_clock" | "token_limit" | "unreachable";
+        /**
+         * @description How the agent is kept from the worker's and the owner's credentials
+         *     (D-049), with the label to show. run_user: the worker's run user
+         *     (ro-run), in its own clone; a boundary. host: the worker's own user;
+         *     not a boundary, for tests and the mock agent only.
+         */
+        RunIsolation: {
+            /** @enum {string} */
+            mode: "run_user" | "host";
+            boundary: boolean;
+            label: string;
+        };
+        /**
+         * @example {
+         *       "id": "arun_01jbx4a7c9e1g3h5j7k9m1n3p5",
+         *       "worker_id": "worker_01jbx3k9q2m4n6p8r0s2t4v6w8",
+         *       "agent_type": "claude-code",
+         *       "task": "Fix the failing date test in lib/format.test.ts.",
+         *       "repo_path": "/home/ana/projects/web",
+         *       "base_ref": "main",
+         *       "policy": "ask",
+         *       "wall_clock_seconds": 1800,
+         *       "token_limit": null,
+         *       "state": "running",
+         *       "outcome": null,
+         *       "stop_reason": null,
+         *       "created_at": "2026-11-03T09:12:00Z",
+         *       "cancel_requested": false,
+         *       "cancel_requested_at": null,
+         *       "ended_at": null,
+         *       "isolation": {
+         *         "mode": "run_user",
+         *         "boundary": true,
+         *         "label": "Runs as the worker's run user (ro-run), in its own clone: the agent cannot read the worker's or the owner's credentials."
+         *       },
+         *       "execution": {
+         *         "id": "exec_01jbx4a7d1f3h5k7m9p1r3t5v7",
+         *         "attempt": 1,
+         *         "state": "running",
+         *         "isolation": "run_user",
+         *         "dispatched_at": "2026-11-03T09:12:00Z",
+         *         "accepted_at": "2026-11-03T09:12:01Z",
+         *         "ended_at": null,
+         *         "worktree_path": "/var/lib/remote-orchestrator/runs/exec_01jbx4a7d1f3h5k7m9p1r3t5v7/clone",
+         *         "branch": "ro/exec_01jbx4a7d1f3h5k7m9p1r3t5v7",
+         *         "outcome": null,
+         *         "stop_reason": null,
+         *         "termination": null,
+         *         "leftover_pids": [],
+         *         "usage": null,
+         *         "diff": null,
+         *         "received_late": false,
+         *         "integrity_errors": 0,
+         *         "last_seq": 7,
+         *         "reachability": {
+         *           "last_heard_at": "2026-11-03T09:14:10Z",
+         *           "unreachable": false
+         *         }
+         *       },
+         *       "approvals": [
+         *         {
+         *           "id": "appr_01jbx4c2e4g6j8m0p2r4t6w8y0",
+         *           "execution_id": "exec_01jbx4a7d1f3h5k7m9p1r3t5v7",
+         *           "title": "npm test",
+         *           "kind": "execute",
+         *           "paths": [],
+         *           "asked_at": "2026-11-03T09:14:02Z",
+         *           "expires_at": "2026-11-03T09:44:02Z",
+         *           "outcome": null,
+         *           "decided_by": null,
+         *           "decided_at": null
+         *         }
+         *       ]
+         *     }
+         */
+        Run: {
+            /** @description arun_… */
+            id: string;
+            worker_id: string;
+            agent_type: string;
+            task: string;
+            repo_path: string;
+            base_ref: string;
+            /** @enum {string} */
+            policy: "read-only" | "ask" | "trusted";
+            wall_clock_seconds: number;
+            /** @description null for none */
+            token_limit: number | null;
+            state: components["schemas"]["RunState"];
+            /** @description null until the run ends */
+            outcome: components["schemas"]["RunOutcome"] | null;
+            stop_reason: components["schemas"]["StopReason"] | null;
+            /** Format: date-time */
+            created_at: string;
+            cancel_requested: boolean;
+            /**
+             * Format: date-time
+             * @description The first cancel request's time.
+             */
+            cancel_requested_at: string | null;
+            /** Format: date-time */
+            ended_at: string | null;
+            isolation: components["schemas"]["RunIsolation"] | null;
+            /** @description The run's one execution in v1: the attempt with a branch and processes. */
+            execution: components["schemas"]["Execution"] | null;
+            /**
+             * @description On GET /api/v1/runs/{id} and the answers of create and cancel, not
+             *     on the list. The execution's approval requests, oldest first.
+             */
+            approvals?: components["schemas"]["ApprovalRequest"][];
+        };
+        /**
+         * @description dispatched: sent, or to be sent again on the worker's next connect, until it accepts.
+         * @enum {string}
+         */
+        ExecutionState: "dispatched" | "accepted" | "running" | "stopping" | "ended";
+        Execution: {
+            /** @description exec_… */
+            id: string;
+            attempt: number;
+            state: components["schemas"]["ExecutionState"];
+            /** @enum {string} */
+            isolation: "run_user" | "host";
+            /** Format: date-time */
+            dispatched_at: string;
+            /** Format: date-time */
+            accepted_at: string | null;
+            /** Format: date-time */
+            ended_at: string | null;
+            /** @description Where the agent works on the worker, once it has started. */
+            worktree_path: string | null;
+            /** @description The run's branch, ro/<execution id>, once it has started. */
+            branch: string | null;
+            outcome: components["schemas"]["RunOutcome"] | null;
+            stop_reason: components["schemas"]["StopReason"] | null;
+            /**
+             * @description verified: the worker checked that nothing of the execution still runs. null until it ends.
+             * @enum {string|null}
+             */
+            termination: "verified" | "unverified" | null;
+            /** @description Processes still found after an unverified stop. */
+            leftover_pids: number[];
+            /** @description What the adapter reported; null when nothing was. */
+            usage: components["schemas"]["ExecutionUsage"] | null;
+            /** @description The branch against its base, as the worker summarised it at the end; the diff itself stays on the worker. */
+            diff: components["schemas"]["DiffSummary"] | null;
+            /** @description A report arrived after the execution was recorded lost, and replaced it. */
+            received_late: boolean;
+            /** @description Events the worker re-sent with content different from what is stored; the stored one is kept. */
+            integrity_errors: number;
+            /** @description The worker's events are stored up to this seq, each once. */
+            last_seq: number;
+            /**
+             * @description Until the execution ends: when its worker was last heard from,
+             *     and whether that was over 2 minutes ago (unreachable). Display
+             *     only: unreachable is not an outcome. null once it has ended.
+             */
+            reachability: components["schemas"]["Reachability"] | null;
+        };
+        ExecutionUsage: {
+            input_tokens: number;
+            output_tokens: number;
+        };
+        DiffSummary: {
+            base_commit: string;
+            head_commit: string;
+            files_changed: number;
+            lines_added: number;
+            lines_deleted: number;
+            bytes: number;
+            /** @description Hex, of the diff's bytes. */
+            sha256: string;
+        };
+        Reachability: {
+            /** Format: date-time */
+            last_heard_at: string;
+            unreachable: boolean;
+        };
+        /**
+         * @description One time the agent asked before acting. Pending while outcome is
+         *     null. The worker's answer is the record: a person's decision shows
+         *     here only once the worker has applied it.
+         */
+        ApprovalRequest: {
+            /** @description appr_… */
+            id: string;
+            execution_id: string;
+            /** @description The tool call as the adapter described it. */
+            title: string;
+            /** @description The tool call's kind as the adapter gave it (read, edit, execute, …); other values are possible. */
+            kind: string;
+            paths: string[];
+            /** Format: date-time */
+            asked_at: string;
+            /**
+             * Format: date-time
+             * @description At expiry the worker denies it (outcome expired).
+             */
+            expires_at: string;
+            /** @enum {string|null} */
+            outcome: "allowed" | "denied" | "expired" | "cancelled" | null;
+            /** @description Who answered an allowed or denied request: the policy, or a person's account. */
+            decided_by: components["schemas"]["ApprovalDecider"] | null;
+            /** Format: date-time */
+            decided_at: string | null;
+        };
+        ApprovalDecider: {
+            /** @enum {string} */
+            kind: "policy" | "account";
+            /** @description Set only for kind account. */
+            account_id: string | null;
+        };
+        ApprovalDecision: {
+            /** @enum {string} */
+            decision: "allow_once" | "deny";
+        };
+        ApprovalDecisionAccepted: {
+            approval_id: string;
+            /** @enum {string} */
+            decision: "allow_once" | "deny";
+            /** @description Whether it reached the worker's queue. false: the worker was not connected or its queue was full; not yet sent again (plan task A7). */
+            delivered: boolean;
+        };
+        RunList: {
+            runs: components["schemas"]["Run"][];
+            /** @description Pass as cursor for the next page; null when there is none. */
+            next_cursor: string | null;
+        };
+        /**
+         * @description unknown: an event of a kind this control plane does not know (a
+         *     newer worker's, or a ledger type added later). It is shown so the
+         *     seqs stay contiguous; type says what it was.
+         * @enum {string}
+         */
+        RunEventKind: "started" | "tool_call_started" | "tool_call_finished" | "approval_asked" | "approval_answered" | "usage_reported" | "message_reported" | "limit_reached" | "cancel_requested" | "approval_decision_requested" | "gap" | "ended" | "unknown";
+        RunEvent: {
+            /** @description evt_…; also a cursor. */
+            id: string;
+            kind: components["schemas"]["RunEventKind"];
+            /** @description The ledger type, e.g. execution.tool_call_started (specs/event/v1). */
+            type: string;
+            /** @description The worker's number for the event; null for the control plane's own (cancel_requested, approval_decision_requested, ended). */
+            seq: number | null;
+            /** Format: date-time */
+            occurred_at: string;
+            /** @description For kind gap: the seqs the worker had to drop, as stored (seqs already stored keep their events). null otherwise. */
+            gap: components["schemas"]["RunEventGap"] | null;
+            /**
+             * @description The event's payload as recorded (specs/event/v1): e.g. title,
+             *     kind and paths of a tool call; outcome, stop_reason, termination
+             *     of the end. The final message's text is redacted; tool output
+             *     and intermediate messages are never stored.
+             */
+            data: {
+                [key: string]: unknown;
+            };
+        };
+        RunEventGap: {
+            from: number;
+            to: number;
+        };
+        /**
+         * @example {
+         *       "events": [
+         *         {
+         *           "id": "evt_01jbx4a8f2h4k6m8p0r2t4w6y8",
+         *           "kind": "started",
+         *           "type": "execution.started",
+         *           "seq": 1,
+         *           "occurred_at": "2026-11-03T09:12:01Z",
+         *           "gap": null,
+         *           "data": {
+         *             "worktree_path": "/var/lib/remote-orchestrator/runs/exec_01jbx4a7d1f3h5k7m9p1r3t5v7/clone",
+         *             "branch": "ro/exec_01jbx4a7d1f3h5k7m9p1r3t5v7",
+         *             "base_commit": "3f2a9c1",
+         *             "isolation": "run_user"
+         *           }
+         *         },
+         *         {
+         *           "id": "evt_01jbx4b0a2c4e6g8j0m2p4r6t8",
+         *           "kind": "gap",
+         *           "type": "execution.events_dropped",
+         *           "seq": 2,
+         *           "occurred_at": "2026-11-03T09:13:30Z",
+         *           "gap": {
+         *             "from": 2,
+         *             "to": 40
+         *           },
+         *           "data": {
+         *             "covers_from": 2,
+         *             "covers_to": 40
+         *           }
+         *         },
+         *         {
+         *           "id": "evt_01jbx4b1c3e5g7j9m1p3r5t7w9",
+         *           "kind": "unknown",
+         *           "type": "execution.other_reported",
+         *           "seq": 41,
+         *           "occurred_at": "2026-11-03T09:13:31Z",
+         *           "gap": null,
+         *           "data": {}
+         *         },
+         *         {
+         *           "id": "evt_01jbx4b2d4f6h8k0n2q4s6v8x0",
+         *           "kind": "cancel_requested",
+         *           "type": "execution.cancel_requested",
+         *           "seq": null,
+         *           "occurred_at": "2026-11-03T09:13:40Z",
+         *           "gap": null,
+         *           "data": {
+         *             "account_id": "acct_01jbx2z8x6v4t2r0p8n6m4k2j0"
+         *           }
+         *         }
+         *       ],
+         *       "next_cursor": "evt_01jbx4b2d4f6h8k0n2q4s6v8x0",
+         *       "has_more": false
+         *     }
+         */
+        RunEventPage: {
+            events: components["schemas"]["RunEvent"][];
+            /** @description Where the next page starts: the last event's id, or the cursor given when the page is empty; null only for an empty timeline read from the start. */
+            next_cursor: string | null;
+            /** @description More events are stored after this page already. */
+            has_more: boolean;
+        };
         Problem: {
             type: string;
             title: string;
@@ -1456,6 +2005,33 @@ export interface components {
         };
         /** @description No complete answer from the worker within 10 seconds (code worker_timeout) */
         FilesTimeout: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No such run, or another account's (code not_found). They are not told apart. */
+        RunNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (the worker is not connected, so what it can run is not known), not_supported (its connection does not offer supervised runs: start it with RO_MANAGED_RUNS=on, or update it), isolation_unavailable (the worker has no run user, and only the mock agent may run without one; detail says to run `sudo ro-worker setup-run-user` on the worker). */
+        RunCreateConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code bad_request (a limit out of range, an unknown state, or a query string that cannot be parsed) or invalid_cursor (the cursor is no run of the caller's, or no event of this run). */
+        RunsBadQuery: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2620,6 +3196,255 @@ export interface operations {
             403: components["responses"]["ForbiddenOrigin"];
             /** @description No such worker, or another account's */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    listRuns: {
+        parameters: {
+            query?: {
+                state?: components["schemas"]["RunState"];
+                worker_id?: string;
+                /** @description next_cursor of the previous page. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of runs */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunList"];
+                };
+            };
+            400: components["responses"]["RunsBadQuery"];
+            401: components["responses"]["Unauthorized"];
+        };
+    };
+    createRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "worker_id": "worker_01jbx3k9q2m4n6p8r0s2t4v6w8",
+                 *       "agent_type": "claude-code",
+                 *       "repo_path": "/home/ana/projects/web",
+                 *       "base_ref": "main",
+                 *       "task": "Fix the failing date test in lib/format.test.ts.",
+                 *       "wall_clock_seconds": 1800,
+                 *       "policy": "ask"
+                 *     }
+                 */
+                "application/json": components["schemas"]["CreateRun"];
+            };
+        };
+        responses: {
+            /** @description Created and dispatched */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            /** @description The body is not a JSON object with the documented fields (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such worker, or another account's (code not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            409: components["responses"]["RunCreateConflict"];
+            /**
+             * @description code invalid_run: a field breaks a rule; detail says which (no
+             *     or a malformed worker_id, no agent_type, a repo_path that is
+             *     missing or not absolute, no base_ref, a blank task, a wall clock
+             *     outside 1 to 86400 seconds, a negative token_limit, an unknown
+             *     policy).
+             */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    getRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["RunNotFound"];
+        };
+    };
+    listRunEvents: {
+        parameters: {
+            query?: {
+                /** @description next_cursor of the previous page; omit for the start. */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the timeline */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunEventPage"];
+                };
+            };
+            400: components["responses"]["RunsBadQuery"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["RunNotFound"];
+        };
+    };
+    cancelRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The run as it is now */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["RunNotFound"];
+        };
+    };
+    decideApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                /**
+                 * @example {
+                 *       "decision": "allow_once"
+                 *     }
+                 */
+                "application/json": components["schemas"]["ApprovalDecision"];
+            };
+        };
+        responses: {
+            /** @description Recorded, and sent to the worker if delivered */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApprovalDecisionAccepted"];
+                };
+            };
+            /** @description The body is not {"decision": "..."} (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such approval request, or another account's (code not_found) */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /**
+             * @description code not_pending: the request was answered already, its expiry
+             *     has passed, or its execution has ended.
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code invalid_decision, for anything but allow_once or deny (allow_always included) */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

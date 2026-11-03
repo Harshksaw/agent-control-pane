@@ -573,3 +573,83 @@ describe("worker controls (D-057)", () => {
     expect((await tooSoon("-5")).retryAfterSeconds).toBeUndefined();
   });
 });
+
+describe("supervised runs (A9)", () => {
+  function recording(status: number, body: unknown, contentType = "application/json") {
+    const seen: { url: string; method: string; body: unknown }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method ?? "GET", body: init?.body });
+      return new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": contentType },
+      });
+    };
+    return { seen, client: createApiClient({ baseUrl: "", fetch: f }) };
+  }
+
+  const req = {
+    worker_id: "worker_x",
+    agent_type: "claude-code",
+    repo_path: "/srv/repo",
+    base_ref: "main",
+    task: "fix it",
+  };
+
+  it("creates a run with a JSON POST and resolves with it", async () => {
+    const run = { id: "arun_x", state: "queued" };
+    const { seen, client } = recording(201, run);
+    await expect(client.createRun(req)).resolves.toEqual(run);
+    expect(seen).toEqual([{ url: "/api/v1/runs", method: "POST", body: JSON.stringify(req) }]);
+  });
+
+  it("lists runs with only the filters given, and reads one run", async () => {
+    const { seen, client } = recording(200, { runs: [], next_cursor: null });
+    await client.listRuns();
+    await client.listRuns({ state: "running", workerId: "worker_x", cursor: "arun_a", limit: 20 });
+    await client.getRun("arun_a/b");
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/v1/runs",
+      "/api/v1/runs?state=running&worker_id=worker_x&cursor=arun_a&limit=20",
+      "/api/v1/runs/arun_a%2Fb",
+    ]);
+  });
+
+  it("pages a run's events with a cursor", async () => {
+    const page = { events: [], next_cursor: "evt_b", has_more: false };
+    const { seen, client } = recording(200, page);
+    await expect(client.listRunEvents("arun_a")).resolves.toEqual(page);
+    await client.listRunEvents("arun_a", { cursor: "evt_b", limit: 100 });
+    expect(seen.map((s) => s.url)).toEqual([
+      "/api/v1/runs/arun_a/events",
+      "/api/v1/runs/arun_a/events?cursor=evt_b&limit=100",
+    ]);
+  });
+
+  it("cancels a run and decides an approval with POSTs", async () => {
+    const { seen, client } = recording(202, { id: "arun_a", state: "stopping" });
+    await client.cancelRun("arun_a");
+    await client.decideApproval("appr_a/b", "allow_once");
+    expect(seen.map((s) => [s.method, s.url, s.body])).toEqual([
+      ["POST", "/api/v1/runs/arun_a/cancel", undefined],
+      ["POST", "/api/v1/approvals/appr_a%2Fb", JSON.stringify({ decision: "allow_once" })],
+    ]);
+  });
+
+  it("surfaces the problem code of a refused create", async () => {
+    const { client } = recording(
+      409,
+      {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        code: "isolation_unavailable",
+        detail: "run `sudo ro-worker setup-run-user` on it",
+      },
+      "application/problem+json",
+    );
+    const err = await client.createRun(req).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).status).toBe(409);
+    expect((err as ApiError).problem?.code).toBe("isolation_unavailable");
+  });
+});

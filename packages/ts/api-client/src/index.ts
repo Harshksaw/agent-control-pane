@@ -55,6 +55,40 @@ export type EndAllResult = components["schemas"]["EndAllResult"];
  */
 export type WorkerUsage = components["schemas"]["WorkerUsage"];
 export type AgentUsageToday = components["schemas"]["AgentUsageToday"];
+/**
+ * What a worker's live connection offers for supervised runs (A9): null on
+ * Worker.supervised_runs while it is offline. Without run_user, a real
+ * agent needs `sudo ro-worker setup-run-user` on the worker first.
+ */
+export type WorkerRuns = components["schemas"]["WorkerRuns"];
+/** A supervised run: what the owner asked for, with its one execution. */
+export type Run = components["schemas"]["Run"];
+export type RunState = components["schemas"]["RunState"];
+export type RunOutcome = components["schemas"]["RunOutcome"];
+export type StopReason = components["schemas"]["StopReason"];
+/** The run's isolation and its label (D-049): boundary false is "not a sandbox". */
+export type RunIsolation = components["schemas"]["RunIsolation"];
+export type Execution = components["schemas"]["Execution"];
+export type ExecutionState = components["schemas"]["ExecutionState"];
+export type ApprovalRequest = components["schemas"]["ApprovalRequest"];
+/** A new run on a worker the owner names. */
+export type CreateRun = components["schemas"]["CreateRun"];
+/** One event of a run's timeline; kind gap carries gap, kind unknown an event of a newer kind. */
+export type RunEvent = components["schemas"]["RunEvent"];
+export type RunEventKind = components["schemas"]["RunEventKind"];
+/** One page of runs, newest first; next_cursor null on the last. */
+export type RunList = components["schemas"]["RunList"];
+/** One page of a timeline; next_cursor is where to continue, also while the run goes on. */
+export type RunEventPage = components["schemas"]["RunEventPage"];
+export type ApprovalChoice = components["schemas"]["ApprovalDecision"]["decision"];
+/** A recorded decision; delivered false: the worker was not reached. */
+export type ApprovalDecisionAccepted = components["schemas"]["ApprovalDecisionAccepted"];
+export type ListRunsQuery = {
+  state?: RunState;
+  workerId?: string;
+  cursor?: string;
+  limit?: number;
+};
 export type Account = components["schemas"]["Account"];
 export type JoinCode = components["schemas"]["JoinCode"];
 /** needed: first-run setup is open. signup: anyone may sign up (RO_SIGNUP=open). */
@@ -218,6 +252,52 @@ export interface ApiClient {
   allowTerminalRequest(requestId: string, init?: RequestInit): Promise<TerminalRequest>;
   /** Keeps the agent instead; resolves with the request, now denied. */
   denyTerminalRequest(requestId: string, init?: RequestInit): Promise<TerminalRequest>;
+  /**
+   * Starts a supervised run on the worker named in req and resolves with it,
+   * queued: dispatched, not yet started. Not idempotent: a retry makes a
+   * second run. ApiError carries problem.code: not_found (404: no such
+   * worker), worker_offline, not_supported (the worker does not take
+   * supervised runs: RO_MANAGED_RUNS=on), isolation_unavailable (409: a real
+   * agent on a worker without its run user; problem.detail says to run
+   * `sudo ro-worker setup-run-user`), invalid_run (422), bad_request.
+   */
+  createRun(req: CreateRun, init?: RequestInit): Promise<Run>;
+  /**
+   * One page of the account's runs, newest first, without approvals. Pass
+   * the page's next_cursor as query.cursor for the next. ApiError 400
+   * invalid_cursor for a cursor that is no run of the caller's.
+   */
+  listRuns(query?: ListRunsQuery, init?: RequestInit): Promise<RunList>;
+  /** One run, with its execution and approvals. ApiError 404 not_found. */
+  getRun(id: string, init?: RequestInit): Promise<Run>;
+  /**
+   * One page of the run's timeline, oldest first, after cursor (from the
+   * start without one). next_cursor is where to continue, also on the last
+   * page, so a page following a live run keeps passing it; has_more says
+   * whether to read again at once.
+   */
+  listRunEvents(
+    id: string,
+    options?: { cursor?: string; limit?: number },
+    init?: RequestInit,
+  ): Promise<RunEventPage>;
+  /**
+   * Asks the run to stop and resolves with it, stopping until the worker
+   * reports the end. Idempotent: asking again, or for an ended run, changes
+   * nothing.
+   */
+  cancelRun(id: string, init?: RequestInit): Promise<Run>;
+  /**
+   * Allows (this once) or denies a pending approval request. Resolves once
+   * the decision is recorded; the request's outcome changes only when the
+   * worker applies it. ApiError 409 not_pending: answered, expired, or its
+   * run ended.
+   */
+  decideApproval(
+    approvalId: string,
+    decision: ApprovalChoice,
+    init?: RequestInit,
+  ): Promise<ApprovalDecisionAccepted>;
 }
 
 export function createApiClient({
@@ -404,5 +484,34 @@ export function createApiClient({
           init,
         )
       ).request,
+    createRun: (req, init) => post<Run>("/api/v1/runs", req, init),
+    listRuns: (query, init) => {
+      const params = new URLSearchParams();
+      if (query?.state) params.set("state", query.state);
+      if (query?.workerId) params.set("worker_id", query.workerId);
+      if (query?.cursor) params.set("cursor", query.cursor);
+      if (query?.limit !== undefined) params.set("limit", String(query.limit));
+      const qs = params.toString();
+      return get<RunList>(`/api/v1/runs${qs ? `?${qs}` : ""}`, init);
+    },
+    getRun: (id, init) => get<Run>(`/api/v1/runs/${encodeURIComponent(id)}`, init),
+    listRunEvents: (id, options, init) => {
+      const params = new URLSearchParams();
+      if (options?.cursor) params.set("cursor", options.cursor);
+      if (options?.limit !== undefined) params.set("limit", String(options.limit));
+      const qs = params.toString();
+      return get<RunEventPage>(
+        `/api/v1/runs/${encodeURIComponent(id)}/events${qs ? `?${qs}` : ""}`,
+        init,
+      );
+    },
+    cancelRun: (id, init) =>
+      post<Run>(`/api/v1/runs/${encodeURIComponent(id)}/cancel`, undefined, init),
+    decideApproval: (approvalId, decision, init) =>
+      post<ApprovalDecisionAccepted>(
+        `/api/v1/approvals/${encodeURIComponent(approvalId)}`,
+        { decision },
+        init,
+      ),
   };
 }
