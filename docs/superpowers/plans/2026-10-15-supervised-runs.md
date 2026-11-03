@@ -157,7 +157,7 @@ Milestones, in order of payoff:
   - allow, deny, repeated, and cancelled while pending;
   - a 10 s blip during a pending request does not deny it;
   - a decision arriving after expiry is recorded as too late.
-- [ ] **A8. Control plane: runs service.**
+- [x] **A8. Control plane: runs service.**
   - Create run → choose the worker (v1: the owner names it) → dispatch.
   - Ingest events (contiguous, ack, integrity errors).
   - "Last heard" in memory, renewed by heartbeats; unreachable after
@@ -188,6 +188,38 @@ Milestones, in order of payoff:
     unreachable;
   - an unreachable worker returns after `lost`: its late report is
     accepted and replaces `lost`.
+
+  **Done:** `go/internal/controlplane/runs`, the gateway's execution
+  handler in `app.NewStack` (every welcome now lists `managed_runs`;
+  workers still offer it only with `RO_MANAGED_RUNS=on`, D-062). No HTTP
+  routes: A9 calls `Create`, `Cancel`, `Decide`, `Get`, `List`, `Events`.
+  - The isolation is chosen once with `ChooseIsolation` and
+    `Registry.RunUser` and stored, `executions.isolation` (migration
+    00010, state model amended); a run needs the worker connected with
+    `managed_runs`.
+  - `end_recorded` per D-039; an identical repeated end is acked and
+    changes nothing (D-064, `Execution.RepeatsEnd`, contract cases on
+    memory and Postgres).
+  - Events the store could not take (an outage, an early seq) are asked
+    for again with an unsolicited `HeldExecutionsReply` continue from the
+    stored seq, since the worker re-sends only after a reconnect.
+  - The gateway tells the service of every heartbeat before it writes it
+    (`ExecutionLiveness`), and keeps a connection whose heartbeat the
+    store cannot record (from the old WIP, 2f114c3).
+  - A worker reports a stop for its own shutdown as
+    `cancelled`/`worker_shutdown`, which the domain now allows.
+
+  Approvals only as far as A8 needs before A7: a request with an id is
+  stored, the worker's answer recorded, a person's decision recorded as an
+  intent and forwarded once. Left for A7: re-sending an undelivered
+  decision, and closing the pending requests of an execution that ends
+  lost or by a recovery end. Left open: revoking a worker does not yet
+  record a cancel intent for its runs (F11), and removing a worker with an
+  unended execution still answers `409` (D-060's "revisit in A8").
+  e2e: `go/internal/e2e/runs_test.go`, the real control plane and worker
+  (runbridge, executor, the mock ACP agent, process-group containment),
+  all six cases above plus the worker restarted mid-run (its recovery
+  end, D-064).
 - [ ] **A9. API.** `POST /api/v1/runs`, `GET /api/v1/runs`,
   `GET /api/v1/runs/{id}`, `GET /api/v1/runs/{id}/events`,
   `POST /api/v1/runs/{id}/cancel`, `POST /api/v1/approvals/{id}` (allow /

@@ -197,6 +197,12 @@ are still accepted and marked `received_late` (design §3).
 Holds:
 - the run, `attempt`, the worker, the worker instance that accepted it,
   and the recovering instance if a recovery end report arrived;
+- `isolation`: how its agent is kept from the worker (`run_user`, or
+  `host` for the mock agent in tests; D-049), chosen once when the control
+  plane dispatches it (`execution.ChooseIsolation` with what the worker's
+  connection offers) and never changed, since the dispatch is re-sent on
+  every hello and must say the same each time (credential boundary spec,
+  CB4, #148, which named this column for A8; migration 00010);
 - `state`: dispatched, accepted, running, stopping, ended;
 - `last_contiguous_seq` of its events;
 - the worktree path and branch;

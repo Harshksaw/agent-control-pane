@@ -561,6 +561,15 @@ func (s *Service) List(ctx context.Context, accountID string) ([]RunView, error)
 	return out, nil
 }
 
+// Reachability reports, from memory alone, what is known of an unended
+// execution's worker; ok is false for one the service does not watch (it
+// has ended, or does not exist). It needs no database, so it answers
+// during an outage too. It takes an id the control plane already holds:
+// it does not check who may see the execution.
+func (s *Service) Reachability(executionID string) (Reachability, bool) {
+	return s.reachability(executionID, s.clock.Now())
+}
+
 func (s *Service) view(ctx context.Context, run execution.AgentRun, approvals bool) (RunView, error) {
 	execs, err := s.store.ListExecutions(ctx, run.ID, run.AccountID)
 	if err != nil {
