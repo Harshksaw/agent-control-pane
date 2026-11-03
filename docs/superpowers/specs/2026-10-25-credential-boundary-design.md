@@ -7,7 +7,8 @@ CB2 (the run user, `ro-worker setup-run-user`) merged in #146 (1 Nov); CB3
 value and the control plane's choice) merged in #148; CB5 merged in #149
 (2 Nov). The run user's backstop, found not to hold while testing CB5, is
 fixed by a kill timer per execution (below, under CB5). CB6 is built
-(D-061; the owner applies it with `install.sh users`). Next: CB7.
+(D-061; the owner applies it with `install.sh users`). CB7 (docs) is done. Left: CB1's
+real-`ro-run` repeat on the VPS.
 
 ## 1. Goal
 
@@ -437,7 +438,9 @@ Owner tasks (host), with Claude Code writing the units and
       database; the old superuser password refused; no service could see
       `/home`, write `/opt` or read another's environment file.
       Builds stay as `ubuntu` (private repository, its GitHub sign-in).
-- [ ] CB7 Docs: "What this does not protect you from", the install page.
+- [x] CB7 Docs: "What this does not protect you from", the install page.
+      **Done 2 Nov** (`b1a803b`): `docs/architecture/failure-model.md` and
+      `docs/install.md`.
 
 ## 8. Out of scope
 
