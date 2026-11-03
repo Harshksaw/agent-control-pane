@@ -1634,3 +1634,31 @@ plane reads its termination. A copied state directory on another machine
 knows nothing about what still runs where the record was made.
 **Amends:** D-063 (ended records from another machine included) and
 failure model F12 (the relayed end).
+
+## D-065 · 2026-11-02 · Two more tasks go to Kimi K3 Pro; macOS Home skipped
+
+At the owner's word, Kimi K3 Pro takes on two tasks alongside its challenge
+of #155:
+
+- **R4**, the "Remove this worker" button on the dashboard. Backend already
+  merged (#151); spec §7 of
+  `docs/superpowers/specs/2026-11-02-remove-worker-design.md` is complete.
+  Brief: `docs/context/handoff/2026-11-02-kimi-r4-remove-worker.md`.
+- **The `test_terminal_ui.py` fix** (times out waiting for
+  `terminal-copy-button`, on `main` since 1 Nov). Brief:
+  `docs/context/handoff/2026-11-02-kimi-terminal-copy-test.md`.
+
+**Why:** neither depends on #155 nor touches the files it changes, so they
+cannot conflict with the A8 review; R4 needs nothing but the merged
+contract, and fixing the browser test makes the suites trustworthy before
+the Run UI is built on them.
+
+**Deliberately not given to Kimi:** the Home agent on macOS (its tools are
+Linux-only today) — verifying it needs a Mac, which Kimi may not have; the
+owner said skip it if so. **Also still Claude Code's** (while #155 is under
+review): A9, the runs API, which builds directly on #155's service, and A7
+(approvals), which touches the same code — giving them out now would invite
+conflicts.
+
+**Changes against D-017:** only these two tasks. D-017 stands generally:
+Gemini or Codex still own dashboard UI; future UI tasks default to them.
