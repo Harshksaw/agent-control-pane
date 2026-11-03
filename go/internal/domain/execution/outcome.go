@@ -41,9 +41,11 @@ const (
 )
 
 var reasonsFor = map[Outcome][]StopReason{
-	OutcomeSucceeded:    {StopCompleted},
-	OutcomeFailed:       {StopAgentFailed, StopRefused, StopWorkerRestarted, StopWorkerShutdown},
-	OutcomeCancelled:    {StopCancelRequested},
+	OutcomeSucceeded: {StopCompleted},
+	OutcomeFailed:    {StopAgentFailed, StopRefused, StopWorkerRestarted, StopWorkerShutdown},
+	// The worker reports what it stopped for its own shutdown as cancelled:
+	// nothing went wrong with the agent (worker/executor outcomeFor).
+	OutcomeCancelled:    {StopCancelRequested, StopWorkerShutdown},
 	OutcomeLimitReached: {StopWallClock, StopTokenLimit},
 	OutcomeLost:         {StopUnreachable},
 }

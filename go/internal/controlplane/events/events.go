@@ -90,22 +90,38 @@ const (
 	WorkerRestartRequested    Type = "worker.restart_requested"
 	WorkerEndAllRequested     Type = "worker.end_all_requested"
 
-	// Supervised runs (proposed). The timeline of one execution, numbered
-	// by its worker (SubjectSeq), except CancelRequested, which the control
-	// plane records. Tool output bodies and intermediate agent messages are
-	// never stored.
-	ExecutionStarted          Type = "execution.started"
-	ExecutionToolCallStarted  Type = "execution.tool_call_started"  // payload: title, kind, status, paths
-	ExecutionToolCallFinished Type = "execution.tool_call_finished" // payload: title, kind, status, paths
-	ExecutionApprovalAsked    Type = "execution.approval_asked"     // payload: approval_request_id
-	ExecutionApprovalAnswered Type = "execution.approval_answered"  // payload: approval_request_id, outcome
-	ExecutionUsageReported    Type = "execution.usage_reported"
-	ExecutionLimitReached     Type = "execution.limit_reached"
-	ExecutionCancelRequested  Type = "execution.cancel_requested"
+	// Supervised runs. The timeline of one execution, numbered by its
+	// worker (SubjectSeq), except CancelRequested, ApprovalDecisionRequested
+	// and Ended, which the control plane records unnumbered. Tool output
+	// bodies and intermediate agent message text are never stored.
+	ExecutionStarted          Type = "execution.started"            // payload: worktree_path, branch, base_commit, isolation
+	ExecutionToolCallStarted  Type = "execution.tool_call_started"  // payload: tool_call_id, title, kind, status, paths
+	ExecutionToolCallFinished Type = "execution.tool_call_finished" // payload: tool_call_id, title, kind, status, paths
+	ExecutionApprovalAsked    Type = "execution.approval_asked"     // payload: approval_request_id, title, kind, paths, expires_after_ms
+	ExecutionApprovalAnswered Type = "execution.approval_answered"  // payload: approval_request_id, outcome, decided_by
+	ExecutionUsageReported    Type = "execution.usage_reported"     // payload: input_tokens, output_tokens, total_tokens, cost_micros, currency
+	// ExecutionMessageReported is a message from the agent. payload: final,
+	// and text (redacted) only for the final one.
+	ExecutionMessageReported Type = "execution.message_reported"
+	ExecutionLimitReached    Type = "execution.limit_reached" // payload: reason
+	// ExecutionOtherReported is an event of a kind this control plane does
+	// not know (a newer worker's, or one the protocol has no field for yet):
+	// it keeps its seq so the timeline stays contiguous. payload: empty.
+	ExecutionOtherReported   Type = "execution.other_reported"
+	ExecutionCancelRequested Type = "execution.cancel_requested" // payload: account_id
+	// ExecutionApprovalDecisionRequested is a person's answer to an
+	// approval request: an intent sent to the worker, which applies it only
+	// if the request is still pending there (design §6). payload:
+	// approval_request_id, decision, account_id.
+	ExecutionApprovalDecisionRequested Type = "execution.approval_decision_requested"
 	// ExecutionEventsDropped is the gap event: the worker's buffer replaced
 	// a run of events with it. payload: covers_from, covers_to, as stored.
 	ExecutionEventsDropped Type = "execution.events_dropped"
-	ExecutionEnded         Type = "execution.ended"
+	// ExecutionEnded records the end as stored: the worker's end report, a
+	// refusal, or lost. payload: outcome, stop_reason, termination,
+	// received_late, and recovery, last_seq, detail (redacted) and refusal
+	// when they apply.
+	ExecutionEnded Type = "execution.ended"
 )
 
 // SubjectKind is the kind of entity an event is about.

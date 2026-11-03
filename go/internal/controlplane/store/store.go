@@ -102,6 +102,12 @@ type Store interface {
 	// ListExecutions returns the executions of one of accountID's runs, in
 	// attempt order.
 	ListExecutions(ctx context.Context, runID, accountID string) ([]execution.Execution, error)
+	// ListUnendedExecutionsUnscoped returns every execution that has not
+	// ended, on any worker and whoever's run it is, oldest dispatch first:
+	// what the control plane watches after a restart, and what a
+	// reconnecting worker may still hold. Only the control plane's own
+	// paths call it.
+	ListUnendedExecutionsUnscoped(ctx context.Context) ([]execution.Execution, error)
 	// GetApprovalRequest returns one approval request of accountID's runs.
 	GetApprovalRequest(ctx context.Context, id, accountID string) (approval.Request, error)
 	// ListApprovalRequests returns the approval requests of one execution of
@@ -340,12 +346,17 @@ type Tx interface {
 
 	// InsertExecution stores a new, dispatched execution. Its run must
 	// exist; a second execution with the same (run, attempt) is ErrConflict.
+	// Its isolation is required (execution.ErrInvalidExecution without
+	// one), and no later write changes it.
 	InsertExecution(ctx context.Context, e execution.Execution) error
 	// ReportExecution applies a worker's report to an execution under its
 	// row lock (execution.Execution.Apply) and stores the result. A report
 	// from anyone but the execution's writer is refused (see Reporter); one
 	// recovery end report from a restarted instance is accepted and records
-	// it as the recovering instance. Unknown executions are ErrNotFound.
+	// it as the recovering instance. An end report identical to the stored
+	// end, from any instance of the execution's worker, changes nothing and
+	// returns the execution as stored (D-064). Unknown executions are
+	// ErrNotFound.
 	ReportExecution(ctx context.Context, id string, rep Reporter, r execution.Report, at time.Time) (execution.Execution, error)
 	// MarkExecutionLost records that nothing was heard from the execution by
 	// its deadline plus grace (execution.Execution.MarkLost).

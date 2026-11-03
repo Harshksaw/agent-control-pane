@@ -35,6 +35,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ReportsRefusedFromWrongSender":      testReportFencing,
 	"RecoveryEndReportOnceFromRestarted": testRecoveryEndReport,
 	"AcceptanceRelayedByRestarted":       testAcceptanceRelayed,
+	"IdenticalEndRepeatsChangeNothing":   testIdenticalEndRepeats,
 	"LateReportsAfterLost":               testLateReports,
 	"ApprovalRequestsFencedAndOnce":      testApprovalRequests,
 	"ApprovalRequestInsertedPending":     testApprovalInsertedPending,
@@ -86,6 +87,7 @@ func newRunFixture(t *testing.T, s store.Store) runFixture {
 	if f.exec, err = execution.NewExecution(run, 1, t0); err != nil {
 		t.Fatal(err)
 	}
+	f.exec.Isolation = execution.IsolationRunUser
 	tx(t, s, func(tx store.Tx) error {
 		if err := tx.InsertAgentRun(ctx, f.run); err != nil {
 			return err
@@ -280,13 +282,25 @@ func testExecutionInsert(t *testing.T, s store.Store) {
 	if got := getExec(t, s, f.exec.ID); !reflect.DeepEqual(got, f.exec) {
 		t.Errorf("get = %+v, want %+v", got, f.exec)
 	}
+	if got := getExec(t, s, f.exec.ID); got.Isolation != execution.IsolationRunUser {
+		t.Errorf("isolation = %q, want %q", got.Isolation, execution.IsolationRunUser)
+	}
 	again, _ := execution.NewExecution(f.run, 1, t0)
+	again.Isolation = execution.IsolationRunUser
 	err := s.InTx(ctx, func(tx store.Tx) error { return tx.InsertExecution(ctx, again) })
 	if !errors.Is(err, store.ErrConflict) {
 		t.Errorf("second attempt 1: err = %v, want ErrConflict", err)
 	}
 	second, _ := execution.NewExecution(f.run, 2, t0.Add(time.Hour))
+	err = s.InTx(ctx, func(tx store.Tx) error { return tx.InsertExecution(ctx, second) })
+	if !errors.Is(err, execution.ErrInvalidExecution) {
+		t.Errorf("an execution without an isolation: err = %v, want ErrInvalidExecution", err)
+	}
+	second.Isolation = execution.IsolationHost
 	tx(t, s, func(tx store.Tx) error { return tx.InsertExecution(ctx, second) })
+	if got := getExec(t, s, second.ID); got.Isolation != execution.IsolationHost {
+		t.Errorf("isolation = %q, want %q", got.Isolation, execution.IsolationHost)
+	}
 	list, err := s.ListExecutions(ctx, f.run.ID, f.account.ID)
 	if err != nil || len(list) != 2 || list[0].ID != f.exec.ID || list[1].ID != second.ID {
 		t.Errorf("list = %+v, %v", list, err)
@@ -624,13 +638,20 @@ func testAcceptanceRelayed(t *testing.T, s store.Store) {
 		stored.State != execution.StateEnded {
 		t.Fatalf("after the recovery end: %+v", stored)
 	}
-	_, err = report(s, f.exec.ID, f.rep(restarted), end)
-	refused("a second end from the relaying instance", err)
+	different := end
+	different.Termination = execution.TerminationUnverified
+	_, err = report(s, f.exec.ID, f.rep(restarted), different)
+	refused("a second, different end from the relaying instance", err)
+	stored := getExec(t, s, f.exec.ID)
+	if again := mustReport(t, s, f.exec.ID, f.rep(restarted), end); !reflect.DeepEqual(again, stored) {
+		t.Errorf("an identical end from the relaying instance changed it: %+v", again)
+	}
 }
 
 // One recovery end report from a restarted instance is accepted and recorded
-// as the recovering instance; a second one, or any event from it, is
-// refused (failure model F12).
+// as the recovering instance; a second, different one, or any event from
+// it, is refused (failure model F12). Identical repeats of it, from it or a
+// later instance, change nothing (D-064).
 func testRecoveryEndReport(t *testing.T, s store.Store) {
 	f := newRunFixture(t, s)
 	acceptAndRun(t, s, f)
@@ -658,20 +679,72 @@ func testRecoveryEndReport(t *testing.T, s store.Store) {
 		t.Fatalf("after recovery: %+v", stored)
 	}
 
-	_, err = report(s, f.exec.ID, f.rep(restarted), end)
-	refused("a second recovery end report", err)
+	different := end
+	different.Outcome, different.StopReason = execution.OutcomeFailed, execution.StopWorkerRestarted
+	_, err = report(s, f.exec.ID, f.rep(restarted), different)
+	refused("a second, different recovery end report", err)
 	_, err = ingest(s, f.exec.ID, f.rep(restarted), tool(f.exec.ID, 3)...)
 	refused("events from the recovering instance", err)
-	_, err = report(s, f.exec.ID, f.rep(thirdCopy), end)
-	refused("an end report from a third instance", err)
+	_, err = report(s, f.exec.ID, f.rep(thirdCopy), different)
+	refused("a different end report from a third instance", err)
 	if e := getExec(t, s, f.exec.ID); !reflect.DeepEqual(e, stored) {
 		t.Errorf("refused reports changed the execution: %+v", e)
+	}
+	// D-064: the same end again, from the recovering instance (its ack was
+	// lost) or a later one relaying it, is taken and changes nothing.
+	for _, inst := range []string{restarted, thirdCopy} {
+		if got, err := report(s, f.exec.ID, f.rep(inst), end); err != nil || !reflect.DeepEqual(got, stored) {
+			t.Errorf("identical end from %s: %+v, %v; want no change", inst, got, err)
+		}
+	}
+	if e := getExec(t, s, f.exec.ID); !reflect.DeepEqual(e, stored) {
+		t.Errorf("identical repeats changed the execution: %+v", e)
 	}
 
 	// Reports from the accepting instance work as before: its buffered
 	// events are still accepted.
 	if res := mustIngest(t, s, f.exec.ID, f.rep(accepting), tool(f.exec.ID, 3)...); len(res.Accepted) != 1 {
 		t.Errorf("events from the accepting instance after recovery = %+v", res)
+	}
+}
+
+// D-064: the accepting instance's end, repeated by it on a new connection
+// (its end_recorded was lost) or relayed unchanged by a restarted
+// instance, is taken and changes nothing; the relay does not make the
+// restarted instance the recovering one. A different end from either is
+// not applied.
+func testIdenticalEndRepeats(t *testing.T, s store.Store) {
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	end := execution.EndReport{Outcome: execution.OutcomeSucceeded, StopReason: execution.StopCompleted,
+		Termination: execution.TerminationVerified, Usage: execution.Usage{InputTokens: 5},
+		Diff: &execution.DiffSummary{BaseCommit: "abc", SHA256: "ff"}}
+	stored := mustReport(t, s, f.exec.ID, f.rep(accepting), end)
+
+	f.session = openSession(t, s, f.worker, t0.Add(2*time.Minute))
+	if got, err := report(s, f.exec.ID, f.rep(accepting), end); err != nil || !reflect.DeepEqual(got, stored) {
+		t.Errorf("the accepting instance's end again: %+v, %v; want no change", got, err)
+	}
+	f.session = openSession(t, s, f.worker, t0.Add(5*time.Minute))
+	if got, err := report(s, f.exec.ID, f.rep(restarted), end); err != nil || !reflect.DeepEqual(got, stored) {
+		t.Errorf("the end relayed by a restarted instance: %+v, %v; want no change", got, err)
+	}
+	different := end
+	different.Diff = nil
+	for _, inst := range []string{accepting, restarted} {
+		if _, err := report(s, f.exec.ID, f.rep(inst), different); err == nil {
+			t.Errorf("a different end from %s was applied", inst)
+		}
+	}
+	if e := getExec(t, s, f.exec.ID); !reflect.DeepEqual(e, stored) || e.RecoveringInstanceID != "" {
+		t.Errorf("repeats changed the execution: %+v", e)
+	}
+	// Still fenced by connection: the same end on a superseded session is
+	// refused.
+	old := f.rep(restarted)
+	f.session = openSession(t, s, f.worker, t0.Add(6*time.Minute))
+	if _, err := report(s, f.exec.ID, old, end); !errors.Is(err, execution.ErrReportRefused) {
+		t.Errorf("an identical end on a superseded connection: err = %v, want ErrReportRefused", err)
 	}
 }
 
@@ -963,12 +1036,45 @@ func testUnendedExecutions(t *testing.T, s store.Store) {
 	if unended(createWorker(t, s)) {
 		t.Fatal("a worker without executions has unended ones")
 	}
+	// Every account's, unscoped: what the control plane watches after a
+	// restart.
+	other := newRunFixture(t, s)
+	listed := func(id string) (execution.Execution, bool) {
+		t.Helper()
+		all, err := s.ListUnendedExecutionsUnscoped(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range all {
+			if e.EndedAt != nil {
+				t.Errorf("listed an ended execution: %+v", e)
+			}
+			if e.ID == id {
+				return e, true
+			}
+		}
+		return execution.Execution{}, false
+	}
+	for _, x := range []runFixture{f, other} {
+		if got, ok := listed(x.exec.ID); !ok || !reflect.DeepEqual(got, getExec(t, s, x.exec.ID)) {
+			t.Errorf("unended %s: %+v, listed %v", x.exec.ID, got, ok)
+		}
+	}
 	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Accepted{InstanceID: accepting, WorktreePath: worktree, Branch: branchName})
 	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.Running{})
+	if _, ok := listed(f.exec.ID); !ok {
+		t.Error("a running execution is not listed")
+	}
 	mustReport(t, s, f.exec.ID, f.rep(accepting), execution.EndReport{
 		Outcome: execution.OutcomeCancelled, StopReason: execution.StopCancelRequested, Termination: execution.TerminationVerified,
 	})
 	if unended(f.worker) {
 		t.Fatal("an ended execution is still unended")
+	}
+	if _, ok := listed(f.exec.ID); ok {
+		t.Error("an ended execution is listed")
+	}
+	if _, ok := listed(other.exec.ID); !ok {
+		t.Error("another account's dispatched execution is not listed")
 	}
 }

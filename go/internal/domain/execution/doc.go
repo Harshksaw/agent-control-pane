@@ -8,10 +8,19 @@
 //
 // An Execution has one possible writer: the worker instance that accepted
 // it, on the worker it was dispatched to. After a restart on the same
-// machine, a new instance may send one recovery end report; it is recorded
-// as the recovering instance, and nothing else from it is accepted
-// (failure model F4, F12). So v1 needs no Lease or lease generation. A retry,
-// when one exists, is a new Execution with its own id.
+// machine, a new instance may send one recovery end report: an end it
+// verified itself, or the end an earlier instance had recorded, relayed
+// unchanged. It is recorded as the recovering instance, and nothing new
+// from it is accepted (failure model F4, F12). An end identical to the one
+// stored, from any instance of the worker, the recovering one and later
+// ones included, is acknowledged and changes nothing (D-064): the worker
+// re-sends its end until it hears end_recorded. So v1 needs no Lease or
+// lease generation. A retry, when one exists, is a new Execution with its
+// own id.
+//
+// The isolation an execution was dispatched with is chosen once
+// (ChooseIsolation) and kept on it, since its dispatch is re-sent on every
+// hello and must not change.
 //
 // Liveness ("last heard") is not modelled here: it lives in the control
 // plane's memory and decides only what a page shows. An execution becomes

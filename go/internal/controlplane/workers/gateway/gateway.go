@@ -14,7 +14,9 @@
 //	worker                       control plane
 //	  | -- WorkerHello --------->  |  validate, open session (supersedes old)
 //	  | <-------- WorkerWelcome -- |  (or WorkerRejected, then close 4401)
-//	  | -- WorkerHeartbeat ------> |  record liveness
+//	  | -- WorkerHeartbeat ------> |  ExecutionLiveness.Heard, then record
+//	  |                            |  liveness (a store failure keeps the
+//	  |                            |  connection: failure model F10)
 //	  | <---- WorkerHeartbeatAck - |
 //	  | -- SessionAnnounce ------> |  SessionHandler.Announce
 //	  | <------ SessionAssigned -- |
@@ -108,6 +110,21 @@ type Sender struct {
 // block on the network.
 type ExecutionHandler interface {
 	FromWorker(ctx context.Context, from Sender, msg *workerv1.WorkerMessage)
+}
+
+// ExecutionLiveness is implemented by an ExecutionHandler that also follows
+// a managed_runs connection's liveness, to keep each execution's "last
+// heard" in memory (design §3). Both are called only for the worker's
+// current connection, from its read loop, and must not block on the
+// network.
+type ExecutionLiveness interface {
+	// Heard runs on every heartbeat, before the heartbeat is written to the
+	// store, so a database outage never stops it (failure model F10).
+	Heard(ctx context.Context, from Sender)
+	// Gone runs once when the connection ends. Like
+	// SessionHandler.WorkerGone, it does not run for a connection that a
+	// newer one from the same worker replaced.
+	Gone(ctx context.Context, from Sender)
 }
 
 // FilesHandler receives a worker's file browser replies (D-047). The gateway
@@ -477,13 +494,15 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	stopWriter()
 	<-writerDone
 	unregister(func() {
-		if h.sessions == nil {
-			return
-		}
 		// Like closeSession, this must run even during shutdown.
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		h.sessions.WorkerGone(goneCtx, workerID)
+		if h.sessions != nil {
+			h.sessions.WorkerGone(goneCtx, workerID)
+		}
+		if live := h.liveness(out); live != nil {
+			live.Gone(goneCtx, from)
+		}
 	})
 	filesGone()
 	updatesGone()
@@ -530,6 +549,11 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 
 		switch b := msg.GetBody().(type) {
 		case *workerv1.WorkerMessage_Heartbeat:
+			if live := h.liveness(out); live != nil && b.Heartbeat.GetWorkerSessionId() == sessionID {
+				if !h.reg.route(workerID, out, func() { live.Heard(ctx, from) }) {
+					return h.retired(log)
+				}
+			}
 			if reason, ok := h.heartbeat(ctx, conn, sessionID, b.Heartbeat, out, log); !ok {
 				return reason
 			}
@@ -633,6 +657,16 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 	}
 }
 
+// liveness is the execution handler's liveness hook, for a connection that
+// negotiated managed_runs.
+func (h *Handler) liveness(out *Outbound) ExecutionLiveness {
+	if !out.managedRuns {
+		return nil
+	}
+	live, _ := h.executions.(ExecutionLiveness)
+	return live
+}
+
 // heartbeat records one heartbeat and queues its ack. ok is false when the
 // connection must end, with the reason to record.
 func (h *Handler) heartbeat(ctx context.Context, conn *websocket.Conn, sessionID string, hb *workerv1.WorkerHeartbeat, out *Outbound, log *slog.Logger) (reason worker.EndReason, ok bool) {
@@ -645,9 +679,14 @@ func (h *Handler) heartbeat(ctx context.Context, conn *websocket.Conn, sessionID
 		_ = conn.Close(workerws.CloseSessionEnded, "session ended; reconnect")
 		return worker.EndDisconnected, false // already ended; closeSession is a no-op
 	case err != nil:
-		log.Error("record heartbeat", slog.Any("error", err))
-		_ = conn.Close(websocket.StatusInternalError, "internal error")
-		return worker.EndDisconnected, false
+		// The store could not record it, most likely a database outage.
+		// The worker is still here, so the connection stays and the beat is
+		// acknowledged: a reconnect could not get in until the database
+		// returns (opening a session needs it), and terminal bytes and
+		// supervised runs do not need the database to keep going (failure
+		// model F10). Once it returns, the next heartbeat finds the session
+		// stale and ends it, and the worker reconnects.
+		log.Error("record heartbeat; keeping the connection", slog.Any("error", err))
 	}
 	log.Debug("heartbeat received", slog.Uint64("sequence", hb.GetSequence()))
 	if !out.enqueue(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_HeartbeatAck{

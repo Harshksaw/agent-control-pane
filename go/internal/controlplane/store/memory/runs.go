@@ -110,6 +110,25 @@ func (m *Store) ListExecutions(_ context.Context, runID, accountID string) ([]ex
 	return out, nil
 }
 
+// ListUnendedExecutionsUnscoped implements store.Store.
+func (m *Store) ListUnendedExecutionsUnscoped(_ context.Context) ([]execution.Execution, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []execution.Execution
+	for _, e := range m.state.execs {
+		if e.EndedAt == nil {
+			out = append(out, copyExecution(e))
+		}
+	}
+	slices.SortFunc(out, func(a, b execution.Execution) int {
+		if c := a.DispatchedAt.Compare(b.DispatchedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ID, b.ID)
+	})
+	return out, nil
+}
+
 // GetApprovalRequest implements store.Store.
 func (m *Store) GetApprovalRequest(_ context.Context, id, accountID string) (approval.Request, error) {
 	m.mu.Lock()
@@ -193,6 +212,9 @@ func (t *tx) UpdateAgentRun(_ context.Context, r execution.AgentRun) error {
 }
 
 func (t *tx) InsertExecution(_ context.Context, e execution.Execution) error {
+	if e.Isolation == "" {
+		return fmt.Errorf("insert execution %s: %w: no isolation", e.ID, execution.ErrInvalidExecution)
+	}
 	if _, ok := t.state.runs[e.RunID]; !ok {
 		return fmt.Errorf("insert execution %s: unknown run %s", e.ID, e.RunID)
 	}

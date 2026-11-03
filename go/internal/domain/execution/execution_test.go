@@ -2,6 +2,7 @@ package execution
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 	"time"
 
@@ -110,7 +111,7 @@ func TestApplyFromEveryState(t *testing.T) {
 	want := map[State]map[string]State{
 		StateDispatched: {"accepted": StateAccepted, "refused": StateEnded},
 		StateAccepted:   {"running": StateRunning, "stopping": StateStopping, "ended": StateEnded},
-		StateRunning:    {"stopping": StateStopping, "ended": StateEnded},
+		StateRunning:    {"running": StateRunning, "stopping": StateStopping, "ended": StateEnded},
 		StateStopping:   {"ended": StateEnded},
 		StateEnded:      {},
 	}
@@ -291,11 +292,13 @@ func TestRecoveryEndReport(t *testing.T) {
 		got.StopReason != StopWorkerRestarted {
 		t.Fatalf("recovery end: %+v, %v", got, err)
 	}
-	if _, err := got.Apply(e.WorkerID, inst2, restarted, at); !errors.Is(err, ErrReportRefused) {
-		t.Errorf("second recovery end: err = %v, want ErrReportRefused", err)
+	other := restarted
+	other.StopReason, other.Termination = StopAgentFailed, TerminationUnverified
+	if _, err := got.Apply(e.WorkerID, inst2, other, at); !errors.Is(err, ErrReportRefused) {
+		t.Errorf("a second, different recovery end: err = %v, want ErrReportRefused", err)
 	}
-	if _, err := got.Apply(e.WorkerID, inst3, restarted, at); !errors.Is(err, ErrReportRefused) {
-		t.Errorf("third instance: err = %v, want ErrReportRefused", err)
+	if _, err := got.Apply(e.WorkerID, inst3, other, at); !errors.Is(err, ErrReportRefused) {
+		t.Errorf("a different end from a third instance: err = %v, want ErrReportRefused", err)
 	}
 	if err := got.CheckEventSender(e.WorkerID, inst2); !errors.Is(err, ErrReportRefused) {
 		t.Errorf("events from the recovering instance: err = %v, want ErrReportRefused", err)
@@ -309,6 +312,96 @@ func TestRecoveryEndReport(t *testing.T) {
 	bad.Termination = ""
 	if got, err := e.Apply(e.WorkerID, inst2, bad, at); !errors.Is(err, ErrInvalidEnd) || got.RecoveringInstanceID != "" {
 		t.Errorf("invalid recovery end: %+v, %v", got, err)
+	}
+}
+
+// D-064: an end identical to the stored one, from any instance of the
+// worker (the accepting one after a lost ack, the recovering one again, or
+// a later restart relaying it), changes nothing and is not refused. A
+// different end from any of them still is, and so is the same end from
+// another worker.
+func TestIdenticalEndRepeatsChangeNothing(t *testing.T) {
+	at := t0.Add(time.Minute)
+	limit := EndReport{Outcome: OutcomeLimitReached, StopReason: StopWallClock, Termination: TerminationUnverified,
+		LeftoverPIDs: []int{77}, Usage: Usage{InputTokens: 3}, Diff: &DiffSummary{BaseCommit: "b1", SHA256: "cd"}}
+	same := func() EndReport {
+		r := limit
+		r.LeftoverPIDs, r.Diff = []int{77}, &DiffSummary{BaseCommit: "b1", SHA256: "cd"}
+		return r
+	}
+
+	// Ended by the accepting instance.
+	running := execIn(t, StateRunning)
+	own, err := running.Apply(running.WorkerID, inst1, limit, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ended by a recovering instance.
+	recovered, err := running.Apply(running.WorkerID, inst2, limit, at)
+	if err != nil || recovered.RecoveringInstanceID != inst2 {
+		t.Fatalf("recovery end: %+v, %v", recovered, err)
+	}
+	for name, c := range map[string]struct {
+		e        Execution
+		instance string
+	}{
+		"accepting instance again":                {own, inst1},
+		"a restarted instance relaying it":        {own, inst2},
+		"recovering instance again":               {recovered, inst2},
+		"a later instance relaying the recovered": {recovered, inst3},
+		"the accepting instance after a recovery": {recovered, inst1},
+	} {
+		if !c.e.RepeatsEnd(c.e.WorkerID, c.instance, same()) {
+			t.Errorf("%s: RepeatsEnd = false", name)
+		}
+		if recovery, err := c.e.CheckSender(c.e.WorkerID, c.instance, same()); err != nil || recovery {
+			t.Errorf("%s: CheckSender = %v, %v; want allowed, not a recovery", name, recovery, err)
+		}
+		got, err := c.e.Apply(c.e.WorkerID, c.instance, same(), at.Add(time.Hour))
+		if err != nil || !reflect.DeepEqual(got, c.e) {
+			t.Errorf("%s: Apply = %+v, %v; want no change", name, got, err)
+		}
+		different := same()
+		different.Termination, different.LeftoverPIDs = TerminationVerified, nil
+		if _, err := c.e.Apply(c.e.WorkerID, c.instance, different, at); err == nil {
+			t.Errorf("%s: a different end was applied", name)
+		}
+		if c.e.RepeatsEnd(ids.New(ids.Worker), c.instance, same()) {
+			t.Errorf("%s: the same end from another worker repeats it", name)
+		}
+		if c.e.RepeatsEnd(c.e.WorkerID, "", same()) {
+			t.Errorf("%s: the same end from no instance repeats it", name)
+		}
+	}
+
+	// Nothing repeats a lost, a refusal, or an end not yet stored.
+	if lostExec(t, true).RepeatsEnd(own.WorkerID, inst1, same()) {
+		t.Error("an end repeats lost")
+	}
+	if execIn(t, StateRunning).RepeatsEnd(own.WorkerID, inst1, same()) {
+		t.Error("an end repeats a running execution")
+	}
+	fresh := newExec(t)
+	refused, err := fresh.Apply(fresh.WorkerID, inst1, Refused{}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if refused.RepeatsEnd(refused.WorkerID, inst1, EndReport{Outcome: OutcomeFailed, StopReason: StopRefused, Termination: TerminationVerified}) {
+		t.Error("an end repeats a refusal")
+	}
+	if own.RepeatsEnd(own.WorkerID, inst1, Running{}) {
+		t.Error("a state report repeats an end")
+	}
+}
+
+func TestRunningAgainFillsTheWorktree(t *testing.T) {
+	e := execIn(t, StateRunning)
+	got, err := e.Apply(e.WorkerID, inst1, Running{WorktreePath: "/srv/wt", Branch: "ro/x"}, t0)
+	if err != nil || got.State != StateRunning || got.WorktreePath != "/srv/wt" || got.Branch != "ro/x" {
+		t.Fatalf("running again: %+v, %v", got, err)
+	}
+	if got, err = got.Apply(e.WorkerID, inst1, Running{}, t0); err != nil || got.WorktreePath != "/srv/wt" {
+		t.Fatalf("an empty running report cleared the worktree: %+v, %v", got, err)
 	}
 }
 
@@ -336,8 +429,13 @@ func TestLateReportsReplaceLost(t *testing.T) {
 		!got.EndedAt.Equal(at) || got.RecoveringInstanceID != "" {
 		t.Fatalf("late end: %+v, %v", got, err)
 	}
-	if _, err := got.Apply(e.WorkerID, inst1, verifiedEnd(), at); !errors.Is(err, ErrIllegalTransition) {
+	other := verifiedEnd()
+	other.Outcome, other.StopReason = OutcomeFailed, StopAgentFailed
+	if _, err := got.Apply(e.WorkerID, inst1, other, at); !errors.Is(err, ErrIllegalTransition) {
 		t.Errorf("a true outcome is replaced: err = %v", err)
+	}
+	if again, err := got.Apply(e.WorkerID, inst1, verifiedEnd(), at.Add(time.Minute)); err != nil || !reflect.DeepEqual(again, got) {
+		t.Errorf("the late end repeated: %+v, %v; want no change", again, err)
 	}
 
 	// A restarted instance's recovery report arrives after lost.

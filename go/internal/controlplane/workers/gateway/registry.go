@@ -342,6 +342,18 @@ func (r *Registry) Terminals(workerID string) (connected, parallel bool, max uin
 	return true, o.parallel, o.maxTerminals
 }
 
+// ManagedRuns reports whether the worker is connected and its connection
+// negotiated managed_runs, so it can be sent supervised runs.
+func (r *Registry) ManagedRuns(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.managedRuns
+}
+
 // RunUser reports whether the worker is connected and can run supervised
 // agents as its run user: it negotiated managed_runs and listed
 // isolation_run_user (D-049).
