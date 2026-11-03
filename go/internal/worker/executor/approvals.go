@@ -139,12 +139,16 @@ func (x *execution) onPermission(ctx context.Context, p acp.RequestPermissionReq
 
 	var a approvalAnswer
 	switch verdict {
-	case approval.VerdictAllow:
-		x.emit(asked)
+	case approval.VerdictAllow, approval.VerdictDeny:
 		a = approvalAnswer{DecisionAllow, ByPolicy}
-	case approval.VerdictDeny:
-		x.emit(asked)
-		a = approvalAnswer{DecisionDeny, ByPolicy}
+		if verdict == approval.VerdictDeny {
+			a.decision = DecisionDeny
+		}
+		x.mu.Lock()
+		x.emitLocked(asked)
+		// Answered already: a person's decision on it is too late.
+		x.answered[id] = a
+		x.mu.Unlock()
 	default:
 		a = x.waitForPerson(ctx, id, asked)
 	}
@@ -222,10 +226,12 @@ func selected(o acp.PermissionOption) acp.RequestPermissionResponse {
 // account. It is applied only while the request is pending (design §6);
 // the request's approval_answered event is the record. A repeat of the
 // decision that was applied changes nothing. Any other decision on an
-// answered request (expired, cancelled, decided by the policy or by
-// another click) is recorded once as an approval_answered event with
-// DecisionTooLate. An approval id this process never asked for the
-// execution is ErrUnknownApproval.
+// answered request (expired, cancelled, answered at once by the policy,
+// or decided by another click) is recorded once as an approval_answered
+// event with DecisionTooLate, unless the execution has ended: nothing
+// follows its end report. An approval id this process never asked for the
+// execution (one an earlier worker process asked) is ErrUnknownApproval,
+// and records nothing.
 func (e *Executor) Decide(executionID, approvalID string, c approval.Choice, by string) error {
 	var d string
 	switch c {

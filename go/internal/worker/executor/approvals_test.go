@@ -290,6 +290,38 @@ func TestLateAndRepeatedDecisions(t *testing.T) {
 	}
 }
 
+// A decision on a request the policy answered at once is too late too, and
+// one on a request asked by an earlier worker process records nothing.
+func TestDecisionsOnPolicyAnsweredRequests(t *testing.T) {
+	ft := &fakeTimers{}
+	h := newHarness(t, withTimers(ft))
+	// The first request (a read inside) is allowed by the policy; the
+	// second (a command) keeps the turn open for a person.
+	d := h.begin("scenario:permission count=2 kinds=read,execute paths=README.md")
+	second := h.waitAsked(1)[0].Approval.ID
+	sent, _ := h.sender.snapshot()
+	asked, _ := approvalsOf(sent)
+	first := asked[0].Approval.ID
+	acct := ids.New(ids.Account)
+	if err := h.ex.Decide(d.ExecutionID, first, approval.Deny, acct); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.ex.Decide(d.ExecutionID, second, approval.Deny, acct); err != nil {
+		t.Fatal(err)
+	}
+	h.wait(d.ExecutionID)
+	h.sender.waitEnds(t, 1)
+	sent, _ = h.sender.snapshot()
+	_, answered := approvalsOf(sent)
+	want := []string{first + " allow/policy", first + " too_late/" + acct, second + " deny/" + acct}
+	if !slices.Equal(answered, want) {
+		t.Fatalf("answered %v, want %v", answered, want)
+	}
+	if got := permissionOutcomes(t, sent); got != "selected:allow,selected:reject" {
+		t.Fatalf("the agent saw %q", got)
+	}
+}
+
 // The one expiry rule: unanswered by its expiry, a request is denied
 // (expired; the agent gets its reject-once option). A decision after it is
 // recorded too late, and never reaches the agent.
@@ -430,6 +462,10 @@ func TestAgentSettingsAreRefusedOrKeptOut(t *testing.T) {
 	_, rec := h.run("scenario:reply chunks=1")
 	if rec.End.Outcome != executor.OutcomeSucceeded {
 		t.Fatalf("end %+v", rec.End)
+	}
+	// The workspace starts from the commit the check looked at.
+	if main := gittest.Run(t, h.repo, "rev-parse", "main"); rec.End.BaseCommit != main {
+		t.Fatalf("base commit %s, want %s", rec.End.BaseCommit, main)
 	}
 	got, err := os.ReadFile(meta)
 	if err != nil {

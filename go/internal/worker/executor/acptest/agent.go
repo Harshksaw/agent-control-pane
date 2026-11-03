@@ -19,10 +19,11 @@
 //	flood       count=N             one tool call with N in_progress updates,
 //	                                then completed and a message
 //	usage                           one usage_update, then a message
-//	permission  count=N [kind=K] [paths=P,...] [offer=once|always]
+//	permission  count=N [kind=K] [kinds=K1,K2,...] [paths=P,...] [offer=once|always]
 //	                                N permission requests in one turn, each
 //	                                for a tool call of kind K (default
-//	                                execute) naming paths P (default none);
+//	                                execute; request i of kind Ki if kinds
+//	                                is given) naming paths P (default none);
 //	                                offer=always offers only allow_always
 //	                                and reject_once. The reply reports
 //	                                every outcome
@@ -417,9 +418,17 @@ func (t *turn) permission(ctx context.Context, count int, args map[string]string
 			{OptionId: "reject", Name: "Reject", Kind: acp.PermissionOptionKindRejectOnce},
 		}
 	}
+	var kinds []string
+	if k := args["kinds"]; k != "" {
+		kinds = strings.Split(k, ",")
+	}
 	for i := 0; i < count; i++ {
 		id := acp.ToolCallId(fmt.Sprintf("call-perm-%d", i))
 		title := fmt.Sprintf("Guarded action %d", i)
+		kind := kind
+		if i < len(kinds) {
+			kind = acp.ToolKind(kinds[i])
+		}
 		if err := t.update(keep, acp.StartToolCall(id, title,
 			acp.WithStartKind(kind), acp.WithStartStatus(acp.ToolCallStatusPending), acp.WithStartLocations(locs))); err != nil {
 			return acp.PromptResponse{}, err

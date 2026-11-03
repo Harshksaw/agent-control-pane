@@ -136,27 +136,27 @@ func run(ctx context.Context, dir string, args ...string) (string, error) {
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// TreeHas returns which of paths, each from the repository's root, the
-// commit base resolves to holds (a file, a directory or a link), in the
-// order git lists them. Nothing is checked out and no hook runs.
-func TreeHas(ctx context.Context, repo, base string, paths []string) ([]string, error) {
-	if len(paths) == 0 {
-		return nil, nil
-	}
+// TreeHas resolves base to a commit and returns it with which of paths,
+// each from the repository's root, that commit holds (a file, a directory
+// or a link), in the order git lists them. Nothing is checked out and no
+// hook runs.
+func TreeHas(ctx context.Context, repo, base string, paths []string) (commit string, found []string, err error) {
 	if err := CheckRepository(repo); err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	commit, err := resolve(ctx, repo, base)
-	if err != nil {
-		return nil, err
+	if commit, err = resolve(ctx, repo, base); err != nil {
+		return "", nil, err
+	}
+	if len(paths) == 0 {
+		return commit, nil, nil
 	}
 	args := append([]string{"ls-tree", "--name-only", "--full-tree", commit, "--"}, paths...)
 	out, err := run(ctx, repo, args...)
 	if err != nil {
-		return nil, fmt.Errorf("list %s: %w", base, err)
+		return "", nil, fmt.Errorf("list %s: %w", base, err)
 	}
 	if out == "" {
-		return nil, nil
+		return commit, nil, nil
 	}
-	return strings.Split(out, "\n"), nil
+	return commit, strings.Split(out, "\n"), nil
 }

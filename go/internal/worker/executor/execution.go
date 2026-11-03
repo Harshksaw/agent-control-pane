@@ -305,6 +305,11 @@ func (e *Executor) run(x *execution, spec AgentSpec) {
 // does not hide it.
 func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedEarly bool) {
 	d := x.record().Dispatch
+	if spec.BaseCommit != "" {
+		// The commit the dispatch was checked at (refuseAgentSettings), not
+		// wherever the ref points now. The record keeps the ref as sent.
+		d.Workspace.BaseRef = spec.BaseCommit
+	}
 	ctx := context.Background()
 	end = EndReport{Containment: e.cfg.Containment.Kind()}
 	// Nothing of the agent was started yet: nothing can be left over.

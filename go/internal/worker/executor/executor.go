@@ -58,6 +58,11 @@ type AgentSpec struct {
 	// (RefusedAgentSettings): such settings could pre-allow what the
 	// approval policy would ask about (design §6).
 	RefuseRepoPaths []string
+	// BaseCommit is what the base ref resolved to when the dispatch was
+	// checked for agent settings: the workspace starts from that commit,
+	// so a ref moved in between cannot bring settings in. Set by the
+	// executor, empty when there was nothing to check.
+	BaseCommit string `json:"-"`
 }
 
 // AgentResolver returns how to run the dispatch's agent, or an error that
@@ -608,9 +613,11 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 	if spec.Path == "" || spec.Mode == "" {
 		return AgentSpec{}, refuse(RefusedUnknownAgent, "agent %q has no ACP command or pinned mode", d.AgentType)
 	}
-	if err := refuseAgentSettings(d, spec); err != nil {
+	base, err := refuseAgentSettings(d, spec)
+	if err != nil {
 		return AgentSpec{}, err
 	}
+	spec.BaseCommit = base
 	return spec, nil
 }
 
@@ -619,23 +626,24 @@ const settingsCheckTimeout = 10 * time.Second
 
 // refuseAgentSettings refuses a dispatch whose base ref carries agent
 // settings the adapter would load and cannot be told to ignore
-// (AgentSpec.RefuseRepoPaths; design §6, plan task A7). A base ref that
+// (AgentSpec.RefuseRepoPaths; design §6, plan task A7), and returns the
+// commit it checked, which the workspace then starts from. A base ref that
 // cannot be read is refused too: the check fails closed.
-func refuseAgentSettings(d Dispatch, spec AgentSpec) error {
+func refuseAgentSettings(d Dispatch, spec AgentSpec) (string, error) {
 	if len(spec.RefuseRepoPaths) == 0 {
-		return nil
+		return "", nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), settingsCheckTimeout)
 	defer cancel()
-	found, err := git.TreeHas(ctx, d.Workspace.RepoPath, d.Workspace.BaseRef, spec.RefuseRepoPaths)
+	commit, found, err := git.TreeHas(ctx, d.Workspace.RepoPath, d.Workspace.BaseRef, spec.RefuseRepoPaths)
 	if err != nil {
-		return refuse(RefusedNoSuchRepo, "cannot look for agent settings at %q: %w", d.Workspace.BaseRef, err)
+		return "", refuse(RefusedNoSuchRepo, "cannot look for agent settings at %q: %w", d.Workspace.BaseRef, err)
 	}
 	if len(found) > 0 {
-		return refuse(RefusedAgentSettings, "the repository carries agent settings that %s would load and the worker cannot keep out (%s): supervised runs refuse it until they can be ignored (design §6)",
+		return "", refuse(RefusedAgentSettings, "the repository carries agent settings that %s would load and the worker cannot keep out (%s): supervised runs refuse it until they can be ignored (design §6)",
 			d.AgentType, strings.Join(found, ", "))
 	}
-	return nil
+	return commit, nil
 }
 
 // Ack records the control plane's last_contiguous seq for an execution and
