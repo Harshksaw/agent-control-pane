@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -20,24 +21,49 @@ import (
 // (the source repository, which also holds a host execution's worktree):
 // never in a run user's clone, whose config and attributes are the
 // agent's (credential boundary S8). Both commits are fixed before git
-// runs, so the diff of the same two commits is the same bytes every time,
-// and its SHA-256, recorded in the end report, tells whether the branch
-// moved since.
+// runs, so with the same git the same two commits give the same bytes,
+// and their SHA-256, recorded in the end report, tells whether the branch
+// moved since. Another git version may write other bytes (a changed
+// rename heuristic, say): after a git upgrade a diff can show as changed.
 //
-// Git runs hardened (hardened): no system or global config, no attributes
-// but the empty tree's (so no diff, textconv or filter driver, and no
-// binary or eol attribute of anyone's), no fsmonitor, no hooks, no pager,
-// no external diff, the C locale, and every option that shapes the
-// output given on the command line rather than taken from the repository's
-// config, so the bytes do not depend on who configured what.
+// Git runs hardened (hardened):
 //
-// What a diff holds: what the branch's commits hold. Untracked and
-// uncommitted work counts only once it is committed, which the executor
-// does at the end of an execution (Snapshot, and the run user's own commit
-// in its clone). Files the branch's .gitignore ignores never count.
+//   - an environment built from an allowlist (hardenedEnv), never the
+//     worker's: no GIT_ variable, credential or agent socket reaches it;
+//   - no system or global config, and -c overrides for every key of the
+//     repository's own config that could run a command (fsmonitor, hooks,
+//     pager, external diff) or shape the output;
+//   - the empty tree as the attribute source (--attr-source), so the
+//     working tree's .gitattributes and core.attributesFile count for
+//     nothing. $GIT_DIR/info/attributes is read by git whatever the
+//     source, so a repository whose info/attributes holds anything is
+//     refused (ErrRepoAttributes) rather than diffed under it;
+//   - no replace refs (--no-replace-objects, GIT_NO_REPLACE_OBJECTS), so
+//     refs/replace/ cannot make a commit show other content;
+//   - files over 1 MiB shown as binary (core.bigFileThreshold), and on
+//     Linux an address-space limit on the diff (limitMemory), so one large
+//     file cannot make git take gigabytes;
+//   - every option that shapes the output on the command line.
+//
+// What a diff holds: what the branch's commits hold. Work the agent did
+// not commit does not come back; the agent is told so in its prompt.
 
 // ErrNoBranch means the branch or the base commit is not in the repository.
 var ErrNoBranch = errors.New("the branch or its base is not in the repository")
+
+// ErrRepoAttributes means the repository's info/attributes is not empty:
+// git reads it whatever the attribute source, and it could change the diff
+// (a binary or -diff attribute, a driver's binary setting).
+var ErrRepoAttributes = errors.New("the repository's info/attributes is not empty, so its diff would depend on it; empty it to see diffs")
+
+// BigFileThreshold is the size over which a file shows as binary in a
+// diff: git's whole-file diff of a large blob takes many times its size in
+// memory.
+const BigFileThreshold = 1 << 20
+
+// memoryLimit bounds the address space of the git that writes a diff, on
+// Linux. A variable for tests.
+var memoryLimit uint64 = 2 << 30
 
 // diffArgs fix every option that shapes the canonical diff's bytes. A
 // binary file is marked ("Binary files a/x and b/y differ"), never sent
@@ -55,44 +81,47 @@ var diffArgs = []string{
 var hardenedConfig = []string{
 	"core.fsmonitor=false", "core.hooksPath=/dev/null", "core.attributesFile=/dev/null",
 	"core.excludesFile=/dev/null", "core.pager=cat", "core.quotePath=true", "core.autocrlf=false",
-	"core.safecrlf=false", "core.bigFileThreshold=512m", "core.untrackedCache=false",
+	"core.safecrlf=false", "core.bigFileThreshold=" + strconv.Itoa(BigFileThreshold), "core.untrackedCache=false",
+	"core.packedGitLimit=256m", "core.packedGitWindowSize=32m", "core.deltaBaseCacheLimit=64m",
 	"diff.external=", "diff.renames=true", "diff.mnemonicPrefix=false", "diff.noprefix=false",
 	"diff.suppressBlankEmpty=false", "diff.ignoreSubmodules=none", "diff.relative=false",
-	"color.ui=false", "commit.gpgSign=false", "submodule.recurse=false", "protocol.allow=never",
+	"color.ui=false", "submodule.recurse=false", "protocol.allow=never",
 }
 
-// hardened returns git run in dir with hardenedConfig and the empty tree as
-// its only attributes, in an environment without the caller's GIT_
-// variables.
+// envAllowed are the worker's variables git gets, if set; everything else
+// is fixed by hardenedEnv.
+var envAllowed = []string{"PATH", "HOME", "TMPDIR"}
+
+// hardenedEnv is git's whole environment: PATH (to find git's helpers),
+// HOME and TMPDIR from the worker, and fixed values for the rest: no
+// system or global config, no system attributes, no replace refs, no
+// prompt, no pager, no optional locks, the C locale.
+func hardenedEnv() []string {
+	var env []string
+	for _, k := range envAllowed {
+		if v, ok := os.LookupEnv(k); ok {
+			env = append(env, k+"="+v)
+		}
+	}
+	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1",
+		"GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "PAGER=cat", "LC_ALL=C",
+		"GIT_OPTIONAL_LOCKS=0")
+}
+
+// hardened returns git run in dir with hardenedConfig, no replace refs and
+// the empty tree as its attribute source, in hardenedEnv.
 func hardened(ctx context.Context, dir string, args ...string) (*exec.Cmd, error) {
 	empty, err := emptyTree(ctx, dir)
 	if err != nil {
 		return nil, err
 	}
-	full := []string{"--no-pager", "--attr-source=" + empty, "-C", dir}
+	full := []string{"--no-pager", "--no-replace-objects", "--attr-source=" + empty, "-C", dir}
 	for _, c := range hardenedConfig {
 		full = append(full, "-c", c)
 	}
 	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
 	cmd.Env = hardenedEnv()
 	return cmd, nil
-}
-
-// hardenedEnv is the worker's environment without GIT_ variables (a
-// GIT_DIR, GIT_EXTERNAL_DIFF or GIT_DIFF_OPTS would change what runs or
-// what comes out), with no system or global config, no system attributes,
-// no prompt, no pager and the C locale.
-func hardenedEnv() []string {
-	var env []string
-	for _, kv := range os.Environ() {
-		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "GIT_") || k == "PAGER" || k == "LC_ALL" || k == "LANG" || k == "LANGUAGE" {
-			continue
-		}
-		env = append(env, kv)
-	}
-	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_ATTR_NOSYSTEM=1",
-		"GIT_TERMINAL_PROMPT=0", "GIT_PAGER=cat", "PAGER=cat", "LC_ALL=C", "GIT_OPTIONAL_LOCKS=0")
 }
 
 // emptyTree is the empty tree's object name in the repository at dir (it
@@ -169,9 +198,42 @@ func commitOf(ctx context.Context, repo, rev string) (string, error) {
 	return c, nil
 }
 
+// checkAttributes refuses a repository whose info/attributes, in its git
+// directory or its common one, holds anything but blank lines and
+// comments.
+func checkAttributes(ctx context.Context, repo string) error {
+	out, err := runHardened(ctx, repo, "rev-parse", "--absolute-git-dir", "--git-common-dir")
+	if err != nil {
+		return err
+	}
+	// --git-common-dir may be relative to repo.
+	dirs := strings.Split(out, "\n")
+	for i, d := range dirs {
+		if !filepath.IsAbs(d) {
+			dirs[i] = filepath.Join(repo, d)
+		}
+	}
+	for _, d := range dirs {
+		b, err := os.ReadFile(filepath.Join(d, "info", "attributes"))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("read info/attributes: %w", err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if l := strings.TrimSpace(line); l != "" && !strings.HasPrefix(l, "#") {
+				return ErrRepoAttributes
+			}
+		}
+	}
+	return nil
+}
+
 // Diff writes the canonical diff of head against base, two commits in
-// repo, to w and returns its summary. head and base are checked to be
-// commits first: a missing one is ErrNoBranch. An error from w ends it.
+// repo, to w and returns its summary, counted from the same output in one
+// git run. head and base are checked to be commits first: a missing one is
+// ErrNoBranch. An error from w ends it.
 func Diff(ctx context.Context, repo, base, head string, w io.Writer) (DiffSummary, error) {
 	var s DiffSummary
 	var err error
@@ -181,7 +243,7 @@ func Diff(ctx context.Context, repo, base, head string, w io.Writer) (DiffSummar
 	if s.HeadCommit, err = commitOf(ctx, repo, head); err != nil {
 		return DiffSummary{}, err
 	}
-	if s.FilesChanged, s.LinesAdded, s.LinesDeleted, err = numstat(ctx, repo, s.BaseCommit, s.HeadCommit); err != nil {
+	if err := checkAttributes(ctx, repo); err != nil {
 		return DiffSummary{}, err
 	}
 	cmd, err := hardened(ctx, repo, append(slicesClone(diffArgs), s.BaseCommit, s.HeadCommit, "--")...)
@@ -189,13 +251,29 @@ func Diff(ctx context.Context, repo, base, head string, w io.Writer) (DiffSummar
 		return DiffSummary{}, err
 	}
 	sum := sha256.New()
-	counted := &counter{}
+	counts := &patchCounter{}
 	var stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = io.MultiWriter(sum, counted, w), &stderr
-	if err := cmd.Run(); err != nil {
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return DiffSummary{}, err
+	}
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		return DiffSummary{}, err
+	}
+	limitMemory(cmd.Process.Pid, memoryLimit)
+	_, cerr := io.Copy(io.MultiWriter(sum, counts, w), bufio.NewReaderSize(out, 64<<10))
+	if cerr != nil {
+		_, _ = io.Copy(io.Discard, out)
+	}
+	if err := cmd.Wait(); err != nil {
 		return DiffSummary{}, gitError("git diff", err, &stderr)
 	}
-	s.Bytes, s.SHA256 = counted.n, hex.EncodeToString(sum.Sum(nil))
+	if cerr != nil {
+		return DiffSummary{}, cerr
+	}
+	s.FilesChanged, s.LinesAdded, s.LinesDeleted = counts.files, counts.added, counts.deleted
+	s.Bytes, s.SHA256 = counts.bytes, hex.EncodeToString(sum.Sum(nil))
 	return s, nil
 }
 
@@ -204,169 +282,88 @@ func Summarize(ctx context.Context, repo, base, branch string) (DiffSummary, err
 	return Diff(ctx, repo, base, "refs/heads/"+branch, io.Discard)
 }
 
-type counter struct{ n int64 }
-
-func (c *counter) Write(p []byte) (int, error) {
-	c.n += int64(len(p))
-	return len(p), nil
-}
-
 func slicesClone(s []string) []string { return append([]string(nil), s...) }
 
-// numstat counts the files the canonical diff changes and its lines added
-// and deleted, from git's --numstat -z: a binary file counts as a file
-// with no lines, a rename as one file.
-func numstat(ctx context.Context, repo, base, head string) (files int, added, deleted int64, err error) {
-	// -U and --inter-hunk-context would add the patch itself.
-	var args []string
-	for _, a := range diffArgs {
-		if !strings.HasPrefix(a, "-U") && !strings.HasPrefix(a, "--inter-hunk-context") {
-			args = append(args, a)
+// patchCounter counts a canonical diff as it streams: its bytes, its files
+// (each "diff --git " header) and the lines its hunks add and delete, as
+// git's --numstat does. Inside a hunk it counts down the lengths its
+// header gives, so a content line that looks like a header ("+++ x",
+// "+diff --git ...") is never taken for one. It keeps only the start of
+// each line, so a long line costs nothing.
+type patchCounter struct {
+	bytes            int64
+	files            int
+	added, deleted   int64
+	oldLeft, newLeft int64
+	line             []byte // the start of the current line
+}
+
+const counterPrefix = 128
+
+func (c *patchCounter) Write(p []byte) (int, error) {
+	n := len(p)
+	c.bytes += int64(n)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		chunk := p
+		if i >= 0 {
+			chunk = p[:i]
 		}
-	}
-	cmd, err := hardened(ctx, repo, append(args, "--numstat", "-z", base, head, "--")...)
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return 0, 0, 0, err
-	}
-	if err := cmd.Start(); err != nil {
-		return 0, 0, 0, err
-	}
-	r := bufio.NewReader(out)
-	var perr error
-	for perr == nil {
-		var rec string
-		rec, perr = r.ReadString(0)
-		if perr != nil {
-			if errors.Is(perr, io.EOF) && rec == "" {
-				perr = nil
-				break
-			}
+		if room := counterPrefix - len(c.line); room > 0 {
+			c.line = append(c.line, chunk[:min(room, len(chunk))]...)
+		}
+		if i < 0 {
 			break
 		}
-		// "added\tdeleted\tpath\0", or for a rename "added\tdeleted\t\0src\0dst\0".
-		a, rest, ok1 := strings.Cut(strings.TrimSuffix(rec, "\x00"), "\t")
-		d, path, ok2 := strings.Cut(rest, "\t")
-		if !ok1 || !ok2 {
-			perr = fmt.Errorf("unexpected numstat record %q", rec)
-			break
-		}
-		if path == "" {
-			for range 2 {
-				if _, perr = r.ReadString(0); perr != nil {
-					perr = fmt.Errorf("a rename's paths: %w", perr)
-					break
-				}
-			}
-			if perr != nil {
-				break
-			}
-		}
-		files++
-		if a != "-" {
-			n, err := strconv.ParseInt(a, 10, 64)
-			if err != nil {
-				perr = err
-				break
-			}
-			added += n
-		}
-		if d != "-" {
-			n, err := strconv.ParseInt(d, 10, 64)
-			if err != nil {
-				perr = err
-				break
-			}
-			deleted += n
-		}
+		c.endLine()
+		p = p[i+1:]
 	}
-	if perr != nil {
-		_, _ = io.Copy(io.Discard, out)
-	}
-	if err := cmd.Wait(); err != nil {
-		return 0, 0, 0, gitError("git diff --numstat", err, &stderr)
-	}
-	if perr != nil {
-		return 0, 0, 0, perr
-	}
-	return files, added, deleted, nil
+	return n, nil
 }
 
-// SnapshotIdentity is the author and committer of a snapshot commit.
-const (
-	SnapshotName  = "Remote Orchestrator"
-	SnapshotEmail = "ro-worker@localhost.invalid"
-)
-
-// SnapshotMessage is a snapshot commit's message.
-func SnapshotMessage(executionID string) string {
-	return "ro: work left uncommitted at the end of " + executionID
-}
-
-// SnapshotArgs are the git arguments, after "-C <dir>", of the three steps
-// of a snapshot: stage everything (untracked files included, ignored ones
-// not), say whether anything is staged (exit status 1: yes), and commit
-// it. The run user runs them in its own clone; Snapshot runs them in a
-// host execution's worktree.
-func SnapshotArgs(executionID string) (add, staged, commit []string) {
-	var cfg []string
-	for _, c := range append(slicesClone(hardenedConfig), "user.name="+SnapshotName, "user.email="+SnapshotEmail, "user.useConfigOnly=false") {
-		cfg = append(cfg, "-c", c)
-	}
-	add = append(slicesClone(cfg), "add", "--all", "--", ":/")
-	staged = append(slicesClone(cfg), "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv")
-	commit = append(slicesClone(cfg), "commit", "--quiet", "--no-verify", "--no-gpg-sign", "--allow-empty-message",
-		"-m", SnapshotMessage(executionID))
-	return add, staged, commit
-}
-
-// Snapshot commits what the worktree at dir holds beyond its HEAD, which
-// must be branch, onto branch: untracked files included, ignored ones not.
-// Git runs hardened, and with the empty tree's attributes, so no filter
-// runs and every file is committed as its bytes. It reports whether it
-// committed anything; a worktree on another branch, or detached, is left
-// alone (false, nil), so a snapshot never lands on someone else's branch.
-func Snapshot(ctx context.Context, dir, branch, executionID string) (bool, error) {
-	head, err := runHardened(ctx, dir, "symbolic-ref", "--quiet", "HEAD")
-	if err != nil || head != "refs/heads/"+branch {
-		return false, nil
-	}
-	add, staged, commit := SnapshotArgs(executionID)
-	if _, err := runPlain(ctx, dir, add...); err != nil {
-		return false, err
-	}
-	_, err = runPlain(ctx, dir, staged...)
-	var ee *exec.ExitError
+func (c *patchCounter) endLine() {
+	l := c.line
 	switch {
-	case err == nil:
-		return false, nil // nothing staged
-	case !errors.As(err, &ee) || ee.ExitCode() != 1:
-		return false, err
+	case c.oldLeft > 0 || c.newLeft > 0:
+		if len(l) == 0 {
+			break
+		}
+		switch l[0] {
+		case '+':
+			c.added++
+			c.newLeft--
+		case '-':
+			c.deleted++
+			c.oldLeft--
+		case ' ':
+			c.oldLeft--
+			c.newLeft--
+		}
+	case bytes.HasPrefix(l, []byte("diff --git ")):
+		c.files++
+	case bytes.HasPrefix(l, []byte("@@ -")):
+		c.oldLeft, c.newLeft = hunkLengths(string(l))
 	}
-	if _, err := runPlain(ctx, dir, commit...); err != nil {
-		return false, err
-	}
-	return true, nil
+	c.line = c.line[:0]
 }
 
-// runPlain runs hardened git in dir with args that carry their own -c
-// options (SnapshotArgs).
-func runPlain(ctx context.Context, dir string, args ...string) (string, error) {
-	empty, err := emptyTree(ctx, dir)
-	if err != nil {
-		return "", err
+// hunkLengths reads the old and new lengths of a hunk header
+// "@@ -a[,b] +c[,d] @@"; a missing length is 1.
+func hunkLengths(h string) (int64, int64) {
+	f := strings.Fields(h)
+	if len(f) < 3 {
+		return 0, 0
 	}
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-pager", "--attr-source=" + empty, "-C", dir}, args...)...)
-	cmd.Env = hardenedEnv()
-	var out, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &stderr
-	if err := cmd.Run(); err != nil {
-		return "", gitError("git snapshot", err, &stderr)
+	length := func(r string) int64 {
+		_, n, ok := strings.Cut(r, ",")
+		if !ok {
+			return 1
+		}
+		v, err := strconv.ParseInt(n, 10, 64)
+		if err != nil || v < 0 {
+			return 0
+		}
+		return v
 	}
-	return strings.TrimSpace(out.String()), nil
+	return length(strings.TrimPrefix(f[1], "-")), length(strings.TrimPrefix(f[2], "+"))
 }

@@ -187,10 +187,10 @@ type EndReport struct {
 	// record from another machine reports nothing.
 	Recovery bool `json:"recovery,omitempty"`
 
-	// Diff summarizes the branch against BaseCommit once the execution's
-	// work is on it (plan task A10): after the run user's clone was
-	// fetched back, or a host worktree's leftover work committed. Nil
-	// when there is no branch, or git could not summarize it.
+	// Diff summarizes the branch against BaseCommit at the end (plan task
+	// A10): what the agent committed, after the run user's clone was
+	// fetched back. Nil when there is no branch. With BaseCommit alone (no
+	// SHA256) when the fetch back failed or git could not summarize it.
 	Diff *DiffSummary `json:"diff,omitempty"`
 }
 

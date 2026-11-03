@@ -4,6 +4,11 @@ package executor_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
@@ -32,39 +37,65 @@ func checkDiff(t *testing.T, repo string, e *executor.EndReport, files int) {
 	}
 }
 
+// promptSeen is the prompt the mock agent recorded in its committed file.
+func promptSeen(t *testing.T, saw []string) string {
+	t.Helper()
+	for _, l := range saw {
+		if q, ok := strings.CutPrefix(l, "prompt "); ok {
+			p, err := strconv.Unquote(q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+	}
+	t.Fatalf("no prompt in %q", saw)
+	return ""
+}
+
 // The run user's clone: the agent committed one file and left another
-// untracked. The run user commits the leftover in its clone before the
-// fetch back, so both are on the branch and in the summary.
-func TestRunUserEndReportSummarizesTheDiffWithLeftovers(t *testing.T) {
-	ru, _ := fakeSudo(t)
+// untracked. Only the commit comes back; the worker ran no git in the
+// clone after the agent started, as the run user or otherwise, and the
+// agent was told to commit.
+func TestRunUserEndReportSummarizesOnlyCommittedWork(t *testing.T) {
+	ru, calls := fakeSudo(t)
 	h := newHarness(t, withRunUser(ru))
-	d := h.runUserDispatch("scenario:commit file=work.txt leave=left.txt")
+	task := "scenario:commit file=work.txt leave=left.txt"
+	d := h.runUserDispatch(task)
 	rec := h.runAs(d)
 	e := rec.End
 	if e.Outcome != executor.OutcomeSucceeded {
 		t.Fatalf("end = %+v", e)
 	}
-	checkDiff(t, h.repo, e, 2)
-	if got := gittest.Run(t, h.repo, "show", e.Branch+":left.txt"); got != "left.txt" {
-		t.Fatalf("left.txt on the branch = %q", got)
+	checkDiff(t, h.repo, e, 1)
+	if out := gittest.Run(t, h.repo, "ls-tree", "--name-only", e.Branch); strings.Contains(out, "left.txt") {
+		t.Fatalf("the uncommitted file came back: %q", out)
 	}
-	if subject := gittest.Run(t, h.repo, "log", "-1", "--format=%s", e.Branch); subject != git.SnapshotMessage(d.ExecutionID) {
-		t.Fatalf("the branch's last commit is %q, want the snapshot", subject)
+	if p := promptSeen(t, agentSaw(t, h.repo, e.Branch, "work.txt")); p != task+"\n\n"+executor.CommitReminder {
+		t.Fatalf("the agent's prompt = %q", p)
+	}
+	clone := filepath.Join(ru.RunsDir, d.ExecutionID, "repo")
+	for _, c := range sudoCalls(t, calls) {
+		// Only the clone's set-up (its clone, its remote's removal) and the
+		// fetch back's upload-pack, all as the run user, name it.
+		if slices.Contains(c, clone) && !slices.Contains(c, "clone") && !slices.Contains(c, "upload-pack") &&
+			!slices.Equal(c[len(c)-3:], []string{"remote", "remove", "origin"}) {
+			t.Fatalf("git ran in the agent's clone: %q", c)
+		}
 	}
 }
 
-// A host worktree: the same, with the worker committing in its own
-// worktree; the worktree is kept.
-func TestHostEndReportSummarizesTheDiffWithLeftovers(t *testing.T) {
+// A host worktree: the same, and its leftovers stay in the worktree.
+func TestHostEndReportSummarizesOnlyCommittedWork(t *testing.T) {
 	h := newHarness(t)
 	_, rec := h.run("scenario:commit file=work.txt leave=left.txt")
 	e := rec.End
 	if e.Outcome != executor.OutcomeSucceeded || e.Worktree == "" {
 		t.Fatalf("end = %+v", e)
 	}
-	checkDiff(t, h.repo, e, 2)
-	if status := gittest.Run(t, e.Worktree, "status", "--porcelain"); status != "" {
-		t.Fatalf("the worktree still holds uncommitted work: %q", status)
+	checkDiff(t, h.repo, e, 1)
+	if status := gittest.Run(t, e.Worktree, "status", "--porcelain"); status != "?? left.txt" {
+		t.Fatalf("worktree status %q, want left.txt left as it was", status)
 	}
 }
 
@@ -76,5 +107,32 @@ func TestEndReportOfAnUnchangedBranch(t *testing.T) {
 	if e.Diff == nil || e.Diff.HeadCommit != e.BaseCommit || e.Diff.FilesChanged != 0 || e.Diff.Bytes != 0 ||
 		e.Diff.SHA256 != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
 		t.Fatalf("diff = %+v", e.Diff)
+	}
+}
+
+// A summary git cannot make (here a repository with info/attributes)
+// still names the head, without a sha256 to claim anything by.
+func TestEndReportNamesTheHeadWhenTheSummaryFails(t *testing.T) {
+	h := newHarness(t)
+	if err := os.WriteFile(filepath.Join(h.repo, ".git", "info", "attributes"), []byte("* -diff\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, rec := h.run("scenario:commit file=work.txt")
+	e := rec.End
+	head := gittest.Run(t, h.repo, "rev-parse", e.Branch)
+	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit {
+		t.Fatalf("diff = %+v, want base and head %s without a sha256", e.Diff, head)
+	}
+}
+
+// A fetch back that failed leaves the branch at its base while the agent's
+// work is in the kept clone: the summary holds the base alone.
+func TestRunUserEndReportClaimsNothingWhenTheFetchBackFails(t *testing.T) {
+	ru, _ := fakeSudo(t)
+	h := newHarness(t, withRunUser(ru))
+	rec := h.runAs(h.runUserDispatch("scenario:commit file=work.txt drop-branch=1"))
+	e := rec.End
+	if e.Worktree == "" || e.Diff == nil || *e.Diff != (executor.DiffSummary{BaseCommit: e.BaseCommit}) {
+		t.Fatalf("end = %+v, diff %+v; want the kept clone and the base alone", e, e.Diff)
 	}
 }

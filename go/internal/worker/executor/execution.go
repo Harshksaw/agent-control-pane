@@ -291,33 +291,46 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	}
 }
 
-// diffTimeout bounds committing a host worktree's leftover work and
-// summarizing the branch at an execution's end.
+// diffTimeout bounds summarizing the branch at an execution's end.
 const diffTimeout = 2 * time.Minute
 
+// CommitReminder is appended to every task the agent is given, once, after
+// the owner's words (plan task A10): only what the agent commits comes
+// back. The worker never commits for it, since that would run git in the
+// agent's workspace (S8).
+const CommitReminder = "When you finish, commit your work to the current branch; uncommitted changes are not kept."
+
+// PromptText is the prompt the agent gets for task: the task, then
+// CommitReminder.
+func PromptText(task string) string { return task + "\n\n" + CommitReminder }
+
 // summarize puts the branch's diff summary in the end report (plan task
-// A10). A host execution's worktree is the worker's: what the agent left
-// uncommitted in it, untracked files included, is committed onto the
-// branch first (git.Snapshot, hardened: no filter, hook or fsmonitor
-// runs). The run user's leftovers were committed in its own clone, as the
-// run user, before the fetch back (collect), and the worker never runs git
-// in that clone (S8); a clone kept because the fetch failed is left alone
-// too. The summary is computed in the worker's own repository.
+// A10), computed in the worker's own repository. Only what the agent
+// committed is on the branch: the worker never commits for it, and never
+// runs git in its workspace (S8). Under the run user, a fetch back that
+// failed (its clone is kept, named by Worktree) leaves the branch where it
+// was: the summary then holds the base alone and claims nothing about the
+// branch. A summary that fails still names the head when it resolves, with
+// no sha256, so the control plane shows the diff as unrecorded.
 func (e *Executor) summarize(x *execution, end *EndReport) {
 	if end.Branch == "" || end.BaseCommit == "" {
 		return
 	}
 	rec := x.record()
+	if rec.Dispatch.Isolation == IsolationRunUser && end.Worktree != "" {
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), diffTimeout)
 	defer cancel()
-	if rec.Dispatch.Isolation != IsolationRunUser && end.Worktree != "" {
-		if _, err := git.Snapshot(ctx, end.Worktree, end.Branch, x.id); err != nil {
-			e.log.Warn("cannot commit the work left in an execution's worktree", "execution_id", x.id, "err", err)
-		}
-	}
-	s, err := git.Summarize(ctx, rec.Dispatch.Workspace.RepoPath, end.BaseCommit, end.Branch)
+	repo := rec.Dispatch.Workspace.RepoPath
+	s, err := git.Summarize(ctx, repo, end.BaseCommit, end.Branch)
 	if err != nil {
 		e.log.Warn("cannot summarize an execution's diff", "execution_id", x.id, "err", err)
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		if head, herr := git.Head(ctx, repo, end.Branch); herr == nil {
+			end.Diff.HeadCommit = head
+		}
 		return
 	}
 	end.Diff = &DiffSummary{
@@ -586,7 +599,7 @@ func (e *Executor) converse(ctx context.Context, x *execution, spec AgentSpec, p
 	// lose the turn's stopReason (spike). Stopping sends session/cancel.
 	resp, err := conn.Prompt(ctx, acp.PromptRequest{
 		SessionId: sess.SessionId,
-		Prompt:    []acp.ContentBlock{acp.TextBlock(x.record().Dispatch.Task)},
+		Prompt:    []acp.ContentBlock{acp.TextBlock(PromptText(x.record().Dispatch.Task))},
 	})
 	x.flushMessage(true)
 	x.mu.Lock()
