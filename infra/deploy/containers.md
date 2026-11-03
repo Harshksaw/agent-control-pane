@@ -20,7 +20,7 @@ one without recreating it (see "Production's own Postgres" below).
 
 | Container | Role | Port | Made by | Data | Notes |
 |---|---|---|---|---|---|
-| `remote-orchestrator-postgres-1` | **production database** (`ro_prod`) and, in the same cluster, the old development databases (`remote_orchestrator`, `remote_orchestrator_test`) | 127.0.0.1:5432 | `docker compose`, project `remote-orchestrator`, from `/tmp/opencode/ro-fresh` (the 17 Oct incident) | volume `remote-orchestrator_postgres-data` | **Never stop, recreate or `compose down` it.** `ro-control-plane`, `infra/deploy/install.sh` (`PG=`) and `ro-backup` (`RO_BACKUP_CONTAINER`) use it by name. Restart policy `unless-stopped` |
+| `remote-orchestrator-postgres-1` | **production database** (`ro_prod`) and, in the same cluster, the old development databases (`remote_orchestrator`, `remote_orchestrator_test`) | 127.0.0.1:5432 | `docker compose`, project `remote-orchestrator`, from `/tmp/opencode/ro-fresh` (the 17 Oct incident) | volume `remote-orchestrator_postgres-data` | **Never stop, recreate or `compose down` it.** `infra/deploy/install.sh` uses it by name (`PG=`, `docker exec`); `ro-control-plane` and, after `install.sh users` (CB6), `ro-backup` reach it over TCP (before that, `ro-backup` uses `RO_BACKUP_CONTAINER`). `install.sh users` rotates its superuser `ro`'s password (root-only, `/etc/remote-orchestrator/postgres-superuser.env`) and adds the read-only role `ro_backup`. Restart policy `unless-stopped` |
 | `ro-ci-postgres` | CI tests' Postgres (`ro-ci-check`) | 127.0.0.1:5434 | `infra/ci/install.sh` | tmpfs: nothing kept | Label `ci-postgres` from the next time it is created. Safe to recreate: `install.sh` makes it again |
 | `ro-dev-postgres-1` | development Postgres (`task infra:up`) | 127.0.0.1:5440 | `compose.yaml`, project `ro-dev` | volume `ro-dev_postgres-data` | Not created yet. Label `dev-postgres`. Its own project, port and volume, so `task infra:up` and `infra:down` can't reach production (review F-20) |
 | `ro-build100-pg` | throwaway Postgres from a builder agent (PR #100, 26 Oct) | 127.0.0.1:5454 | `docker run` by hand | anonymous volume | **Stale.** Remove with the owner's go-ahead: `docker rm -f -v ro-build100-pg` |
@@ -64,8 +64,10 @@ the owner present:** it stops the control plane for the restore.
    then `pg_restore` into the new container. Compare row counts table by
    table.
 5. Point `RO_DATABASE_URL` in `/etc/remote-orchestrator/control-plane.env`
-   at :5435. Set `RO_BACKUP_CONTAINER=ro-prod-postgres` in `backup.env`,
-   and `PG=` in `infra/deploy/install.sh`, in the same PR.
+   at :5435, and set `PG=` in `infra/deploy/install.sh` in the same PR.
+   Run `install.sh users` again: it creates `ro_backup` in the new cluster
+   and points `backup.env` at it (it reads the address from
+   `control-plane.env`); rotate the new superuser's password as it does.
 6. Start `ro-control-plane`, check `/api/v1/workers` (401) and a sign-in,
    and run a backup by hand.
 7. Leave the old container running, read-only for production's purposes,

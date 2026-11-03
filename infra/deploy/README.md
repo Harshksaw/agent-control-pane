@@ -3,7 +3,8 @@
 Files for the deploy in
 [`docs/superpowers/plans/2026-10-14-deploy-on-domain.md`](../../docs/superpowers/plans/2026-10-14-deploy-on-domain.md):
 nginx in front of the control plane and the dashboard on one host name,
-systemd units for all three processes, and a nightly database backup.
+systemd units for the control plane and the dashboard, each under its own
+user, and a nightly database backup.
 The plan's choices P1–P6 are the owner's; these files assume the proposed
 answers and use `ro.example.com` where the host name goes.
 [`containers.md`](containers.md) records every Docker container on the
@@ -20,10 +21,10 @@ ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0
 | `nginx/ro.conf` | `/etc/nginx/sites-available/<host>`, linked into `sites-enabled` |
 | `systemd/ro-control-plane.service` | `/etc/systemd/system/` |
 | `systemd/ro-web.service` | `/etc/systemd/system/` |
-| `systemd/ro-worker.service` | `/etc/systemd/system/` |
 | `systemd/ro-backup.service`, `ro-backup.timer` | `/etc/systemd/system/` |
 | `ro-backup.sh` | `/opt/remote-orchestrator/bin/` |
-| `env/*.env.example` | `/etc/remote-orchestrator/*.env`, permissions below, edited |
+| `env/*.env.example` | `/etc/remote-orchestrator/*.env`, `0600 root`, edited |
+| nvm's `node` | `/opt/remote-orchestrator/node/bin/node`, copied at each build |
 
 ## Rules these files keep
 
@@ -36,9 +37,18 @@ ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0
   the replacement and pass a forged address through. `check.sh` refuses that.
 - **`/api/` goes straight to the control plane**, not through Next's rewrite,
   which passes a client's `X-Forwarded-For` on unchanged.
-- **A revoked worker stops**: `ro-worker` exits 3 and `RestartPreventExitStatus=3`
-  keeps systemd from restarting it. `KillMode=process` leaves tmux, and the
-  agent in it, running across worker restarts.
+- **Each service has its own user** (CB6, D-061): `ro-control-plane`,
+  `ro-web` and `ro-backup`, system users with no login and no home, in none
+  of `sudo`, `docker` or `adm`. The units sandbox them (`ProtectSystem=strict`,
+  `ProtectHome`, no capabilities): only `ro-backup` writes, to
+  `/var/backups/remote-orchestrator`. `ubuntu` keeps `sudo` for the owner
+  and builds (the checkout uses its GitHub sign-in); nothing runs as it.
+- **Backups read, nothing more**: `ro-backup` dumps over TCP as the role
+  `ro_backup`, which may read `ro_prod` only, with `pg_dump` 17 from
+  PostgreSQL's apt repository; no `docker exec`.
+- **A worker on this host is an ordinary worker**: the worker's root
+  installer runs the agent as `ro-agent`, with `ro-run` for supervised runs
+  (`install.sh worker CODE`), never as `ubuntu`.
 - **No setup token in the environment**: the control plane prints a one-time
   token at first start (`journalctl -u ro-control-plane`).
 
@@ -64,11 +74,13 @@ sudo -E bash infra/deploy/install.sh app          # build, database, services, b
 sudo -E bash infra/deploy/install.sh tls          # once DNS points here: certificate, nginx site, port 3000 closed
 sudo -E bash infra/deploy/install.sh worker CODE  # after /setup and Add worker
 sudo -E bash infra/deploy/install.sh update       # later: pull main, rebuild, migrate, restart
+sudo -E bash infra/deploy/install.sh users        # once, on a host installed before CB6
 ```
 
 `app` creates its own database role and database (`ro_prod`) with a
 generated password, written only to `/etc/remote-orchestrator/control-plane.env`
-(0600, root). `tls` checks DNS at the zone's own name server and refuses an
+(0600, root), then the service users, the backup role and the units, as
+`users` does. `tls` checks DNS at the zone's own name server and refuses an
 AAAA record (this host serves IPv4 only). Each stage prints its checks.
 If nginx rejects the new site, `tls` restores the previous configuration
 and stops before changing firewall rules. Worker startup and restart
@@ -83,6 +95,50 @@ release that is part of the commit, published under
 writes what runs to `/opt/remote-orchestrator/DEPLOYED` (one line: the
 release tag, or the full commit) and `DEPLOYED_INFO` (`ref`, `commit`,
 `version`, `worker_release`, `deployed_at`).
+
+### Moving an install from before CB6 (owner)
+
+Until this runs, the services stay as `ubuntu`: `update`, and so every
+automatic deploy, leaves the installed units alone and says so. Run it once
+a commit with CB6 is deployed (it needs that build's `node` copy):
+
+```sh
+sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh users
+```
+
+It takes the deploy lock, then:
+
+1. creates `ro-control-plane`, `ro-web` and `ro-backup`, and fails if any
+   is in a group that reaches root;
+2. installs `postgresql-client-17` from apt.postgresql.org (a new apt
+   source, `/etc/apt/sources.list.d/pgdg.list`);
+3. rotates the cluster superuser `ro`'s password, once, to a random one in
+   `/etc/remote-orchestrator/postgres-superuser.env` (0600 root). The old
+   one is in `/tmp/opencode/ro-fresh/.env`, which every user here can read.
+   Anything that logs in as `ro` with a password needs the new one;
+   `docker exec … psql -U ro` needs none;
+4. keeps a copy of the units, `web.env` and `backup.env` in
+   `/etc/remote-orchestrator/before-service-users/`;
+5. creates the role `ro_backup` (read only, `ro_prod` only) and rewrites
+   `backup.env` for it; copies the dumps from `~ubuntu/backups/remote-orchestrator`
+   to `/var/backups/remote-orchestrator` (the old ones stay until you remove
+   them);
+6. makes every environment file `0600 root`, and points `web.env`'s `PATH`
+   at the deploy's `node`;
+7. installs the units, restarts the control plane and the dashboard, checks
+   `/api/v1/workers` (401) and `/login` (200), and runs a backup as
+   `ro-backup`. If any of that fails it puts step 4's copies back and the
+   services run as `ubuntu` again;
+8. removes a stopped `ro-worker.service` (a worker as `ubuntu`), and prints
+   who runs what.
+
+Then sign in at the dashboard and check a worker reconnects. Running it
+again is safe: it keeps the superuser's password and gives `ro_backup` a
+new one. To go back later: `sudo RO_HOST=… bash /opt/remote-orchestrator/deploy/install.sh users-undo`
+(the users, the role and the new backup directory stay). Once moved, don't
+deploy a ref from before CB6 by hand: its units would run the dashboard
+through nvm's `pnpm`, which `web.env` no longer names, and `ro-deploy`
+would put the current ref back.
 
 ## Releases and deploys (D-036)
 
@@ -130,8 +186,10 @@ A published version is never overwritten: bump the version instead.
 
 ### Installing a worker
 
-The user guide is `docs/install.md`. In short, run this on the new machine,
-as the user the agent should run as (not root):
+The user guide is `docs/install.md`. On this host, `install.sh worker CODE`
+runs the installer below as root, which sets up `ro-agent` and `ro-run`. In
+short, run this on the new machine, as the user the agent should run as
+(not root), or as root to have it set that user up:
 
 ```sh
 curl -fsSL https://ro.example.com/downloads/install.sh | sh -s -- --code XXXX-XXXX
@@ -154,12 +212,17 @@ version.
 3. Build: `go build -o /opt/remote-orchestrator/bin/ ./cmd/...` from `go/`; check out
    the repository at `/opt/remote-orchestrator/src` and run
    `RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build` there.
-4. Copy the env examples to `/etc/remote-orchestrator/` and fill them in.
-   Keep `control-plane.env` owned by `root:root`, mode `0600` (it holds the
-   database password). Set `web.env`, `worker.env`, and `backup.env` to
-   `root:ubuntu`, mode `0640`, so enrollment as `ubuntu` can source the
-   worker's environment, matching the scripted installation.
-5. Install the units, `systemctl daemon-reload`, `systemctl enable --now ro-control-plane ro-web`.
+4. Users: `useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin`
+   for `ro-control-plane`, `ro-web` and `ro-backup`. Copy nvm's `node` to
+   `/opt/remote-orchestrator/node/bin/node`. Copy the env examples to
+   `/etc/remote-orchestrator/` (directory `0750 root:root`, files `0600
+   root:root`; systemd reads them) and fill them in. For `backup.env`,
+   create the role `ro_backup` as `install.sh`'s `backup_role` does, install
+   `postgresql-client-17`, and make `/var/backups/remote-orchestrator`
+   (`0700 ro-backup`).
+5. Install the units, `systemctl daemon-reload`, `systemctl enable --now ro-control-plane ro-web`,
+   and `touch /etc/remote-orchestrator/service-users` so `update` keeps
+   installing them.
 6. nginx, certificate first: `sudo certbot certonly --nginx -d <host>` while
    the site is **not** yet installed. certbot's nginx plugin runs `nginx -t`,
    which fails on a site whose certificate files don't exist yet, and a
@@ -167,14 +230,10 @@ version.
    restart. Then replace `ro.example.com` in `nginx/ro.conf`, install and
    link it, and `sudo nginx -t && sudo systemctl reload nginx`.
 7. Open `https://<host>`; it goes to `/setup`. Use the token from the journal.
-8. Add worker on the dashboard, then on the worker machine, **as the user
-   the service runs as and with the service's environment file** (so `join`
-   writes the credential where the service reads it):
-   `set -a; . /etc/remote-orchestrator/worker.env; set +a`, then the shown
-   `ro-worker join …`. Then
-   `systemctl enable --now ro-worker`. Stopping the service leaves tmux and the
-   agent running (`KillMode=process`); `tmux kill-session -t ro-main` ends them.
+8. Add worker on the dashboard, then, as root on the worker machine, the
+   shown `curl … | sh` command: it sets up `ro-agent` and `ro-run` and
+   starts the worker as `ro-agent`'s user service (`docs/install.md`).
 9. `systemctl enable --now ro-backup.timer`; run `ro-backup.service` once and
-   check the `.dump` file. Restore: `pg_restore -d <database> <file>`. A
-   failed or tiny dump fails the unit and is never kept, and old dumps are
-   removed only after a good one.
+   check the `.dump` file in `/var/backups/remote-orchestrator`. Restore:
+   `pg_restore -d <database> <file>`. A failed or tiny dump fails the unit
+   and is never kept, and old dumps are removed only after a good one.

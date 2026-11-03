@@ -106,7 +106,8 @@ The first deploy after `install.sh` takes production from what runs now
 (v0.3.0, 17 Oct) straight to the head of `main`, migrations included.
 
 1. Check the backups work before turning anything on:
-   `sudo systemctl start ro-backup.service && ls -lt ~ubuntu/backups/remote-orchestrator/ | head -3`
+   `sudo systemctl start ro-backup.service && sudo ls -lt /var/backups/remote-orchestrator/ | head -3`
+   (`~ubuntu/backups/remote-orchestrator/` before `install.sh users`, CB6)
    (a fresh `.dump` of a sensible size). `ro-deploy` takes another one
    first, and refuses to deploy if that fails.
 2. To control when the jump happens, put `RO_DEPLOY_MAIN=off` in

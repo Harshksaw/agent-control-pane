@@ -251,7 +251,7 @@ class InstallTests(unittest.TestCase):
     def test_leaves_the_shared_deploy_folder_as_it_is(self):
         shared = self.root / "etc/remote-orchestrator"
         self.assertEqual(self.run_install().returncode, 0)
-        self.assertIn(["install", "-d", "-m", "0750", "-o", "root", "-g", "ubuntu", str(shared)], self.commands())
+        self.assertIn(["install", "-d", "-m", "0750", "-o", "root", "-g", "root", str(shared)], self.commands())
 
         (shared / "deploy.env").write_text("RO_HOST=kept.invalid\n")
         self.calls.unlink()

@@ -159,6 +159,16 @@ Milestones, in order of payoff:
   - The reconnect sequence (continue / cancel / unknown; re-send pending
     dispatches and cancels).
   - Cancel intent and approval routing.
+  - **From #154's fourth challenge (D-064):** an `ExecutionEnded` identical
+    to the stored end (ignoring the `recovery` flag), from the recovering
+    instance or a later one on the same worker, is acknowledged with
+    `end_recorded` and changes nothing. Today `domain/execution`
+    `CheckSender` refuses a second end from the recovering instance and
+    any end from a third instance (`storetest/runs.go` asserts both), so a
+    lost `end_recorded` would leave the worker holding the execution
+    forever. Update `domain/execution/doc.go` with it. Also: events that
+    reach a connection before the execution's acceptance are dropped
+    without closing the connection (the proto says so since #154).
 
   Fear: ■ ? ⚠. Verify: unit tests with a fake worker, and an end-to-end
   test in `go/internal/e2e` (as in #34) with the mock ACP agent:
