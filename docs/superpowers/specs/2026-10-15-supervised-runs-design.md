@@ -172,8 +172,10 @@ through the same gateway routing as terminal messages today (#33):
 - each execution records the instance that accepted it, and reports about
   it from any other instance are refused, except one **recovery end
   report**. After a restart on the same machine, the new instance may
-  send one `ExecutionEnded` for an execution it verified as ended: it
-  stopped the scope, found `Result=timeout`, or saw a new boot. The
+  send one `ExecutionEnded` for an execution it verified as ended (it
+  stopped the scope, found `Result=timeout`, or saw a new boot), or relay
+  unchanged the end an earlier process had recorded (D-064). Identical
+  repeats are acknowledged and change nothing. The
   worker's record keeps the accepting host's `machine_id` and `boot_id`
   for that check, so a copied state directory elsewhere reports nothing
   (failure model F4, F12).
