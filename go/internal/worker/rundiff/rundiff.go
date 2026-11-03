@@ -69,9 +69,9 @@ const (
 	partOverhead = 2 << 10
 	// PartData is the most diff bytes in one part.
 	PartData = workerws.MaxFilesPartBytes - partOverhead
-	// retryEvery is how often a part the bulk queue refused is offered
-	// again.
-	retryEvery = 2 * time.Millisecond
+	// recheck is how long a part the bulk queue refused waits for the
+	// queue's room signal before it is offered again anyway.
+	recheck = 100 * time.Millisecond
 )
 
 // Server answers DiffRequest. New makes one.
@@ -81,17 +81,29 @@ type Server struct {
 	// timeout bounds one diff; Timeout unless a test sets it.
 	timeout time.Duration
 
-	mu       sync.Mutex
-	send     func(*workerv1.WorkerMessage) bool
-	ctx      context.Context // the current connection's; cancelled when it ends
-	cancel   context.CancelFunc
-	inFlight int
-	wg       sync.WaitGroup
+	mu     sync.Mutex
+	send   func(*workerv1.WorkerMessage) bool
+	room   <-chan struct{}  // the current connection's bulk room signal; nil without one
+	ctx    context.Context  // the current connection's; cancelled when it ends
+	cancel context.CancelFunc
+	// running are the diffs in progress, by request id, with what stops
+	// each: a DiffRequest with cancel set, or its connection ending.
+	running map[string]context.CancelFunc
+	wg      sync.WaitGroup
 }
 
 // New returns a Server that finds executions with lookup.
 func New(lookup Lookup, log *slog.Logger) *Server {
-	return &Server{lookup: lookup, log: log, timeout: Timeout}
+	return &Server{lookup: lookup, log: log, timeout: Timeout, running: map[string]context.CancelFunc{}}
+}
+
+// BulkRoom takes the channel the connection signals on whenever its bulk
+// queue may have room (connection.BulkHooks). It is called before
+// Connected, for the same connection.
+func (s *Server) BulkRoom(room <-chan struct{}) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.room = room
 }
 
 // Connected starts following a connection.
@@ -112,7 +124,7 @@ func (s *Server) Disconnected() {
 	if s.cancel != nil {
 		s.cancel()
 	}
-	s.send, s.ctx, s.cancel = nil, nil, nil
+	s.send, s.room, s.ctx, s.cancel = nil, nil, nil, nil
 }
 
 // Wait waits until no diff is in progress. For tests and shutdown.
@@ -127,34 +139,42 @@ func (s *Server) Handle(msg *workerv1.ControlPlaneMessage) {
 	}
 	id := clean(req.GetRequestId(), maxRequestID)
 	s.mu.Lock()
-	send, ctx := s.send, s.ctx
+	if req.GetCancel() {
+		// The control plane gave up on it: stop computing and sending.
+		if stop, ok := s.running[id]; ok {
+			stop()
+		}
+		s.mu.Unlock()
+		return
+	}
+	send, room, connCtx := s.send, s.room, s.ctx
 	if send == nil {
 		s.mu.Unlock()
 		return
 	}
-	if s.inFlight >= MaxInFlight {
+	if _, dup := s.running[id]; dup || len(s.running) >= MaxInFlight {
 		s.mu.Unlock()
 		// One small reply: offered once, like any refusal.
 		send(errorReply(id, workerv1.DiffError_CODE_BUSY, "the worker is computing other diffs; try again shortly"))
 		return
 	}
-	s.inFlight++
+	ctx, cancel := context.WithTimeout(connCtx, s.timeout)
+	s.running[id] = cancel
 	s.wg.Add(1)
 	s.mu.Unlock()
 	go func() {
 		defer s.wg.Done()
 		defer func() {
+			cancel()
 			s.mu.Lock()
-			s.inFlight--
+			delete(s.running, id)
 			s.mu.Unlock()
 		}()
-		s.serve(ctx, send, id, req)
+		s.serve(ctx, send, room, id, req)
 	}()
 }
 
-func (s *Server) serve(ctx context.Context, send func(*workerv1.WorkerMessage) bool, id string, req *workerv1.DiffRequest) {
-	ctx, cancel := context.WithTimeout(ctx, s.timeout)
-	defer cancel()
+func (s *Server) serve(ctx context.Context, send func(*workerv1.WorkerMessage) bool, room <-chan struct{}, id string, req *workerv1.DiffRequest) {
 	replies, code, err := s.compute(ctx, id, req)
 	if err != nil {
 		s.log.Info("diff request refused", slog.String("request_id", id), slog.String("execution_id", clean(req.GetExecutionId(), maxRequestID)),
@@ -162,25 +182,36 @@ func (s *Server) serve(ctx context.Context, send func(*workerv1.WorkerMessage) b
 		replies = []*workerv1.WorkerMessage{errorReply(id, code, err.Error())}
 	}
 	for _, r := range replies {
-		if !offer(ctx, send, r) {
-			s.log.Info("diff not sent: its connection ended or it timed out", slog.String("request_id", id))
+		if !offer(ctx, send, room, r) {
+			s.log.Info("diff not sent: cancelled, its connection ended, or it timed out", slog.String("request_id", id))
 			return
 		}
 	}
 }
 
-// offer queues msg, waiting for room while ctx lasts.
-func offer(ctx context.Context, send func(*workerv1.WorkerMessage) bool, msg *workerv1.WorkerMessage) bool {
-	t := time.NewTicker(retryEvery)
-	defer t.Stop()
+// offer queues msg, waiting while ctx lasts for the bulk queue's room
+// signal when it is full, and offering again at least every recheck.
+func offer(ctx context.Context, send func(*workerv1.WorkerMessage) bool, room <-chan struct{}, msg *workerv1.WorkerMessage) bool {
+	var t *time.Timer
+	defer func() {
+		if t != nil {
+			t.Stop()
+		}
+	}()
 	for !send(msg) {
+		if t == nil {
+			t = time.NewTimer(recheck)
+		} else {
+			t.Reset(recheck)
+		}
 		select {
 		case <-ctx.Done():
 			return false
+		case <-room:
 		case <-t.C:
 		}
 	}
-	return true
+	return ctx.Err() == nil
 }
 
 // compute makes the replies for req, or says why not.
@@ -221,17 +252,21 @@ func (s *Server) compute(ctx context.Context, id string, req *workerv1.DiffReque
 	}, truncated), 0, nil
 }
 
-// Cut is where a diff cut at the cap ends, given the bytes up to the cap:
-// after the last whole file (before the last "diff --git " that starts a
-// line, past the first), else after the last line break, else at the cap.
+// Cut is where a diff cut at the cap ends, given the bytes up to the cap,
+// so that no hunk is broken and no file shows without its hunks: before
+// the last hunk header ("@@ " starting a line) of the last file the bytes
+// reach, if that file has a whole hunk before it, else before that file's
+// header ("diff --git " starting a line), which is 0 when the first file
+// alone is over the cap: nothing is sent then. A content line always
+// starts with "+", "-", " " or "\", so neither header can be content.
 func Cut(data []byte) int {
-	if i := bytes.LastIndex(data, []byte("\ndiff --git ")); i > 0 {
-		return i + 1
+	file := bytes.LastIndex(data, []byte("\ndiff --git ")) + 1 // 0: the first file
+	last := data[file:]
+	first, lastHunk := bytes.Index(last, []byte("\n@@ ")), bytes.LastIndex(last, []byte("\n@@ "))
+	if first >= 0 && lastHunk > first {
+		return file + lastHunk + 1
 	}
-	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
-		return i + 1
-	}
-	return len(data)
+	return file
 }
 
 // Parts splits data into DiffReply parts of at most PartData bytes each;

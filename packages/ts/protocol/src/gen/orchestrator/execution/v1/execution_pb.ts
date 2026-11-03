@@ -1081,7 +1081,9 @@ export type DiffSummary = Message<"orchestrator.execution.v1.DiffSummary"> & {
   linesDeleted: bigint;
 
   /**
-   * Size of the diff, untracked files included.
+   * Size of the diff: of what the agent committed (work left uncommitted
+   * does not come back). With base_commit alone, and no sha256, nothing is
+   * claimed: the fetch back failed or git could not summarize the branch.
    *
    * @generated from field: uint64 bytes = 7;
    */

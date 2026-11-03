@@ -827,12 +827,16 @@ message HomeCommandResult {
 // task A10, design §10): pull-through, never stored on the control plane.
 //
 // The diff is the canonical one (git.Diff in the worker): the branch
-// ro/<execution_id> as it is now, against the base commit the execution's
-// record holds, computed in the worker's own repository, never in a run's
-// clone (credential boundary S8), with no external diff, textconv, filter,
-// attribute or hook of anyone's. Renames are detected; a binary file is
-// marked ("Binary files ... differ") and its content is not sent. Unless
-// the branch moved since, the bytes are those the end report's
+// ro/<execution_id> as it is now, what the agent committed, against the
+// base commit the execution's record holds, computed in the worker's own
+// repository, never in a run's clone (credential boundary S8). Git runs
+// with an allowlisted environment, no system or global config, no external
+// diff, textconv, hook or fsmonitor, no replace refs, and the empty tree
+// as its attribute source; a repository whose info/attributes (which git
+// reads regardless) holds a rule is refused with CODE_FAILED. Renames are
+// detected; a binary file, and any file over 1 MiB, is marked ("Binary
+// files ... differ") and its content is not sent. Unless the branch moved
+// since, or git's version changed, the bytes are those the end report's
 // DiffSummary.sha256 was taken over.
 //
 // Replies are matched by connection and request_id, as FilesRequest's.
@@ -840,11 +844,18 @@ message DiffRequest {
   // Made by the control plane; every reply carries it.
   string request_id = 1;
   string execution_id = 2;
-  // The most diff bytes to send. A longer diff is cut at the last file
-  // boundary within it (else the last line break, else exactly), and the
-  // last reply says truncated. Zero is the worker's default, 20 MiB, which
-  // is also the most it sends whatever is asked.
+  // The most diff bytes to send. A longer diff is cut so that no hunk is
+  // broken: before the last hunk of the last file reached that has a whole
+  // hunk before it, else before that file (nothing at all when the first
+  // file alone is longer), and the last reply says truncated. Zero is the
+  // worker's default, 20 MiB, which is also the most it sends whatever is
+  // asked.
   uint64 max_bytes = 3;
+  // Set: the control plane no longer waits for the diff with this
+  // request_id (its reader went away, or it timed out). The worker stops
+  // computing and sending it and answers nothing; execution_id and
+  // max_bytes are not read.
+  bool cancel = 4;
 }
 
 // Answers a DiffRequest in one or more replies with its request_id, by the

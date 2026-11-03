@@ -117,4 +117,3 @@ func TestDiffShowsEveryFileKind(t *testing.T) {
 		t.Fatalf("Summarize = %+v, %v; want %+v", again, err, s)
 	}
 }
-

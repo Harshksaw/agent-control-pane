@@ -346,6 +346,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			}
 		}()
 	}
+	// Run diffs (A10): the hello lists run_diffs exactly when the
+	// connection is given them.
+	diffs := runDiffs(cfg.Executions)
 	hello := &workerv1.WorkerHello{
 		WorkerId:                  workerID,
 		WorkerVersion:             cfg.Version,
@@ -359,7 +362,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			Features: helloFeatures(can{
 				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
-				runDiffs: runDiffs(cfg.Executions) != nil,
+				runDiffs: diffs != nil,
 			}),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
@@ -391,8 +394,8 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	if fileBrowser != nil {
 		connCfg.Files = fileBrowser // never a nil *files.Service in the interface
 	}
-	if d := runDiffs(cfg.Executions); d != nil {
-		connCfg.Diffs = d
+	if diffs != nil {
+		connCfg.Diffs = diffs
 	}
 	if updates != nil {
 		connCfg.Updates = updates
