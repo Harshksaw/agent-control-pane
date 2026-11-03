@@ -393,4 +393,13 @@ type Tx interface {
 	// decided by an account other than the one that created the run is
 	// ErrForbidden, and changes nothing.
 	DecideApprovalRequest(ctx context.Context, rep Reporter, id string, o approval.Outcome, by approval.Decider, at time.Time) (approval.Request, error)
+	// CloseApprovalRequests records every request of the execution still
+	// pending as cancelled at at, with no decider, and returns them as
+	// stored, oldest first. It is the control plane's own write, for an
+	// execution whose worker can no longer answer them: one recorded lost,
+	// one ended by a recovery end report, or one whose whole timeline is
+	// stored with requests the worker never answered. It locks the
+	// execution first (lock order), so the caller may already hold that
+	// lock. An unknown execution is ErrNotFound.
+	CloseApprovalRequests(ctx context.Context, executionID string, at time.Time) ([]approval.Request, error)
 }
