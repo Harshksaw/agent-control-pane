@@ -1127,6 +1127,12 @@ func (x *ExecutionCancel) GetExecutionId() string {
 // The control plane also re-sends ExecutionDispatch for executions still
 // dispatched and ExecutionCancel for pending cancels, which the worker may
 // not have listed.
+//
+// The control plane may also send one on its own, with ACTION_CONTINUE for
+// an execution the connection carries, when events it was sent could not
+// be stored (a database outage, a seq past last_contiguous_seq + 1): the
+// worker sends them again from last_contiguous_seq + 1, and the end after
+// them, as after a reconnect.
 type HeldExecutionsReply struct {
 	state         protoimpl.MessageState        `protogen:"open.v1"`
 	Answers       []*HeldExecutionsReply_Answer `protobuf:"bytes,1,rep,name=answers,proto3" json:"answers,omitempty"`

@@ -291,6 +291,12 @@ export const ExecutionCancelSchema: GenMessage<ExecutionCancel> = /*@__PURE__*/
  * dispatched and ExecutionCancel for pending cancels, which the worker may
  * not have listed.
  *
+ * The control plane may also send one on its own, with ACTION_CONTINUE for
+ * an execution the connection carries, when events it was sent could not
+ * be stored (a database outage, a seq past last_contiguous_seq + 1): the
+ * worker sends them again from last_contiguous_seq + 1, and the end after
+ * them, as after a reconnect.
+ *
  * @generated from message orchestrator.execution.v1.HeldExecutionsReply
  */
 export type HeldExecutionsReply = Message<"orchestrator.execution.v1.HeldExecutionsReply"> & {
