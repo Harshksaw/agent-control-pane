@@ -337,26 +337,45 @@ func TestEventsHeldBackBeforeTheAcceptanceFollowIt(t *testing.T) {
 // acknowledged before: the control plane takes only lc+1, and the buffer
 // no longer holds lc+1..acked, so a gap covering them goes first, then the
 // events from acked+1.
+//
+// Cases: events after the ack; a one-seq gap (lc = acked-1); and an ended
+// execution whose every event was acknowledged, where only the gap and the
+// end follow.
 func TestContinueBelowTheAckResendsFromTheAck(t *testing.T) {
-	e := newEnv(t, runbridge.Options{})
-	cp, c := e.connect()
-	c.held(t)
-	id := ids.New(ids.Execution)
-	c.send(dispatch(id, e.repo, "scenario:flood count=10"))
-	c.recv(t)
-	_, end := c.stream(t, id, 1)
-	c.send(ack(id, 5, false))
-	waitFor(t, func() bool { a, _ := e.ex().Acked(id); return a == 5 })
-	c.drop()
-	c2 := cp.next(t)
-	c2.held(t)
-	c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, 2))
-	evs, end2 := c2.stream(t, id, 3)
-	if g := evs[0].GetGap(); g == nil || evs[0].GetSeq() != 3 || g.GetCoversFrom() != 3 || g.GetCoversTo() != 5 {
-		t.Fatalf("first event = %v, want a gap covering 3..5", evs[0])
+	cases := map[string]struct {
+		acked func(last uint64) uint64
+		lc    func(acked uint64) uint64
+	}{
+		"events after the ack": {func(uint64) uint64 { return 5 }, func(uint64) uint64 { return 2 }},
+		"one-seq gap":          {func(uint64) uint64 { return 5 }, func(a uint64) uint64 { return a - 1 }},
+		"everything acked":     {func(last uint64) uint64 { return last }, func(a uint64) uint64 { return a - 2 }},
 	}
-	if uint64(len(evs)) != end.GetLastSeq()-5+1 || end2.GetLastSeq() != end.GetLastSeq() {
-		t.Fatalf("resent %d events up to %d", len(evs), end2.GetLastSeq())
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, runbridge.Options{})
+			cp, c := e.connect()
+			c.held(t)
+			id := ids.New(ids.Execution)
+			c.send(dispatch(id, e.repo, "scenario:flood count=10"))
+			c.recv(t)
+			_, end := c.stream(t, id, 1)
+			last := end.GetLastSeq()
+			acked := tc.acked(last)
+			c.send(ack(id, acked, false))
+			waitFor(t, func() bool { a, _ := e.ex().Acked(id); return a == acked })
+			c.drop()
+			c2 := cp.next(t)
+			c2.held(t)
+			lc := tc.lc(acked)
+			c2.send(reply(id, executionv1.HeldExecutionsReply_ACTION_CONTINUE, lc))
+			evs, end2 := c2.stream(t, id, lc+1)
+			if g := evs[0].GetGap(); g == nil || evs[0].GetSeq() != lc+1 || g.GetCoversFrom() != lc+1 || g.GetCoversTo() != acked {
+				t.Fatalf("first event = %v, want a gap covering %d..%d", evs[0], lc+1, acked)
+			}
+			if uint64(len(evs)) != last-acked+1 || end2.GetLastSeq() != last {
+				t.Fatalf("resent %d events up to %d", len(evs), end2.GetLastSeq())
+			}
+		})
 	}
 }
 

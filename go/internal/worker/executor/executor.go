@@ -314,10 +314,13 @@ func (e *Executor) load(id string) error {
 // loadWithoutBuffer loads an execution whose record reads but whose event
 // buffer does not (cause; nil when an earlier start already set it aside).
 // The buffer's files are set aside and the record says so (BufferLost):
-// what was sent of its events is unknown, so its end is recorded silent,
-// never reported, and a dispatch for it gets no answer (D-063). One that
-// was running is still recovered, which stops what is left of it. An error
-// returned here quarantines the whole execution.
+// what was sent of its events is unknown, so its end is recorded silent:
+// never reported, and once recorded a dispatch for it gets no answer
+// (D-063). One that was running is still recovered, which stops what is
+// left of it; until its end is recorded it is held, and a repeat dispatch
+// is answered with the record's acceptance, which is truthful: the
+// accepting instance did accept it. An error returned here quarantines
+// the whole execution.
 //
 // BufferLost is written durably before the files are moved, and the moves
 // are redone at every load while the end is not yet recorded, so a crash
@@ -591,7 +594,10 @@ func (e *Executor) Ack(executionID string, lastContiguous uint64) error {
 
 // Resume is the reconnect step `continue`: the control plane holds every
 // seq up to lastContiguous, so everything after it is handed to the sender
-// again, then the end report if the execution has ended.
+// again, then the end report if the execution has ended. Below what was
+// acknowledged before, the buffer no longer holds those seqs: the replay
+// starts after the acknowledged seq, and the connection covers the rest
+// with a gap (runbridge), so the end still follows its last event.
 func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	x, err := e.get(executionID)
 	if err != nil {
@@ -603,7 +609,7 @@ func (e *Executor) Resume(executionID string, lastContiguous uint64) error {
 	if e.maybeRelease(x, false) {
 		return nil
 	}
-	x.rewind(lastContiguous)
+	x.rewind(max(lastContiguous, x.buf.ackedSeq()))
 	return nil
 }
 
