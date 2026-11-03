@@ -37,8 +37,8 @@
 // undelivered decision, and closing requests a lost or recovered execution
 // can no longer answer, wait for A7.
 //
-// There are no HTTP routes here: the API (plan task A9) calls Create,
-// Cancel, Decide, Get, List and Events.
+// The HTTP routes (plan task A9) are in routes.go; they page lists with
+// ListPage and EventsPage (pages.go).
 package runs
 
 import (
@@ -46,6 +46,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -396,6 +398,16 @@ func (s *Service) Create(ctx context.Context, accountID string, req CreateReques
 	if req.Policy == "" {
 		req.Policy = string(approval.PolicyAsk)
 	}
+	// What the worker would refuse anyway (executor validate), refused
+	// here so the owner hears it at once.
+	switch {
+	case strings.TrimSpace(req.Task) == "":
+		return RunView{}, fmt.Errorf("%w: task is required", ErrInvalid)
+	case req.BaseRef == "":
+		return RunView{}, fmt.Errorf("%w: base ref is required", ErrInvalid)
+	case req.RepoPath != "" && !path.IsAbs(req.RepoPath):
+		return RunView{}, fmt.Errorf("%w: repository path %q is not absolute", ErrInvalid, req.RepoPath)
+	}
 	now := s.clock.Now()
 	run, err := execution.NewAgentRun(execution.RunSpec{
 		AccountID: accountID, WorkerID: req.WorkerID, AgentType: req.AgentType,
@@ -445,7 +457,14 @@ func (s *Service) Create(ctx context.Context, accountID string, req CreateReques
 	s.dispatch(run, e)
 	s.log.Info("run created", slog.String(logging.AgentRunID, run.ID), slog.String(logging.ExecutionID, e.ID),
 		slog.String(logging.WorkerID, run.WorkerID), slog.String("isolation", string(iso)))
-	return s.Get(ctx, run.ID, accountID)
+	// The answer is built from what was just stored, not read back: the run
+	// exists and is dispatched now, and a failed read must not invite the
+	// owner to create it again.
+	v := RunView{Run: run, Execution: e, Approvals: []approval.Request{}}
+	if r, ok := s.reachability(e.ID, s.clock.Now()); ok {
+		v.Reachability = &r
+	}
+	return v, nil
 }
 
 // Cancel records the cancel intent (idempotently: the first time is kept)
@@ -462,7 +481,25 @@ func (s *Service) Cancel(ctx context.Context, runID, accountID string) (RunView,
 		return RunView{}, err
 	}
 	now := s.clock.Now()
+	var unended []execution.Execution
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		// Each unended execution's lock first, then the run's (store.Tx's
+		// order), so the intent's event is written under the execution's
+		// lock like every event about it, and a timeline reader never sees
+		// it appear behind its cursor.
+		unended = unended[:0]
+		for _, e := range execs {
+			if e.State == execution.StateEnded {
+				continue
+			}
+			locked, err := tx.GetExecutionForUpdate(ctx, e.ID)
+			if err != nil {
+				return err
+			}
+			if locked.State != execution.StateEnded {
+				unended = append(unended, locked)
+			}
+		}
 		run, err := tx.GetAgentRunForUpdate(ctx, runID)
 		if err != nil {
 			return err
@@ -474,21 +511,17 @@ func (s *Service) Cancel(ctx context.Context, runID, accountID string) (RunView,
 			return err
 		}
 		var evts []events.Event
-		for _, e := range execs {
-			if e.State != execution.StateEnded {
-				evts = append(evts, events.New(events.ExecutionCancelRequested, events.SubjectExecution, e.ID, now,
-					map[string]any{"account_id": accountID}))
-			}
+		for _, e := range unended {
+			evts = append(evts, events.New(events.ExecutionCancelRequested, events.SubjectExecution, e.ID, now,
+				map[string]any{"account_id": accountID}))
 		}
 		return tx.AppendEvents(ctx, evts...)
 	})
 	if err != nil {
 		return RunView{}, fmt.Errorf("cancel run: %w", err)
 	}
-	for _, e := range execs {
-		if e.State != execution.StateEnded {
-			_ = s.send(e.WorkerID, cancelMsg(e.ID))
-		}
+	for _, e := range unended {
+		_ = s.send(e.WorkerID, cancelMsg(e.ID))
 	}
 	return s.Get(ctx, runID, accountID)
 }
@@ -516,9 +549,21 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 		return false, ErrNotPending
 	}
 	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		// Under the execution's lock, like every event about it (see
+		// Cancel), and checked again there: it may have ended meanwhile.
+		locked, err := tx.GetExecutionForUpdate(ctx, e.ID)
+		if err != nil {
+			return err
+		}
+		if locked.State == execution.StateEnded {
+			return ErrNotPending
+		}
 		return tx.AppendEvents(ctx, events.New(events.ExecutionApprovalDecisionRequested, events.SubjectExecution, e.ID, now,
 			map[string]any{"approval_request_id": req.ID, "decision": string(c), "account_id": accountID}))
 	})
+	if errors.Is(err, ErrNotPending) {
+		return false, err
+	}
 	if err != nil {
 		return false, fmt.Errorf("record approval decision: %w", err)
 	}

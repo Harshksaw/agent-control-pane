@@ -32,6 +32,7 @@ type lockFixture struct {
 	account  string
 	rep      store.Reporter
 	exec     string
+	run      string
 	approval string
 }
 
@@ -93,7 +94,7 @@ func newLockFixture(t *testing.T, s store.Store) lockFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lockFixture{account: acct.ID, rep: rep, exec: e.ID, approval: req.ID}
+	return lockFixture{account: acct.ID, rep: rep, exec: e.ID, run: run.ID, approval: req.ID}
 }
 
 func toolEvent(execID string, seq uint64) store.ExecutionEvent {
@@ -231,5 +232,65 @@ func TestLockOrderExecutionThenApproval(t *testing.T) {
 	}
 	if !errors.Is(second, approval.ErrAlreadyDecided) {
 		t.Errorf("second answer: %v; want ErrAlreadyDecided", second)
+	}
+}
+
+// A person's cancel locks the run's execution before the run, as the
+// worker's event that moves the run (runs followRun) does, and writes its
+// intent under the execution's lock (#156 M1). The first transaction holds
+// the execution, as an event's ingest does; the cancel blocks on it; then
+// the first takes the run. A cancel that locked the run first would
+// deadlock here.
+func TestLockOrderCancelExecutionThenRun(t *testing.T) {
+	url := os.Getenv("RO_TEST_DATABASE_URL")
+	if url == "" {
+		t.Skip("RO_TEST_DATABASE_URL not set")
+	}
+	holds := map[string]func(context.Context, store.Tx, lockFixture) error{
+		"AppendExecutionEvents": func(ctx context.Context, tx store.Tx, f lockFixture) error {
+			_, err := tx.AppendExecutionEvents(ctx, f.exec, f.rep, toolEvent(f.exec, 1))
+			return err
+		},
+		"GetExecutionForUpdate": func(ctx context.Context, tx store.Tx, f lockFixture) error {
+			_, err := tx.GetExecutionForUpdate(ctx, f.exec)
+			return err
+		},
+	}
+	for name, hold := range holds {
+		t.Run(name, func(t *testing.T) {
+			s := openIsolated(t, url)
+			f := newLockFixture(t, s)
+			at := lockT0.Add(time.Minute)
+			first, second := lockRace(t, url, s,
+				func(ctx context.Context, tx store.Tx) error { return hold(ctx, tx, f) },
+				func(ctx context.Context, tx store.Tx) error {
+					_, err := tx.GetAgentRunForUpdate(ctx, f.run)
+					return err
+				},
+				func(ctx context.Context, tx store.Tx) error {
+					if _, err := tx.GetExecutionForUpdate(ctx, f.exec); err != nil {
+						return err
+					}
+					run, err := tx.GetAgentRunForUpdate(ctx, f.run)
+					if err != nil {
+						return err
+					}
+					if err := tx.UpdateAgentRun(ctx, run.RequestCancel(at)); err != nil {
+						return err
+					}
+					return tx.AppendEvents(ctx, events.New(events.ExecutionCancelRequested, events.SubjectExecution, f.exec, at,
+						map[string]any{"account_id": f.account}))
+				})
+			if first != nil || second != nil {
+				t.Errorf("execution holder: %v; cancel: %v; want both to succeed", first, second)
+			}
+			evts, err := s.ListEventsUnscoped(context.Background(), events.SubjectExecution, f.exec)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if last := evts[len(evts)-1]; last.Type != events.ExecutionCancelRequested {
+				t.Errorf("last event %s, want the cancel intent after what the holder stored", last.Type)
+			}
+		})
 	}
 }

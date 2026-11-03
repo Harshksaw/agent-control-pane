@@ -25,7 +25,8 @@ info:
     otherwise the answer is 403.
 
     Reserved and not implemented (return 501): `/api/v1/projects`,
-    `/api/v1/objectives`, `/api/v1/executions`, `/api/v1/approvals`.
+    `/api/v1/objectives`, `/api/v1/executions`, and `/api/v1/approvals`
+    except `POST /api/v1/approvals/{id}`.
 servers:
   - url: http://127.0.0.1:8080
     description: Local development
@@ -980,6 +981,252 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/runs:
+    get:
+      operationId: listRuns
+      summary: The caller's supervised runs, newest first, a page at a time.
+      description: |
+        Only the signed-in account's runs: another account's are never
+        listed, and a worker_id of another account's worker lists nothing.
+        Runs here carry no approvals; GET /api/v1/runs/{id} has them.
+
+        Paging: pass next_cursor as cursor to read the next page; null means
+        there is none. A cursor places the page in the list of all the
+        account's runs, so a run whose state changed between pages is
+        neither repeated nor skipped; the filters apply to each page as it is
+        read.
+      parameters:
+        - name: state
+          in: query
+          schema: { $ref: "#/components/schemas/RunState" }
+        - name: worker_id
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          description: next_cursor of the previous page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: One page of runs
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunList" }
+        "400": { $ref: "#/components/responses/RunsBadQuery" }
+    post:
+      operationId: createRun
+      summary: Start a supervised run on a worker the owner names (plan task A9).
+      description: |
+        Stores the run and its one execution and dispatches it to the
+        worker, then answers 201 at once: the run is queued, not started.
+        The worker's acceptance, its events and its end arrive later; read
+        them from GET /api/v1/runs/{id} and its events.
+
+        The worker must be the caller's and connected, and its connection
+        must offer supervised runs (Worker.supervised_runs.available: the
+        worker runs with RO_MANAGED_RUNS=on, D-062). The isolation is chosen
+        here, once, from what the connection offers, and stored: the run
+        user whenever the worker has it (supervised_runs.run_user); without
+        it only the mock agent runs, on the host, and any real agent is
+        refused with 409 isolation_unavailable (D-049; the fix is
+        `sudo ro-worker setup-run-user` on the worker).
+
+        Not idempotent: the API has no idempotency keys yet, so a retried
+        POST creates a second run.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateRun" }
+            example:
+              worker_id: worker_01jbx3k9q2m4n6p8r0s2t4v6w8
+              agent_type: claude-code
+              repo_path: /home/ana/projects/web
+              base_ref: main
+              task: Fix the failing date test in lib/format.test.ts.
+              wall_clock_seconds: 1800
+              policy: ask
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "201":
+          description: Created and dispatched
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "400":
+          description: The body is not a JSON object with the documented fields (code bad_request)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No such worker, or another account's (code not_found)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409": { $ref: "#/components/responses/RunCreateConflict" }
+        "422":
+          description: |
+            code invalid_run: a field breaks a rule; detail says which (no
+            or a malformed worker_id, no agent_type, a repo_path that is
+            missing or not absolute, no base_ref, a blank task, a wall clock
+            outside 1 to 86400 seconds, a negative token_limit, an unknown
+            policy).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/runs/{id}:
+    get:
+      operationId: getRun
+      summary: One run, with its execution and approval requests.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^arun_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The run
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "404": { $ref: "#/components/responses/RunNotFound" }
+  /api/v1/runs/{id}/events:
+    get:
+      operationId: listRunEvents
+      summary: The run's timeline, oldest first, a page at a time.
+      description: |
+        From the ledger, in the order the control plane stored it: the
+        worker's events in their seq order, and the control plane's own
+        (cancel_requested, approval_decision_requested, ended) where they
+        were recorded, with seq null. Tool output and the agent's
+        intermediate messages are never stored, so never shown.
+
+        A gap (kind gap) stands for events the worker's buffer had to drop;
+        gap.from and gap.to give the seqs it covers. An event of a kind this
+        control plane does not know (a newer worker's) has kind unknown: it
+        is shown, never dropped, so the seqs stay contiguous.
+
+        Paging: next_cursor is where the following page starts, also on the
+        last page, so a reader following a live run keeps passing it as
+        cursor; has_more says whether more events are stored already. A
+        cursor is an event id of this run. Every event about an execution,
+        the worker's and the control plane's, is written under that
+        execution's row lock, so the timeline only ever grows after a
+        cursor: a reader following it misses nothing.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^arun_[0-9a-z]{26}$" }
+        - name: cursor
+          in: query
+          description: next_cursor of the previous page; omit for the start.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 200 }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: One page of the timeline
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RunEventPage" }
+        "400": { $ref: "#/components/responses/RunsBadQuery" }
+        "404": { $ref: "#/components/responses/RunNotFound" }
+  /api/v1/runs/{id}/cancel:
+    post:
+      operationId: cancelRun
+      summary: Ask for the run to stop. Idempotent.
+      description: |
+        Records the cancel intent (execution.cancel_requested in the ledger)
+        and sends it to the worker, then answers 202 at once: the run shows
+        stopping until the worker reports how it ended, and the intent is
+        sent again on every reconnect until then. Asking again keeps the
+        first request's time and records nothing more; it sends the cancel
+        to the worker again, which ignores a repeat. An ended run is
+        returned unchanged.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^arun_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "202":
+          description: The run as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Run" }
+        "404": { $ref: "#/components/responses/RunNotFound" }
+  /api/v1/approvals/{id}:
+    post:
+      operationId: decideApproval
+      summary: Allow or deny a pending approval request, this once.
+      description: |
+        A person's answer is an intent: it is recorded in the ledger
+        (execution.approval_decision_requested) and sent to the worker,
+        which applies it only if the request is still pending there. The
+        worker's answer is the record: the request's outcome changes when
+        its approval_answered event arrives, not when this answers (design
+        §6). There is no "always": allow_once and deny only.
+
+        Built before plan task A7 (the worker's approvals), so only what the
+        control plane stores today: a request the worker sent with an id,
+        its answer, and this intent, forwarded once. Until A7, workers
+        answer every request by the run's policy and send none with an id,
+        so no request is pending for this route yet. delivered false means
+        the worker was not connected or its queue was full; such a decision
+        is not yet sent again (A7), and the request expires at its
+        expires_at, which the worker answers as denied.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^appr_[0-9a-z]{26}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ApprovalDecision" }
+            example: { decision: allow_once }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "202":
+          description: Recorded, and sent to the worker if delivered
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApprovalDecisionAccepted" }
+        "400":
+          description: 'The body is not {"decision": "..."} (code bad_request)'
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No such approval request, or another account's (code not_found)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "409":
+          description: |
+            code not_pending: the request was answered already, its expiry
+            has passed, or its execution has ended.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "422":
+          description: code invalid_decision, for anything but allow_once or deny (allow_always included)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
 security:
   - cookieAuth: []
   - bearerAuth: []
@@ -1126,6 +1373,23 @@ components:
           schema: { $ref: "#/components/schemas/Problem" }
     FilesTimeout:
       description: No complete answer from the worker within 10 seconds (code worker_timeout)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RunNotFound:
+      description: No such run, or another account's (code not_found). They are not told apart.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RunCreateConflict:
+      description: |
+        code is one of: worker_offline (the worker is not connected, so what it can run is not known), not_supported (its connection does not offer supervised runs: start it with RO_MANAGED_RUNS=on, or update it), isolation_unavailable (the worker has no run user, and only the mock agent may run without one; detail says to run `sudo ro-worker setup-run-user` on the worker).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    RunsBadQuery:
+      description: |
+        code bad_request (a limit out of range, an unknown state, or a query string that cannot be parsed) or invalid_cursor (the cursor is no run of the caller's, or no event of this run).
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
@@ -1355,6 +1619,14 @@ components:
             supported false and state unknown.
           oneOf:
             - $ref: "#/components/schemas/UpdateInfo"
+            - type: "null"
+        supervised_runs:
+          description: |
+            On GET /api/v1/workers and GET /api/v1/workers/{id}, when runs are
+            served. What the worker's live connection offers for supervised
+            runs (createRun): null while the worker is offline.
+          oneOf:
+            - $ref: "#/components/schemas/WorkerRuns"
             - type: "null"
     WorkerUsage:
       type: object
@@ -1735,6 +2007,391 @@ components:
         text:
           type: [string, "null"]
           description: "The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary."
+    WorkerRuns:
+      type: object
+      description: |
+        What the worker's live connection offers for supervised runs (plan
+        task A9, CB4). available: it takes them (it negotiated managed_runs;
+        the worker runs with RO_MANAGED_RUNS=on, D-062). run_user: it can run
+        an agent as its run user (D-049), which every real agent needs;
+        without it the New run form should say the worker needs
+        `sudo ro-worker setup-run-user`. run_user is false whenever
+        available is false.
+      required: [available, run_user]
+      properties:
+        available: { type: boolean }
+        run_user: { type: boolean }
+    CreateRun:
+      type: object
+      required: [worker_id, agent_type, repo_path, base_ref, task]
+      properties:
+        worker_id: { type: string, description: "The worker to run on, one of the caller's (v1: the owner names it)." }
+        agent_type:
+          type: string
+          description: "The adapter, as in TerminalSession.agent_type, e.g. claude-code or codex. The worker refuses one it does not have (outcome failed, stop reason refused)."
+        repo_path: { type: string, description: "Absolute path of the repository on the worker." }
+        base_ref: { type: string, description: "What the run's branch starts from: a branch, tag or commit." }
+        task: { type: string, description: "The owner's instruction, given to the agent as its prompt. Not blank." }
+        wall_clock_seconds:
+          type: integer
+          minimum: 1
+          maximum: 86400
+          description: "The hard limit, from the execution's start. 1800 (30 minutes) when left out."
+        token_limit:
+          type: [integer, "null"]
+          minimum: 0
+          description: "Best effort: checked as the adapter reports usage, so it can overshoot by a turn. Null or 0 for none."
+        policy:
+          type: string
+          enum: [read-only, ask, trusted]
+          description: |
+            Which tool calls the agent may make without asking a person
+            (design §6); ask when left out. On the host it is advisory: it
+            governs what the agent asks about. trusted allows everything the
+            agent asks about.
+    RunState:
+      type: string
+      enum: [queued, running, stopping, ended]
+      description: "queued until the worker accepts; stopping once a cancel was asked for, until the worker reports the end."
+    RunOutcome:
+      type: string
+      enum: [succeeded, failed, cancelled, limit_reached, lost]
+      description: |
+        lost: nothing was heard from the worker by the deadline plus a grace
+        period; termination unverified. A late report from the worker
+        replaces it (execution.received_late).
+    StopReason:
+      type: string
+      enum: [completed, agent_failed, refused, worker_restarted, worker_shutdown, cancel_requested, wall_clock, token_limit, unreachable]
+      description: |
+        Why it ended, within its outcome: succeeded/completed;
+        failed/agent_failed, refused (the worker refused the dispatch;
+        nothing started), worker_restarted, worker_shutdown;
+        cancelled/cancel_requested, worker_shutdown;
+        limit_reached/wall_clock, token_limit; lost/unreachable.
+    RunIsolation:
+      type: object
+      description: |
+        How the agent is kept from the worker's and the owner's credentials
+        (D-049), with the label to show. run_user: the worker's run user
+        (ro-run), in its own clone; a boundary that keeps the agent from your
+        and the worker's git, SSH and gh credentials and the worker's
+        secret, though not from the network, its own copied provider
+        sign-in, or files any user can read. host: the worker's own user;
+        not a boundary, for tests and the mock agent only. label is meant
+        to be shown as it is.
+      required: [mode, boundary, label]
+      properties:
+        mode: { type: string, enum: [run_user, host] }
+        boundary: { type: boolean }
+        label: { type: string }
+    Run:
+      type: object
+      required:
+        [id, worker_id, agent_type, task, repo_path, base_ref, policy, wall_clock_seconds, token_limit, state, outcome, stop_reason, created_at, cancel_requested, cancel_requested_at, ended_at, isolation, execution]
+      properties:
+        id: { type: string, description: "arun_…" }
+        worker_id: { type: string }
+        agent_type: { type: string }
+        task: { type: string }
+        repo_path: { type: string }
+        base_ref: { type: string }
+        policy: { type: string, enum: [read-only, ask, trusted] }
+        wall_clock_seconds: { type: integer }
+        token_limit: { type: [integer, "null"], description: "null for none" }
+        state: { $ref: "#/components/schemas/RunState" }
+        outcome:
+          oneOf:
+            - $ref: "#/components/schemas/RunOutcome"
+            - type: "null"
+          description: "null until the run ends"
+        stop_reason:
+          oneOf:
+            - $ref: "#/components/schemas/StopReason"
+            - type: "null"
+        created_at: { type: string, format: date-time }
+        cancel_requested: { type: boolean }
+        cancel_requested_at: { type: [string, "null"], format: date-time, description: "The first cancel request's time." }
+        ended_at: { type: [string, "null"], format: date-time }
+        isolation:
+          oneOf:
+            - $ref: "#/components/schemas/RunIsolation"
+            - type: "null"
+        execution:
+          description: "The run's one execution in v1: the attempt with a branch and processes."
+          oneOf:
+            - $ref: "#/components/schemas/Execution"
+            - type: "null"
+        approvals:
+          type: array
+          description: |
+            On GET /api/v1/runs/{id} and the answers of create and cancel, not
+            on the list. The execution's approval requests, oldest first.
+          items: { $ref: "#/components/schemas/ApprovalRequest" }
+      example:
+        id: arun_01jbx4a7c9e1g3h5j7k9m1n3p5
+        worker_id: worker_01jbx3k9q2m4n6p8r0s2t4v6w8
+        agent_type: claude-code
+        task: Fix the failing date test in lib/format.test.ts.
+        repo_path: /home/ana/projects/web
+        base_ref: main
+        policy: ask
+        wall_clock_seconds: 1800
+        token_limit: null
+        state: running
+        outcome: null
+        stop_reason: null
+        created_at: "2026-11-03T09:12:00Z"
+        cancel_requested: false
+        cancel_requested_at: null
+        ended_at: null
+        isolation:
+          mode: run_user
+          boundary: true
+          label: "Runs as the worker's run user (ro-run), in its own clone: out of reach of your and the worker's git, SSH and gh credentials, and the worker's secret. Not of the network."
+        execution:
+          id: exec_01jbx4a7d1f3h5k7m9p1r3t5v7
+          attempt: 1
+          state: running
+          isolation: run_user
+          dispatched_at: "2026-11-03T09:12:00Z"
+          accepted_at: "2026-11-03T09:12:01Z"
+          ended_at: null
+          worktree_path: /var/lib/remote-orchestrator/runs/exec_01jbx4a7d1f3h5k7m9p1r3t5v7/clone
+          branch: ro/exec_01jbx4a7d1f3h5k7m9p1r3t5v7
+          outcome: null
+          stop_reason: null
+          termination: null
+          leftover_pids: []
+          usage: null
+          diff: null
+          received_late: false
+          integrity_errors: 0
+          last_seq: 7
+          reachability: { last_heard_at: "2026-11-03T09:14:10Z", unreachable: false }
+        approvals:
+          - id: appr_01jbx4c2e4g6j8m0p2r4t6w8y0
+            execution_id: exec_01jbx4a7d1f3h5k7m9p1r3t5v7
+            title: npm test
+            kind: execute
+            paths: []
+            asked_at: "2026-11-03T09:14:02Z"
+            expires_at: "2026-11-03T09:44:02Z"
+            outcome: null
+            decided_by: null
+            decided_at: null
+    ExecutionState:
+      type: string
+      enum: [dispatched, accepted, running, stopping, ended]
+      description: "dispatched: sent, or to be sent again on the worker's next connect, until it accepts."
+    Execution:
+      type: object
+      required:
+        [id, attempt, state, isolation, dispatched_at, accepted_at, ended_at, worktree_path, branch, outcome, stop_reason, termination, leftover_pids, usage, diff, received_late, integrity_errors, last_seq, reachability]
+      properties:
+        id: { type: string, description: "exec_…" }
+        attempt: { type: integer, minimum: 1 }
+        state: { $ref: "#/components/schemas/ExecutionState" }
+        isolation: { type: string, enum: [run_user, host] }
+        dispatched_at: { type: string, format: date-time }
+        accepted_at: { type: [string, "null"], format: date-time }
+        ended_at: { type: [string, "null"], format: date-time }
+        worktree_path: { type: [string, "null"], description: "Where the agent works on the worker, once it has started." }
+        branch: { type: [string, "null"], description: "The run's branch, ro/<execution id>, once it has started." }
+        outcome:
+          oneOf:
+            - $ref: "#/components/schemas/RunOutcome"
+            - type: "null"
+        stop_reason:
+          oneOf:
+            - $ref: "#/components/schemas/StopReason"
+            - type: "null"
+        termination:
+          type: [string, "null"]
+          enum: [verified, unverified, null]
+          description: "verified: the worker checked that nothing of the execution still runs. null until it ends."
+        leftover_pids:
+          type: array
+          items: { type: integer }
+          description: "Processes still found after an unverified stop."
+        usage:
+          description: "What the adapter reported; null when nothing was."
+          oneOf:
+            - $ref: "#/components/schemas/ExecutionUsage"
+            - type: "null"
+        diff:
+          description: "The branch against its base, as the worker summarised it at the end; the diff itself stays on the worker."
+          oneOf:
+            - $ref: "#/components/schemas/DiffSummary"
+            - type: "null"
+        received_late: { type: boolean, description: "A report arrived after the execution was recorded lost, and replaced it." }
+        integrity_errors: { type: integer, minimum: 0, description: "Events the worker re-sent with content different from what is stored; the stored one is kept." }
+        last_seq: { type: integer, minimum: 0, description: "The worker's events are stored up to this seq, each once." }
+        reachability:
+          description: |
+            Until the execution ends: when its worker was last heard from,
+            and whether that was over 2 minutes ago (unreachable). Display
+            only: unreachable is not an outcome. null once it has ended.
+          oneOf:
+            - $ref: "#/components/schemas/Reachability"
+            - type: "null"
+    ExecutionUsage:
+      type: object
+      required: [input_tokens, output_tokens]
+      properties:
+        input_tokens: { type: integer, minimum: 0 }
+        output_tokens: { type: integer, minimum: 0 }
+    DiffSummary:
+      type: object
+      required: [base_commit, head_commit, files_changed, lines_added, lines_deleted, bytes, sha256]
+      properties:
+        base_commit: { type: string }
+        head_commit: { type: string }
+        files_changed: { type: integer, minimum: 0 }
+        lines_added: { type: integer, minimum: 0 }
+        lines_deleted: { type: integer, minimum: 0 }
+        bytes: { type: integer, minimum: 0 }
+        sha256: { type: string, description: "Hex, of the diff's bytes." }
+    Reachability:
+      type: object
+      required: [last_heard_at, unreachable]
+      properties:
+        last_heard_at: { type: string, format: date-time }
+        unreachable: { type: boolean }
+    ApprovalRequest:
+      type: object
+      description: |
+        One time the agent asked before acting. Pending while outcome is
+        null. The worker's answer is the record: a person's decision shows
+        here only once the worker has applied it.
+      required: [id, execution_id, title, kind, paths, asked_at, expires_at, outcome, decided_by, decided_at]
+      properties:
+        id: { type: string, description: "appr_…" }
+        execution_id: { type: string }
+        title: { type: string, description: "The tool call as the adapter described it." }
+        kind: { type: string, description: "The tool call's kind as the adapter gave it (read, edit, execute, …); other values are possible." }
+        paths: { type: array, items: { type: string } }
+        asked_at: { type: string, format: date-time }
+        expires_at: { type: string, format: date-time, description: "At expiry the worker denies it (outcome expired)." }
+        outcome:
+          type: [string, "null"]
+          enum: [allowed, denied, expired, cancelled, null]
+        decided_by:
+          description: "Who answered an allowed or denied request: the policy, or a person's account."
+          oneOf:
+            - $ref: "#/components/schemas/ApprovalDecider"
+            - type: "null"
+        decided_at: { type: [string, "null"], format: date-time }
+    ApprovalDecider:
+      type: object
+      required: [kind, account_id]
+      properties:
+        kind: { type: string, enum: [policy, account] }
+        account_id: { type: [string, "null"], description: "Set only for kind account." }
+    ApprovalDecision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [allow_once, deny] }
+    ApprovalDecisionAccepted:
+      type: object
+      required: [approval_id, decision, delivered]
+      properties:
+        approval_id: { type: string }
+        decision: { type: string, enum: [allow_once, deny] }
+        delivered:
+          type: boolean
+          description: "Whether it reached the worker's queue. false: the worker was not connected or its queue was full; not yet sent again (plan task A7)."
+    RunList:
+      type: object
+      required: [runs, next_cursor]
+      properties:
+        runs:
+          type: array
+          items: { $ref: "#/components/schemas/Run" }
+        next_cursor: { type: [string, "null"], description: "Pass as cursor for the next page; null when there is none." }
+    RunEventKind:
+      type: string
+      enum:
+        [started, tool_call_started, tool_call_finished, approval_asked, approval_answered, usage_reported, message_reported, limit_reached, cancel_requested, approval_decision_requested, gap, ended, unknown]
+      description: |
+        unknown: an event of a kind this control plane does not know (a
+        newer worker's, or a ledger type added later). It is shown so the
+        seqs stay contiguous; type says what it was.
+    RunEvent:
+      type: object
+      required: [id, kind, type, seq, occurred_at, gap, data]
+      properties:
+        id: { type: string, description: "evt_…; also a cursor." }
+        kind: { $ref: "#/components/schemas/RunEventKind" }
+        type: { type: string, description: "The ledger type, e.g. execution.tool_call_started (specs/event/v1)." }
+        seq:
+          type: [integer, "null"]
+          minimum: 1
+          description: "The worker's number for the event; null for the control plane's own (cancel_requested, approval_decision_requested, ended)."
+        occurred_at: { type: string, format: date-time }
+        gap:
+          description: "For kind gap: the seqs the worker had to drop, as stored (seqs already stored keep their events). null otherwise."
+          oneOf:
+            - $ref: "#/components/schemas/RunEventGap"
+            - type: "null"
+        data:
+          type: object
+          additionalProperties: true
+          description: |
+            The event's payload as recorded (specs/event/v1): e.g. title,
+            kind and paths of a tool call; outcome, stop_reason, termination
+            of the end. The final message's text is redacted; tool output
+            and intermediate messages are never stored.
+    RunEventGap:
+      type: object
+      required: [from, to]
+      properties:
+        from: { type: integer, minimum: 1 }
+        to: { type: integer, minimum: 1 }
+    RunEventPage:
+      type: object
+      required: [events, next_cursor, has_more]
+      properties:
+        events:
+          type: array
+          items: { $ref: "#/components/schemas/RunEvent" }
+        next_cursor:
+          type: [string, "null"]
+          description: "Where the next page starts: the last event's id, or the cursor given when the page is empty; null only for an empty timeline read from the start."
+        has_more: { type: boolean, description: "More events are stored after this page already." }
+      example:
+        events:
+          - id: evt_01jbx4a8f2h4k6m8p0r2t4w6y8
+            kind: started
+            type: execution.started
+            seq: 1
+            occurred_at: "2026-11-03T09:12:01Z"
+            gap: null
+            data: { worktree_path: /var/lib/remote-orchestrator/runs/exec_01jbx4a7d1f3h5k7m9p1r3t5v7/clone, branch: ro/exec_01jbx4a7d1f3h5k7m9p1r3t5v7, base_commit: 3f2a9c1, isolation: run_user }
+          - id: evt_01jbx4b0a2c4e6g8j0m2p4r6t8
+            kind: gap
+            type: execution.events_dropped
+            seq: 2
+            occurred_at: "2026-11-03T09:13:30Z"
+            gap: { from: 2, to: 40 }
+            data: { covers_from: 2, covers_to: 40 }
+          - id: evt_01jbx4b1c3e5g7j9m1p3r5t7w9
+            kind: unknown
+            type: execution.other_reported
+            seq: 41
+            occurred_at: "2026-11-03T09:13:31Z"
+            gap: null
+            data: {}
+          - id: evt_01jbx4b2d4f6h8k0n2q4s6v8x0
+            kind: cancel_requested
+            type: execution.cancel_requested
+            seq: null
+            occurred_at: "2026-11-03T09:13:40Z"
+            gap: null
+            data: { account_id: acct_01jbx2z8x6v4t2r0p8n6m4k2j0 }
+        next_cursor: evt_01jbx4b2d4f6h8k0n2q4s6v8x0
+        has_more: false
     Problem:
       type: object
       required: [type, title, status]

@@ -15,9 +15,10 @@
 //	POST /api/v1/workers/join           ro-worker exchanges the code for its secret
 //	POST /api/v1/workers/{id}/revoke    revoke a worker's credential and disconnect it
 //	DELETE /api/v1/workers/{id}         remove an offline worker (join.go)
+//	/api/v1/runs/..., POST /api/v1/approvals/{id}   supervised runs (runs.Endpoints)
 //
-// Reserved (501 until implemented): projects, objectives, executions,
-// approvals. Versioning is by path prefix; a breaking change is /api/v2.
+// Reserved (501 until implemented): projects, objectives, executions, and
+// approvals other than POST /api/v1/approvals/{id}. Versioning is by path prefix; a breaking change is /api/v2.
 //
 // Every /api/ route needs a login session except setup, login, logout and the
 // worker's join exchange (middleware.go), and every state-changing /api/
@@ -37,6 +38,7 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/updates"
@@ -69,7 +71,10 @@ type Deps struct {
 	Updates *updates.Endpoints
 	// Usage holds the workers' AI usage reports (D-053). Nil leaves usage
 	// out of the worker read model.
-	Usage    *usage.Store
+	Usage *usage.Store
+	// Runs serves the supervised runs routes (plan task A9) and the worker
+	// read model's supervised_runs. Nil leaves them out.
+	Runs     *runs.Endpoints
 	Accounts *accounts.Service
 	// WebOrigins are the dashboard origins allowed to send state-changing
 	// requests besides the control plane's own host (RO_WEB_ORIGINS).
@@ -135,6 +140,14 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/update/install", need(d.Updates.Install))
 		a.Handle("PUT /api/v1/workers/{id}/update/auto", need(d.Updates.AutoUpdate))
 		a.Handle("POST /api/v1/workers/{id}/restart", need(d.Updates.Restart))
+	}
+	if d.Runs != nil {
+		a.Handle("POST /api/v1/runs", need(d.Runs.Create))
+		a.Handle("GET /api/v1/runs", need(d.Runs.List))
+		a.Handle("GET /api/v1/runs/{id}", need(d.Runs.Get))
+		a.Handle("GET /api/v1/runs/{id}/events", need(d.Runs.Events))
+		a.Handle("POST /api/v1/runs/{id}/cancel", need(d.Runs.Cancel))
+		a.Handle("POST /api/v1/approvals/{id}", need(d.Runs.Decide))
 	}
 	if d.Files != nil {
 		a.Handle("GET /api/v1/workers/{id}/files", need(d.Files.ListDirectory))
@@ -257,6 +270,14 @@ type workerJSON struct {
 	*UpdateState
 	// On the list and on GET /api/v1/workers/{id}, when usage is served.
 	*UsageState
+	// On the list and on GET /api/v1/workers/{id}, when runs are served.
+	*RunsState
+}
+
+// RunsState is what the worker's live connection offers for supervised
+// runs (plan task A9, CB4): null while the worker is offline.
+type RunsState struct {
+	SupervisedRuns *runs.WorkerRunsJSON `json:"supervised_runs"`
 }
 
 // UsageState is the worker's latest AI usage report (D-053): null until the
@@ -338,6 +359,9 @@ func (h *handlers) listWorkers(w http.ResponseWriter, r *http.Request) {
 	resp := listWorkersResponse{Workers: make([]workerJSON, len(views))}
 	for i, v := range views {
 		resp.Workers[i] = toJSON(v)
+		if h.Runs != nil {
+			resp.Workers[i].RunsState = &RunsState{SupervisedRuns: h.Runs.WorkerRuns(v.Worker.ID)}
+		}
 		if h.Usage != nil {
 			resp.Workers[i].UsageState = &UsageState{Usage: h.Usage.View(v.Worker.ID)}
 		}
@@ -368,6 +392,9 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Usage != nil {
 		out.UsageState = &UsageState{Usage: h.Usage.View(v.Worker.ID)}
+	}
+	if h.Runs != nil {
+		out.RunsState = &RunsState{SupervisedRuns: h.Runs.WorkerRuns(v.Worker.ID)}
 	}
 	writeJSON(w, http.StatusOK, out)
 }

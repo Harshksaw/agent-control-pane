@@ -16,6 +16,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store/memory"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/terminals"
@@ -44,6 +45,7 @@ type envOptions struct {
 	files        bool     // register the file browser routes
 	updates      bool     // register the update control routes
 	usage        bool     // serve AI usage on the worker read model
+	runs         bool     // register the runs routes, over fake worker connections (runs_test.go)
 	origins      []string // RO_WEB_ORIGINS
 	secureCookie bool
 	recheck      time.Duration // how often an open stream re-checks its session
@@ -58,6 +60,8 @@ type env struct {
 	files   *files.Service
 	updates *updates.Service
 	usage   *usage.Store
+	runs    *runs.Service
+	runConn *runConns
 	reg     *gateway.Registry
 	conns   *disconnects
 	accts   *accounts.Service
@@ -109,11 +113,38 @@ func newEnv(t *testing.T, o envOptions) *env {
 		usageStore = usage.New(log)
 		d.Usage = usageStore
 	}
+	var runsSvc *runs.Service
+	var rc *runConns
+	if o.runs {
+		rc = newRunConns()
+		runsSvc = runs.New(st, rc, &tickClock{}, runs.Config{}, log)
+		d.Runs = runs.NewEndpoints(runsSvc, log)
+	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, updates: updateControl, usage: usageStore, reg: reg, conns: conns, accts: accts}
+	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, updates: updateControl, usage: usageStore,
+		runs: runsSvc, runConn: rc, reg: reg, conns: conns, accts: accts}
+}
+
+// tickClock is the real clock, made strictly increasing by at least a
+// millisecond a reading, so runs created one after another sort by their
+// creation time as they would on a real install.
+type tickClock struct {
+	mu   sync.Mutex
+	last time.Time
+}
+
+func (c *tickClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := time.Now().UTC()
+	if n.Before(c.last.Add(time.Millisecond)) {
+		n = c.last.Add(time.Millisecond)
+	}
+	c.last = n
+	return n
 }
 
 // disconnects records the workers the API disconnects, then disconnects them.

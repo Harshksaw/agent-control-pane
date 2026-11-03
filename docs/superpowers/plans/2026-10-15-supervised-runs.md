@@ -220,12 +220,46 @@ Milestones, in order of payoff:
   (runbridge, executor, the mock ACP agent, process-group containment),
   all six cases above plus the worker restarted mid-run (its recovery
   end, D-064).
-- [ ] **A9. API.** `POST /api/v1/runs`, `GET /api/v1/runs`,
+- [x] **A9. API.** `POST /api/v1/runs`, `GET /api/v1/runs`,
   `GET /api/v1/runs/{id}`, `GET /api/v1/runs/{id}/events`,
   `POST /api/v1/runs/{id}/cancel`, `POST /api/v1/approvals/{id}` (allow /
   deny). OpenAPI and the TS client regenerated. Ownership: another
   account gets 404 everywhere. Fear: ■ ⚠ ?. Verify: API tests, including
   ownership and idempotent cancel.
+
+  **Done:** `runs.Endpoints` (`go/internal/controlplane/runs/routes.go`,
+  paging in `pages.go`), registered in `api.Routes`; OpenAPI, the TS
+  client's `createRun`, `listRuns`, `getRun`, `listRunEvents`,
+  `cancelRun`, `decideApproval`; "Supervised runs (preview, API only)" in
+  `docs/install.md`.
+  - The run carries its isolation with a label (`run_user` a boundary,
+    `host` "not a boundary"); the worker read model gains
+    `supervised_runs` (`available`, `run_user`; null offline) for the
+    New run form. Create answers `409` `worker_offline`, `not_supported`
+    or `isolation_unavailable` (naming `sudo ro-worker setup-run-user`),
+    `422 invalid_run`; it now also refuses a blank task, no base ref and a
+    relative repository path, which the worker refused anyway.
+  - Lists page with a cursor, the id of the last item, over the whole
+    list, in the service; the store still returns whole lists. The
+    timeline pages in stored order, not by the worker's seq alone, since
+    the control plane's own events (cancel, decision, end) have none;
+    each event carries its `seq` (null for those), a gap its range, and
+    a kind this control plane does not know shows as `unknown`. Cancel
+    and Decide write their event under the execution's row lock
+    (`Tx.GetExecutionForUpdate`, taken before the run's), as the worker's
+    events are, so ledger order is commit order per execution and a live
+    reader misses nothing (D-066).
+  - Cancel answers `202` with the run however often it is asked; the
+    intent is recorded once and the cancel re-sent each time. A decision
+    answers `202` with `delivered`.
+  - Not done: idempotent create (the codebase has no idempotency keys);
+    a list of pending approvals across runs for the B4 inbox; today's
+    worker sends no approval request with an id before A7, so the
+    decision route has nothing pending to act on yet.
+  - Tests: `api/runs_test.go` (every route, ownership, validation,
+    pagination, idempotent cancel, the worker read model, session and
+    origin) and `e2e/runs_api_test.go` (a run over HTTP against the real
+    control plane and worker).
 - [ ] **A10. Diff pull-through.** On request, the worker computes the diff
   (untracked, renames, binary, capped) and streams it in chunks over its
   existing connection, through the outbound queue, so heartbeats aren't

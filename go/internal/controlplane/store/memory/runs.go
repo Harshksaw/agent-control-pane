@@ -233,6 +233,12 @@ func (t *tx) InsertExecution(_ context.Context, e execution.Execution) error {
 	return nil
 }
 
+// GetExecutionForUpdate implements store.Tx. InTx runs one transaction at
+// a time, so the row needs no lock of its own.
+func (t *tx) GetExecutionForUpdate(_ context.Context, id string) (execution.Execution, error) {
+	return t.lockExecution(id)
+}
+
 func (t *tx) lockExecution(id string) (execution.Execution, error) {
 	e, ok := t.state.execs[id]
 	if !ok {

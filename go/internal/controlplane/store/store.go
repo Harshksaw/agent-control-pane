@@ -349,6 +349,15 @@ type Tx interface {
 	// Its isolation is required (execution.ErrInvalidExecution without
 	// one), and no later write changes it.
 	InsertExecution(ctx context.Context, e execution.Execution) error
+	// GetExecutionForUpdate returns one execution, whoever's run it is, and
+	// locks its row until the transaction ends. Every write of an event
+	// about an execution happens under this lock (the worker's events take
+	// it in AppendExecutionEvents, the control plane's own take it here
+	// first), so the ledger's order of an execution's events is their
+	// commit order and a reader paging it never has an event appear behind
+	// its cursor. Only the control plane's own paths call it, with an id
+	// they already hold. Unknown executions are ErrNotFound.
+	GetExecutionForUpdate(ctx context.Context, id string) (execution.Execution, error)
 	// ReportExecution applies a worker's report to an execution under its
 	// row lock (execution.Execution.Apply) and stores the result. A report
 	// from anyone but the execution's writer is refused (see Reporter); one
