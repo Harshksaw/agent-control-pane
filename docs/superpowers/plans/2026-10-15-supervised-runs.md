@@ -309,23 +309,28 @@ Milestones, in order of payoff:
   - a changed diff is detected.
 
   **Done** in #158, fixed by the follow-up after #158's challenge (H1, H2,
-  M1–M3 and the LOWs):
+  M1–M3 and the LOWs) and #159's (its two MEDIUMs and the LOWs):
   - **The canonical diff** (`worker/git/diff.go`): the branch against the
-    base commit, always in the worker's own repository, never in a run's
-    clone (S8), with git hardened: an environment from an allowlist (PATH,
-    HOME, TMPDIR and fixed values: no `GIT_*`, credential or socket of the
-    worker's), no system or global config, the empty tree as the
-    attribute source (`--attr-source`: the working tree's
-    `.gitattributes` counts for nothing), a repository whose
-    `info/attributes` holds a rule refused (git reads it whatever the
-    source), no replace refs, `-c` overrides for fsmonitor, hooks, pager,
-    external diff and every `diff.*` key that shapes output, `LC_ALL=C`,
-    and every output option on the command line (`--full-index`). Files
-    over 1 MiB show as binary (`core.bigFileThreshold`), the counts come
-    from the same git run as the patch, and on Linux that git runs under a
-    2 GiB `RLIMIT_AS`. With the same git, the same two commits give the
-    same bytes; a git upgrade can change them, and then a diff shows as
-    changed.
+    base commit, read from the worker's own repository, never from a
+    run's clone (S8). The two commits are resolved there (hardened
+    `rev-parse`, no replace refs); the diff runs in an empty bare scratch
+    repository made per diff, whose `objects/info/alternates` names the
+    repository's object directory (`rev-parse --git-path objects`, so a
+    worktree's common directory too). So the repository's config,
+    `info/attributes`, replace refs and hooks are never read, and
+    git-annex repositories diff. On top of that: an environment from an
+    allowlist (PATH, HOME, TMPDIR and fixed values), no system or global
+    config, the empty tree as the attribute source, `-c` settings for
+    fsmonitor, hooks, pager, external diff and every `diff.*` key that
+    shapes output, `LC_ALL=C`, every output option on the command line
+    (`--full-index`). Files over 1 MiB show as binary
+    (`core.bigFileThreshold`); the counts come from the same git run as
+    the patch; on Linux each such git runs under a 1 GiB `RLIMIT_AS` set
+    by `/bin/sh`'s `ulimit -v` before git starts, and at most
+    `git.DiffSlots` (2) run at once in the worker, requests and
+    end-of-run summaries alike. With the same git, the same two commits
+    give the same bytes; a git upgrade can change them, and then a diff
+    shows as changed.
   - **Only committed work comes back.** There is no end-of-run snapshot
     (#158 had one; its `git add` in the run user's clone ran the agent's
     clean filter as `ro-run` outside its stopped scope, H1). The agent's
@@ -337,8 +342,11 @@ Milestones, in order of payoff:
     bytes, sha256), computed after the fetch back, sent as
     `ExecutionEnded.diff` and stored in `executions.diff_summary` (the
     column existed; no state-model change). A fetch back that failed
-    records the base alone; a summary git cannot make records the head
-    without a sha256: both show as `unrecorded`, never as a match.
+    records the base alone; a summary git cannot make, or that cannot get
+    a diff slot within `SummaryTimeout` (2 minutes), records the head
+    without a sha256: both show as `unrecorded`, never as a match. The
+    fetch back's `upload-pack` runs with `pack.*` limits on its command
+    line, over the clone's own config.
   - **Protocol** (additive): `DiffRequest` (control plane to worker) and
     `DiffReply`/`DiffError` (`orchestrator.worker.v1` fields 19 and 20),
     gated on a new feature `run_diffs` that rides on `managed_runs` (both
@@ -359,9 +367,12 @@ Milestones, in order of payoff:
     diff's bytes against the worker's summary, compares that with the
     recorded summary (`matches`, `changed`, `unrecorded`), fails calls on
     a connection that goes (offline before any part, timeout after). A
-    diff holds its worker's slot and its share of a 64 MiB byte budget
-    until its response is written, under a 2-minute write deadline; a
-    reader that goes away, or a timeout, cancels the worker's diff.
+    diff holds its worker's slot (two per worker), its account's (two per
+    account) and its share of a 64 MiB byte budget until its response is
+    written, under a 2-minute write deadline. Its share is its recorded
+    size plus 300 KiB of slack, more as its parts need it up to the cap,
+    busy when there is no room. A reader that goes away, or a timeout,
+    cancels the worker's diff.
   - **API:** `GET /api/v1/runs/{id}/diff`, `text/x-diff` body served as an
     attachment under `Content-Security-Policy: sandbox`, the summary in
     `X-RO-Diff-*` headers; `409 diff_changed` unless `allow_changed=true`;
@@ -373,8 +384,9 @@ Milestones, in order of payoff:
   - Tests: `git/diff_test.go` and `git/hardening_test.go` (every file
     kind; counts equal to git's numstat, header-like content lines
     included; nothing configured runs; the working tree's attributes,
-    `info/attributes`, replace refs, the 1 MiB threshold, the memory
-    limit, the environment), `executor/diff_test.go` (only committed work,
+    `info/attributes` with `diff.evil.binary`, replace refs, a worktree's
+    path, the 1 MiB threshold, the memory limit and that it is set before
+    exec, the diff slots, the environment), `executor/diff_test.go` (only committed work,
     under both isolations; no git in the clone after the agent starts;
     the prompt's reminder; a failed summary and a failed fetch back claim
     nothing), `rundiff/rundiff_test.go` (truncation and the cut, errors,
@@ -384,7 +396,7 @@ Milestones, in order of payoff:
     `connection/diffs_test.go`, `gateway/diffs_test.go` (with and without
     each feature), `runs/diff_test.go` (relay, changed, truncated, bad
     replies and integrity, worker errors, offline before and during,
-    timeout, busy, the slot held until written, the byte budget, cancel,
+    timeout, busy, the slot held until written, the byte budget, the recorded-size reservation and its growth, one account not starving another, cancel,
     the write deadline, ownership, the HTTP route), `e2e/diff_test.go`
     (the real control plane and worker over HTTP).
   - Not done: streaming the HTTP body before the whole diff has arrived

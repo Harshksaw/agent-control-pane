@@ -178,13 +178,13 @@ type diffCall struct {
 	conn      gateway.ConnID
 	maxBytes  int
 	reserved  int64 // bytes held against the budget
-	parts    uint32
-	size     int // the parts' proto.Size
-	data     []byte
-	last     *workerv1.DiffReply
-	err      error
-	done     chan struct{}
-	finished bool
+	parts     uint32
+	size      int // the parts' proto.Size
+	data      []byte
+	last      *workerv1.DiffReply
+	err       error
+	done      chan struct{}
+	finished  bool
 }
 
 // NewDiffs returns the relay over runs' records and conns.

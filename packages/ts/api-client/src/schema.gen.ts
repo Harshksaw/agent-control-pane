@@ -841,11 +841,10 @@ export interface paths {
          *
          *     The body is the canonical unified diff as git wrote it
          *     (`git diff --full-index -M`, a/ and b/ prefixes, 3 lines of
-         *     context, no external diff, textconv, hook or replace ref, and the
-         *     working tree's attributes ignored), for a parser such as
-         *     react-diff-view's parseDiff. A repository whose
-         *     `.git/info/attributes` holds a rule cannot be diffed (502
-         *     worker_error), since git reads that file regardless. Its bytes are
+         *     context, no external diff, textconv, hook or replace ref, and none
+         *     of the repository's attributes or config: it runs in an empty
+         *     scratch repository on the repository's objects), for a parser such
+         *     as react-diff-view's parseDiff. Its bytes are
          *     any bytes, as the files hold them, not necessarily UTF-8: decode
          *     them for display only, and hash the bytes themselves. It is served
          *     as an attachment under `Content-Security-Policy: sandbox`, never
@@ -3513,9 +3512,11 @@ export interface operations {
             };
             /**
              * @description code busy. As many diffs as allowed are in flight: from this
-             *     worker (two at once), or across the control plane (a 64 MiB
-             *     budget, each diff counted at the cap until its answer is
-             *     written). Try again after Retry-After seconds.
+             *     worker (two at once), from this account (two at once), or
+             *     across the control plane (a 64 MiB budget: each diff holds its
+             *     recorded size plus some slack, more as it needs, until its
+             *     answer is written; a diff that outgrows the room left is busy
+             *     too). Try again after Retry-After seconds.
              */
             503: {
                 headers: {
