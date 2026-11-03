@@ -37,8 +37,8 @@
 // undelivered decision, and closing requests a lost or recovered execution
 // can no longer answer, wait for A7.
 //
-// There are no HTTP routes here: the API (plan task A9) calls Create,
-// Cancel, Decide, Get, List and Events.
+// The HTTP routes (plan task A9) are in routes.go; they page lists with
+// ListPage and EventsPage (pages.go).
 package runs
 
 import (
@@ -46,6 +46,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path"
+	"strings"
 	"sync"
 	"time"
 
@@ -395,6 +397,16 @@ func (s *Service) Create(ctx context.Context, accountID string, req CreateReques
 	}
 	if req.Policy == "" {
 		req.Policy = string(approval.PolicyAsk)
+	}
+	// What the worker would refuse anyway (executor validate), refused
+	// here so the owner hears it at once.
+	switch {
+	case strings.TrimSpace(req.Task) == "":
+		return RunView{}, fmt.Errorf("%w: task is required", ErrInvalid)
+	case req.BaseRef == "":
+		return RunView{}, fmt.Errorf("%w: base ref is required", ErrInvalid)
+	case req.RepoPath != "" && !path.IsAbs(req.RepoPath):
+		return RunView{}, fmt.Errorf("%w: repository path %q is not absolute", ErrInvalid, req.RepoPath)
 	}
 	now := s.clock.Now()
 	run, err := execution.NewAgentRun(execution.RunSpec{

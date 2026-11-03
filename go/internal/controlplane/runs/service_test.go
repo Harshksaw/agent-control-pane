@@ -75,6 +75,20 @@ func TestCreateRefusals(t *testing.T) {
 	if err := create(f.account, bad); !errors.Is(err, runs.ErrInvalid) {
 		t.Errorf("no task: %v", err)
 	}
+	bad.Task = " \n\t"
+	if err := create(f.account, bad); !errors.Is(err, runs.ErrInvalid) {
+		t.Errorf("a blank task: %v", err)
+	}
+	bad = req
+	bad.BaseRef = ""
+	if err := create(f.account, bad); !errors.Is(err, runs.ErrInvalid) {
+		t.Errorf("no base ref: %v", err)
+	}
+	bad = req
+	bad.RepoPath = "srv/repo"
+	if err := create(f.account, bad); !errors.Is(err, runs.ErrInvalid) {
+		t.Errorf("a relative repository path: %v", err)
+	}
 	bad = req
 	bad.WallClock = 25 * time.Hour
 	if err := create(f.account, bad); !errors.Is(err, runs.ErrInvalid) {
