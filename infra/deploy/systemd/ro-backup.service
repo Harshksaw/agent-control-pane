@@ -3,6 +3,31 @@ Description=Remote Orchestrator database backup
 
 [Service]
 Type=oneshot
-User=ubuntu
+# Its own user (CB6, D-061), dumping over TCP as the read-only role
+# ro_backup: no docker, which is root. Dumps go only to RO_BACKUP_DIR.
+User=ro-backup
+Group=ro-backup
 EnvironmentFile=/etc/remote-orchestrator/backup.env
 ExecStart=/opt/remote-orchestrator/bin/ro-backup.sh
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/backups/remote-orchestrator
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native

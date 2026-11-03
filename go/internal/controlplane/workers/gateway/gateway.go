@@ -33,7 +33,8 @@
 // the live connection stands is a second copy of the worker, on this machine
 // or another (failure model F12). It is refused before any session is
 // opened, with WorkerRejected{REASON_ANOTHER_INSTANCE_CONNECTED} and close
-// code 4401 (workerws.CloseRejected), and the worker retries with backoff. It
+// code 4401 (workerws.CloseRejected), and the worker retries every few
+// seconds for a minute, then with backoff (connection.Run). It
 // gets in once the live connection ends: at once after a clean goodbye or
 // when the connection closes (a killed process's kernel closes its socket),
 // or after the heartbeat timeout when it goes silent without closing (the
