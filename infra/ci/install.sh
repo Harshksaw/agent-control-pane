@@ -258,9 +258,9 @@ chmod 0640 "$RELEASE_ETC/signing.key"
 chmod 0644 "$RELEASE_ETC/signing.pub"
 install -m 0755 -o root -g root "$REPO/infra/deploy/ro-deploy" "$SBIN/ro-deploy"
 install -m 0755 -o root -g root "$REPO/infra/ci/ro-deploy-request" "$SBIN/ro-deploy-request"
-# Shared with the deploy installer, which made it root:ubuntu (ro-worker
-# join reads worker.env from it as ubuntu): never change an existing one.
-[ -d "$DEPLOY_ETC" ] || install -d -m 0750 -o root -g ubuntu "$DEPLOY_ETC"
+# Shared with the deploy installer, which makes it root:root 0750 (CB6;
+# root:ubuntu before): never change an existing one.
+[ -d "$DEPLOY_ETC" ] || install -d -m 0750 -o root -g root "$DEPLOY_ETC"
 [ -s "$DEPLOY_ETC/deploy.env" ] || printf 'RO_HOST=%s\n' "$HOST" >"$DEPLOY_ETC/deploy.env"
 # The switch for deploying each green commit of main (D-040): on unless it
 # says off. Added once, so it is there to find; an owner's value is kept.

@@ -1519,3 +1519,43 @@ sessions running on a machine nobody can see.
 purging removed workers (out of scope until a retention policy is asked
 for).
 
+
+## D-061 · 2026-11-02 · Production services run as their own users; the owner moves them
+
+CB6 (spec `docs/superpowers/specs/2026-10-25-credential-boundary-design.md`
+§6, F-01, under D-049).
+
+- **Three system users,** `ro-control-plane`, `ro-web` and `ro-backup`:
+  no login, no home, in none of `sudo`, `docker`, `adm` or `lxd`
+  (`install.sh` checks). Each unit adds a systemd sandbox (`ProtectSystem=strict`,
+  `ProtectHome`, no capabilities); only `ro-backup` may write, and only to
+  `/var/backups/remote-orchestrator`.
+- **The dashboard runs on the deploy's own `node`** (`/opt/remote-orchestrator/node`),
+  copied from nvm at each build, and starts `next` directly, without pnpm.
+- **Backups dump over TCP as `ro_backup`,** a role that may read `ro_prod`
+  and nothing else (default privileges cover tables later migrations add;
+  its sessions are read only), with `pg_dump` 17 from PostgreSQL's apt
+  repository. No docker, which is root.
+- **The cluster superuser's password is rotated** once, to a random one kept
+  root-only in `/etc/remote-orchestrator/postgres-superuser.env`: the old
+  one came from a `.env` every user on the host can read. `install.sh` uses
+  `docker exec` (a socket trusted inside the container) and needs none.
+- **Environment files are root-only** (`0600`, directory `0750 root:root`);
+  systemd reads them for the services.
+- **The owner runs the move:** `install.sh users`, once. `update` (and so
+  every automatic deploy) installs the new units only after that stage has
+  written `/etc/remote-orchestrator/service-users`; before, the installed
+  units stay. If a service does not come up, the stage puts the old units
+  and settings back; `install.sh users-undo` does the same later.
+- **A worker on the VPS** comes from the worker's root installer
+  (`install.sh worker CODE`): `ro-agent` with `ro-run`. The system
+  `ro-worker.service` that ran as `ubuntu` is gone; a stopped copy is removed.
+- **Builds stay as `ubuntu`:** the repository is private and the checkout
+  uses its GitHub sign-in. Nothing that runs afterwards is `ubuntu`.
+
+**Why:** F-01: every service was `ubuntu`, who is in `sudo`, `docker` and
+`adm`, so a bug in any of them owned the host. Switching users on a live
+host is the owner's call, so a merge alone does not do it.
+**Rules out:** services in `sudo`/`docker`/`adm`; backups through
+`docker exec`; a deploy that switches users by itself. Not done here: a
+build user apart from `ubuntu`.

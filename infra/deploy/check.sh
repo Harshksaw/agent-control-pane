@@ -38,7 +38,7 @@ fi
 # systemd-analyze says about our units is an error.
 problems=$(systemd-analyze verify "$here"/systemd/*.service "$here"/systemd/*.timer 2>&1 |
 	grep -E "ro-(control-plane|web|worker|backup)" |
-	grep -vE "Command /opt/remote-orchestrator/bin/[a-z-]+(\.sh)? is not executable|/etc/remote-orchestrator/[a-z-]+\.env|Unit ro-backup\.service not found" || true)
+	grep -vE "Command /opt/remote-orchestrator/(bin/[a-z-]+(\.sh)?|node/bin/node) is not executable|/etc/remote-orchestrator/[a-z-]+\.env|Unit ro-backup\.service not found" || true)
 if [ -n "$problems" ]; then
 	echo "$problems" >&2
 	exit 1
