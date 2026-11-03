@@ -172,10 +172,20 @@ func (r *RunUser) as(ctx context.Context, home string, cmd ...string) error {
 	return nil
 }
 
+// uploadPackConfig bounds what the pack-objects behind the run user's
+// upload-pack may take: the clone's own pack.* config is the agent's, and
+// the command line wins over it. The work runs in the worker's cgroup.
+var uploadPackConfig = []string{
+	"-c", "pack.threads=1", "-c", "pack.window=10", "-c", "pack.windowMemory=256m",
+	"-c", "pack.deltaCacheSize=64m", "-c", "core.packedGitLimit=256m", "-c", "core.bigFileThreshold=64m",
+}
+
 // uploadPack is the command git runs, through a shell, for the clone's
-// side of the fetch back: the run user's git upload-pack.
+// side of the fetch back: the run user's git upload-pack, with
+// uploadPackConfig.
 func (r *RunUser) uploadPack() string {
-	return strings.Join(append([]string{quote(r.Sudo)}, quoteAll(sudoArgs(nil, r.Env, "PATH="+runPath, r.Git, "upload-pack"))...), " ")
+	cmd := append(append([]string{r.Env, "PATH=" + runPath, r.Git}, uploadPackConfig...), "upload-pack")
+	return strings.Join(append([]string{quote(r.Sudo)}, quoteAll(sudoArgs(nil, cmd...))...), " ")
 }
 
 // quote quotes s for a POSIX shell.

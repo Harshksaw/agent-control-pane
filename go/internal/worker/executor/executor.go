@@ -151,6 +151,11 @@ type Config struct {
 	// containment, so a stuck systemctl cannot stall the start. A release
 	// that times out is retried at the next start.
 	ReleaseTimeout time.Duration
+	// SummaryTimeout bounds an execution's diff summary at its end, the
+	// wait for one of the worker's diff slots (git.DiffSlots) included. On
+	// timeout the end report names the head without a sha256. Zero is
+	// DefaultSummaryTimeout.
+	SummaryTimeout time.Duration
 
 	Logger *slog.Logger
 	Now    func() time.Time
@@ -163,6 +168,7 @@ const (
 	DefaultCancelGrace      = 10 * time.Second
 	DefaultBackstopGrace    = 5 * time.Minute
 	DefaultReleaseTimeout   = 5 * time.Second
+	DefaultSummaryTimeout   = 2 * time.Minute
 )
 
 // Executor runs supervised executions on the worker: one worktree, one
@@ -224,6 +230,9 @@ func New(cfg Config) (*Executor, error) {
 	}
 	if cfg.BackstopGrace <= 0 {
 		cfg.BackstopGrace = DefaultBackstopGrace
+	}
+	if cfg.SummaryTimeout <= 0 {
+		cfg.SummaryTimeout = DefaultSummaryTimeout
 	}
 	if cfg.ReleaseTimeout <= 0 {
 		cfg.ReleaseTimeout = DefaultReleaseTimeout

@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git/gittest"
@@ -121,20 +122,65 @@ func TestDiffIgnoresTheWorkingTreesAttributes(t *testing.T) {
 	}
 }
 
-// git reads info/attributes whatever the attribute source, so a repository
-// whose info/attributes holds a rule is refused; comments are not rules.
-func TestDiffRefusesRepositoryAttributes(t *testing.T) {
+// The source's info/attributes, which git reads whatever the attribute
+// source, is never read: the diff runs in a scratch repository on the
+// source's objects. A repository that uses it (git-annex does) diffs as
+// any other.
+func TestDiffIgnoresTheRepositorysInfoAttributes(t *testing.T) {
 	repo := gittest.NewRepo(t)
 	base, _ := branchWith(t, repo, map[string]string{"README.md": "hello\nworld\n"})
+	want, _ := diffOf(t, repo, base)
 	gittest.Run(t, repo, "config", "diff.evil.binary", "true")
-	attrs := filepath.Join(repo, ".git", "info", "attributes")
-	write(t, attrs, "# only a comment\n\n", 0o644)
-	if got, _ := diffOf(t, repo, base); !strings.Contains(got, "+world\n") {
-		t.Fatalf("a comment changed the diff:\n%s", got)
+	write(t, filepath.Join(repo, ".git", "info", "attributes"), "* diff=evil\n", 0o644)
+	if got, _ := diffOf(t, repo, base); got != want {
+		t.Fatalf("info/attributes changed the diff:\n%s\nwant:\n%s", got, want)
 	}
-	write(t, attrs, "* diff=evil\n", 0o644)
-	if _, err := git.Summarize(context.Background(), repo, base, "ro/exec_t"); !errors.Is(err, git.ErrRepoAttributes) {
-		t.Fatalf("err = %v, want ErrRepoAttributes", err)
+	write(t, filepath.Join(repo, ".git", "info", "attributes"), "* -diff\n", 0o644)
+	if got, _ := diffOf(t, repo, base); got != want {
+		t.Fatalf("info/attributes changed the diff:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// A worktree's path finds the objects in its common directory.
+func TestDiffFromAWorktree(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	base, _ := branchWith(t, repo, map[string]string{"README.md": "hello\nworld\n"})
+	want, _ := diffOf(t, repo, base)
+	wt, err := git.AddWorktree(context.Background(), repo, filepath.Join(t.TempDir(), "wt"), "ro/exec_wt", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if _, err := git.Diff(context.Background(), wt.Dir, base, "refs/heads/ro/exec_t", &out); err != nil || out.String() != want {
+		t.Fatalf("from the worktree: %v\n%s\nwant:\n%s", err, out.String(), want)
+	}
+}
+
+// Every git that writes a diff takes one of the worker's DiffSlots, and
+// waits for one only while its context lasts.
+func TestDiffWaitsForASlot(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	base, _ := branchWith(t, repo, map[string]string{"README.md": "hello\nworld\n"})
+	var held []func()
+	for range git.DiffSlots {
+		release, err := git.AcquireDiffSlot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, release)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	if _, err := git.Summarize(ctx, repo, base, "ro/exec_t"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("with every slot taken: err = %v, want the wait to time out", err)
+	}
+	held[0]()
+	held[0]() // harmless
+	if _, err := git.Summarize(context.Background(), repo, base, "ro/exec_t"); err != nil {
+		t.Fatalf("with a slot free: %v", err)
+	}
+	for _, r := range held[1:] {
+		r()
 	}
 }
 
@@ -178,6 +224,37 @@ func TestDiffRunsUnderAMemoryLimit(t *testing.T) {
 	defer git.SetMemoryLimitForTest(16 << 20)()
 	if _, err := git.Summarize(context.Background(), repo, base, "ro/exec_t"); err == nil {
 		t.Fatal("a diff ran in 16 MiB of address space: the limit is not applied")
+	}
+}
+
+// The limit is 1 GiB, and it is set before git runs: a program started the
+// way the diff's git is sees it from its first instruction.
+func TestDiffMemoryLimitIsSetBeforeExec(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("RLIMIT_AS is set on Linux only")
+	}
+	if git.MemoryLimit() != 1<<30 {
+		t.Fatalf("limit %d, want 1 GiB", git.MemoryLimit())
+	}
+	for range 5 {
+		cmd, err := git.LimitedCommandForTest(context.Background(), git.MemoryLimit(), "cat", "/proc/self/limits")
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strconv.FormatUint(git.MemoryLimit(), 10)
+		var line string
+		for _, l := range strings.Split(string(out), "\n") {
+			if strings.HasPrefix(l, "Max address space") {
+				line = l
+			}
+		}
+		if f := strings.Fields(line); len(f) < 5 || f[3] != want || f[4] != want {
+			t.Fatalf("the program saw %q, want %s", line, want)
+		}
 	}
 }
 

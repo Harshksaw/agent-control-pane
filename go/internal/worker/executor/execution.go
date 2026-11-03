@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -291,8 +292,8 @@ func (e *Executor) finish(x *execution, end EndReport, silent bool) {
 	}
 }
 
-// diffTimeout bounds summarizing the branch at an execution's end.
-const diffTimeout = 2 * time.Minute
+// headTimeout bounds resolving the head for a summary that failed.
+const headTimeout = 10 * time.Second
 
 // CommitReminder is appended to every task the agent is given, once, after
 // the owner's words (plan task A10): only what the agent commits comes
@@ -301,8 +302,41 @@ const diffTimeout = 2 * time.Minute
 const CommitReminder = "When you finish, commit your work to the current branch; uncommitted changes are not kept."
 
 // PromptText is the prompt the agent gets for task: the task, then
-// CommitReminder.
-func PromptText(task string) string { return task + "\n\n" + CommitReminder }
+// CommitReminder in a paragraph of its own. A code fence the task leaves
+// open (a line starting with ``` or ~~~) is closed first, so the reminder
+// never lands inside it.
+func PromptText(task string) string {
+	if fence := openFence(task); fence != "" {
+		task += "\n" + fence
+	}
+	return task + "\n\n" + CommitReminder
+}
+
+// openFence returns the opening run of a Markdown code fence left open at
+// the end of text, or "" when none is: a fence opens with three or more
+// backticks or tildes at a line's start (after at most three spaces), and
+// closes with a run of the same character at least as long.
+func openFence(text string) string {
+	open := ""
+	for _, line := range strings.Split(text, "\n") {
+		l := strings.TrimLeft(line, " ")
+		if len(line)-len(l) > 3 || len(l) < 3 || (l[0] != '`' && l[0] != '~') {
+			continue
+		}
+		n := len(l) - len(strings.TrimLeft(l, l[:1]))
+		if n < 3 {
+			continue
+		}
+		run := l[:n]
+		switch {
+		case open == "":
+			open = run
+		case run[0] == open[0] && len(run) >= len(open) && strings.TrimSpace(l[n:]) == "":
+			open = ""
+		}
+	}
+	return open
+}
 
 // summarize puts the branch's diff summary in the end report (plan task
 // A10), computed in the worker's own repository. Only what the agent
@@ -321,14 +355,18 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), diffTimeout)
+	// Bounded: the wait for one of the worker's diff slots included, so a
+	// busy worker never holds an execution's end for long.
+	ctx, cancel := context.WithTimeout(context.Background(), e.cfg.SummaryTimeout)
 	defer cancel()
 	repo := rec.Dispatch.Workspace.RepoPath
 	s, err := git.Summarize(ctx, repo, end.BaseCommit, end.Branch)
 	if err != nil {
 		e.log.Warn("cannot summarize an execution's diff", "execution_id", x.id, "err", err)
 		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
-		if head, herr := git.Head(ctx, repo, end.Branch); herr == nil {
+		hctx, hcancel := context.WithTimeout(context.Background(), headTimeout)
+		defer hcancel()
+		if head, herr := git.Head(hctx, repo, end.Branch); herr == nil {
 			end.Diff.HeadCommit = head
 		}
 		return

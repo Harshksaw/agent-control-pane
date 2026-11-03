@@ -4,12 +4,12 @@ package executor_test
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
@@ -75,6 +75,17 @@ func TestRunUserEndReportSummarizesOnlyCommittedWork(t *testing.T) {
 		t.Fatalf("the agent's prompt = %q", p)
 	}
 	clone := filepath.Join(ru.RunsDir, d.ExecutionID, "repo")
+	// The fetch back's upload-pack runs with pack limits the clone's own
+	// config cannot override.
+	var bounded bool
+	for _, c := range sudoCalls(t, calls) {
+		if slices.Contains(c, "upload-pack") {
+			bounded = slices.Contains(c, "pack.threads=1") && slices.Contains(c, "pack.windowMemory=256m")
+		}
+	}
+	if !bounded {
+		t.Fatal("the fetch back's upload-pack runs without pack limits")
+	}
 	for _, c := range sudoCalls(t, calls) {
 		// Only the clone's set-up (its clone, its remote's removal) and the
 		// fetch back's upload-pack, all as the run user, name it.
@@ -112,16 +123,40 @@ func TestEndReportOfAnUnchangedBranch(t *testing.T) {
 
 // A summary git cannot make (here a repository with info/attributes)
 // still names the head, without a sha256 to claim anything by.
+//
+// Here every one of the worker's diff slots is taken: the summary's wait
+// for one is bounded by SummaryTimeout, so the end is not held up.
 func TestEndReportNamesTheHeadWhenTheSummaryFails(t *testing.T) {
-	h := newHarness(t)
-	if err := os.WriteFile(filepath.Join(h.repo, ".git", "info", "attributes"), []byte("* -diff\n"), 0o600); err != nil {
-		t.Fatal(err)
+	h := newHarness(t, func(h *harness) { h.cfg.SummaryTimeout = 300 * time.Millisecond })
+	for range git.DiffSlots {
+		release, err := git.AcquireDiffSlot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
 	}
 	_, rec := h.run("scenario:commit file=work.txt")
 	e := rec.End
 	head := gittest.Run(t, h.repo, "rev-parse", e.Branch)
 	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit {
 		t.Fatalf("diff = %+v, want base and head %s without a sha256", e.Diff, head)
+	}
+}
+
+// The reminder is a paragraph of its own after the task, outside any code
+// fence the task leaves open.
+func TestPromptTextClosesAnOpenFence(t *testing.T) {
+	for task, want := range map[string]string{
+		"fix it":                              "fix it\n\n",
+		"see:\n```go\nx := 1":                 "see:\n```go\nx := 1\n```\n\n",
+		"a\n````\nb\n```\nstill open":         "a\n````\nb\n```\nstill open\n````\n\n",
+		"done:\n```\ncode\n```":               "done:\n```\ncode\n```\n\n",
+		"tilde:\n~~~\nx":                      "tilde:\n~~~\nx\n~~~\n\n",
+		"    ```\nindented four is not fence": "    ```\nindented four is not fence\n\n",
+	} {
+		if got := executor.PromptText(task); got != want+executor.CommitReminder {
+			t.Errorf("PromptText(%q) = %q", task, got)
+		}
 	}
 }
 
