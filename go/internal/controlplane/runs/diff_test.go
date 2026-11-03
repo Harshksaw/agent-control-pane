@@ -21,6 +21,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/worker"
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 )
@@ -34,7 +35,7 @@ type diffWorker struct {
 	conn                 gateway.ConnID
 	requests             []*workerv1.DiffRequest
 	reply                func(req *workerv1.DiffRequest) []*workerv1.DiffReply
-	deliver              func(conn gateway.ConnID, r *workerv1.DiffReply)
+	deliver              func(conn gateway.ConnID, workerID string, r *workerv1.DiffReply)
 }
 
 func (w *diffWorker) RunDiffs(string) (bool, bool) {
@@ -43,7 +44,7 @@ func (w *diffWorker) RunDiffs(string) (bool, bool) {
 	return w.connected, w.connected && w.supported
 }
 
-func (w *diffWorker) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error) {
+func (w *diffWorker) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !w.connected {
@@ -59,7 +60,7 @@ func (w *diffWorker) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gate
 		// The parts arrive later, from the connection's read loop.
 		go func() {
 			for _, r := range reply(req) {
-				deliver(conn, r)
+				deliver(conn, workerID, r)
 			}
 		}()
 	}
@@ -109,8 +110,8 @@ func newDiffFixture(t *testing.T, cfg runs.DiffConfig) *diffFixture {
 	f := &diffFixture{fixture: newFixture(t), data: []byte("diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n x\n+y\n+z\n")}
 	f.worker = &diffWorker{connected: true, supported: true, conn: 7}
 	f.diffs = runs.NewDiffs(f.svc, f.worker, cfg, quiet)
-	f.worker.deliver = func(conn gateway.ConnID, r *workerv1.DiffReply) {
-		f.diffs.FromWorker(context.Background(), conn, f.fixture.worker, r)
+	f.worker.deliver = func(conn gateway.ConnID, workerID string, r *workerv1.DiffReply) {
+		f.diffs.FromWorker(context.Background(), conn, workerID, r)
 	}
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
 		return partsOf(req.GetRequestId(), f.data, 10, summaryOf(f.data, "def"), false)
@@ -319,9 +320,9 @@ func TestDiffHoldsItsSlotUntilDone(t *testing.T) {
 // All diffs in flight share one byte budget, whichever worker they are
 // from: over it, a request is busy.
 func TestDiffByteBudget(t *testing.T) {
-	const capBytes = 1000
-	// Room for one diff of the cap and its last part, not two.
-	f := newDiffFixture(t, runs.DiffConfig{MaxBytes: capBytes, MaxInFlight: 10, Budget: capBytes + workerws.MaxFilesPartBytes + 1})
+	// A diff reserves its recorded size and some 300 KiB of slack: room
+	// for one, not two.
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10})
 	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
 	if err != nil {
 		t.Fatal(err)
@@ -332,6 +333,139 @@ func TestDiffByteBudget(t *testing.T) {
 	d.Done()
 	if _, err := f.diff(); err != nil {
 		t.Fatalf("within the budget again: %v", err)
+	}
+}
+
+// A diff reserves what its run recorded, not the cap: many small diffs fit
+// a budget that holds only one diff of the cap.
+func TestDiffReservesTheRecordedSize(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 24 << 20})
+	var held []runs.Diff
+	defer func() {
+		for _, d := range held {
+			d.Done()
+		}
+	}()
+	for i := range 10 {
+		d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
+		if err != nil {
+			t.Fatalf("diff %d of a %d-byte run: %v", i, len(f.data), err)
+		}
+		held = append(held, d)
+	}
+}
+
+// A diff that outgrows its reservation takes more of the budget, and fails
+// cleanly, busy, when there is none; the budget is whole again after.
+func TestDiffOutgrowingItsReservation(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 1 << 20})
+	grown := []byte("diff --git a/x b/x\n" + strings.Repeat("+a line the run did not record\n", (600<<10)/31))
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), grown, 40<<10, summaryOf(grown, "fed"), false)
+	}
+	if d, err := f.diff(); err != nil || d.Check != runs.DiffChanged || len(d.Data) != len(grown) {
+		t.Fatalf("a larger diff within the budget: %v", err)
+	}
+	huge := []byte("diff --git a/x b/x\n" + strings.Repeat("+far more than the budget holds\n", (2<<20)/32))
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), huge, 40<<10, summaryOf(huge, "fed"), false)
+	}
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBusy) {
+		t.Fatalf("a diff larger than the budget: err = %v, want busy", err)
+	}
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), grown, 40<<10, summaryOf(grown, "fed"), false)
+	}
+	if _, err := f.diff(); err != nil {
+		t.Fatalf("the budget leaked: %v", err)
+	}
+}
+
+// A bad reply gives its whole reservation back.
+func TestDiffBadReplyLeaksNoBudget(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10})
+	good := f.worker.reply
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), f.data, 10, summaryOf([]byte("other"), "def"), false)
+	}
+	for range 3 {
+		if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBadReply) {
+			t.Fatalf("err = %v, want a bad reply", err)
+		}
+	}
+	f.worker.reply = good
+	if _, err := f.diff(); err != nil {
+		t.Fatalf("after bad replies: %v", err)
+	}
+}
+
+// otherAccount makes a second account with a worker of its own and an
+// ended run on it, with the same recorded diff, and returns the account
+// and the run.
+func (f *diffFixture) otherAccount(t *testing.T) (account, runID string) {
+	t.Helper()
+	ctx := context.Background()
+	account, workerID := ids.New(ids.Account), ids.New(ids.Worker)
+	f.tx(func(tx store.Tx) error {
+		if err := tx.CreateAccount(ctx, store.Account{ID: account, Email: account + "@example.com", CreatedAt: t0}); err != nil {
+			return err
+		}
+		if _, err := tx.UpsertWorker(ctx, worker.Worker{ID: workerID, DisplayName: "other", OS: "linux", Architecture: "amd64",
+			WorkerVersion: "0.1.0", FirstSeenAt: t0, LastConnectedAt: t0}); err != nil {
+			return err
+		}
+		return tx.ClaimWorker(ctx, workerID, account)
+	})
+	session := ids.New(ids.WorkerSession)
+	f.tx(func(tx store.Tx) error {
+		return tx.InsertSession(ctx, worker.Session{ID: session, WorkerID: workerID, ProtocolVersion: worker.ProtocolV1,
+			WorkerVersion: "0.1.0", StartedAt: f.clock.Now(), LastHeartbeatAt: f.clock.Now()})
+	})
+	v, err := f.svc.Create(ctx, account, runs.CreateRequest{WorkerID: workerID, AgentType: "claude-code", RepoPath: "/srv/repo",
+		BaseRef: "main", Task: "fix it", WallClock: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := gateway.Sender{WorkerID: workerID, InstanceID: instA, WorkerSessionID: session}
+	id := v.Execution.ID
+	f.svc.FromWorker(ctx, from, accepted(id, instA, executionv1.ExecutionAccepted_STATE_ACCEPTED))
+	f.svc.FromWorker(ctx, from, event(id, 1, started()))
+	end := succeeded(id, 1)
+	end.GetExecutionEnded().Diff = summaryOf(f.data, "def")
+	f.svc.FromWorker(ctx, from, end)
+	return account, v.Run.ID
+}
+
+// One account's diffs that never come cannot take another account's: each
+// account has MaxPerAccount diffs in flight at most, and the budget keeps
+// room beyond them.
+func TestDiffOneAccountCannotStarveAnother(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, Timeout: 5 * time.Second})
+	otherAccount, otherRun := f.otherAccount(t)
+	// The first account's worker never answers.
+	answering := f.worker.reply
+	f.worker.reply = nil
+	for range 2 {
+		go func() {
+			d, _ := f.diffs.Diff(context.Background(), f.runID, f.account)
+			d.Done()
+		}()
+	}
+	waitFor(t, func() bool {
+		f.worker.mu.Lock()
+		defer f.worker.mu.Unlock()
+		return len(f.worker.requests) == 2
+	})
+	if _, err := f.diff(); !errors.Is(err, runs.ErrDiffBusy) {
+		t.Fatalf("a third diff of the stuck account: err = %v, want busy", err)
+	}
+	f.worker.mu.Lock()
+	f.worker.reply = answering
+	f.worker.mu.Unlock()
+	d, err := f.diffs.Diff(context.Background(), otherRun, otherAccount)
+	defer d.Done()
+	if err != nil || string(d.Data) != string(f.data) {
+		t.Fatalf("the other account's diff: %v", err)
 	}
 }
 
