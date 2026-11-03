@@ -57,6 +57,9 @@ type Outbound struct {
 	// runUser: managed runs, and the worker listed isolation_run_user
 	// (D-049).
 	runUser bool
+	// runDiffs: managed runs, and both sides listed run_diffs (plan task
+	// A10).
+	runDiffs bool
 	// parallel: both sides listed parallel_terminals (D-035), with the
 	// worker's max_terminal_sessions.
 	parallel     bool
@@ -308,6 +311,10 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.files {
 			return 0, ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_DiffRequest:
+		if !o.runDiffs {
+			return 0, ErrFeatureNotNegotiated
+		}
 	case *workerv1.ControlPlaneMessage_UpdateCommand:
 		if !o.updates {
 			return 0, ErrFeatureNotNegotiated
@@ -365,6 +372,18 @@ func (r *Registry) RunUser(workerID string) (connected, supported bool) {
 		return false, false
 	}
 	return true, o.runUser
+}
+
+// RunDiffs reports whether the worker is connected and its connection
+// negotiated run diffs (plan task A10).
+func (r *Registry) RunDiffs(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.runDiffs
 }
 
 // Home reports whether the worker is connected and negotiated home_agent

@@ -146,6 +146,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("GET /api/v1/runs", need(d.Runs.List))
 		a.Handle("GET /api/v1/runs/{id}", need(d.Runs.Get))
 		a.Handle("GET /api/v1/runs/{id}/events", need(d.Runs.Events))
+		a.Handle("GET /api/v1/runs/{id}/diff", need(d.Runs.Diff))
 		a.Handle("POST /api/v1/runs/{id}/cancel", need(d.Runs.Cancel))
 		a.Handle("POST /api/v1/approvals/{id}", need(d.Runs.Decide))
 	}

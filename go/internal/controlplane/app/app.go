@@ -74,6 +74,9 @@ type Config struct {
 	// Runs tunes the runs service (plan task A8); the zero value takes its
 	// defaults.
 	Runs runs.Config
+	// RunDiffs tunes run diffs (plan task A10); the zero value takes its
+	// defaults (a 20 MiB cap).
+	RunDiffs runs.DiffConfig
 }
 
 // LoadConfig reads configuration from env.
@@ -329,17 +332,20 @@ func NewStack(ctx context.Context, db Database, cfg Config, log *slog.Logger) (*
 		return nil, err
 	}
 	runsSvc.Start(ctx)
+	// Run diffs (plan task A10): relayed from the worker on request, never
+	// stored; every welcome that lists managed_runs lists run_diffs too.
+	runDiffs := runs.NewDiffs(runsSvc, reg, cfg.RunDiffs, log)
 
 	mux := http.NewServeMux()
 	api.Routes(mux, api.Deps{
 		Database: db, Workers: svc, ContextEngine: contextengine.New(cfg.ContextEngineURL),
 		Terminals: streams, Files: files.NewEndpoints(fileBrowser, log), Updates: updates.NewEndpoints(updateControl, log), Usage: usageStore,
-		Runs: runs.NewEndpoints(runsSvc, log), Accounts: accts, Connections: reg,
+		Runs: runs.NewEndpoints(runsSvc, log).WithDiffs(runDiffs), Accounts: accts, Connections: reg,
 		WebOrigins: cfg.WebOrigins, SecureCookie: cfg.SecureCookie, DownloadURL: cfg.DownloadURL, Log: log,
 	})
 
 	gw := gateway.New(svc, reg, bridge, cfg.SessionTimeout, log).WithFiles(fileBrowser).WithUpdates(updateControl).WithUsage(usageStore).
-		WithExecutions(runsSvc)
+		WithExecutions(runsSvc).WithDiffs(runDiffs)
 	mux.Handle("GET "+gateway.Path, gw)
 	return &Stack{Handler: mux, Workers: svc, Accounts: accts, Connections: reg, Runs: runsSvc, gateway: gw, streams: streams}, nil
 }

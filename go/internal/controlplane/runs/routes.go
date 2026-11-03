@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -25,6 +26,7 @@ import (
 //	GET  /api/v1/runs                  the account's runs, newest first, paged
 //	GET  /api/v1/runs/{id}             one run, with its execution and approvals
 //	GET  /api/v1/runs/{id}/events      its timeline, paged
+//	GET  /api/v1/runs/{id}/diff        its diff, from its worker (A10)
 //	POST /api/v1/runs/{id}/cancel      ask for it to stop (idempotent)
 //	POST /api/v1/approvals/{id}        a person's allow or deny
 //
@@ -32,13 +34,20 @@ import (
 
 // Endpoints serves the runs routes.
 type Endpoints struct {
-	svc *Service
-	log *slog.Logger
+	svc   *Service
+	diffs *Diffs
+	log   *slog.Logger
 }
 
 // NewEndpoints returns the routes over svc.
 func NewEndpoints(svc *Service, log *slog.Logger) *Endpoints {
 	return &Endpoints{svc: svc, log: log}
+}
+
+// WithDiffs serves GET /api/v1/runs/{id}/diff with d.
+func (e *Endpoints) WithDiffs(d *Diffs) *Endpoints {
+	e.diffs = d
+	return e
 }
 
 // WorkerRunsJSON is the worker read model's supervised_runs (WorkerRuns in
@@ -431,6 +440,79 @@ func (e *Endpoints) Events(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// Headers of GET /api/v1/runs/{id}/diff (RunDiff in the OpenAPI document).
+const (
+	HeaderDiffCheck        = "X-RO-Diff-Check"
+	HeaderDiffTruncated    = "X-RO-Diff-Truncated"
+	HeaderDiffBaseCommit   = "X-RO-Diff-Base-Commit"
+	HeaderDiffHeadCommit   = "X-RO-Diff-Head-Commit"
+	HeaderDiffSHA256       = "X-RO-Diff-Sha256"
+	HeaderDiffBytes        = "X-RO-Diff-Bytes"
+	HeaderDiffFilesChanged = "X-RO-Diff-Files-Changed"
+	HeaderDiffLinesAdded   = "X-RO-Diff-Lines-Added"
+	HeaderDiffLinesDeleted = "X-RO-Diff-Lines-Deleted"
+)
+
+// Diff serves GET /api/v1/runs/{id}/diff?allow_changed=: the run's
+// canonical diff as its worker computes it now, relayed and never stored
+// (plan task A10, design §10). The body is the unified diff's bytes as git
+// wrote them (text/x-diff; any bytes, not necessarily UTF-8), cut at the
+// cap when X-RO-Diff-Truncated is true; the headers carry the whole
+// diff's summary and how it compares with the one the run recorded. A
+// diff that changed since the run ended answers 409 diff_changed, unless
+// allow_changed=true asks for it anyway (then X-RO-Diff-Check: changed).
+func (e *Endpoints) Diff(w http.ResponseWriter, r *http.Request) {
+	q, ok := query(w, r)
+	if !ok {
+		return
+	}
+	allowChanged := false
+	switch q.Get("allow_changed") {
+	case "", "false", "0":
+	case "true", "1":
+		allowChanged = true
+	default:
+		problem(w, http.StatusBadRequest, "bad_request", "allow_changed must be true or false")
+		return
+	}
+	if e.diffs == nil {
+		problem(w, http.StatusConflict, "not_supported", "this control plane does not relay run diffs")
+		return
+	}
+	d, err := e.diffs.Diff(r.Context(), r.PathValue("id"), accountID(r))
+	if errors.Is(err, ErrWorkerOffline) {
+		problem(w, http.StatusConflict, "worker_offline",
+			"the run's worker is not connected: its diff stays on the worker and can be shown once the worker is back; the run's diff summary still stands")
+		return
+	}
+	if err != nil {
+		e.fail(w, "get run diff", noRun, err)
+		return
+	}
+	h := w.Header()
+	h.Set(HeaderDiffCheck, string(d.Check))
+	h.Set(HeaderDiffTruncated, strconv.FormatBool(d.Truncated))
+	h.Set(HeaderDiffBaseCommit, d.Summary.BaseCommit)
+	h.Set(HeaderDiffHeadCommit, d.Summary.HeadCommit)
+	h.Set(HeaderDiffSHA256, d.Summary.SHA256)
+	h.Set(HeaderDiffBytes, strconv.FormatInt(d.Summary.Bytes, 10))
+	h.Set(HeaderDiffFilesChanged, strconv.Itoa(d.Summary.FilesChanged))
+	h.Set(HeaderDiffLinesAdded, strconv.Itoa(d.Summary.LinesAdded))
+	h.Set(HeaderDiffLinesDeleted, strconv.Itoa(d.Summary.LinesDeleted))
+	if d.Check == DiffChanged && !allowChanged {
+		problem(w, http.StatusConflict, "diff_changed", fmt.Sprintf(
+			"the run's branch changed since the run ended: it recorded head %s (sha256 %s), and is now at %s (sha256 %s); ask with allow_changed=true to see it as it is now",
+			d.Recorded.HeadCommit, d.Recorded.SHA256, d.Summary.HeadCommit, d.Summary.SHA256))
+		return
+	}
+	h.Set("Content-Type", "text/x-diff")
+	h.Set("Content-Length", strconv.Itoa(len(d.Data)))
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(d.Data)
+}
+
 // Cancel serves POST /api/v1/runs/{id}/cancel: 202 with the run, stopping
 // until its worker reports the end. Asking again, or for an ended run,
 // changes nothing and answers the same way.
@@ -493,6 +575,13 @@ func (e *Endpoints) fail(w http.ResponseWriter, op, notFound string, err error) 
 			"the worker does not take supervised runs: start it with RO_MANAGED_RUNS=on, or update it"},
 		{execution.ErrIsolationUnavailable, http.StatusConflict, "isolation_unavailable", ""},
 		{ErrNotPending, http.StatusConflict, "not_pending", ""},
+		{ErrNoDiff, http.StatusConflict, "no_diff", ""},
+		{ErrDiffNotSupported, http.StatusConflict, "not_supported", ""},
+		{ErrDiffBusy, http.StatusConflict, "busy", ""},
+		{ErrDiffGone, http.StatusConflict, "diff_gone", ""},
+		{ErrDiffTimeout, http.StatusGatewayTimeout, "worker_timeout", ""},
+		{ErrDiffBadReply, http.StatusBadGateway, "worker_error", ""},
+		{ErrDiffFailed, http.StatusBadGateway, "worker_error", ""},
 		{ErrAlreadyDecided, http.StatusConflict, "already_decided", ""},
 	} {
 		if errors.Is(err, m.err) {
