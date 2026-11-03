@@ -145,14 +145,25 @@ func startGateway(t *testing.T, sessions gateway.SessionHandler) (*target, *gate
 // nil (no supervised runs).
 func startGatewayWith(t *testing.T, sessions gateway.SessionHandler, executions gateway.ExecutionHandler) (*target, *gateway.Registry) {
 	t.Helper()
+	return startGatewayOver(t, sessions, executions, nil)
+}
+
+// startGatewayOver is startGatewayWith whose workers service runs on
+// wrap(st) rather than st itself, when wrap is set.
+func startGatewayOver(t *testing.T, sessions gateway.SessionHandler, executions gateway.ExecutionHandler, wrap func(*memory.Store) store.Store) (*target, *gateway.Registry) {
+	t.Helper()
 	st := memory.New()
+	var svcStore store.Store = st
+	if wrap != nil {
+		svcStore = wrap(st)
+	}
 	ctx := context.Background()
 	if err := st.InTx(ctx, func(tx store.Tx) error {
 		return tx.CreateAccount(ctx, store.Account{ID: testAccount, Email: "test@example.com", CreatedAt: time.Now()})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := workers.NewService(st, clock.Real{},
+	svc, err := workers.NewService(svcStore, clock.Real{},
 		workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, quiet)
 	if err != nil {
 		t.Fatal(err)
