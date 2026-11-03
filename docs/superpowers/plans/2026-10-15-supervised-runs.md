@@ -73,6 +73,36 @@ Milestones, in order of payoff:
   sharing one state directory in separate temp dirs (no shared lock):
   the second is refused and retries, never replaces the first, and gets in
   once the first says goodbye or times out.
+  **A4 on the worker (2 Nov):** the protocol, `managed_runs`, `instance_id`
+  and the gateway's refusal are on `main`; the worker side is split:
+  - [ ] **A4a. Reconnect backoff** (review A4-1, A4-2). A hello refused
+    with `REASON_ANOTHER_INSTANCE_CONNECTED` retries every few seconds,
+    not on the growing backoff, so a restarted worker gets in within
+    seconds of the old connection ending (was up to ~65 s). Any other
+    refusal but `REASON_UNAUTHORIZED` (a protocol version this control
+    plane does not speak, an invalid hello) is retried at the longest
+    backoff and logged as an error, instead of exiting: a worker without
+    systemd would otherwise stay down. Verify: connection tests with a
+    fake control plane.
+  - [ ] **A4b. The execution bridge** (review F-22, #87's follow-ups,
+    D-062). A `connection.Hooks` that is the executor's `Sender`:
+    `HeldExecutions` first after every welcome (an empty list too);
+    `HeldExecutionsReply` → `Resume` (continue), `Cancel` (cancel), or
+    stop-and-forget (unknown: the execution is stopped, its worktree kept,
+    and once ended it is released without a report, so it is no longer
+    held); `ExecutionDispatch` → `Dispatch` → `ExecutionAccepted` /
+    `ExecutionRefused` with a typed reason; `ExecutionEventsAck` → `Ack`,
+    and `EndAcked` on `end_recorded`; `ExecutionCancel` → `Cancel`, with
+    `ErrRecovering` taken as accepted. Events and ends are sent only for an
+    execution resumed or dispatched on the current connection; a send the
+    queue refuses rewinds that execution to its acknowledged seq.
+    `ApprovalDecision` waits for A7. The daemon builds the executor at
+    start only with `RO_MANAGED_RUNS=on` (D-062), runs `ProbeRunUser`, and
+    stops every execution with `StopRevoked` on the exit-3 path (F11).
+    Verify: race-clean tests over a real connection to a fake control
+    plane: dispatch, events, acks, end; reconnect with continue, cancel and
+    unknown; a full queue; repeat dispatch; the revoke path.
+
 - [ ] **A5. Worker executor: workspace and ACP.**
   - A worktree and branch per execution.
   - An isolated agent config directory per execution (design §8).
