@@ -1,0 +1,279 @@
+package rundiff_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/proto"
+
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git/gittest"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/rundiff"
+)
+
+var quiet = slog.New(slog.NewTextHandler(io.Discard, nil))
+
+// repoWithBranch makes a repository whose branch ro/exec_t adds files,
+// each of size bytes of text, against main.
+func repoWithBranch(t *testing.T, files, size int) (repo, base string) {
+	t.Helper()
+	repo = gittest.NewRepo(t)
+	base = gittest.Run(t, repo, "rev-parse", "HEAD")
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/exec_t")
+	line := strings.Repeat("x", 63) + "\n"
+	for i := range files {
+		body := strings.Repeat(line, size/len(line))
+		if err := os.WriteFile(filepath.Join(repo, fmt.Sprintf("f%03d.txt", i)), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "work")
+	gittest.Run(t, repo, "checkout", "-q", "main")
+	return repo, base
+}
+
+func target(repo, base string) rundiff.Lookup {
+	return func(id string) (rundiff.Target, error) {
+		if id != "exec_t" {
+			return rundiff.Target{}, rundiff.ErrUnknown
+		}
+		return rundiff.Target{Repo: repo, Branch: "ro/exec_t", Base: base, Ended: true}, nil
+	}
+}
+
+// collector is a connection's send that keeps every message.
+type collector struct {
+	mu   sync.Mutex
+	msgs []*workerv1.WorkerMessage
+	last chan struct{}
+	full bool // refuse everything
+}
+
+func newCollector() *collector { return &collector{last: make(chan struct{}, 8)} }
+
+func (c *collector) send(m *workerv1.WorkerMessage) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.full {
+		return false
+	}
+	c.msgs = append(c.msgs, m)
+	if m.GetDiffReply().GetLast() {
+		c.last <- struct{}{}
+	}
+	return true
+}
+
+func (c *collector) wait(t *testing.T) []*workerv1.DiffReply {
+	t.Helper()
+	select {
+	case <-c.last:
+	case <-time.After(30 * time.Second):
+		t.Fatal("no last reply")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var out []*workerv1.DiffReply
+	for _, m := range c.msgs {
+		out = append(out, m.GetDiffReply())
+	}
+	c.msgs = nil
+	return out
+}
+
+func request(id, exec string, maxBytes uint64) *workerv1.ControlPlaneMessage {
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
+		DiffRequest: &workerv1.DiffRequest{RequestId: id, ExecutionId: exec, MaxBytes: maxBytes}}}
+}
+
+// joined checks the parts' order and sizes and returns their data.
+func joined(t *testing.T, parts []*workerv1.DiffReply) []byte {
+	t.Helper()
+	var data []byte
+	for i, p := range parts {
+		if p.GetPart() != uint32(i) || p.GetLast() != (i == len(parts)-1) || p.GetError() != nil {
+			t.Fatalf("part %d = index %d last %v error %v", i, p.GetPart(), p.GetLast(), p.GetError())
+		}
+		if n := proto.Size(&workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_DiffReply{DiffReply: p}}); n > workerws.MaxFilesPartBytes {
+			t.Fatalf("part %d is %d bytes, over %d", i, n, workerws.MaxFilesPartBytes)
+		}
+		data = append(data, p.GetData()...)
+	}
+	return data
+}
+
+func TestDiffIsSentWholeWithItsSummary(t *testing.T) {
+	repo, base := repoWithBranch(t, 3, 100<<10)
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	s.Connected(nil, c.send)
+	s.Handle(request("req_1", "exec_t", 0))
+	parts := c.wait(t)
+	data := joined(t, parts)
+
+	var want bytes.Buffer
+	sum, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/exec_t", &want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := parts[len(parts)-1]
+	got := last.GetSummary()
+	hash := sha256.Sum256(data)
+	if !bytes.Equal(data, want.Bytes()) || last.GetTruncated() || got.GetSha256() != hex.EncodeToString(hash[:]) ||
+		got.GetSha256() != sum.SHA256 || got.GetBytes() != uint64(len(data)) || got.GetFilesChanged() != 3 ||
+		got.GetBaseCommit() != base || got.GetHeadCommit() != sum.HeadCommit || got.GetBranch() != "ro/exec_t" {
+		t.Fatalf("summary %v, %d bytes, truncated %v", got, len(data), last.GetTruncated())
+	}
+	if len(parts) < 2 {
+		t.Fatalf("%d parts for %d bytes", len(parts), len(data))
+	}
+}
+
+// Over the cap: the parts carry the diff up to its last whole file within
+// the cap, marked truncated; the summary is still the whole diff's.
+func TestDiffIsTruncatedAtTheCap(t *testing.T) {
+	repo, base := repoWithBranch(t, 4, 20<<10)
+	full, err := git.Summarize(context.Background(), repo, base, "ro/exec_t")
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit := uint64(full.Bytes) * 5 / 8 // two and a half files
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	s.Connected(nil, c.send)
+	s.Handle(request("req_1", "exec_t", limit))
+	parts := c.wait(t)
+	data := joined(t, parts)
+	last := parts[len(parts)-1]
+	if !last.GetTruncated() || uint64(len(data)) > limit || last.GetSummary().GetSha256() != full.SHA256 ||
+		last.GetSummary().GetBytes() != uint64(full.Bytes) {
+		t.Fatalf("truncated %v, %d bytes of %d (cap %d), summary %v", last.GetTruncated(), len(data), full.Bytes, limit, last.GetSummary())
+	}
+	// Two whole files of four, and nothing of the third.
+	if n := strings.Count(string(data), "diff --git "); n != 2 || !strings.HasSuffix(string(data), "\n") {
+		t.Fatalf("the cut diff holds %d files", n)
+	}
+}
+
+func TestCut(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want int
+	}{
+		{"diff --git a/x b/x\n+1\ndiff --git a/y b/y\n+2", 22},
+		{"diff --git a/x b/x\n+1\n+2", 22},
+		{"no line break at all", 20},
+		{"", 0},
+	} {
+		if got := rundiff.Cut([]byte(tc.in)); got != tc.want {
+			t.Errorf("Cut(%q) = %d, want %d", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestDiffErrors(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	for _, tc := range []struct {
+		name   string
+		lookup rundiff.Lookup
+		exec   string
+		code   workerv1.DiffError_Code
+	}{
+		{"unknown", target(repo, base), "exec_other", workerv1.DiffError_CODE_UNKNOWN_EXECUTION},
+		{"running", func(string) (rundiff.Target, error) {
+			return rundiff.Target{Repo: repo, Branch: "ro/exec_t", Base: base}, nil
+		}, "exec_t", workerv1.DiffError_CODE_NOT_ENDED},
+		{"no workspace", func(string) (rundiff.Target, error) {
+			return rundiff.Target{Repo: repo, Ended: true}, nil
+		}, "exec_t", workerv1.DiffError_CODE_NO_BRANCH},
+		{"branch deleted", func(string) (rundiff.Target, error) {
+			return rundiff.Target{Repo: repo, Branch: "ro/exec_gone", Base: base, Ended: true}, nil
+		}, "exec_t", workerv1.DiffError_CODE_NO_BRANCH},
+		{"lookup failed", func(string) (rundiff.Target, error) {
+			return rundiff.Target{}, errors.New("disk on fire")
+		}, "exec_t", workerv1.DiffError_CODE_FAILED},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := rundiff.New(tc.lookup, quiet)
+			c := newCollector()
+			s.Connected(nil, c.send)
+			s.Handle(request("req_e", tc.exec, 0))
+			parts := c.wait(t)
+			if len(parts) != 1 || parts[0].GetError().GetCode() != tc.code || !parts[0].GetLast() || parts[0].GetRequestId() != "req_e" {
+				t.Fatalf("replies = %v, want one error %v", parts, tc.code)
+			}
+		})
+	}
+}
+
+// A full queue: the parts wait for room, and the diff ends with its
+// connection without sending more.
+func TestDiffWaitsForRoomAndEndsWithItsConnection(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	c.full = true
+	s.Connected(nil, c.send)
+	s.Handle(request("req_1", "exec_t", 0))
+	time.Sleep(200 * time.Millisecond)
+	c.mu.Lock()
+	c.full = false
+	c.mu.Unlock()
+	if parts := c.wait(t); len(joined(t, parts)) == 0 {
+		t.Fatal("no diff after the queue had room")
+	}
+
+	c.mu.Lock()
+	c.full = true
+	c.mu.Unlock()
+	s.Handle(request("req_2", "exec_t", 0))
+	time.Sleep(100 * time.Millisecond)
+	s.Disconnected()
+	done := make(chan struct{})
+	go func() { s.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a diff outlived its connection")
+	}
+}
+
+// At most MaxInFlight diffs at once: the next is answered busy.
+func TestDiffBusy(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	block := make(chan struct{})
+	lookup := func(id string) (rundiff.Target, error) {
+		if id == "exec_slow" {
+			<-block
+		}
+		return target(repo, base)(id)
+	}
+	s := rundiff.New(lookup, quiet)
+	c := newCollector()
+	s.Connected(nil, c.send)
+	for i := range rundiff.MaxInFlight {
+		s.Handle(request(fmt.Sprint("req_slow", i), "exec_slow", 0))
+	}
+	s.Handle(request("req_busy", "exec_t", 0))
+	parts := c.wait(t)
+	if len(parts) != 1 || parts[0].GetError().GetCode() != workerv1.DiffError_CODE_BUSY || parts[0].GetRequestId() != "req_busy" {
+		t.Fatalf("replies = %v, want busy", parts)
+	}
+	close(block)
+	s.Wait()
+}

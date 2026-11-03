@@ -1,0 +1,291 @@
+// Package rundiff answers the control plane's DiffRequest for an ended
+// execution (plan task A10, design §10): it computes the execution's
+// canonical diff (git.Diff) in the worker's own repository and streams it
+// back in DiffReply parts over the worker's connection.
+//
+// It follows the connections whose welcome lists managed_runs and
+// run_diffs (connection.Config.Diffs). Its parts go on the connection's
+// bulk queue, which the writer drains only when nothing else waits, so a
+// diff never holds up a heartbeat or terminal output. When the queue is
+// full a part waits for room: parts are never skipped, and a diff in
+// progress ends with its connection.
+//
+// A diff is computed whole before its first part goes out: git's output
+// is hashed to its end, so the last part carries the sha256 and size of
+// the whole diff, while at most the asked cap is kept in memory and sent.
+// At most MaxInFlight diffs are computed at once; another request is
+// answered CODE_BUSY.
+package rundiff
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
+)
+
+// Target is what a diff is computed from: an execution's repository (the
+// worker's own), its branch and its base commit, from its record.
+type Target struct {
+	Repo   string
+	Branch string
+	Base   string
+	// Ended: the execution has ended, so its branch holds its work.
+	Ended bool
+}
+
+// ErrUnknown is Lookup's error for an execution this worker has no record
+// of.
+var ErrUnknown = errors.New("unknown execution")
+
+// Lookup finds an execution's Target.
+type Lookup func(executionID string) (Target, error)
+
+const (
+	// MaxInFlight bounds the diffs computed at once.
+	MaxInFlight = 2
+	// Timeout bounds computing one diff and sending it.
+	Timeout = 5 * time.Minute
+	// maxRequestID bounds the request id echoed back.
+	maxRequestID = 128
+	// maxDetail bounds an error's detail, in bytes.
+	maxDetail = 1 << 10
+	// partOverhead is room in a part for everything but its data: the
+	// request id, the index, the flags and the last part's summary (two
+	// commit names, a branch, a sha256 and numbers), well under 1 KiB.
+	partOverhead = 2 << 10
+	// PartData is the most diff bytes in one part.
+	PartData = workerws.MaxFilesPartBytes - partOverhead
+	// retryEvery is how often a part the bulk queue refused is offered
+	// again.
+	retryEvery = 2 * time.Millisecond
+)
+
+// Server answers DiffRequest. New makes one.
+type Server struct {
+	lookup Lookup
+	log    *slog.Logger
+	// timeout bounds one diff; Timeout unless a test sets it.
+	timeout time.Duration
+
+	mu       sync.Mutex
+	send     func(*workerv1.WorkerMessage) bool
+	ctx      context.Context // the current connection's; cancelled when it ends
+	cancel   context.CancelFunc
+	inFlight int
+	wg       sync.WaitGroup
+}
+
+// New returns a Server that finds executions with lookup.
+func New(lookup Lookup, log *slog.Logger) *Server {
+	return &Server{lookup: lookup, log: log, timeout: Timeout}
+}
+
+// Connected starts following a connection.
+func (s *Server) Connected(_ []string, send func(*workerv1.WorkerMessage) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.send = send
+	s.ctx, s.cancel = context.WithCancel(context.Background())
+}
+
+// Disconnected ends the diffs in progress on the connection that ended.
+func (s *Server) Disconnected() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cancel != nil {
+		s.cancel()
+	}
+	s.send, s.ctx, s.cancel = nil, nil, nil
+}
+
+// Wait waits until no diff is in progress. For tests and shutdown.
+func (s *Server) Wait() { s.wg.Wait() }
+
+// Handle takes a DiffRequest. It never blocks: the diff is computed and
+// sent in its own goroutine.
+func (s *Server) Handle(msg *workerv1.ControlPlaneMessage) {
+	req := msg.GetDiffRequest()
+	if req == nil {
+		return
+	}
+	id := clean(req.GetRequestId(), maxRequestID)
+	s.mu.Lock()
+	send, ctx := s.send, s.ctx
+	if send == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.inFlight >= MaxInFlight {
+		s.mu.Unlock()
+		// One small reply: offered once, like any refusal.
+		send(errorReply(id, workerv1.DiffError_CODE_BUSY, "the worker is computing other diffs; try again shortly"))
+		return
+	}
+	s.inFlight++
+	s.wg.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.wg.Done()
+		defer func() {
+			s.mu.Lock()
+			s.inFlight--
+			s.mu.Unlock()
+		}()
+		s.serve(ctx, send, id, req)
+	}()
+}
+
+func (s *Server) serve(ctx context.Context, send func(*workerv1.WorkerMessage) bool, id string, req *workerv1.DiffRequest) {
+	ctx, cancel := context.WithTimeout(ctx, s.timeout)
+	defer cancel()
+	replies, code, err := s.compute(ctx, id, req)
+	if err != nil {
+		s.log.Info("diff request refused", slog.String("request_id", id), slog.String("execution_id", clean(req.GetExecutionId(), maxRequestID)),
+			slog.String("code", code.String()))
+		replies = []*workerv1.WorkerMessage{errorReply(id, code, err.Error())}
+	}
+	for _, r := range replies {
+		if !offer(ctx, send, r) {
+			s.log.Info("diff not sent: its connection ended or it timed out", slog.String("request_id", id))
+			return
+		}
+	}
+}
+
+// offer queues msg, waiting for room while ctx lasts.
+func offer(ctx context.Context, send func(*workerv1.WorkerMessage) bool, msg *workerv1.WorkerMessage) bool {
+	t := time.NewTicker(retryEvery)
+	defer t.Stop()
+	for !send(msg) {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+		}
+	}
+	return true
+}
+
+// compute makes the replies for req, or says why not.
+func (s *Server) compute(ctx context.Context, id string, req *workerv1.DiffRequest) ([]*workerv1.WorkerMessage, workerv1.DiffError_Code, error) {
+	t, err := s.lookup(req.GetExecutionId())
+	switch {
+	case errors.Is(err, ErrUnknown):
+		return nil, workerv1.DiffError_CODE_UNKNOWN_EXECUTION, errors.New("this worker has no record of the execution")
+	case err != nil:
+		return nil, workerv1.DiffError_CODE_FAILED, err
+	case !t.Ended:
+		return nil, workerv1.DiffError_CODE_NOT_ENDED, errors.New("the execution has not ended")
+	case t.Branch == "" || t.Base == "":
+		return nil, workerv1.DiffError_CODE_NO_BRANCH, errors.New("the execution has no branch: it ended before its workspace was made")
+	}
+	limit := int(min(req.GetMaxBytes(), workerws.MaxDiffBytes))
+	if limit == 0 {
+		limit = workerws.MaxDiffBytes
+	}
+	buf := &capped{max: limit}
+	sum, err := git.Diff(ctx, t.Repo, t.Base, "refs/heads/"+t.Branch, buf)
+	switch {
+	case errors.Is(err, git.ErrNoBranch):
+		return nil, workerv1.DiffError_CODE_NO_BRANCH, fmt.Errorf("the branch %s or its base is gone from the repository", t.Branch)
+	case ctx.Err() != nil:
+		return nil, workerv1.DiffError_CODE_FAILED, errors.New("computing the diff timed out")
+	case err != nil:
+		return nil, workerv1.DiffError_CODE_FAILED, err
+	}
+	data, truncated := buf.b.Bytes(), sum.Bytes > int64(limit)
+	if truncated {
+		data = data[:Cut(data)]
+	}
+	return Parts(id, data, &executionv1.DiffSummary{
+		BaseCommit: sum.BaseCommit, HeadCommit: sum.HeadCommit, Branch: clean(t.Branch, maxRequestID),
+		FilesChanged: uint32(min(sum.FilesChanged, 1<<31)), LinesAdded: uint64(max(sum.LinesAdded, 0)),
+		LinesDeleted: uint64(max(sum.LinesDeleted, 0)), Bytes: uint64(max(sum.Bytes, 0)), Sha256: sum.SHA256,
+	}, truncated), 0, nil
+}
+
+// Cut is where a diff cut at the cap ends, given the bytes up to the cap:
+// after the last whole file (before the last "diff --git " that starts a
+// line, past the first), else after the last line break, else at the cap.
+func Cut(data []byte) int {
+	if i := bytes.LastIndex(data, []byte("\ndiff --git ")); i > 0 {
+		return i + 1
+	}
+	if i := bytes.LastIndexByte(data, '\n'); i >= 0 {
+		return i + 1
+	}
+	return len(data)
+}
+
+// Parts splits data into DiffReply parts of at most PartData bytes each;
+// the last carries summary and truncated. No data is one last part.
+func Parts(id string, data []byte, summary *executionv1.DiffSummary, truncated bool) []*workerv1.WorkerMessage {
+	var out []*workerv1.WorkerMessage
+	for part := uint32(0); ; part++ {
+		n := min(len(data), PartData)
+		r := &workerv1.DiffReply{RequestId: id, Part: part, Data: data[:n]}
+		data = data[n:]
+		if len(data) == 0 {
+			r.Last, r.Summary, r.Truncated = true, summary, truncated
+		}
+		out = append(out, wrap(r))
+		if r.Last {
+			return out
+		}
+	}
+}
+
+func wrap(r *workerv1.DiffReply) *workerv1.WorkerMessage {
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_DiffReply{DiffReply: r}}
+}
+
+func errorReply(id string, code workerv1.DiffError_Code, detail string) *workerv1.WorkerMessage {
+	return wrap(&workerv1.DiffReply{RequestId: id, Last: true, Error: &workerv1.DiffError{Code: code, Detail: clean(detail, maxDetail)}})
+}
+
+// capped keeps the first max bytes written to it and drops the rest.
+type capped struct {
+	b   bytes.Buffer
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.max - c.b.Len(); room > 0 {
+		c.b.Write(p[:min(room, len(p))])
+	}
+	return len(p), nil
+}
+
+// clean makes s valid UTF-8 without control characters, at most n bytes,
+// as protobuf strings must be.
+func clean(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return utf8.RuneError
+		}
+		return r
+	}, strings.ToValidUTF8(s, string(utf8.RuneError)))
+	if len(s) <= n {
+		return s
+	}
+	s = s[:n]
+	for !utf8.ValidString(s) {
+		s = s[:len(s)-1]
+	}
+	return s
+}

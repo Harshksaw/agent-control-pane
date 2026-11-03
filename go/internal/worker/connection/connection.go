@@ -109,6 +109,11 @@ type Config struct {
 	// welcome lists home_agent. The hello should list home_agent exactly
 	// when this is set.
 	Home Hooks
+	// Diffs, if set, answers the control plane's DiffRequest for ended
+	// executions (plan task A10). It follows only the connections whose
+	// welcome lists both managed_runs and run_diffs. The hello should list
+	// run_diffs exactly when this is set, with managed_runs.
+	Diffs Hooks
 }
 
 // RestartHooks are Hooks that also hear when a WorkerRestartReply has been
@@ -136,10 +141,15 @@ type Hooks interface {
 // Queue sizes for the single writer. Control frames (heartbeats and session
 // announces) have their own small queue, which the writer always drains
 // first, so a backlog of terminal output can delay them by at most the one
-// frame being written.
+// frame being written. Bulk frames (run diff parts, plan task A10) have a
+// small queue of their own, which the writer drains only when neither of
+// the others has a frame waiting: their sender waits for room instead of
+// filling the data queue, so a 20 MiB diff never crowds out terminal
+// output, nor delays a heartbeat by more than the one frame being written.
 const (
 	outboundQueue = 256
 	controlQueue  = 16
+	bulkQueue     = 8
 )
 
 // unsentLimit is how many bytes of a connection's writes the kernel may hold
@@ -306,6 +316,7 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	// announces, out for everything else.
 	control := make(chan *workerv1.WorkerMessage, controlQueue)
 	out := make(chan *workerv1.WorkerMessage, outboundQueue)
+	bulk := make(chan *workerv1.WorkerMessage, bulkQueue)
 
 	// send enqueues msg, reporting whether it was accepted. A full queue means
 	// the connection cannot keep up; the caller decides what to drop. Never
@@ -313,8 +324,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	// terminal output that means stalling the agent itself.
 	send := func(msg *workerv1.WorkerMessage) bool {
 		q := out
-		if controlFrame(msg) {
+		switch {
+		case controlFrame(msg):
 			q = control
+		case bulkFrame(msg):
+			q = bulk
 		}
 		select {
 		case q <- msg:
@@ -336,15 +350,22 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	g.Go(func() error {
 		for {
 			var msg *workerv1.WorkerMessage
-			// Control frames first, whenever any are waiting.
+			// Control frames first, whenever any are waiting; bulk frames
+			// only when nothing else is.
 			select {
 			case msg = <-control:
 			default:
 				select {
-				case <-gctx.Done():
-					return gctx.Err()
 				case msg = <-control:
 				case msg = <-out:
+				default:
+					select {
+					case <-gctx.Done():
+						return gctx.Err()
+					case msg = <-control:
+					case msg = <-out:
+					case msg = <-bulk:
+					}
 				}
 			}
 			if err := workerws.Write(gctx, conn, msg); err != nil {
@@ -431,6 +452,17 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		home.Connected(welcome.GetFeatures(), send)
 		defer home.Disconnected()
 	}
+	// Diff requests flow only when the control plane listed managed_runs
+	// and run_diffs.
+	diffs := cfg.Diffs
+	if diffs != nil && (!slices.Contains(welcome.GetFeatures(), workerws.FeatureManagedRuns) ||
+		!slices.Contains(welcome.GetFeatures(), workerws.FeatureRunDiffs)) {
+		diffs = nil
+	}
+	if diffs != nil {
+		diffs.Connected(welcome.GetFeatures(), send)
+		defer diffs.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -481,6 +513,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				if restart != nil {
 					restart.Handle(&msg)
 				}
+			case *workerv1.ControlPlaneMessage_DiffRequest:
+				// Not an ack either. Unanswered without the feature.
+				if diffs != nil {
+					diffs.Handle(&msg)
+				}
 			case *workerv1.ControlPlaneMessage_HomeCommandResult:
 				// Not an ack either. Dropped without the feature.
 				if home != nil {
@@ -514,6 +551,13 @@ func controlFrame(msg *workerv1.WorkerMessage) bool {
 		return true
 	}
 	return false
+}
+
+// bulkFrame reports whether msg goes on the bulk queue, which the writer
+// drains only when the other two are empty: run diff parts (plan task A10).
+func bulkFrame(msg *workerv1.WorkerMessage) bool {
+	_, ok := msg.GetBody().(*workerv1.WorkerMessage_DiffReply)
+	return ok
 }
 
 func handshake(ctx context.Context, conn *websocket.Conn, hello *workerv1.WorkerHello) (*workerv1.WorkerWelcome, error) {
