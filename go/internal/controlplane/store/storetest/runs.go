@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"reflect"
 	"slices"
@@ -42,6 +43,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ApprovalDecidedOnlyByRunsAccount":   testApprovalDecider,
 	"ExecutionAndApprovalReadsByAccount": testRunReadsScoped,
 	"UnendedExecutionsOfAWorker":         testUnendedExecutions,
+	"ExecutionLockOrdersItsEvents":       testExecutionLockOrdersItsEvents,
 }
 
 const (
@@ -1076,5 +1078,70 @@ func testUnendedExecutions(t *testing.T, s store.Store) {
 	}
 	if _, ok := listed(other.exec.ID); !ok {
 		t.Error("another account's dispatched execution is not listed")
+	}
+}
+
+// testExecutionLockOrdersItsEvents: GetExecutionForUpdate holds off the
+// worker's events about the execution until the transaction ends, so an
+// event the control plane records under it (a cancel intent) is committed
+// before any worker event stored after it, and a reader paging the
+// timeline never has it appear behind its cursor (#156 M1).
+func testExecutionLockOrdersItsEvents(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	if err := s.InTx(ctx, func(tx store.Tx) error {
+		_, err := tx.GetExecutionForUpdate(ctx, ids.New(ids.Execution))
+		return err
+	}); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("an unknown execution: %v, want ErrNotFound", err)
+	}
+
+	locked, release := make(chan struct{}), make(chan struct{})
+	held := make(chan error, 1)
+	go func() {
+		held <- s.InTx(ctx, func(tx store.Tx) error {
+			e, err := tx.GetExecutionForUpdate(ctx, f.exec.ID)
+			if err != nil {
+				return err
+			}
+			if e.ID != f.exec.ID || e.State != execution.StateRunning {
+				return fmt.Errorf("locked %+v", e)
+			}
+			if err := tx.AppendEvents(ctx, events.New(events.ExecutionCancelRequested, events.SubjectExecution, f.exec.ID, t0,
+				map[string]any{"account_id": f.account.ID})); err != nil {
+				return err
+			}
+			close(locked)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-locked:
+	case err := <-held:
+		t.Fatalf("lock: %v", err)
+	}
+	ingested := make(chan error, 1)
+	go func() {
+		_, err := ingest(s, f.exec.ID, f.rep(accepting), toolEvent(f.exec.ID, 1, "v1"))
+		ingested <- err
+	}()
+	select {
+	case err := <-ingested:
+		close(release)
+		t.Fatalf("the worker's event was stored while the execution was locked (err %v)", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-ingested; err != nil {
+		t.Fatal(err)
+	}
+	evts := execEvents(t, s, f.exec.ID)
+	if len(evts) != 2 || evts[0].Type != events.ExecutionCancelRequested || evts[1].SubjectSeq != 1 {
+		t.Fatalf("timeline %v, want the cancel intent, then seq 1", evts)
 	}
 }

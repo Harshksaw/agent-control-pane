@@ -191,6 +191,11 @@ func (t *tx) writeExecution(ctx context.Context, e execution.Execution) error {
 		e.ReceivedLate, e.IntegrityErrors))
 }
 
+// GetExecutionForUpdate implements store.Tx.
+func (t *tx) GetExecutionForUpdate(ctx context.Context, id string) (execution.Execution, error) {
+	return t.lockExecution(ctx, id)
+}
+
 func (t *tx) lockExecution(ctx context.Context, id string) (execution.Execution, error) {
 	return one(scanExecution, "lock execution")(t.Query(ctx, `SELECT `+execCols+` FROM executions WHERE id = $1 FOR UPDATE`, id))
 }

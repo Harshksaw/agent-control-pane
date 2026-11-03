@@ -673,6 +673,37 @@ func TestDecideAnApproval(t *testing.T) {
 
 // Another account's run and approval request answer 404 on every route,
 // exactly like unknown ones, and nothing is recorded or sent for them.
+// Creating a run on another account's worker is a 404 whatever that
+// worker's connection offers: ownership is checked before the connection,
+// so B learns nothing of A's worker (offline, without managed runs, without
+// the run user), and nothing is stored or sent.
+func TestCreateOnAnotherAccountsWorker(t *testing.T) {
+	r := newRunsEnv(t)
+	b, bID := r.addAccount(t, "second@example.com")
+	for name, offer := range map[string]connOffer{
+		"connected":            {connected: true, managed: true, runUser: true},
+		"offline":              {},
+		"without managed runs": {connected: true},
+		"without the run user": {connected: true, managed: true},
+	} {
+		aWorker := r.openWorker(t, r.ownerID)
+		r.runConn.set(aWorker, offer)
+		var p problemJSON
+		if code := r.call(b, "POST", "/api/v1/runs", r.createBody(aWorker), &p); code != 404 || p.Code != "not_found" ||
+			p.Detail != "no worker with that id" {
+			t.Errorf("%s: B creating on A's worker = %d %+v, want 404 not_found", name, code, p)
+		}
+		if sent := r.runConn.take(aWorker); len(sent) != 0 {
+			t.Errorf("%s: %d messages sent to A's worker", name, len(sent))
+		}
+	}
+	for _, acct := range []string{r.ownerID, bID} {
+		if runs, err := r.st.ListAgentRuns(context.Background(), acct); err != nil || len(runs) != 0 {
+			t.Errorf("account %s has runs %+v, %v; want none", acct, runs, err)
+		}
+	}
+}
+
 func TestAnotherAccountsRunsAreHidden(t *testing.T) {
 	r := newRunsEnv(t)
 	b, _ := r.addAccount(t, "second@example.com")
