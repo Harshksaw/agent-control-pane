@@ -177,9 +177,12 @@ type EndReport struct {
 	LastSeq uint64    `json:"last_seq"`
 	EndedAt time.Time `json:"ended_at"`
 
-	// Recovery marks the one end report a restarted worker instance may
-	// send for an execution an earlier instance accepted (failure model
+	// Recovery marks the end a restarted worker instance determined
+	// itself for an execution an earlier instance accepted (failure model
 	// F4, F12). It is set only for an end verified on the same machine.
+	// The other recovery end report, the end the accepting instance had
+	// recorded, is relayed unchanged: the connection marks it recovery
+	// when it sends it from another instance (runbridge).
 	Recovery bool `json:"recovery,omitempty"`
 
 	// TODO(A10): the diff summary (base and head commits, files, lines,

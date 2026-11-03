@@ -993,10 +993,19 @@ export type ExecutionEnded = Message<"orchestrator.execution.v1.ExecutionEnded">
 
   /**
    * Sent by a restarted instance of the worker for an execution an earlier
-   * instance accepted: the recovery end report (failure model F4, F12). The
-   * worker sends at most one per execution, only for an end it verified on
-   * the accepting machine. The control plane decides whether to accept it;
-   * the gateway routes it like any other report from the current connection.
+   * instance accepted: the recovery end report (failure model F4, F12). It
+   * is one of:
+   *   (a) an end the restarted instance determined itself and verified on
+   *       the accepting machine (it stopped the scope, found
+   *       Result=timeout, or saw a new boot); an end it cannot verify is
+   *       never reported;
+   *   (b) the end the accepting instance had recorded before it stopped,
+   *       relayed unchanged, termination included (unverified too): that
+   *       instance's own report, which the control plane reads like any
+   *       other.
+   * The worker sends at most one end per execution this way. The control
+   * plane decides whether to accept it; the gateway routes it like any
+   * other report from the current connection.
    *
    * @generated from field: bool recovery = 11;
    */
