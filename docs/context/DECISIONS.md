@@ -1747,8 +1747,8 @@ From #158 (A10) and its challenge, as revised in #159.
 - an environment built from an allowlist (PATH, HOME, TMPDIR and fixed values);
 - no system or global config, `-c` overrides for hooks, fsmonitor, pager, external diff and every output-shaping key, and every output option on the command line, including `--full-index`;
 - the empty tree as the attribute source, and no replace refs;
-- a repository with rules in `info/attributes` is refused;
-- files over 1 MiB show as binary, and on Linux git runs under a 2 GiB address-space limit;
+- the diff runs in an empty, worker-owned bare repository whose only link to the source is `objects/info/alternates`; base and head are resolved once in the source with hardened `rev-parse` and passed as object ids, so the source's config, `info/attributes`, replace refs and hooks are never read;
+- files over 1 MiB show as binary; on Linux each diff git runs under a 1 GiB address-space limit set before exec, and at most two diff git processes run per worker, review requests and end-of-run summaries alike (a summary waits at most 2 minutes for a slot, then records the head without a sha256);
 - with the same git, the same commits give the same bytes. A git upgrade can change them and show `diff_changed`.
 
 **End report.** It records the summary: base, head, files, lines, bytes, sha256. If the fetch back failed it records the base alone; if the summary failed it records the head without a sha256. Both show as `unrecorded`, never as a match.
@@ -1757,6 +1757,6 @@ From #158 (A10) and its challenge, as revised in #159.
 - The worker sends at most 20 MiB, cut without breaking a hunk, in 48 KiB parts on a bulk queue below terminal output.
 - A `DiffRequest` with `cancel` stops a diff.
 
-**Control plane and API.** The control plane joins the parts in memory and never stores them. Each diff holds a per-worker slot (two) and a share of a 64 MiB global budget until its response is written, under a write deadline; over that it answers `503 busy`. It answers `GET /api/v1/runs/{id}/diff` as a `text/x-diff` attachment under `Content-Security-Policy: sandbox`, with `X-RO-Diff-*` headers. A diff whose sha256 or head differs from the recorded one is `409 diff_changed` unless `allow_changed=true`.
+**Control plane and API.** The control plane joins the parts in memory and never stores them. Each diff holds a per-worker slot (two), a per-account slot (two) and a share of a 64 MiB global budget sized from its recorded bytes plus slack (grown as parts arrive, up to the cap) until its response is written, under a write deadline; over that it answers `503 busy`. It answers `GET /api/v1/runs/{id}/diff` as a `text/x-diff` attachment under `Content-Security-Policy: sandbox`, with `X-RO-Diff-*` headers. A diff whose sha256 or head differs from the recorded one is `409 diff_changed` unless `allow_changed=true`.
 
 **Rules out:** storing diffs on the control plane; running git in an agent-controlled clone, to commit or to look; committing on the agent's behalf; a JSON-wrapped diff; and showing a changed diff as the run's.
