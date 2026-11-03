@@ -471,7 +471,7 @@ func TestAdapterAgentsCarrySettingsHandling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(claude.SessionMeta["claudeCode"]) != `{"options":{"settingSources":["user"]}}` || len(claude.RefuseRepoPaths) != 0 {
+	if string(claude.SessionMeta["claudeCode"]) != `{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}` || len(claude.RefuseRepoPaths) != 0 {
 		t.Fatalf("claude-code: meta %s, refuse %v", claude.SessionMeta["claudeCode"], claude.RefuseRepoPaths)
 	}
 	codex, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: "ask"})

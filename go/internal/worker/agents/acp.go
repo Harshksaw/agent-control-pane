@@ -52,11 +52,15 @@ func KnownPolicy(name string) bool {
 // _meta.claudeCode.options to the Claude Agent SDK over its own defaults,
 // and settingSources ["user"] loads only the user's settings, which here
 // are the execution's own CLAUDE_CONFIG_DIR holding nothing but the
-// sign-in (design §8). Checked in claude-agent-acp 0.90.0's source
-// (dist/acp-agent.js: settingSources ["user", "project", "local"], then
-// ...userProvidedOptions); not yet with a real prompt (plan task A0). The
-// adapter still reads the project's settings for its own mode and model
-// lists; the pinned mode is set and checked after session/new.
+// sign-in (design §8). allowDangerouslySkipPermissions false also takes
+// bypassPermissions out of the session's modes. Checked against
+// claude-agent-acp 0.90.0 on 3 Nov without a prompt (no model quota):
+// session/new with this _meta starts the Claude CLI with
+// --setting-sources=user and without --allow-dangerously-skip-permissions,
+// and without it with --setting-sources=user,project,local. Not yet with a
+// real prompt (plan task A0). The adapter still reads the project's
+// settings for its own mode and model lists; the pinned mode is set and
+// checked after session/new.
 func (claudeCode) ACP(string) ACP {
 	return ACP{
 		Prog:         "npx",
@@ -68,8 +72,9 @@ func (claudeCode) ACP(string) ACP {
 }
 
 // ClaudeSessionMeta is the _meta claude-agent-acp's session/new gets: the
-// SDK's setting sources limited to the user's own (see claudeCode.ACP).
-const ClaudeSessionMeta = `{"claudeCode":{"options":{"settingSources":["user"]}}}`
+// SDK's setting sources limited to the user's own, and no bypass mode (see
+// claudeCode.ACP).
+const ClaudeSessionMeta = `{"claudeCode":{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}}`
 
 // CodexSettingsPaths are the repository paths Codex would read as its own
 // project configuration (config.toml, rules). codex-acp has no option that

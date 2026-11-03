@@ -181,9 +181,13 @@ Milestones, in order of payoff:
     recovery end, or ends with its whole timeline stored
     (`Tx.CloseApprovalRequests`, contract case on both stores).
   - Agent settings: claude-code gets session/new `_meta`
-    `settingSources: ["user"]`, so the repository's `.claude/settings*.json`
-    are not loaded (from claude-agent-acp 0.90.0's source; A0 still to
-    confirm with a real prompt); codex has no such option, so a base ref
+    `settingSources: ["user"]` and `allowDangerouslySkipPermissions:
+    false`, so the repository's `.claude/settings*.json` are not loaded
+    and there is no bypass mode (checked 3 Nov without a prompt: the
+    adapter then starts the Claude CLI with `--setting-sources=user` and
+    no `--allow-dangerously-skip-permissions`, against
+    `user,project,local` without it; A0 still to confirm with a real
+    prompt); codex has no such option, so a base ref
     carrying `.codex/` is refused (`REASON_AGENT_SETTINGS`); OpenCode has
     no ACP adapter here.
   - Tests: `executor/approvals_test.go`, `runbridge/approvals_test.go`
