@@ -130,7 +130,7 @@ func TestRunRefusesAnUnknownAdapter(t *testing.T) {
 		ControlPlaneURL: srv.URL, WorkerID: ids.New(ids.Worker), StateDir: t.TempDir(),
 	}
 	cfg.Session.Agent = "no-such-agent"
-	cfg.Session.TmuxSession = "ro-main"
+	cfg.Session.TmuxSession = "ro-test-" + ids.New(ids.Worker) // never a real session on the machine
 	cfg.Session.WorkspaceDir = t.TempDir()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -147,7 +147,7 @@ func TestRunRefusesAnUnknownAdapter(t *testing.T) {
 func TestRunRefusesAMissingWorkspace(t *testing.T) {
 	cfg := daemon.Config{ControlPlaneURL: "http://127.0.0.1:1", WorkerID: ids.New(ids.Worker), StateDir: t.TempDir()}
 	cfg.Session.Agent = "claude-code"
-	cfg.Session.TmuxSession = "ro-main"
+	cfg.Session.TmuxSession = "ro-test-" + ids.New(ids.Worker) // never a real session on the machine
 	err := daemon.Run(context.Background(), cfg, quietLog())
 	if err == nil || !strings.Contains(err.Error(), "RO_WORKSPACE_DIR") {
 		t.Fatalf("err = %v, want a refusal naming RO_WORKSPACE_DIR", err)

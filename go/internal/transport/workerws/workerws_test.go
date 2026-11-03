@@ -234,15 +234,22 @@ func TestRegisterHeartbeatAndGracefulShutdown(t *testing.T) {
 	}
 }
 
-func TestUnsupportedProtocolIsPermanent(t *testing.T) {
+// A protocol version the control plane does not speak is refused every
+// time, and the worker keeps retrying at its longest backoff instead of
+// exiting (review A4-2): Run ends only at shutdown, and opens no session.
+func TestUnsupportedProtocolIsRetried(t *testing.T) {
 	srv, svc := controlPlane(t)
 	h := hello(ids.New(ids.Worker))
 	h.SupportedProtocolVersions = []string{"orchestrator.worker.v99"}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	err := connection.Run(ctx, connection.Config{ControlPlaneURL: srv.URL, Secret: svc.join(t, h.WorkerId), Hello: h, Log: quiet})
-	if !errors.Is(err, connection.ErrRejected) {
-		t.Fatalf("err = %v, want ErrRejected", err)
+	err := connection.Run(ctx, connection.Config{ControlPlaneURL: srv.URL, Secret: svc.join(t, h.WorkerId), Hello: h, Log: quiet,
+		MinBackoff: time.Millisecond, MaxBackoff: 50 * time.Millisecond})
+	if err != nil {
+		t.Fatalf("Run = %v, want nil at shutdown", err)
+	}
+	if v := view(t, svc, h.WorkerId); v.Session != nil {
+		t.Fatalf("a refused hello opened session %+v", v.Session)
 	}
 }
 

@@ -84,6 +84,10 @@ func (SessionRole) EnumDescriptor() ([]byte, []int) {
 	return file_orchestrator_worker_v1_worker_proto_rawDescGZIP(), []int{0}
 }
 
+// A worker stops only for REASON_UNAUTHORIZED (or an HTTP 401 before the
+// hello). Every other reason, including one a worker does not know yet,
+// is retried: a new reason meant to stop workers must not be added, since
+// workers already deployed would retry it.
 type WorkerRejected_Reason int32
 
 const (
@@ -94,11 +98,11 @@ const (
 	// belongs to. The worker must not retry with the same identity.
 	WorkerRejected_REASON_UNAUTHORIZED WorkerRejected_Reason = 3
 	// Another instance of this worker (a different instance_id) holds the
-	// worker's live connection. Retryable: the worker retries with its
-	// normal backoff and gets in once that connection ends, at once after a
-	// clean goodbye, or after the heartbeat timeout if the other instance
-	// crashed or is cut off. The hello opened no session and replaced
-	// nothing.
+	// worker's live connection. Retryable: the worker retries every few
+	// seconds for about a minute, then with its normal backoff, and gets in
+	// once that connection ends, at once after a clean goodbye, or after the
+	// heartbeat timeout if the other instance crashed or is cut off. The
+	// hello opened no session and replaced nothing.
 	WorkerRejected_REASON_ANOTHER_INSTANCE_CONNECTED WorkerRejected_Reason = 4
 )
 
