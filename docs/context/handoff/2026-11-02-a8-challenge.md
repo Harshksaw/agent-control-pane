@@ -106,3 +106,27 @@ Give a verdict, PASS or FAIL. FAIL means any HIGH or MEDIUM finding. Then
 list the findings ranked HIGH, MEDIUM, LOW, NIT. Give each one a
 `file:line`, a concrete failure scenario and a fix direction. Keep it brief,
 with no praise. Post it as a comment on PR #155.
+
+## Added 3 Nov: what #155's description leaves out
+
+#155 merged (06:31Z, `4c66383`) before this challenge ran, so findings
+become follow-up PRs. The builder reported three gaps the PR body does not
+state:
+
+- **No end-to-end run uses the run user.** The e2e tests cover host
+  isolation with the mock agent and process-group containment only; a real
+  `ro-run` run is untested at this level.
+- **The e2e "worker restarted mid-run" case is the relayed end** (D-064
+  case b: the old process shut down while partitioned and recorded its
+  end). With host isolation a recovery end after a hard crash is silent
+  (CB5), so the new-boot verified end (case a) is covered only by the runs
+  unit tests and #154's tests.
+- **`lost` is timed from the control plane's acceptance, not the worker's
+  start.** The 5-minute grace covers the gap (a slow clone, say); the
+  guarantee depends on it.
+
+Also known and in the plan's A8 note: approval re-send and closing
+pending approvals (A7); F11 (revoking a worker records no cancel intents);
+D-060's "revisit in A8" (removing a worker with an unended run still
+answers `409`). Refusing identical repeated ends is caught only by the
+domain and store-contract tests, not the runs unit tests.
