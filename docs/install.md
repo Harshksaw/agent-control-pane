@@ -68,6 +68,17 @@ joins `ro-runs` only when its session starts again: reboot, or restart its
 user manager as the command says, which ends the agents in its tabs.
 Interactive tabs and the Home tab still run as the worker's user, as before.
 
+**What the run user keeps out, and what it does not.** A run cannot read
+`ro-agent`'s home, the worker's key, your git, SSH or `gh` credentials, or
+your terminals, and it cannot escape a stop. It can still use the network
+(and so send its own provider token anywhere), read files any user can
+read, and read other runs on the same worker. Your interactive tabs and
+the Home tab are not behind it at all: an agent there can do whatever
+`ro-agent` can, the worker's key included. Without the run user (on macOS,
+or installed without root and never set up), the machine gets no
+supervised runs of real agents. The full list is in
+[What this does not protect you from](architecture/failure-model.md#what-this-does-not-protect-you-from).
+
 Running the command again on a machine that already has a worker is fine: it
 stops the worker, joins again, and starts it.
 
@@ -550,6 +561,15 @@ To uninstall it from the machine:
 systemctl --user disable --now ro-worker
 rm ~/.config/systemd/user/ro-worker.service ~/.local/bin/ro ~/.local/bin/ro-worker
 rm -r ~/.config/remote-orchestrator          # its key and settings
+```
+
+If the installer set up the run user, remove it as root too (with
+`ro-agent`, or the worker's user, as `<user>`):
+
+```sh
+rm /etc/sudoers.d/ro-run-<user>
+rm -r /var/lib/remote-orchestrator/runs
+userdel ro-run && groupdel ro-runs
 ```
 
 Without the dashboard's button, the API does the same:

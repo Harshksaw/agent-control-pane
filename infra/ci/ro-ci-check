@@ -99,6 +99,11 @@ typescript)
 	task lint:web
 	say "task test:web"
 	task test:web
+	# The browser tests (test:web:ui) are newer than some branches still open.
+	if grep -q '^  test:web:ui:' Taskfile.yml; then
+		say "task test:web:ui"
+		task test:web:ui
+	fi
 	;;
 python)
 	say "uv sync"

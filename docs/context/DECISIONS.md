@@ -1559,3 +1559,26 @@ host is the owner's call, so a merge alone does not do it.
 **Rules out:** services in `sudo`/`docker`/`adm`; backups through
 `docker exec`; a deploy that switches users by itself. Not done here: a
 build user apart from `ubuntu`.
+
+## D-062 · 2026-11-02 · Workers keep supervised runs off until they are turned on
+
+Plan task A4 wires the executor to the worker's connection: it is built
+at start, the run user's self-check runs, and the hello can list
+`managed_runs` and `isolation_run_user`. Until approvals (A7) and the
+real-prompt run (A0, the provider sign-in copied per run) exist, a real
+agent's run would deny every tool call and find no sign-in.
+
+- **`RO_MANAGED_RUNS=on` turns supervised runs on** for a worker; the
+  default is off. Off, the worker builds no executor, runs no probe
+  (`systemd-run`, `sudo -n -u ro-run`) and lists neither feature, exactly
+  as today.
+- **On, an executor that cannot be built is logged and left off;** the
+  worker still serves its terminals. A failed run-user self-check leaves
+  the executor without the run user (host isolation, mock agent only).
+- The default flips to on, by a new decision, when A0 and A7 are done.
+
+**Why:** building the executor has side effects at every start (recovery
+of old records, systemd and sudo probes) on every worker, for a feature
+no control plane can use yet (A8 is not on `main`).
+**Rules out:** advertising `managed_runs` from every worker before runs can
+succeed; a control-plane switch for it (the worker decides what it offers).
