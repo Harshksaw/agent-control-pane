@@ -36,6 +36,7 @@ class WorkerMessage(_message.Message):
     USAGE_REPORT_FIELD_NUMBER: _ClassVar[int]
     WORKER_RESTART_REPLY_FIELD_NUMBER: _ClassVar[int]
     HOME_COMMAND_FIELD_NUMBER: _ClassVar[int]
+    DIFF_REPLY_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -55,7 +56,8 @@ class WorkerMessage(_message.Message):
     usage_report: UsageReport
     worker_restart_reply: WorkerRestartReply
     home_command: HomeCommand
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ...) -> None: ...
+    diff_reply: DiffReply
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ..., diff_reply: _Optional[_Union[DiffReply, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -77,6 +79,7 @@ class ControlPlaneMessage(_message.Message):
     UPDATE_COMMAND_FIELD_NUMBER: _ClassVar[int]
     WORKER_RESTART_FIELD_NUMBER: _ClassVar[int]
     HOME_COMMAND_RESULT_FIELD_NUMBER: _ClassVar[int]
+    DIFF_REQUEST_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -95,7 +98,8 @@ class ControlPlaneMessage(_message.Message):
     update_command: UpdateCommand
     worker_restart: WorkerRestart
     home_command_result: HomeCommandResult
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ...) -> None: ...
+    diff_request: DiffRequest
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ..., diff_request: _Optional[_Union[DiffRequest, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -755,3 +759,53 @@ class HomeCommandResult(_message.Message):
     detail: str
     session_id: str
     def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[HomeCommandResult.State, str]] = ..., reason: _Optional[str] = ..., detail: _Optional[str] = ..., session_id: _Optional[str] = ...) -> None: ...
+
+class DiffRequest(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    EXECUTION_ID_FIELD_NUMBER: _ClassVar[int]
+    MAX_BYTES_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    execution_id: str
+    max_bytes: int
+    def __init__(self, request_id: _Optional[str] = ..., execution_id: _Optional[str] = ..., max_bytes: _Optional[int] = ...) -> None: ...
+
+class DiffReply(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    PART_FIELD_NUMBER: _ClassVar[int]
+    LAST_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    SUMMARY_FIELD_NUMBER: _ClassVar[int]
+    TRUNCATED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    part: int
+    last: bool
+    data: bytes
+    summary: _execution_pb2.DiffSummary
+    truncated: bool
+    error: DiffError
+    def __init__(self, request_id: _Optional[str] = ..., part: _Optional[int] = ..., last: _Optional[bool] = ..., data: _Optional[bytes] = ..., summary: _Optional[_Union[_execution_pb2.DiffSummary, _Mapping]] = ..., truncated: _Optional[bool] = ..., error: _Optional[_Union[DiffError, _Mapping]] = ...) -> None: ...
+
+class DiffError(_message.Message):
+    __slots__ = ()
+    class Code(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        CODE_UNSPECIFIED: _ClassVar[DiffError.Code]
+        CODE_UNKNOWN_EXECUTION: _ClassVar[DiffError.Code]
+        CODE_NOT_ENDED: _ClassVar[DiffError.Code]
+        CODE_NO_BRANCH: _ClassVar[DiffError.Code]
+        CODE_BUSY: _ClassVar[DiffError.Code]
+        CODE_FAILED: _ClassVar[DiffError.Code]
+    CODE_UNSPECIFIED: DiffError.Code
+    CODE_UNKNOWN_EXECUTION: DiffError.Code
+    CODE_NOT_ENDED: DiffError.Code
+    CODE_NO_BRANCH: DiffError.Code
+    CODE_BUSY: DiffError.Code
+    CODE_FAILED: DiffError.Code
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    code: DiffError.Code
+    detail: str
+    def __init__(self, code: _Optional[_Union[DiffError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...

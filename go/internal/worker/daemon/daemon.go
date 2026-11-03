@@ -37,6 +37,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/projects"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/pty"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/rundiff"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/session"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/slots"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/update"
@@ -358,6 +359,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			Features: helloFeatures(can{
 				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
+				runDiffs: runDiffs(cfg.Executions) != nil,
 			}),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
@@ -388,6 +390,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	}
 	if fileBrowser != nil {
 		connCfg.Files = fileBrowser // never a nil *files.Service in the interface
+	}
+	if d := runDiffs(cfg.Executions); d != nil {
+		connCfg.Diffs = d
 	}
 	if updates != nil {
 		connCfg.Updates = updates
@@ -522,7 +527,16 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 // can is what this worker can do beyond its terminals and usage, as its
 // hello lists it.
 type can struct {
-	managedRuns, runUser, fileBrowser, updateControl, restart, home bool
+	managedRuns, runUser, fileBrowser, updateControl, restart, home, runDiffs bool
+}
+
+// runDiffs is the executor's run diffs (plan task A10), or nil without
+// supervised runs.
+func runDiffs(h connection.Hooks) *rundiff.Server {
+	if d, ok := h.(interface{ Diffs() *rundiff.Server }); ok {
+		return d.Diffs()
+	}
+	return nil
 }
 
 // runsAsRunUser reports whether the executor can run agents as the run user
@@ -535,7 +549,8 @@ func runsAsRunUser(h connection.Hooks) bool {
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
 // cannot run them, isolation_run_user with it once the run user's
-// self-check passed (D-049), file_browser only with the folders it may show,
+// self-check passed (D-049), run_diffs with it when the executor answers
+// diff requests (A10), file_browser only with the folders it may show,
 // update_control and auto_update_setting only with a binary it can replace
 // (D-056, D-057), worker_restart only where main can re-exec it (D-057),
 // home_agent only with the Home socket listening (D-046), and usage always:
@@ -546,6 +561,9 @@ func helloFeatures(c can) []string {
 		features = append(features, workerws.FeatureManagedRuns)
 		if c.runUser {
 			features = append(features, workerws.FeatureIsolationRunUser)
+		}
+		if c.runDiffs {
+			features = append(features, workerws.FeatureRunDiffs)
 		}
 	}
 	if c.fileBrowser {

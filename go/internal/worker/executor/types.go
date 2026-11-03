@@ -187,8 +187,25 @@ type EndReport struct {
 	// record from another machine reports nothing.
 	Recovery bool `json:"recovery,omitempty"`
 
-	// TODO(A10): the diff summary (base and head commits, files, lines,
-	// bytes, sha256) of what the worktree holds.
+	// Diff summarizes the branch against BaseCommit once the execution's
+	// work is on it (plan task A10): after the run user's clone was
+	// fetched back, or a host worktree's leftover work committed. Nil
+	// when there is no branch, or git could not summarize it.
+	Diff *DiffSummary `json:"diff,omitempty"`
+}
+
+// DiffSummary is the canonical diff of an execution's branch against its
+// base commit (git.Diff), as the end report has it: the review page gets
+// the same bytes on request, and their sha256 says whether the branch
+// moved since.
+type DiffSummary struct {
+	BaseCommit   string `json:"base_commit"`
+	HeadCommit   string `json:"head_commit"`
+	FilesChanged int    `json:"files_changed"`
+	LinesAdded   int64  `json:"lines_added"`
+	LinesDeleted int64  `json:"lines_deleted"`
+	Bytes        int64  `json:"bytes"`
+	SHA256       string `json:"sha256"`
 }
 
 // Reply answers a dispatch.

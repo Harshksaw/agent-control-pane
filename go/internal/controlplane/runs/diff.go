@@ -1,0 +1,373 @@
+package runs
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"google.golang.org/protobuf/proto"
+
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
+	"github.com/Harshksaw/agent-control-pane/go/internal/platform/ids"
+	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
+)
+
+// Run diffs (plan task A10, design §10): pull-through, never stored. On
+// request the control plane asks the run's worker for its execution's
+// canonical diff, joins the worker's DiffReply parts in memory, checks the
+// bytes against the sha256 the end report recorded, and hands them to the
+// reader. Nothing of a diff is written anywhere, nor logged: logs carry
+// request and run ids and error codes.
+
+// Errors from Diff, besides store.ErrNotFound (no such run, or another
+// account's) and ErrWorkerOffline.
+var (
+	// ErrNoDiff: the run has not ended, or ended without a branch (it
+	// failed before its workspace was made), so there is no diff yet.
+	ErrNoDiff = errors.New("the run has no diff: it has not ended, or ended before its workspace was made")
+	// ErrDiffNotSupported: the worker is connected but does not serve run
+	// diffs: it is older than this control plane.
+	ErrDiffNotSupported = errors.New("the worker does not serve run diffs; update it")
+	// ErrDiffBusy: as many diffs as allowed are in flight to this worker,
+	// or the worker is computing as many as it allows.
+	ErrDiffBusy = errors.New("too many diffs requested from this worker at once; try again shortly")
+	// ErrDiffGone: the worker no longer has the execution's record, or its
+	// branch or base commit is gone from the repository.
+	ErrDiffGone = errors.New("the worker no longer has this run's branch")
+	// ErrDiffTimeout: the worker did not send the whole diff in time.
+	ErrDiffTimeout = errors.New("the worker did not send the diff in time")
+	// ErrDiffBadReply: the worker's parts were out of order, too large, or
+	// did not match their own summary.
+	ErrDiffBadReply = errors.New("the worker's diff was malformed")
+	// ErrDiffFailed: the worker could not compute the diff.
+	ErrDiffFailed = errors.New("the worker could not compute the diff")
+)
+
+// DiffCheck is how a diff compares with the sha256 its run's end report
+// recorded.
+type DiffCheck string
+
+const (
+	// DiffMatches: the bytes are the recorded diff.
+	DiffMatches DiffCheck = "matches"
+	// DiffChanged: the branch moved since the run ended (or something
+	// rewrote it): these bytes are not what the run recorded.
+	DiffChanged DiffCheck = "changed"
+	// DiffUnrecorded: the end report recorded no sha256 (the worker could
+	// not summarize the branch then), so there is nothing to compare.
+	DiffUnrecorded DiffCheck = "unrecorded"
+)
+
+// Diff is one run's diff as its worker sent it now.
+type Diff struct {
+	// Data is the canonical diff, or its start when Truncated.
+	Data []byte
+	// Summary is the whole diff's, from the worker: its sha256 and bytes
+	// are those of the whole diff even when Truncated, and HeadCommit is
+	// the branch's commit now.
+	Summary   execution.DiffSummary
+	Truncated bool
+	// Recorded is the end report's summary.
+	Recorded execution.DiffSummary
+	Check    DiffCheck
+}
+
+// DiffConns reaches workers' connections for diffs: *gateway.Registry.
+type DiffConns interface {
+	RunDiffs(workerID string) (connected, supported bool)
+	SendConn(workerID string, msg *workerv1.ControlPlaneMessage) (gateway.ConnID, error)
+}
+
+// DiffConfig tunes Diffs. Zero fields take the defaults.
+type DiffConfig struct {
+	// MaxBytes is the most diff bytes asked of a worker: design §10's
+	// cap, workerws.MaxDiffBytes (20 MiB), which is also the most a
+	// worker sends.
+	MaxBytes int
+	// Timeout bounds one diff, from the request to its last part. Default
+	// 2 minutes.
+	Timeout time.Duration
+	// MaxInFlight bounds one worker's diffs at once. Default 2, which is
+	// also what a worker computes at once.
+	MaxInFlight int
+}
+
+// diffPartRoom is what a part may carry besides its data: the request id,
+// index, flags and the last part's summary.
+const diffPartRoom = 4 << 10
+
+// Diffs relays run diffs. It is the gateway's DiffsHandler.
+type Diffs struct {
+	runs  *Service
+	conns DiffConns
+	cfg   DiffConfig
+	log   *slog.Logger
+
+	mu       sync.Mutex
+	calls    map[string]*diffCall // request id -> call
+	inFlight map[string]int       // worker id -> calls
+}
+
+type diffCall struct {
+	workerID string
+	conn     gateway.ConnID
+	maxBytes int
+	parts    uint32
+	size     int // the parts' proto.Size
+	data     []byte
+	last     *workerv1.DiffReply
+	err      error
+	done     chan struct{}
+	finished bool
+}
+
+// NewDiffs returns the relay over runs' records and conns.
+func NewDiffs(runs *Service, conns DiffConns, cfg DiffConfig, log *slog.Logger) *Diffs {
+	if cfg.MaxBytes <= 0 || cfg.MaxBytes > workerws.MaxDiffBytes {
+		cfg.MaxBytes = workerws.MaxDiffBytes
+	}
+	if cfg.Timeout <= 0 {
+		cfg.Timeout = 2 * time.Minute
+	}
+	if cfg.MaxInFlight <= 0 {
+		cfg.MaxInFlight = 2
+	}
+	return &Diffs{runs: runs, conns: conns, cfg: cfg, log: log, calls: map[string]*diffCall{}, inFlight: map[string]int{}}
+}
+
+// Diff fetches the diff of one of the account's runs from its worker.
+func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error) {
+	v, err := d.runs.Get(ctx, runID, accountID)
+	if err != nil {
+		return Diff{}, err
+	}
+	e := v.Execution
+	if e.ID == "" || e.EndedAt == nil || e.Diff == nil || e.Diff.BaseCommit == "" {
+		return Diff{}, ErrNoDiff
+	}
+	recorded := *e.Diff
+	switch connected, supported := d.conns.RunDiffs(e.WorkerID); {
+	case !connected:
+		return Diff{}, ErrWorkerOffline
+	case !supported:
+		return Diff{}, ErrDiffNotSupported
+	}
+
+	id := ids.New(ids.DiffRequest)
+	c := &diffCall{workerID: e.WorkerID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{})}
+	d.mu.Lock()
+	if d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight {
+		d.mu.Unlock()
+		return Diff{}, ErrDiffBusy
+	}
+	d.calls[id] = c
+	d.inFlight[e.WorkerID]++
+	// Sent under the lock, so no part is matched before the call knows the
+	// connection it went on. SendConn never blocks.
+	conn, err := d.conns.SendConn(e.WorkerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
+		DiffRequest: &workerv1.DiffRequest{RequestId: id, ExecutionId: e.ID, MaxBytes: uint64(d.cfg.MaxBytes)},
+	}})
+	c.conn = conn
+	d.mu.Unlock()
+	defer d.forget(id)
+	if err != nil {
+		switch {
+		case errors.Is(err, gateway.ErrWorkerOffline):
+			return Diff{}, ErrWorkerOffline
+		case errors.Is(err, gateway.ErrFeatureNotNegotiated):
+			return Diff{}, ErrDiffNotSupported
+		case errors.Is(err, gateway.ErrQueueFull):
+			return Diff{}, ErrDiffBusy
+		}
+		return Diff{}, err
+	}
+
+	timer := time.NewTimer(d.cfg.Timeout)
+	defer timer.Stop()
+	select {
+	case <-c.done:
+	case <-timer.C:
+		d.finish(c, ErrDiffTimeout)
+	case <-ctx.Done():
+		d.finish(c, ctx.Err())
+	}
+	d.mu.Lock()
+	data, last, err := c.data, c.last, c.err
+	d.mu.Unlock()
+	if err != nil {
+		d.log.Info("run diff failed", slog.String("request_id", id), slog.String("run_id", runID), slog.String("error", diffErrorCode(err)))
+		return Diff{}, err
+	}
+	return d.check(data, last, recorded)
+}
+
+// check reads the last part's summary and compares the diff with the
+// recorded one. An untruncated diff's bytes are hashed here and must match
+// the worker's own summary; a truncated one's summary is the worker's
+// word for the whole diff.
+func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.DiffSummary) (Diff, error) {
+	s := last.GetSummary()
+	if s == nil {
+		return Diff{}, fmt.Errorf("%w: no summary", ErrDiffBadReply)
+	}
+	out := Diff{
+		Data: data, Truncated: last.GetTruncated(), Recorded: recorded,
+		Summary: execution.DiffSummary{
+			BaseCommit: s.GetBaseCommit(), HeadCommit: s.GetHeadCommit(), FilesChanged: int(s.GetFilesChanged()),
+			LinesAdded: int(min(s.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(s.GetLinesDeleted(), 1<<31)),
+			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(),
+		},
+	}
+	sum := sha256.Sum256(data)
+	switch {
+	case out.Truncated && (uint64(len(data)) >= s.GetBytes() || len(data) > d.cfg.MaxBytes):
+		return Diff{}, fmt.Errorf("%w: a truncated diff of %d bytes from %d", ErrDiffBadReply, len(data), s.GetBytes())
+	case !out.Truncated && (uint64(len(data)) != s.GetBytes() || hex.EncodeToString(sum[:]) != s.GetSha256()):
+		return Diff{}, fmt.Errorf("%w: the bytes do not match their summary", ErrDiffBadReply)
+	case out.Summary.BaseCommit != recorded.BaseCommit:
+		return Diff{}, fmt.Errorf("%w: the diff is against %s, not the run's base %s", ErrDiffBadReply, out.Summary.BaseCommit, recorded.BaseCommit)
+	}
+	switch {
+	case recorded.SHA256 == "":
+		out.Check = DiffUnrecorded
+	case recorded.SHA256 == out.Summary.SHA256 && recorded.HeadCommit == out.Summary.HeadCommit:
+		out.Check = DiffMatches
+	default:
+		out.Check = DiffChanged
+	}
+	return out, nil
+}
+
+// FromWorker takes one part that arrived on connection conn. Parts are
+// matched by connection and request id: one for a call that is unknown,
+// finished, or sent on another connection (or to another worker) is
+// dropped.
+func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID string, reply *workerv1.DiffReply) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.calls[reply.GetRequestId()]
+	if !ok || c.conn != conn || c.workerID != workerID || c.finished {
+		d.log.Debug("dropping a diff part for no waiting request", slog.String("request_id", reply.GetRequestId()))
+		return
+	}
+	if e := reply.GetError(); e != nil {
+		d.finishLocked(c, diffWorkerError(e))
+		return
+	}
+	if reply.GetPart() != c.parts {
+		d.finishLocked(c, fmt.Errorf("%w: part %d where %d was next", ErrDiffBadReply, reply.GetPart(), c.parts))
+		return
+	}
+	// Everything kept is counted, so a worker cannot hold memory with
+	// parts that carry little data.
+	c.size += max(proto.Size(reply), 1)
+	c.parts++
+	if len(c.data)+len(reply.GetData()) > c.maxBytes || c.size > c.maxBytes+int(c.parts)*diffPartRoom {
+		d.finishLocked(c, fmt.Errorf("%w: more than the %d bytes asked", ErrDiffBadReply, c.maxBytes))
+		return
+	}
+	c.data = append(c.data, reply.GetData()...)
+	if reply.GetLast() {
+		c.last = reply
+		d.finishLocked(c, nil)
+	}
+}
+
+// ConnGone fails the calls sent on a connection that ended: as offline when
+// nothing had arrived, as timed out when the parts stopped part-way.
+func (d *Diffs) ConnGone(_ context.Context, conn gateway.ConnID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, c := range d.calls {
+		if c.conn != conn || c.finished {
+			continue
+		}
+		if c.parts == 0 {
+			d.finishLocked(c, ErrWorkerOffline)
+		} else {
+			d.finishLocked(c, ErrDiffTimeout)
+		}
+	}
+}
+
+func (d *Diffs) finish(c *diffCall, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.finishLocked(c, err)
+}
+
+func (d *Diffs) finishLocked(c *diffCall, err error) {
+	if c.finished {
+		return
+	}
+	c.finished, c.err = true, err
+	if err != nil {
+		c.data = nil
+	}
+	close(c.done)
+}
+
+func (d *Diffs) forget(id string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	c, ok := d.calls[id]
+	if !ok {
+		return
+	}
+	delete(d.calls, id)
+	if d.inFlight[c.workerID]--; d.inFlight[c.workerID] <= 0 {
+		delete(d.inFlight, c.workerID)
+	}
+}
+
+// diffWorkerError turns the worker's refusal into one of the errors above,
+// with its detail, shortened and without control characters.
+func diffWorkerError(e *workerv1.DiffError) error {
+	var base error
+	switch e.GetCode() {
+	case workerv1.DiffError_CODE_UNKNOWN_EXECUTION, workerv1.DiffError_CODE_NO_BRANCH:
+		base = ErrDiffGone
+	case workerv1.DiffError_CODE_NOT_ENDED:
+		base = ErrNoDiff
+	case workerv1.DiffError_CODE_BUSY:
+		base = ErrDiffBusy
+	default:
+		base = ErrDiffFailed
+	}
+	detail := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return -1
+		}
+		return r
+	}, e.GetDetail())
+	if r := []rune(detail); len(r) > 300 {
+		detail = string(r[:300]) + "…"
+	}
+	if detail == "" {
+		return base
+	}
+	return fmt.Errorf("%w: %s", base, detail)
+}
+
+// diffErrorCode names err for logs, without its detail, which may name
+// paths.
+func diffErrorCode(err error) string {
+	for _, known := range []error{
+		ErrWorkerOffline, ErrDiffNotSupported, ErrDiffBusy, ErrDiffGone, ErrNoDiff, ErrDiffTimeout, ErrDiffBadReply,
+		ErrDiffFailed, context.Canceled, context.DeadlineExceeded,
+	} {
+		if errors.Is(err, known) {
+			return known.Error()
+		}
+	}
+	return "other"
+}

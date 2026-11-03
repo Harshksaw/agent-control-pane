@@ -48,6 +48,7 @@ import (
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/rundiff"
 )
 
 // DefaultRetry is how long after the connection's queue refused a send the
@@ -89,6 +90,9 @@ type Bridge struct {
 	streams map[string]*stream
 	// timers are the current connection's pending retries, by key.
 	timers map[string]*timer
+
+	diffsOnce sync.Once
+	diffs     *rundiff.Server
 
 	// The work queue: what the control plane sent, and retries, applied
 	// in order by run.
@@ -177,6 +181,30 @@ func (b *Bridge) Executor() *executor.Executor { return b.ex }
 // RunUser reports whether executions can run as the run user: the hello
 // lists isolation_run_user then.
 func (b *Bridge) RunUser() bool { return b.ex.RunUser() }
+
+// Diffs is the connection's Hooks for run diffs (plan task A10), over the
+// executor's records; one per bridge. The hello lists run_diffs with it.
+func (b *Bridge) Diffs() *rundiff.Server {
+	b.diffsOnce.Do(func() { b.diffs = rundiff.New(b.DiffTarget, b.log) })
+	return b.diffs
+}
+
+// DiffTarget finds an execution's repository, branch and base in its
+// record. An execution only another machine's record holds is unknown,
+// as it is to every other method.
+func (b *Bridge) DiffTarget(executionID string) (rundiff.Target, error) {
+	rec, err := b.ex.Record(executionID)
+	if errors.Is(err, executor.ErrUnknownExecution) {
+		return rundiff.Target{}, rundiff.ErrUnknown
+	}
+	if err != nil {
+		return rundiff.Target{}, err
+	}
+	return rundiff.Target{
+		Repo: rec.Dispatch.Workspace.RepoPath, Branch: rec.Branch, Base: rec.BaseCommit,
+		Ended: rec.State == executor.StateEnded,
+	}, nil
+}
 
 // Busy reports whether an execution has not ended yet. A self-update and a
 // restart wait for it.

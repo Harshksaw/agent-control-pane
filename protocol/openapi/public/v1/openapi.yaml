@@ -1140,6 +1140,117 @@ paths:
               schema: { $ref: "#/components/schemas/RunEventPage" }
         "400": { $ref: "#/components/responses/RunsBadQuery" }
         "404": { $ref: "#/components/responses/RunNotFound" }
+  /api/v1/runs/{id}/diff:
+    get:
+      operationId: getRunDiff
+      summary: The run's diff, pulled from its worker. Never stored.
+      description: |
+        The control plane asks the run's worker for the diff of the run's
+        branch against its base commit, relays it, and keeps nothing (plan
+        task A10, design §10): the diff lives on the worker, so an offline
+        worker means no diff, while the run's diff summary still stands.
+
+        The body is the canonical unified diff as git wrote it
+        (`git diff --full-index -M`, a/ and b/ prefixes, 3 lines of
+        context, no external diff, textconv or attribute of anyone's), for
+        a parser such as react-diff-view's parseDiff. Its bytes are any
+        bytes, as the files hold them, not necessarily UTF-8: decode them
+        for display only, and hash the bytes themselves. Renames show as
+        rename from / rename to, mode changes as old mode / new mode, and a
+        binary file as "Binary files a/x and b/y differ" without its
+        content. What the agent left uncommitted, untracked files included,
+        was committed onto the branch when the run ended; files the
+        branch's .gitignore ignores are not in it.
+
+        A diff longer than the cap (20 MiB) is cut after its last whole
+        file within the cap (else its last whole line) and
+        X-RO-Diff-Truncated is true; the summary headers still describe
+        the whole diff.
+
+        The diff is compared with the summary the run recorded when it
+        ended (Execution.diff). If the branch changed since, the answer is
+        409 diff_changed, naming both, unless allow_changed=true asks for
+        the diff as it is now, which then answers 200 with
+        X-RO-Diff-Check changed: show it as changed, never as the run's.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^arun_[0-9a-z]{26}$" }
+        - name: allow_changed
+          in: query
+          description: true answers a diff that changed since the run ended, marked changed, instead of 409 diff_changed.
+          schema: { type: boolean, default: false }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "200":
+          description: The diff
+          headers:
+            X-RO-Diff-Check:
+              description: |
+                matches: these are the bytes the run recorded. changed: the
+                branch changed since the run ended (only with
+                allow_changed=true). unrecorded: the run recorded no sha256
+                to compare with.
+              required: true
+              schema: { type: string, enum: [matches, changed, unrecorded] }
+            X-RO-Diff-Truncated:
+              description: true when the body is only the start of the diff.
+              required: true
+              schema: { type: boolean }
+            X-RO-Diff-Base-Commit:
+              required: true
+              schema: { type: string }
+            X-RO-Diff-Head-Commit:
+              description: The branch's commit now.
+              required: true
+              schema: { type: string }
+            X-RO-Diff-Sha256:
+              description: Hex SHA-256 of the whole diff; of the body itself unless truncated.
+              required: true
+              schema: { type: string }
+            X-RO-Diff-Bytes:
+              description: Size of the whole diff; of the body itself unless truncated.
+              required: true
+              schema: { type: integer, minimum: 0 }
+            X-RO-Diff-Files-Changed:
+              required: true
+              schema: { type: integer, minimum: 0 }
+            X-RO-Diff-Lines-Added:
+              required: true
+              schema: { type: integer, minimum: 0 }
+            X-RO-Diff-Lines-Deleted:
+              required: true
+              schema: { type: integer, minimum: 0 }
+          content:
+            text/x-diff:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/RunsBadQuery" }
+        "404": { $ref: "#/components/responses/RunNotFound" }
+        "409":
+          description: |
+            code is one of: no_diff (the run has not ended, or ended before
+            its workspace was made), worker_offline (the run's worker is not
+            connected: its diff stays on it), not_supported (the worker
+            predates run diffs; update it), busy (too many diffs from this
+            worker at once; try again), diff_gone (the worker no longer has
+            the run's branch or base), diff_changed (the branch changed since
+            the run ended; detail names the recorded and the current head
+            and sha256, and the X-RO-Diff-* headers describe the current
+            diff).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "502":
+          description: code worker_error. The worker could not compute the diff, or sent one that did not match its own summary.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "504":
+          description: code worker_timeout. The worker did not send the whole diff within 2 minutes.
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /api/v1/runs/{id}/cancel:
     post:
       operationId: cancelRun
@@ -2251,6 +2362,11 @@ components:
         output_tokens: { type: integer, minimum: 0 }
     DiffSummary:
       type: object
+      description: |
+        The run's branch against its base when the run ended: the
+        canonical diff GET /api/v1/runs/{id}/diff returns, summarized. Work
+        the agent left uncommitted counts: it was committed onto the branch
+        at the end.
       required: [base_commit, head_commit, files_changed, lines_added, lines_deleted, bytes, sha256]
       properties:
         base_commit: { type: string }

@@ -825,6 +825,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/runs/{id}/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The run's diff, pulled from its worker. Never stored.
+         * @description The control plane asks the run's worker for the diff of the run's
+         *     branch against its base commit, relays it, and keeps nothing (plan
+         *     task A10, design §10): the diff lives on the worker, so an offline
+         *     worker means no diff, while the run's diff summary still stands.
+         *
+         *     The body is the canonical unified diff as git wrote it
+         *     (`git diff --full-index -M`, a/ and b/ prefixes, 3 lines of
+         *     context, no external diff, textconv or attribute of anyone's), for
+         *     a parser such as react-diff-view's parseDiff. Its bytes are any
+         *     bytes, as the files hold them, not necessarily UTF-8: decode them
+         *     for display only, and hash the bytes themselves. Renames show as
+         *     rename from / rename to, mode changes as old mode / new mode, and a
+         *     binary file as "Binary files a/x and b/y differ" without its
+         *     content. What the agent left uncommitted, untracked files included,
+         *     was committed onto the branch when the run ended; files the
+         *     branch's .gitignore ignores are not in it.
+         *
+         *     A diff longer than the cap (20 MiB) is cut after its last whole
+         *     file within the cap (else its last whole line) and
+         *     X-RO-Diff-Truncated is true; the summary headers still describe
+         *     the whole diff.
+         *
+         *     The diff is compared with the summary the run recorded when it
+         *     ended (Execution.diff). If the branch changed since, the answer is
+         *     409 diff_changed, naming both, unless allow_changed=true asks for
+         *     the diff as it is now, which then answers 200 with
+         *     X-RO-Diff-Check changed: show it as changed, never as the run's.
+         */
+        get: operations["getRunDiff"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/runs/{id}/cancel": {
         parameters: {
             query?: never;
@@ -1635,6 +1681,12 @@ export interface components {
             input_tokens: number;
             output_tokens: number;
         };
+        /**
+         * @description The run's branch against its base when the run ended: the
+         *     canonical diff GET /api/v1/runs/{id}/diff returns, summarized. Work
+         *     the agent left uncommitted counts: it was committed onto the branch
+         *     at the end.
+         */
         DiffSummary: {
             base_commit: string;
             head_commit: string;
@@ -3372,6 +3424,90 @@ export interface operations {
             400: components["responses"]["RunsBadQuery"];
             401: components["responses"]["Unauthorized"];
             404: components["responses"]["RunNotFound"];
+        };
+    };
+    getRunDiff: {
+        parameters: {
+            query?: {
+                /** @description true answers a diff that changed since the run ended, marked changed, instead of 409 diff_changed. */
+                allow_changed?: boolean;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The diff */
+            200: {
+                headers: {
+                    /**
+                     * @description matches: these are the bytes the run recorded. changed: the
+                     *     branch changed since the run ended (only with
+                     *     allow_changed=true). unrecorded: the run recorded no sha256
+                     *     to compare with.
+                     */
+                    "X-RO-Diff-Check": "matches" | "changed" | "unrecorded";
+                    /** @description true when the body is only the start of the diff. */
+                    "X-RO-Diff-Truncated": boolean;
+                    "X-RO-Diff-Base-Commit": string;
+                    /** @description The branch's commit now. */
+                    "X-RO-Diff-Head-Commit": string;
+                    /** @description Hex SHA-256 of the whole diff; of the body itself unless truncated. */
+                    "X-RO-Diff-Sha256": string;
+                    /** @description Size of the whole diff; of the body itself unless truncated. */
+                    "X-RO-Diff-Bytes": number;
+                    "X-RO-Diff-Files-Changed": number;
+                    "X-RO-Diff-Lines-Added": number;
+                    "X-RO-Diff-Lines-Deleted": number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/x-diff": string;
+                };
+            };
+            400: components["responses"]["RunsBadQuery"];
+            401: components["responses"]["Unauthorized"];
+            404: components["responses"]["RunNotFound"];
+            /**
+             * @description code is one of: no_diff (the run has not ended, or ended before
+             *     its workspace was made), worker_offline (the run's worker is not
+             *     connected: its diff stays on it), not_supported (the worker
+             *     predates run diffs; update it), busy (too many diffs from this
+             *     worker at once; try again), diff_gone (the worker no longer has
+             *     the run's branch or base), diff_changed (the branch changed since
+             *     the run ended; detail names the recorded and the current head
+             *     and sha256, and the X-RO-Diff-* headers describe the current
+             *     diff).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code worker_error. The worker could not compute the diff, or sent one that did not match its own summary. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description code worker_timeout. The worker did not send the whole diff within 2 minutes. */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     cancelRun: {

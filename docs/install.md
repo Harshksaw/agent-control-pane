@@ -573,6 +573,7 @@ a browser must come from the dashboard's origin. The full contract is
 | `GET /api/v1/runs` | Your runs, newest first; `?state=`, `?worker_id=`, `?limit=` (50, at most 200), and `?cursor=` with the last page's `next_cursor` |
 | `GET /api/v1/runs/<run id>` | One run: its state, outcome and stop reason, isolation and its label, its execution (branch, termination, usage, diff summary, whether the worker was heard from lately) and its approval requests |
 | `GET /api/v1/runs/<run id>/events` | Its timeline, oldest first, a page at a time (`?cursor=`, `?limit=`). A `gap` stands for events the worker had to drop; `unknown` is an event of a kind this control plane does not know |
+| `GET /api/v1/runs/<run id>/diff` | Once it has ended: what it changed, as a unified diff (`text/x-diff`), fetched from the worker when you ask and never stored on the control plane. What the agent left uncommitted, new files included, is committed onto the run's branch when it ends; files its `.gitignore` ignores are not. Binary files are marked, not shown; a diff over 20 MiB is cut (`X-RO-Diff-Truncated: true`). The `X-RO-Diff-*` headers carry its summary. If the branch changed since the run ended it answers `409 diff_changed`; add `?allow_changed=true` to see it as it is now. An offline worker answers `409 worker_offline`: the diff lives on the worker |
 | `POST /api/v1/runs/<run id>/cancel` | Ask it to stop. Safe to repeat. The run shows `stopping` until the worker reports the end |
 | `POST /api/v1/approvals/<approval id>` | `{"decision": "allow_once"}` or `{"decision": "deny"}` for a pending request in the run's `approvals`. The worker applies it only if the request is still pending; its answer is what the run records. If the worker is offline it gets your answer when it is back. Only your first answer counts: a different one afterwards is refused (`409 already_decided`). An answer that reaches the worker after the expiry shows as `too_late` in the timeline |
 
@@ -589,8 +590,8 @@ the same as one that does not exist. Creating a run is refused with a code
 when the worker is offline (`worker_offline`), does not take runs
 (`not_supported`: turn `RO_MANAGED_RUNS` on), or has no run user for a
 real agent (`isolation_unavailable`). Not yet there: idempotent create (a
-retried POST makes a second run), a list of pending approvals across runs,
-and the diff itself.
+retried POST makes a second run) and a list of pending approvals across
+runs.
 
 ## When something fails
 

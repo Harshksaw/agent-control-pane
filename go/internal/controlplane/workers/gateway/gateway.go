@@ -140,6 +140,18 @@ type FilesHandler interface {
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
+// DiffsHandler receives a worker's run diff parts (plan task A10). The
+// gateway calls it only for the worker's current connection, and only when
+// that connection negotiated managed_runs and run_diffs. Called from the
+// connection's read loop; it must not block.
+type DiffsHandler interface {
+	// FromWorker takes a part that arrived on connection conn.
+	FromWorker(ctx context.Context, conn ConnID, workerID string, reply *workerv1.DiffReply)
+	// ConnGone runs once for a connection that negotiated run_diffs, when a
+	// newer connection retires it or, failing that, when it ends.
+	ConnGone(ctx context.Context, conn ConnID)
+}
+
 // UpdatesHandler receives a worker's update status (D-056) and its answers
 // to Restart worker (D-057). The gateway calls it only for the worker's
 // current connection, and only when that connection negotiated
@@ -177,6 +189,7 @@ type Handler struct {
 	sessions       SessionHandler
 	executions     ExecutionHandler
 	files          FilesHandler
+	diffs          DiffsHandler
 	updates        UpdatesHandler
 	usage          UsageHandler
 	sessionTimeout time.Duration
@@ -196,6 +209,14 @@ func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTi
 // h serves any connection.
 func (h *Handler) WithFiles(f FilesHandler) *Handler {
 	h.files = f
+	return h
+}
+
+// WithDiffs makes h relay run diffs: with WithExecutions, its welcome lists
+// run_diffs, and diff parts from a worker that listed managed_runs and
+// run_diffs too go to d. Call it before h serves any connection.
+func (h *Handler) WithDiffs(d DiffsHandler) *Handler {
+	h.diffs = d
 	return h
 }
 
@@ -344,6 +365,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	// The run user rides on managed runs (D-049): a worker lists it once its
 	// self-check passed.
 	out.runUser = out.managedRuns && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureIsolationRunUser)
+	// So do run diffs (plan task A10).
+	out.runDiffs = out.managedRuns && h.diffs != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureRunDiffs)
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
@@ -385,6 +408,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.executions != nil {
 		features = append(features, workerws.FeatureManagedRuns)
+		if h.diffs != nil {
+			features = append(features, workerws.FeatureRunDiffs)
+		}
 	}
 	if h.files != nil {
 		features = append(features, workerws.FeatureFileBrowser)
@@ -444,6 +470,16 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.files.ConnGone(goneCtx, out.id)
 	})
 
+	// Run diffs hear this connection go once, like the file browser.
+	diffsGone := sync.OnceFunc(func() {
+		if h.diffs == nil || !out.runDiffs {
+			return
+		}
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.diffs.ConnGone(goneCtx, out.id)
+	})
+
 	// Update control hears this connection go once, like the file browser.
 	updatesGone := sync.OnceFunc(func() {
 		if h.updates == nil || (!out.updates && !out.restart) {
@@ -465,6 +501,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 			// the close handshake, which waits seconds for a worker that
 			// stopped reading.
 			filesGone()
+			diffsGone()
 			updatesGone()
 			log.Info("worker connection replaced by a newer one; closing")
 			_ = conn.Close(workerws.CloseSessionEnded, "superseded by a newer connection")
@@ -505,6 +542,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		}
 	})
 	filesGone()
+	diffsGone()
 	updatesGone()
 	h.closeSession(log, welcome.SessionID, reason)
 }
@@ -606,6 +644,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_DiffReply:
+			wd.Kick()
+			if h.diffs == nil || !out.runDiffs {
+				log.Debug("ignoring a diff reply on a connection without run_diffs")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.diffs.FromWorker(ctx, out.id, workerID, b.DiffReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_UsageReport:

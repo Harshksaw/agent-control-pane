@@ -635,6 +635,71 @@ describe("supervised runs (A9)", () => {
     ]);
   });
 
+  it("reads a run's diff as bytes and text, with its summary headers", async () => {
+    const diff = "diff --git a/x b/x\n+caf\u00e9\n";
+    const seen: { url: string; accept: string | null }[] = [];
+    const f: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), accept: new Headers(init?.headers).get("accept") });
+      return new Response(new TextEncoder().encode(diff), {
+        status: 200,
+        headers: {
+          "content-type": "text/x-diff",
+          "x-ro-diff-check": "changed",
+          "x-ro-diff-truncated": "false",
+          "x-ro-diff-base-commit": "abc",
+          "x-ro-diff-head-commit": "def",
+          "x-ro-diff-sha256": "00ff",
+          "x-ro-diff-bytes": "27",
+          "x-ro-diff-files-changed": "1",
+          "x-ro-diff-lines-added": "1",
+          "x-ro-diff-lines-deleted": "0",
+        },
+      });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    const got = await client.getRunDiff("arun_a/b", { allowChanged: true });
+    expect(got.text).toBe(diff);
+    expect(got.bytes.length).toBe(new TextEncoder().encode(diff).length);
+    expect({ ...got, bytes: undefined, text: undefined }).toEqual({
+      bytes: undefined,
+      text: undefined,
+      check: "changed",
+      truncated: false,
+      baseCommit: "abc",
+      headCommit: "def",
+      sha256: "00ff",
+      size: 27,
+      filesChanged: 1,
+      linesAdded: 1,
+      linesDeleted: 0,
+    });
+    await client.getRunDiff("arun_a");
+    expect(seen).toEqual([
+      {
+        url: "/api/v1/runs/arun_a%2Fb/diff?allow_changed=true",
+        accept: "text/x-diff, application/problem+json",
+      },
+      { url: "/api/v1/runs/arun_a/diff", accept: "text/x-diff, application/problem+json" },
+    ]);
+  });
+
+  it("surfaces a changed diff as a problem", async () => {
+    const { client } = recording(
+      409,
+      {
+        type: "about:blank",
+        title: "Conflict",
+        status: 409,
+        code: "diff_changed",
+        detail: "moved",
+      },
+      "application/problem+json",
+    );
+    const err = await client.getRunDiff("arun_a").catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("diff_changed");
+  });
+
   it("surfaces the problem code of a refused create", async () => {
     const { client } = recording(
       409,

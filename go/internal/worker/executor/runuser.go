@@ -387,6 +387,9 @@ func (e *Executor) collect(ctx context.Context, x *execution, end *EndReport) {
 	ctx, cancel := context.WithTimeout(ctx, collectTimeout)
 	defer cancel()
 	if _, err := os.Lstat(dirs.repo); err == nil && rec.Branch != "" {
+		if err := r.snapshot(ctx, dirs, x.id); err != nil {
+			e.log.Warn("cannot commit the work left in the run's clone", "execution_id", x.id, "err", err)
+		}
 		if _, err := git.FetchBack(ctx, rec.Dispatch.Workspace.RepoPath, dirs.repo, rec.Branch, r.uploadPack()); err != nil {
 			e.log.Warn("cannot fetch the run's branch back: keeping its clone", "execution_id", x.id, "clone", dirs.repo, "err", err)
 			if err := r.as(ctx, "", "rm", "-rf", "--", dirs.home, dirs.tmp, dirs.config); err != nil {
@@ -399,6 +402,32 @@ func (e *Executor) collect(ctx context.Context, x *execution, end *EndReport) {
 	if err := r.remove(ctx, dirs); err != nil {
 		e.log.Warn("cannot remove a run's folder", "execution_id", x.id, "run_dir", dirs.dir, "err", err)
 	}
+}
+
+// snapshot commits what the agent left uncommitted in its clone, untracked
+// files included and ignored ones not, as the run user (plan task A10):
+// only commits come back with the fetch. git runs there with the agent's
+// own rights, so whatever the agent configured in its clone runs with
+// those only (S9). The commit lands on whatever the clone's HEAD is; only
+// the run's branch is fetched back, so leftovers on another branch, or a
+// detached HEAD, do not come back.
+func (r *RunUser) snapshot(ctx context.Context, dirs runDirs, executionID string) error {
+	add, staged, commit := git.SnapshotArgs(executionID)
+	run := func(args []string) error {
+		return r.as(ctx, dirs.home, append([]string{r.Git, "-C", dirs.repo}, args...)...)
+	}
+	if err := run(add); err != nil {
+		return err
+	}
+	err := run(staged)
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+		return nil // nothing left uncommitted
+	case !errors.As(err, &ee) || ee.ExitCode() != 1:
+		return err
+	}
+	return run(commit)
 }
 
 // remove deletes the run's folder: as the run user, whose files the agent
