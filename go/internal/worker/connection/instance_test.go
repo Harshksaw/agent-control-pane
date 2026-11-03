@@ -88,6 +88,7 @@ func baseConfig(url string) connection.Config {
 		Log:             slog.New(slog.NewTextHandler(io.Discard, nil)),
 		MinBackoff:      10 * time.Millisecond,
 		MaxBackoff:      50 * time.Millisecond,
+		InstanceRetry:   20 * time.Millisecond,
 	}
 }
 
@@ -109,6 +110,78 @@ func TestAnotherInstanceRefusalIsRetried(t *testing.T) {
 	}
 	if n := hellos.Load(); n != 4 {
 		t.Fatalf("sent %d hellos, want 3 refused and 1 welcomed", n)
+	}
+}
+
+// The retry after another instance's refusal does not grow with the
+// backoff (review A4-1): with a 10 s backoff cap, ten refusals in a row are
+// still retried within a couple of seconds.
+func TestAnotherInstanceRetryDoesNotGrow(t *testing.T) {
+	srv, hellos := featureControlPlane(t, 10, testFeatures)
+	hooks := newRecordingHooks()
+	cfg := baseConfig(srv.URL)
+	cfg.Session = hooks
+	cfg.MaxBackoff = 10 * time.Second
+	done := runUntilDone(t, cfg)
+
+	select {
+	case <-hooks.connected:
+	case err := <-done:
+		t.Fatalf("Run returned %v after the refusals, want it to keep retrying", err)
+	case <-time.After(3 * time.Second):
+		t.Fatalf("not connected after %d hellos: the retry grew with the backoff", hellos.Load())
+	}
+}
+
+// rejectingControlPlane refuses every hello with reason.
+func rejectingControlPlane(t *testing.T, reason workerv1.WorkerRejected_Reason) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var hellos atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		var hello workerv1.WorkerMessage
+		if err := workerws.Read(r.Context(), conn, &hello); err != nil {
+			return
+		}
+		hellos.Add(1)
+		_ = workerws.Write(r.Context(), conn, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_Rejected{
+			Rejected: &workerv1.WorkerRejected{Reason: reason, Detail: "refused"},
+		}})
+		_ = conn.Close(workerws.CloseRejected, "hello rejected")
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &hellos
+}
+
+// A refusal Run cannot mend by itself, such as a protocol version the
+// control plane does not speak, is retried at the longest backoff rather
+// than ending Run (review A4-2): a worker without a service manager would
+// otherwise stay down after the control plane is fixed.
+func TestOtherRefusalsAreRetriedAtTheLongestBackoff(t *testing.T) {
+	for _, reason := range []workerv1.WorkerRejected_Reason{
+		workerv1.WorkerRejected_REASON_UNSUPPORTED_PROTOCOL_VERSION,
+		workerv1.WorkerRejected_REASON_INVALID_HELLO,
+		workerv1.WorkerRejected_REASON_UNSPECIFIED,
+	} {
+		t.Run(reason.String(), func(t *testing.T) {
+			srv, hellos := rejectingControlPlane(t, reason)
+			cfg := baseConfig(srv.URL)
+			cfg.MinBackoff, cfg.MaxBackoff = time.Millisecond, 100*time.Millisecond
+			ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
+			defer cancel()
+			if err := connection.Run(ctx, cfg); err != nil {
+				t.Fatalf("Run = %v, want nil at shutdown after retrying", err)
+			}
+			// At the longest backoff (50-100 ms), not the shortest (1 ms):
+			// a handful of hellos in 700 ms, not hundreds.
+			if n := hellos.Load(); n < 3 || n > 16 {
+				t.Fatalf("sent %d hellos in 700 ms, want about one per 50-100 ms", n)
+			}
+		})
 	}
 }
 
