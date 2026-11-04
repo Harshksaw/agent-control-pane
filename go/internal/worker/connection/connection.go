@@ -116,6 +116,16 @@ type Config struct {
 	Diffs Hooks
 }
 
+// BulkHooks are Hooks that send bulk frames (run diff parts) and wait for
+// room when the bulk queue is full: BulkRoom, called before Connected,
+// hands them a channel that receives a value each time the writer takes a
+// bulk frame. Signals coalesce, so a waiter should still offer again now
+// and then.
+type BulkHooks interface {
+	Hooks
+	BulkRoom(room <-chan struct{})
+}
+
 // RestartHooks are Hooks that also hear when a WorkerRestartReply has been
 // written to the connection, so an accepted restart can wait until the
 // control plane is sure to read the acceptance.
@@ -317,6 +327,8 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 	control := make(chan *workerv1.WorkerMessage, controlQueue)
 	out := make(chan *workerv1.WorkerMessage, outboundQueue)
 	bulk := make(chan *workerv1.WorkerMessage, bulkQueue)
+	// bulkRoom is signalled each time the writer takes a bulk frame.
+	bulkRoom := make(chan struct{}, 1)
 
 	// send enqueues msg, reporting whether it was accepted. A full queue means
 	// the connection cannot keep up; the caller decides what to drop. Never
@@ -365,6 +377,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 					case msg = <-control:
 					case msg = <-out:
 					case msg = <-bulk:
+						// A bulk sender waiting for room may go on.
+						select {
+						case bulkRoom <- struct{}{}:
+						default:
+						}
 					}
 				}
 			}
@@ -460,6 +477,9 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		diffs = nil
 	}
 	if diffs != nil {
+		if b, ok := diffs.(BulkHooks); ok {
+			b.BulkRoom(bulkRoom)
+		}
 		diffs.Connected(welcome.GetFeatures(), send)
 		defer diffs.Disconnected()
 	}

@@ -79,6 +79,19 @@ type Diff struct {
 	// Recorded is the end report's summary.
 	Recorded execution.DiffSummary
 	Check    DiffCheck
+
+	// release gives back the diff's slot and its share of the byte
+	// budget; Done calls it.
+	release func()
+}
+
+// Done gives back what the diff holds: its in-flight slot and its share of
+// the byte budget. Call it once Data is written out, or dropped; again is
+// harmless.
+func (d Diff) Done() {
+	if d.release != nil {
+		d.release()
+	}
 }
 
 // DiffConns reaches workers' connections for diffs: *gateway.Registry.
@@ -99,6 +112,19 @@ type DiffConfig struct {
 	// MaxInFlight bounds one worker's diffs at once. Default 2, which is
 	// also what a worker computes at once.
 	MaxInFlight int
+	// MaxPerAccount bounds one account's diffs at once, across its
+	// workers. Default 2: with the default cap and budget, one account
+	// can never hold more than about two thirds of the budget.
+	MaxPerAccount int
+	// Budget bounds the bytes all diffs in flight may hold at once, from
+	// their request until their answer is written. Each reserves what its
+	// run recorded (at most MaxBytes) plus diffSlack at the request, and
+	// more as its parts need it, up to MaxBytes. Default 64 MiB. A request,
+	// or a diff that outgrows its reservation, finding no room is busy.
+	Budget int64
+	// WriteTimeout bounds writing one diff to its reader. Default 2
+	// minutes.
+	WriteTimeout time.Duration
 }
 
 // diffPartRoom is what a part may carry besides its data: the request id,
@@ -112,22 +138,53 @@ type Diffs struct {
 	cfg   DiffConfig
 	log   *slog.Logger
 
-	mu       sync.Mutex
-	calls    map[string]*diffCall // request id -> call
-	inFlight map[string]int       // worker id -> calls
+	mu        sync.Mutex
+	calls     map[string]*diffCall // request id -> call
+	inFlight  map[string]int       // worker id -> calls
+	byAccount map[string]int       // account id -> calls
+	used      int64                // bytes reserved by calls, against cfg.Budget
+}
+
+// diffSlack is what a call reserves beyond its run's recorded size: a
+// branch that moved a little, and the last part.
+const diffSlack = 256<<10 + workerws.MaxFilesPartBytes
+
+// initialReserve is what a call reserves at its request: the recorded
+// size, at most the cap, plus diffSlack.
+func (d *Diffs) initialReserve(recorded int64) int64 {
+	return min(max(recorded, 0), int64(d.cfg.MaxBytes)) + diffSlack
+}
+
+// growLocked reserves room for need bytes of data in c, doubling its
+// reservation up to the cap and its slack, and reports whether the budget
+// had room.
+func (d *Diffs) growLocked(c *diffCall, need int) bool {
+	want := int64(need) + workerws.MaxFilesPartBytes
+	if want <= c.reserved {
+		return true
+	}
+	want = min(max(want, 2*c.reserved), int64(c.maxBytes)+diffSlack)
+	if d.used-c.reserved+want > d.cfg.Budget {
+		return false
+	}
+	d.used += want - c.reserved
+	c.reserved = want
+	return true
 }
 
 type diffCall struct {
-	workerID string
-	conn     gateway.ConnID
-	maxBytes int
-	parts    uint32
-	size     int // the parts' proto.Size
-	data     []byte
-	last     *workerv1.DiffReply
-	err      error
-	done     chan struct{}
-	finished bool
+	workerID  string
+	accountID string
+	conn      gateway.ConnID
+	maxBytes  int
+	reserved  int64 // bytes held against the budget
+	parts     uint32
+	size      int // the parts' proto.Size
+	data      []byte
+	last      *workerv1.DiffReply
+	err       error
+	done      chan struct{}
+	finished  bool
 }
 
 // NewDiffs returns the relay over runs' records and conns.
@@ -141,7 +198,17 @@ func NewDiffs(runs *Service, conns DiffConns, cfg DiffConfig, log *slog.Logger) 
 	if cfg.MaxInFlight <= 0 {
 		cfg.MaxInFlight = 2
 	}
-	return &Diffs{runs: runs, conns: conns, cfg: cfg, log: log, calls: map[string]*diffCall{}, inFlight: map[string]int{}}
+	if cfg.MaxPerAccount <= 0 {
+		cfg.MaxPerAccount = 2
+	}
+	if cfg.Budget <= 0 {
+		cfg.Budget = 64 << 20
+	}
+	if cfg.WriteTimeout <= 0 {
+		cfg.WriteTimeout = 2 * time.Minute
+	}
+	return &Diffs{runs: runs, conns: conns, cfg: cfg, log: log, calls: map[string]*diffCall{}, inFlight: map[string]int{},
+		byAccount: map[string]int{}}
 }
 
 // Diff fetches the diff of one of the account's runs from its worker.
@@ -163,14 +230,27 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	}
 
 	id := ids.New(ids.DiffRequest)
-	c := &diffCall{workerID: e.WorkerID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{})}
+	c := &diffCall{workerID: e.WorkerID, accountID: accountID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{}),
+		reserved: d.initialReserve(recorded.Bytes)}
 	d.mu.Lock()
-	if d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight {
+	switch {
+	case d.byAccount[accountID] >= d.cfg.MaxPerAccount:
+		d.mu.Unlock()
+		return Diff{}, fmt.Errorf("%w: this account has %d diffs in flight already", ErrDiffBusy, d.cfg.MaxPerAccount)
+	case d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight:
 		d.mu.Unlock()
 		return Diff{}, ErrDiffBusy
+	case d.used+c.reserved > d.cfg.Budget:
+		d.mu.Unlock()
+		return Diff{}, fmt.Errorf("%w: the control plane holds as many diffs as it allows", ErrDiffBusy)
 	}
 	d.calls[id] = c
 	d.inFlight[e.WorkerID]++
+	d.byAccount[accountID]++
+	d.used += c.reserved
+	// Reserved first, then allocated: room for the recorded size at once,
+	// never more than the cap.
+	c.data = make([]byte, 0, min(max(recorded.Bytes, 0), int64(d.cfg.MaxBytes)))
 	// Sent under the lock, so no part is matched before the call knows the
 	// connection it went on. SendConn never blocks.
 	conn, err := d.conns.SendConn(e.WorkerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
@@ -178,7 +258,15 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	}})
 	c.conn = conn
 	d.mu.Unlock()
-	defer d.forget(id)
+	// The slot and the budget are held until the caller has written the
+	// diff out (Diff.Done), or until here on any error.
+	release := sync.OnceFunc(func() { d.forget(id) })
+	ok := false
+	defer func() {
+		if !ok {
+			release()
+		}
+	}()
 	if err != nil {
 		switch {
 		case errors.Is(err, gateway.ErrWorkerOffline):
@@ -204,10 +292,23 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	data, last, err := c.data, c.last, c.err
 	d.mu.Unlock()
 	if err != nil {
+		if !errors.Is(err, ErrWorkerOffline) && last == nil {
+			// The worker may still be computing or sending it: tell it to
+			// stop. Best effort: a full queue or a gone connection drops it.
+			_, _ = d.conns.SendConn(e.WorkerID, &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
+				DiffRequest: &workerv1.DiffRequest{RequestId: id, Cancel: true},
+			}})
+		}
 		d.log.Info("run diff failed", slog.String("request_id", id), slog.String("run_id", runID), slog.String("error", diffErrorCode(err)))
 		return Diff{}, err
 	}
-	return d.check(data, last, recorded)
+	out, err := d.check(data, last, recorded)
+	if err != nil {
+		return Diff{}, err
+	}
+	ok = true
+	out.release = release
+	return out, nil
 }
 
 // check reads the last part's summary and compares the diff with the
@@ -275,6 +376,17 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 		d.finishLocked(c, fmt.Errorf("%w: more than the %d bytes asked", ErrDiffBadReply, c.maxBytes))
 		return
 	}
+	if need := len(c.data) + len(reply.GetData()); need > cap(c.data) {
+		// More than reserved: reserve more first, or fail cleanly.
+		if !d.growLocked(c, need) {
+			d.finishLocked(c, fmt.Errorf("%w: the diff is larger than its run recorded, and the control plane has no room for more of it now", ErrDiffBusy))
+			return
+		}
+		// Grow by doubling, never past the cap.
+		grown := make([]byte, len(c.data), min(max(2*cap(c.data), need), c.maxBytes))
+		copy(grown, c.data)
+		c.data = grown
+	}
 	c.data = append(c.data, reply.GetData()...)
 	if reply.GetLast() {
 		c.last = reply
@@ -324,8 +436,14 @@ func (d *Diffs) forget(id string) {
 		return
 	}
 	delete(d.calls, id)
+	d.used -= c.reserved
+	c.reserved = 0
+	c.data, c.last = nil, nil
 	if d.inFlight[c.workerID]--; d.inFlight[c.workerID] <= 0 {
 		delete(d.inFlight, c.workerID)
+	}
+	if d.byAccount[c.accountID]--; d.byAccount[c.accountID] <= 0 {
+		delete(d.byAccount, c.accountID)
 	}
 }
 

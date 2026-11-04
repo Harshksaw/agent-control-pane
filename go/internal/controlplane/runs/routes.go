@@ -485,10 +485,19 @@ func (e *Endpoints) Diff(w http.ResponseWriter, r *http.Request) {
 			"the run's worker is not connected: its diff stays on the worker and can be shown once the worker is back; the run's diff summary still stands")
 		return
 	}
+	if errors.Is(err, ErrDiffBusy) {
+		w.Header().Set("Retry-After", "5")
+		problem(w, http.StatusServiceUnavailable, "busy", err.Error())
+		return
+	}
 	if err != nil {
 		e.fail(w, "get run diff", noRun, err)
 		return
 	}
+	// Its slot and its share of the byte budget are held until the bytes
+	// are written, which a slow reader cannot stretch past WriteTimeout.
+	defer d.Done()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(e.diffs.cfg.WriteTimeout))
 	h := w.Header()
 	h.Set(HeaderDiffCheck, string(d.Check))
 	h.Set(HeaderDiffTruncated, strconv.FormatBool(d.Truncated))
@@ -509,6 +518,9 @@ func (e *Endpoints) Diff(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Length", strconv.Itoa(len(d.Data)))
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
+	// The body is the agent's text: never a page the browser renders.
+	h.Set("Content-Disposition", `attachment; filename="run.diff"`)
+	h.Set("Content-Security-Policy", "sandbox")
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(d.Data)
 }
@@ -577,7 +589,6 @@ func (e *Endpoints) fail(w http.ResponseWriter, op, notFound string, err error) 
 		{ErrNotPending, http.StatusConflict, "not_pending", ""},
 		{ErrNoDiff, http.StatusConflict, "no_diff", ""},
 		{ErrDiffNotSupported, http.StatusConflict, "not_supported", ""},
-		{ErrDiffBusy, http.StatusConflict, "busy", ""},
 		{ErrDiffGone, http.StatusConflict, "diff_gone", ""},
 		{ErrDiffTimeout, http.StatusGatewayTimeout, "worker_timeout", ""},
 		{ErrDiffBadReply, http.StatusBadGateway, "worker_error", ""},

@@ -256,6 +256,7 @@ func (a *agent) Prompt(ctx context.Context, req acp.PromptRequest) (acp.PromptRe
 		}
 	}
 	name, args := parse(text)
+	args[promptArg] = text
 	conn, ok := acp.AgentSideConnectionFromContext(ctx)
 	if !ok {
 		return acp.PromptResponse{}, errors.New("no connection in context")
@@ -573,7 +574,7 @@ func (t *turn) commit(ctx context.Context, args map[string]string) (acp.PromptRe
 	if name == "" || strings.ContainsRune(name, '/') {
 		return acp.PromptResponse{}, errors.New("file is a plain name and is required")
 	}
-	lines := []string{fmt.Sprintf("uid %d", os.Getuid())}
+	lines := []string{fmt.Sprintf("uid %d", os.Getuid()), "prompt " + strconv.Quote(args[promptArg])}
 	env := os.Environ()
 	slices.Sort(env)
 	for _, kv := range env {
@@ -655,6 +656,9 @@ func ReadPIDFile(path string) (inherit, detached int, err error) {
 	}
 	return inherit, detached, nil
 }
+
+// promptArg holds the whole prompt text in a scenario's args.
+const promptArg = "\x00prompt"
 
 func parse(text string) (string, map[string]string) {
 	args := map[string]string{}
