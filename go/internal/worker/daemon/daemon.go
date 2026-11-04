@@ -291,7 +291,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	if mcfg.Roots != nil {
 		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
 		defer func() { _ = fileBrowser.Close() }()
-		contextSlots = contextslot.New(contextslot.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
+		contextSlots = contextslot.New(contextslot.Config{Roots: *mcfg.Roots, Forbidden: contextSlotForbidden(cfg)}, log)
 		defer func() { _ = contextSlots.Close() }()
 	}
 	// The Home agent's tools (D-046): the socket its MCP server calls, and
@@ -533,6 +533,17 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 		return w.GetWorkerRelease()
 	}
 	return w.GetServerVersion()
+}
+
+// contextSlotForbidden are the folders no context slot may be in, whether or
+// not supervised runs are on: a run's clone, an execution's worktree and the
+// worker's own state.
+func contextSlotForbidden(cfg Config) []string {
+	executions := cfg.ExecutionsDir
+	if executions == "" {
+		executions = defaultExecutionsDir(os.Getenv("XDG_DATA_HOME"))
+	}
+	return []string{cfg.RunsDir, executions, cfg.StateDir}
 }
 
 // can is what this worker can do beyond its terminals and usage, as its

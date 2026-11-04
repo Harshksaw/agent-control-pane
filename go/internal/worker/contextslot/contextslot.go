@@ -60,9 +60,11 @@ const (
 type Config struct {
 	// Roots decides which folders may have a slot.
 	Roots projects.Roots
-	// RunsDir is where supervised runs keep their clones (RO_RUNS_DIR): a
-	// run's clone belongs to the run, so nothing here writes under it (D-049).
-	RunsDir string
+	// Forbidden are folders nothing here writes at or under, though they may
+	// lie inside the roots: a supervised run's clone belongs to the run
+	// (RO_RUNS_DIR, D-049), and an execution's worktree and the worker's state
+	// are no project's.
+	Forbidden []string
 }
 
 // Service answers ContextRequest. New makes one.
@@ -207,7 +209,7 @@ func (s *Service) removeLocked(c *conn, id string, r *workerv1.ContextRemove) {
 		s.mu.Lock()
 		s.removing--
 		s.mu.Unlock()
-		c.deliver(answer)
+		c.deliver(c.ctx, answer)
 	}()
 }
 
@@ -215,18 +217,21 @@ func (s *Service) logFailure(id string, err *slotError) {
 	s.log.Info("context slot request failed", slog.String("request_id", cleanID(id)), slog.String("code", err.code.String()))
 }
 
-// deliver queues msg, waiting a while for room, and reports whether it went.
-func (c *conn) deliver(msg *workerv1.WorkerMessage) bool {
+// deliver queues msg on the connection, waiting a while for room while ctx
+// lasts, and reports whether it went. A live upload passes its own context,
+// so an abort does not wait on a stuck queue while it holds the worker's one
+// upload place.
+func (c *conn) deliver(ctx context.Context, msg *workerv1.WorkerMessage) bool {
 	deadline := time.After(deliverFor)
 	for {
-		if c.ctx.Err() != nil {
+		if ctx.Err() != nil {
 			return false
 		}
 		if c.send(msg) {
 			return true
 		}
 		select {
-		case <-c.ctx.Done():
+		case <-ctx.Done():
 			return false
 		case <-deadline:
 			return false

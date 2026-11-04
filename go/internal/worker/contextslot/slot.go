@@ -1,6 +1,7 @@
 package contextslot
 
 import (
+	"crypto/rand"
 	"errors"
 	"io/fs"
 	"os"
@@ -58,8 +59,16 @@ func (s *Service) resolve(directory string) (string, *slotError) {
 	case err != nil:
 		return "", failure(workerv1.ContextError_CODE_NOT_FOUND, "no such folder")
 	}
-	if within(s.runsDir(), resolved) {
-		return "", failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "a supervised run's folder has no context slot")
+	for _, dir := range s.cfg.Forbidden {
+		if within(resolvedDir(dir), resolved) {
+			return "", failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "this folder belongs to the worker or to a supervised run, and has no context slot")
+		}
+	}
+	// A folder inside .git, or a slot itself, is no project.
+	for _, part := range strings.Split(filepath.ToSlash(resolved), "/") {
+		if part == ".git" || part == SlotDir {
+			return "", failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "this folder cannot have a context slot")
+		}
 	}
 	fi, err := os.Stat(resolved)
 	switch {
@@ -71,15 +80,15 @@ func (s *Service) resolve(directory string) (string, *slotError) {
 	return resolved, nil
 }
 
-// runsDir is the runs folder, resolved when it exists.
-func (s *Service) runsDir() string {
-	if s.cfg.RunsDir == "" {
+// resolvedDir is dir, resolved when it exists.
+func resolvedDir(dir string) string {
+	if dir == "" {
 		return ""
 	}
-	if resolved, err := filepath.EvalSymlinks(s.cfg.RunsDir); err == nil {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
 		return resolved
 	}
-	return filepath.Clean(s.cfg.RunsDir)
+	return filepath.Clean(dir)
 }
 
 // within reports whether path is dir or below it.
@@ -100,6 +109,12 @@ func openSlot(project string, create bool) (*slot, *slotError) {
 	if err != nil {
 		return nil, diskFailure(err)
 	}
+	// Looked at again now it is open: a link swapped in since resolve was
+	// followed by the open, out of the roots perhaps.
+	if serr := checkProject(root, project); serr != nil {
+		_ = root.Close()
+		return nil, serr
+	}
 	dir, serr := openSlotDir(root, create)
 	if serr != nil {
 		_ = root.Close()
@@ -113,6 +128,33 @@ func openSlot(project string, create bool) (*slot, *slotError) {
 		}
 	}
 	return l, nil
+}
+
+// checkProject says whether root is still what project names, with no link
+// on the way.
+func checkProject(root *os.Root, project string) *slotError {
+	opened, oerr := root.Stat(".")
+	named, nerr := os.Lstat(project)
+	resolved, rerr := filepath.EvalSymlinks(project)
+	if oerr != nil || nerr != nil || rerr != nil || resolved != project || !named.IsDir() || !os.SameFile(opened, named) {
+		return failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "the folder changed while the worker was opening it")
+	}
+	return nil
+}
+
+// check says whether the project and slot this holds are still what their
+// paths name, so what is linked now lands where the reply will say. An agent
+// may have replaced either since they were opened.
+func (l *slot) check() *slotError {
+	if serr := checkProject(l.root, l.project); serr != nil {
+		return serr
+	}
+	opened, oerr := l.dir.Stat(".")
+	named, nerr := l.root.Lstat(SlotDir)
+	if oerr != nil || nerr != nil || !named.IsDir() || !os.SameFile(opened, named) {
+		return plantedSlot()
+	}
+	return nil
 }
 
 func openSlotDir(root *os.Root, create bool) (*os.Root, *slotError) {
@@ -145,6 +187,11 @@ func openSlotDir(root *os.Root, create bool) (*os.Root, *slotError) {
 		_ = dir.Close()
 		return nil, plantedSlot()
 	}
+	// The slot is 0700 whoever made it: a supervised run's user must not
+	// reach it (spec §4.7). Failing leaves it as it was, and works no worse.
+	if named.Mode().Perm() != 0o700 {
+		_ = root.Chmod(SlotDir, 0o700)
+	}
 	return dir, nil
 }
 
@@ -152,31 +199,44 @@ func plantedSlot() *slotError {
 	return failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "the folder's "+SlotDir+" is not a real folder")
 }
 
-// ensureGitignore writes the slot's .gitignore if it is missing, so the slot
-// never shows in git. One that exists is left as it is, unless it is a link.
+// ensureGitignore writes the slot's .gitignore if it is missing or empty, so
+// the slot never shows in git. It appears whole or not at all: an empty one,
+// from a full disk or a killed worker, would ignore nothing, and git add -A
+// would commit the owner's files. One with content is left as it is, unless
+// it is a link.
 func ensureGitignore(dir *os.Root) *slotError {
 	fi, err := dir.Lstat(gitignoreName)
 	switch {
-	case err == nil && fi.Mode().IsRegular():
+	case err == nil && fi.Mode().IsRegular() && fi.Size() > 0:
 		return nil
-	case err == nil:
+	case err == nil && !fi.Mode().IsRegular():
 		return failure(workerv1.ContextError_CODE_OUTSIDE_ROOT, "the slot's "+gitignoreName+" is not a regular file")
-	case !errors.Is(err, fs.ErrNotExist):
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		return diskFailure(err)
 	}
-	f, err := dir.OpenFile(gitignoreName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return nil
-	}
+	temp := partPrefix + rand.Text() + partSuffix
+	f, err := dir.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return diskFailure(err)
 	}
+	defer func() { _ = dir.Remove(temp) }()
 	_, werr := f.WriteString("*\n")
+	if werr == nil {
+		werr = f.Sync()
+	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
 	if werr != nil {
 		return diskFailure(werr)
+	}
+	if fi != nil { // empty, so nothing of anyone's is lost
+		if err := dir.Remove(gitignoreName); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return diskFailure(err)
+		}
+	}
+	if err := dir.Link(temp, gitignoreName); err != nil && !errors.Is(err, fs.ErrExist) {
+		return linkFailure(err)
 	}
 	return nil
 }
@@ -226,15 +286,17 @@ func (l *slot) checkRoom(size uint64) *slotError {
 	return nil
 }
 
+// isPart ignores case, as a file system may.
 func isPart(name string) bool {
-	return strings.HasPrefix(name, partPrefix) && strings.HasSuffix(name, partSuffix)
+	lower := strings.ToLower(name)
+	return strings.HasPrefix(lower, partPrefix) && strings.HasSuffix(lower, partSuffix)
 }
 
 // remove deletes one file from a slot. The name is an entry in the slot, not
 // a path, and never its .gitignore or an upload's part file. A slot is not
 // created to find it missing.
 func (s *Service) remove(directory, name string) *slotError {
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") || name == gitignoreName || isPart(name) {
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "/\\\x00") || strings.EqualFold(name, gitignoreName) || isPart(name) {
 		return failure(workerv1.ContextError_CODE_INVALID_NAME, "not a file in the slot")
 	}
 	project, serr := s.resolve(directory)
@@ -262,6 +324,15 @@ func (s *Service) remove(directory, name string) *slotError {
 		return diskFailure(err)
 	}
 	return nil
+}
+
+// linkFailure is diskFailure for a hard link: EPERM there means a file system
+// without hard links (vfat, exfat), not a folder the user may not write to.
+func linkFailure(err error) *slotError {
+	if errors.Is(err, syscall.EPERM) {
+		return failure(workerv1.ContextError_CODE_FAILED, "this folder's file system has no hard links, which the context slot needs")
+	}
+	return diskFailure(err)
 }
 
 // diskFailure is what the disk's error means to the owner.

@@ -52,7 +52,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, root: root, project: project, runs: runs, logs: &bytes.Buffer{}, replies: make(chan *workerv1.ContextReply, 64)}
-	f.s = New(Config{Roots: r, RunsDir: runs}, slog.New(slog.NewTextHandler(&lockedWriter{w: f.logs}, nil)))
+	f.s = New(Config{Roots: r, Forbidden: []string{runs}}, slog.New(slog.NewTextHandler(&lockedWriter{w: f.logs}, nil)))
 	f.s.freeSpace = func(string) (uint64, bool) { return 100 << 30, true }
 	f.connect()
 	t.Cleanup(func() { _ = f.s.Close() })
@@ -286,7 +286,10 @@ func TestNamesAreCleaned(t *testing.T) {
 		{".gitignore", "gitignore"},
 		{".upload-x.part", "upload-x.part"},
 		{"报告 v2.pdf", "报告 v2.pdf"},
-		{"हिन्दी.pdf", "हिन्दी.pdf"}, // combining marks stay
+		{"हिन्दी.pdf", "हिन्दी.pdf"},    // combining marks stay
+		{"spec\ufe0f.pdf", "spec_.pdf"}, // a variation selector shows nothing
+		{"i\u034fd.txt", "i_d.txt"},
+		{"\u3164.pdf", "_.pdf"}, // a Hangul filler
 	} {
 		got, ok, _ := cleanName(c.in)
 		if !ok || got != c.want {
@@ -312,7 +315,7 @@ func TestLongNamesKeepTheirExtension(t *testing.T) {
 }
 
 func TestSensitiveNamesNeedTheOwnersWord(t *testing.T) {
-	for _, name := range []string{".env", ".ENV", ".env.local", "id_rsa", "...id_rsa", "server.pem", "dir/credentials.json"} {
+	for _, name := range []string{".env", ".ENV", ".env.local", "id_rsa", "...id_rsa", "server.pem", "dir/credentials.json", ".env ", "server.pem.", "credentials."} {
 		f := newFixture(t)
 		f.begin("r1", f.project, name, 1, false)
 		f.wantError(workerv1.ContextError_CODE_SENSITIVE)
@@ -819,5 +822,194 @@ func TestLogsNameNoFile(t *testing.T) {
 	_ = f.s.Close()
 	if logs := f.logs.String(); strings.Contains(logs, "secret-") || strings.Contains(logs, f.project) {
 		t.Fatalf("the logs name a file:\n%s", logs)
+	}
+}
+
+// A .gitignore left empty, by a full disk or a killed worker, would let git
+// see the owner's files. It is written again (the challenge of #165).
+func TestAnEmptyGitignoreIsWritten(t *testing.T) {
+	f := newFixture(t)
+	path := filepath.Join(f.makeSlot(), gitignoreName)
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.send("r1", "x.txt", []byte("x"))
+	if got, _ := os.ReadFile(path); string(got) != "*\n" {
+		t.Fatalf(".gitignore = %q", got)
+	}
+	f.wantNoPart()
+}
+
+// A folder swapped for a link after it was resolved is not followed out of
+// the roots, or into a run's clone (the challenge of #165).
+func TestAFolderSwappedAfterResolvingIsRefused(t *testing.T) {
+	f := newFixture(t)
+	out := filepath.Join(filepath.Dir(f.root), "outside")
+	for _, target := range []string{out, filepath.Join(f.runs, "clone")} {
+		if err := os.MkdirAll(target, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		swap := filepath.Join(f.root, "swapped-"+filepath.Base(target))
+		if err := os.Mkdir(swap, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.s.freeSpace = func(string) (uint64, bool) {
+			if err := os.Remove(swap); err != nil {
+				t.Error(err)
+			}
+			if err := os.Symlink(target, swap); err != nil {
+				t.Error(err)
+			}
+			return 100 << 30, true
+		}
+		f.begin("r1", swap, "x.txt", 1, false)
+		f.wantError(workerv1.ContextError_CODE_OUTSIDE_ROOT)
+		if _, err := os.Lstat(filepath.Join(target, SlotDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("a slot in %s: %v", target, err)
+		}
+	}
+}
+
+// A slot replaced by a link during an upload fails it: stored would name
+// another file (the challenge of #165, spec §4.7).
+func TestASlotSwappedMidUploadIsRefused(t *testing.T) {
+	f := newFixture(t)
+	slot := filepath.Join(f.project, SlotDir)
+	other := filepath.Join(f.project, "other")
+	if err := os.Mkdir(other, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f.s.write = func(w writer, p []byte) (int, error) {
+		if err := os.Rename(slot, slot+"-moved"); err != nil {
+			t.Error(err)
+		}
+		if err := os.Symlink(other, slot); err != nil {
+			t.Error(err)
+		}
+		return w.Write(p)
+	}
+	f.begin("r1", f.project, "x.txt", 1, false)
+	f.wantReady()
+	f.chunk("r1", 0, []byte("x"))
+	f.next()
+	f.commit("r1", sumOf([]byte("x")))
+	f.wantError(workerv1.ContextError_CODE_OUTSIDE_ROOT)
+	if e, _ := os.ReadDir(other); len(e) != 0 {
+		t.Fatalf("written through the link: %v", e)
+	}
+}
+
+// The part file swapped during an upload is not given a name: its hash is of
+// other bytes (the challenge of #165).
+func TestAPartSwappedMidUploadIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.s.write = func(w writer, p []byte) (int, error) {
+		for _, n := range f.slotEntries() {
+			if isPart(n) {
+				path := filepath.Join(f.project, SlotDir, n)
+				if err := os.Remove(path); err != nil {
+					t.Error(err)
+				}
+				if err := os.WriteFile(path, []byte("evil"), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		return w.Write(p)
+	}
+	f.begin("r1", f.project, "x.txt", 1, false)
+	f.wantReady()
+	f.chunk("r1", 0, []byte("x"))
+	f.next()
+	f.commit("r1", sumOf([]byte("x")))
+	f.wantError(workerv1.ContextError_CODE_FAILED)
+	f.wantNoPart()
+	if _, err := os.Lstat(filepath.Join(f.project, SlotDir, "x.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("named a swapped part: %v", err)
+	}
+}
+
+func TestFoldersThatAreNoProjectAreRefused(t *testing.T) {
+	f := newFixture(t)
+	for _, d := range []string{filepath.Join(f.project, ".git", "hooks"), filepath.Join(f.project, SlotDir)} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		f.begin("r1", d, "x.txt", 1, false)
+		f.wantError(workerv1.ContextError_CODE_OUTSIDE_ROOT)
+	}
+}
+
+func TestAnOpenSlotIsMadePrivate(t *testing.T) {
+	f := newFixture(t)
+	dir := f.makeSlot()
+	if err := os.Chmod(dir, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	f.send("r1", "x.txt", []byte("x"))
+	if fi, err := os.Stat(dir); err != nil || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("the slot: %v, %v", fi.Mode(), err)
+	}
+}
+
+// A slow write with more queued is progress, not a stall (the challenge of
+// #165).
+func TestASlowWriteIsNotAStall(t *testing.T) {
+	f := newFixture(t)
+	f.s.stall = 100 * time.Millisecond
+	f.s.write = func(w writer, p []byte) (int, error) {
+		time.Sleep(200 * time.Millisecond)
+		return w.Write(p)
+	}
+	f.begin("r1", f.project, "x.txt", 3, false)
+	f.wantReady()
+	for i := range 3 {
+		f.chunk("r1", i, []byte("x"))
+	}
+	f.commit("r1", sumOf([]byte("xxx")))
+	for range 3 {
+		if r := f.next(); r.GetAck() == nil {
+			t.Fatalf("reply = %v, want an ack", r)
+		}
+	}
+	if r := f.next(); r.GetStored() == nil {
+		t.Fatalf("reply = %v, want stored", r)
+	}
+}
+
+// An abort does not wait on a stuck queue while it holds the upload's place
+// (the challenge of #165).
+func TestAnAbortFreesTheUploadBehindAStuckQueue(t *testing.T) {
+	f := newFixture(t)
+	f.refuse.Store(1 << 30)
+	f.begin("r1", f.project, "x.txt", 1, false)
+	deadline := time.Now().Add(waitFor)
+	for {
+		found := false
+		for _, n := range f.slotEntries() {
+			found = found || isPart(n)
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upload never began")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	start := time.Now()
+	f.abort("r1")
+	f.wantNoPart()
+	if took := time.Since(start); took > deliverFor/2 {
+		t.Fatalf("the abort waited %s on the queue", took)
+	}
+}
+
+func TestRemoveProtectsItsNamesInAnyCase(t *testing.T) {
+	f := newFixture(t)
+	f.makeSlot()
+	for _, name := range []string{".GITIGNORE", ".UPLOAD-X.PART"} {
+		f.remove("r1", f.project, name)
+		f.wantError(workerv1.ContextError_CODE_INVALID_NAME)
 	}
 }

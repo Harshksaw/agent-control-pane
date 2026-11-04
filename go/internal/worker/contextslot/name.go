@@ -29,10 +29,13 @@ func cleanName(name string) (cleaned string, ok, sensitive bool) {
 	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
 		name = name[i+1:]
 	}
-	sensitive = files.Sensitive(name)
+	// Trailing dots and spaces are an accident's way past the list as well.
+	sensitive = files.Sensitive(name) || files.Sensitive(strings.TrimRight(name, ". "))
 	mapped := strings.Map(func(r rune) rune {
 		switch {
 		case r == utf8.RuneError:
+			return '_'
+		case invisible(r):
 			return '_'
 		case unicode.IsLetter(r), unicode.IsDigit(r), unicode.IsMark(r), r == '.', r == '_', r == '-', r == ' ':
 			return r
@@ -40,11 +43,24 @@ func cleanName(name string) (cleaned string, ok, sensitive bool) {
 		return '_'
 	}, strings.ToValidUTF8(name, "_"))
 	trimmed := strings.TrimLeft(mapped, ". ")
-	sensitive = sensitive || files.Sensitive(mapped) || files.Sensitive(trimmed)
+	sensitive = sensitive || files.Sensitive(mapped) || files.Sensitive(trimmed) || files.Sensitive(strings.TrimRight(trimmed, ". "))
 	if strings.TrimSpace(trimmed) == "" {
 		return "", false, sensitive
 	}
 	return capName(trimmed), true, sensitive
+}
+
+// invisible says r is a letter or mark that shows nothing: a name holding one
+// could look like another file's, and a path retyped from the screen would
+// miss it.
+func invisible(r rune) bool {
+	switch {
+	case r == 0x034F, r == 0x115F, r == 0x1160, r == 0x17B4, r == 0x17B5, r == 0x3164, r == 0xFFA0:
+		return true // combining grapheme joiner, Hangul fillers, Khmer inherent vowels
+	case r >= 0x180B && r <= 0x180F, r >= 0xFE00 && r <= 0xFE0F, r >= 0xE0100 && r <= 0xE01EF:
+		return true // variation selectors
+	}
+	return false
 }
 
 // capName cuts name to maxNameBytes on a rune boundary, keeping a short

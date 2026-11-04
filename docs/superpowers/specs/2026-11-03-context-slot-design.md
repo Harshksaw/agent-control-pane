@@ -209,7 +209,8 @@ itself:
 
 - `Roots.ResolvePath(directory)` must resolve to a folder inside the projects
   root or the workspace, and not at or under `RO_RUNS_DIR` (a run's clone
-  belongs to the run; D-049).
+  belongs to the run; D-049), `RO_EXECUTIONS_DIR` or the worker's state
+  directory, nor inside `.git` or a slot.
 - The folder is opened with `os.OpenRoot`, and everything below goes through
   that handle, so nothing can walk out of the project.
 - `.ro-context` is created `0700` if missing. If it exists and `Lstat` says it is

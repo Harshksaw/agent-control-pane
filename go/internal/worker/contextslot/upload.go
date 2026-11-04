@@ -111,7 +111,7 @@ func (s *Service) run(u *upload, b *workerv1.ContextBegin) {
 	}
 	s.mu.Unlock()
 	if final != nil {
-		u.conn.deliver(final)
+		u.conn.deliver(u.conn.ctx, final)
 	}
 }
 
@@ -123,10 +123,13 @@ func (s *Service) receive(u *upload, b *workerv1.ContextBegin) *workerv1.WorkerM
 	}
 	p, serr := s.prepare(u.ctx, b)
 	if serr != nil {
+		if u.ctx.Err() != nil {
+			return s.ended(u) // given up meanwhile
+		}
 		return refused(serr)
 	}
 	defer p.discard()
-	if !u.conn.deliver(reply(u.id, &workerv1.ContextReply{Body: &workerv1.ContextReply_Ready{Ready: &workerv1.ContextReady{}}})) {
+	if !u.conn.deliver(u.ctx, reply(u.id, &workerv1.ContextReply{Body: &workerv1.ContextReply_Ready{Ready: &workerv1.ContextReady{}}})) {
 		return nil
 	}
 
@@ -142,7 +145,6 @@ func (s *Service) receive(u *upload, b *workerv1.ContextBegin) *workerv1.WorkerM
 			if u.ctx.Err() != nil {
 				return s.ended(u)
 			}
-			stall.Reset(s.stall)
 			if e.commit {
 				stored, serr := s.commit(p, e.sha256, u.size)
 				if serr != nil {
@@ -154,8 +156,10 @@ func (s *Service) receive(u *upload, b *workerv1.ContextBegin) *workerv1.WorkerM
 				return refused(serr)
 			}
 			if !s.acknowledge(u) {
-				return nil
+				return s.ended(u)
 			}
+			// After the work, so a slow write is not taken for a stall.
+			stall.Reset(s.stall)
 		}
 	}
 }
@@ -176,7 +180,7 @@ func (s *Service) acknowledge(u *upload) bool {
 	u.acked++
 	next := u.acked
 	s.mu.Unlock()
-	return u.conn.deliver(reply(u.id, &workerv1.ContextReply{Body: &workerv1.ContextReply_Ack{Ack: &workerv1.ContextAck{NextIndex: next}}}))
+	return u.conn.deliver(u.ctx, reply(u.id, &workerv1.ContextReply{Body: &workerv1.ContextReply_Ack{Ack: &workerv1.ContextAck{NextIndex: next}}}))
 }
 
 // part is a file being written into a slot under a name the worker made up.
@@ -262,6 +266,16 @@ func (s *Service) commit(p *part, want string, size uint64) (*workerv1.ContextSt
 	if err := p.file.Sync(); err != nil {
 		return nil, diskFailure(err)
 	}
+	// The name must still be the file the bytes went into, and the slot the
+	// one the reply will name, or stored would describe something else.
+	opened, oerr := p.file.Stat()
+	named, nerr := p.slot.dir.Lstat(p.partName)
+	if oerr != nil || nerr != nil || !named.Mode().IsRegular() || !os.SameFile(opened, named) {
+		return nil, failure(workerv1.ContextError_CODE_FAILED, "the upload's file was changed while it was written")
+	}
+	if serr := p.slot.check(); serr != nil {
+		return nil, serr
+	}
 	err := p.file.Close()
 	p.file = nil
 	if err != nil {
@@ -287,7 +301,7 @@ func (p *part) link() (string, *slotError) {
 		case err == nil:
 			return final, nil
 		case !errors.Is(err, fs.ErrExist):
-			return "", diskFailure(err)
+			return "", linkFailure(err)
 		}
 	}
 	return "", failure(workerv1.ContextError_CODE_SLOT_FULL, "too many files in the slot share this name")
