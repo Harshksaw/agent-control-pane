@@ -18,6 +18,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
@@ -345,4 +346,46 @@ func TestDiffBusy(t *testing.T) {
 	}
 	close(block)
 	s.Wait()
+}
+
+// However long the omitted list's paths, every part fits, the last still
+// carries the summary, and the data comes back whole.
+func TestPartsFitWithAFullOmittedList(t *testing.T) {
+	summary := &executionv1.DiffSummary{BaseCommit: strings.Repeat("a", 64), HeadCommit: strings.Repeat("b", 64),
+		Branch: strings.Repeat("c", 128), Sha256: strings.Repeat("d", 64), Bytes: 1 << 40}
+	for range git.OmittedFiles {
+		summary.Omitted = append(summary.Omitted, &executionv1.OmittedFile{Path: strings.Repeat("p", 768), Bytes: 1 << 40, Added: true})
+	}
+	for _, size := range []int{0, 1, rundiff.PartData - 1, rundiff.PartData, rundiff.PartData + 1, 2 * rundiff.PartData} {
+		data := bytes.Repeat([]byte("x"), size)
+		parts := rundiff.Parts(strings.Repeat("r", 128), data, summary, false)
+		var got []byte
+		for i, m := range parts {
+			if n := proto.Size(m); n > workerws.MaxFilesPartBytes {
+				t.Fatalf("%d bytes of data: part %d is %d bytes", size, i, n)
+			}
+			r := m.GetDiffReply()
+			if r.GetPart() != uint32(i) || r.GetLast() != (i == len(parts)-1) {
+				t.Fatalf("%d bytes of data: part %d of %d: %d, last %v", size, i, len(parts), r.GetPart(), r.GetLast())
+			}
+			got = append(got, r.GetData()...)
+		}
+		if !bytes.Equal(got, data) || len(parts[len(parts)-1].GetDiffReply().GetSummary().GetOmitted()) != git.OmittedFiles {
+			t.Fatalf("%d bytes of data: came back %d, or the summary was lost", size, len(got))
+		}
+	}
+}
+
+// Once cancelled, nothing more is queued, even with room in the queue (the
+// challenge of #161).
+func TestOfferSendsNothingOnceCancelled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	sent := 0
+	if rundiff.Offer(ctx, func(*workerv1.WorkerMessage) bool { sent++; return true }, nil, &workerv1.WorkerMessage{}) {
+		t.Error("offer reported a cancelled diff's part as sent")
+	}
+	if sent != 0 {
+		t.Errorf("offer queued %d parts of a cancelled diff", sent)
+	}
 }

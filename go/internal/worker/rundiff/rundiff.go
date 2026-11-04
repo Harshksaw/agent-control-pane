@@ -29,6 +29,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"google.golang.org/protobuf/proto"
+
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
@@ -64,8 +66,10 @@ const (
 	// maxDetail bounds an error's detail, in bytes.
 	maxDetail = 1 << 10
 	// partOverhead is room in a part for everything but its data: the
-	// request id, the index, the flags and the last part's summary (two
-	// commit names, a branch, a sha256 and numbers), well under 1 KiB.
+	// request id, the index, the flags and a summary without an omitted list
+	// (two commit names, a branch, a sha256 and numbers), well under 1 KiB.
+	// A summary too big for what is left of the last part goes in a part of
+	// its own.
 	partOverhead = 2 << 10
 	// PartData is the most diff bytes in one part.
 	PartData = workerws.MaxFilesPartBytes - partOverhead
@@ -198,7 +202,14 @@ func offer(ctx context.Context, send func(*workerv1.WorkerMessage) bool, room <-
 			t.Stop()
 		}
 	}()
-	for !send(msg) {
+	for {
+		// A diff cancelled before this send sends nothing more.
+		if ctx.Err() != nil {
+			return false
+		}
+		if send(msg) {
+			return true
+		}
 		if t == nil {
 			t = time.NewTimer(recheck)
 		} else {
@@ -211,7 +222,6 @@ func offer(ctx context.Context, send func(*workerv1.WorkerMessage) bool, room <-
 		case <-t.C:
 		}
 	}
-	return ctx.Err() == nil
 }
 
 // compute makes the replies for req, or says why not.
@@ -287,14 +297,15 @@ func Cut(data []byte) int {
 }
 
 // Parts splits data into DiffReply parts of at most PartData bytes each;
-// the last carries summary and truncated. No data is one last part.
+// the last carries summary and truncated, in a part with no data if the two
+// would not fit one part. No data is one last part.
 func Parts(id string, data []byte, summary *executionv1.DiffSummary, truncated bool) []*workerv1.WorkerMessage {
 	var out []*workerv1.WorkerMessage
 	for part := uint32(0); ; part++ {
 		n := min(len(data), PartData)
 		r := &workerv1.DiffReply{RequestId: id, Part: part, Data: data[:n]}
 		data = data[n:]
-		if len(data) == 0 {
+		if len(data) == 0 && (n == 0 || n+proto.Size(summary)+partOverhead <= workerws.MaxFilesPartBytes) {
 			r.Last, r.Summary, r.Truncated = true, summary, truncated
 		}
 		out = append(out, wrap(r))

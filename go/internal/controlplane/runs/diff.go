@@ -118,9 +118,11 @@ type DiffConfig struct {
 	MaxPerAccount int
 	// AccountShare bounds the bytes one account's calls hold of the
 	// budget: an account may hold its share whatever anyone asked, and
-	// may hold more only while no other account holds any, so one
-	// account can never starve another (the third challenge of #159).
-	// Default Budget/3, which covers one full-cap diff plus its slack.
+	// may hold more only while no other account holds any, and never so
+	// much that another account's share would not fit. So a second account
+	// always has room for its share, however the first got there (the
+	// third challenge of #159, the challenge of #161). Default Budget/3,
+	// which covers one full-cap diff plus its slack.
 	AccountShare int64
 	// Budget bounds the bytes all diffs in flight may hold at once, from
 	// their request until their answer is written. Each reserves what its
@@ -132,11 +134,12 @@ type DiffConfig struct {
 	// WriteTimeout bounds writing one diff to its reader. Default 2
 	// minutes.
 	WriteTimeout time.Duration
-	// IdleRead is the minimum read rate: while the parts flow, a diff
-	// whose stream stalls at least this long is given up, and its slot
-	// and share of the budget go back without waiting out the whole
-	// timeout. Default 15 seconds. The reader never iffies: a part
-	// arriving at any speed above one per IdleRead keeps the diff going.
+	// IdleRead is the minimum read rate: a diff with no part for this long
+	// since its last one is given up, and its slot and share of the budget
+	// go back without waiting out the whole timeout. It is measured from
+	// the last part, so parts closer together than this always keep a diff
+	// going. Before the first part only Timeout bounds the wait: the worker
+	// may be computing. Default 15 seconds.
 	IdleRead time.Duration
 }
 
@@ -171,31 +174,34 @@ func (d *Diffs) initialReserve(recorded int64) int64 {
 	return min(max(recorded, 0), int64(d.cfg.MaxBytes)) + diffSlack
 }
 
-// growLocked reserves room for need bytes of data in c, doubling its
-// reservation up to the cap and its slack, and reports whether the budget
-// and c's account had room.
+// growLocked reserves room for need bytes of data in c and one part more,
+// and reports whether the budget and c's account had room. It doubles the
+// reservation, up to the cap and its slack, when that fits, and takes just
+// what is needed when only that does.
 func (d *Diffs) growLocked(c *diffCall, need int) bool {
-	want := int64(need) + workerws.MaxFilesPartBytes
-	if want <= c.reserved {
+	exact := int64(need) + workerws.MaxFilesPartBytes
+	if exact <= c.reserved {
 		return true
 	}
-	want = min(max(want, 2*c.reserved), int64(c.maxBytes)+diffSlack)
-	if !d.canHoldLocked(c.accountID, d.accountBytes[c.accountID]-c.reserved+want) {
-		return false
+	for _, want := range []int64{min(max(exact, 2*c.reserved), int64(c.maxBytes)+diffSlack), exact} {
+		if !d.canHoldLocked(c.accountID, d.accountBytes[c.accountID]-c.reserved+want) || d.used-c.reserved+want > d.cfg.Budget {
+			continue
+		}
+		d.used += want - c.reserved
+		d.accountBytes[c.accountID] += want - c.reserved
+		c.reserved = want
+		return true
 	}
-	if d.used-c.reserved+want > d.cfg.Budget {
-		return false
-	}
-	d.used += want - c.reserved
-	d.accountBytes[c.accountID] += want - c.reserved
-	c.reserved = want
-	return true
+	return false
 }
 
 // canHoldLocked says whether an account whose calls would hold total
 // bytes may: within its share always; beyond it only while every other
-// account holds none of the budget, so no one's share is being starved
-// (the third challenge of #159). The global budget is checked apart.
+// account holds none of the budget and a share would still fit beside it,
+// so a newcomer's share is never starved, even with no queue to wait in
+// (the third challenge of #159, the challenge of #161). This holds while
+// AccountShare is at most half the budget, as its default is. The global
+// budget is checked apart.
 func (d *Diffs) canHoldLocked(accountID string, total int64) bool {
 	if total <= d.cfg.AccountShare {
 		return true
@@ -205,7 +211,7 @@ func (d *Diffs) canHoldLocked(accountID string, total int64) bool {
 			return false
 		}
 	}
-	return true
+	return total <= d.cfg.Budget-d.cfg.AccountShare
 }
 
 type diffCall struct {
@@ -220,11 +226,7 @@ type diffCall struct {
 	last      *workerv1.DiffReply
 	err       error
 	done      chan struct{}
-	// firstPart closes when the first part arrives, so the wait stops
-	// measured from it, not from the request: reading's minimum rate is
-	// the part stream, not the worker's computing.
-	firstPart chan struct{}
-	// lastPart is when the last part arrived. Zero until one does.
+	// lastPart is when the latest part arrived. Zero until one does.
 	lastPart time.Time
 	finished bool
 }
@@ -279,7 +281,7 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 
 	id := ids.New(ids.DiffRequest)
 	c := &diffCall{workerID: e.WorkerID, accountID: accountID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{}),
-		firstPart: make(chan struct{}), reserved: d.initialReserve(recorded.Bytes)}
+		reserved: d.initialReserve(recorded.Bytes)}
 	d.mu.Lock()
 	switch {
 	case d.byAccount[accountID] >= d.cfg.MaxPerAccount:
@@ -331,41 +333,35 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 		return Diff{}, err
 	}
 
-	firstSeen, seen := false, time.Time{}
 	timer := time.NewTimer(d.cfg.Timeout)
 	defer timer.Stop()
 	stall := time.NewTimer(d.cfg.IdleRead)
 	defer stall.Stop()
 loop:
 	for {
-		var first <-chan struct{}
-		if !firstSeen {
-			first = c.firstPart
-		}
 		select {
 		case <-c.done:
 			break loop
-		case <-first:
-			firstSeen = true
-			d.mu.Lock()
-			seen = c.lastPart
-			d.mu.Unlock()
 		case <-timer.C:
 			d.finish(c, ErrDiffTimeout)
 			break loop
 		case <-stall.C:
 			d.mu.Lock()
 			last := c.lastPart
-			d.mu.Unlock()
-			// A part may have arrived as the window closed: restart, once
-			// each time the count moves on.
-			if last.IsZero() || last.After(seen) {
-				seen = last
-				stall.Reset(d.cfg.IdleRead)
-				continue
+			// No part yet: the worker may be computing, and only the whole
+			// timeout bounds that. Otherwise wait out what is left of the
+			// window since the latest part.
+			wait := d.cfg.IdleRead
+			if !last.IsZero() {
+				wait -= time.Since(last)
 			}
-			d.finish(c, fmt.Errorf("%w: no part for %s", ErrDiffTimeout, d.cfg.IdleRead))
-			break loop
+			if wait <= 0 {
+				d.finishLocked(c, fmt.Errorf("%w: no part for %s", ErrDiffTimeout, d.cfg.IdleRead))
+				d.mu.Unlock()
+				break loop
+			}
+			d.mu.Unlock()
+			stall.Reset(wait)
 		case <-ctx.Done():
 			d.finish(c, ctx.Err())
 			break loop
@@ -465,9 +461,6 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 	c.size += max(proto.Size(reply), 1)
 	c.parts++
 	c.lastPart = time.Now()
-	if c.parts == 1 {
-		close(c.firstPart)
-	}
 	if len(c.data)+len(reply.GetData()) > c.maxBytes || c.size > c.maxBytes+int(c.parts)*diffPartRoom {
 		d.finishLocked(c, fmt.Errorf("%w: more than the %d bytes asked", ErrDiffBadReply, c.maxBytes))
 		return
@@ -478,8 +471,11 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 			d.finishLocked(c, fmt.Errorf("%w: the diff is larger than its run recorded, and the control plane has no room for more of it now", ErrDiffBusy))
 			return
 		}
-		// Grow by doubling, never past the cap.
-		grown := make([]byte, len(c.data), min(max(2*cap(c.data), need), c.maxBytes))
+		// To what is reserved and no further, leaving the one part the
+		// reservation counts on, so the budget covers what is allocated, never
+		// past the cap. The old buffer outlives this copy only under d.mu, so
+		// at most one such copy is on top of the budget at a time.
+		grown := make([]byte, len(c.data), min(c.reserved-workerws.MaxFilesPartBytes, int64(c.maxBytes)))
 		copy(grown, c.data)
 		c.data = grown
 	}
