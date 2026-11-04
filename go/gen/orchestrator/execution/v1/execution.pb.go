@@ -2270,7 +2270,13 @@ type DiffSummary struct {
 	// claimed: the fetch back failed or git could not summarize the branch.
 	Bytes uint64 `protobuf:"varint,7,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// SHA-256 of the diff, lowercase hex.
-	Sha256        string `protobuf:"bytes,8,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	Sha256 string `protobuf:"bytes,8,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// Added or deleted files whose blob is over the worker's omission
+	// threshold (64 MiB) git never sends (the third challenge of #159): the
+	// diff marks each as binary, and this says which files those were and
+	// how large, so a review of a run that added or deleted one huge file
+	// still knows what it held. At most 16 entries.
+	Omitted       []*OmittedFile `protobuf:"bytes,9,rep,name=omitted,proto3" json:"omitted,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2361,6 +2367,77 @@ func (x *DiffSummary) GetSha256() string {
 	return ""
 }
 
+func (x *DiffSummary) GetOmitted() []*OmittedFile {
+	if x != nil {
+		return x.Omitted
+	}
+	return nil
+}
+
+type OmittedFile struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The file's path in the worker's repository.
+	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	// The blob's size: at the base for a deleted file, at the branch's head
+	// for a new one.
+	Bytes uint64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
+	// true when the file is new; false when it was deleted.
+	Added         bool `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OmittedFile) Reset() {
+	*x = OmittedFile{}
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OmittedFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OmittedFile) ProtoMessage() {}
+
+func (x *OmittedFile) ProtoReflect() protoreflect.Message {
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OmittedFile.ProtoReflect.Descriptor instead.
+func (*OmittedFile) Descriptor() ([]byte, []int) {
+	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *OmittedFile) GetPath() string {
+	if x != nil {
+		return x.Path
+	}
+	return ""
+}
+
+func (x *OmittedFile) GetBytes() uint64 {
+	if x != nil {
+		return x.Bytes
+	}
+	return 0
+}
+
+func (x *OmittedFile) GetAdded() bool {
+	if x != nil {
+		return x.Added
+	}
+	return false
+}
+
 // Sent after every welcome that lists "managed_runs", before any other
 // execution message: the executions this worker holds a record of and has
 // not had end_recorded for (with every event up to last_seq acknowledged,
@@ -2376,7 +2453,7 @@ type HeldExecutions struct {
 
 func (x *HeldExecutions) Reset() {
 	*x = HeldExecutions{}
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2388,7 +2465,7 @@ func (x *HeldExecutions) String() string {
 func (*HeldExecutions) ProtoMessage() {}
 
 func (x *HeldExecutions) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[20]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2401,7 +2478,7 @@ func (x *HeldExecutions) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeldExecutions.ProtoReflect.Descriptor instead.
 func (*HeldExecutions) Descriptor() ([]byte, []int) {
-	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{20}
+	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *HeldExecutions) GetExecutions() []*HeldExecutions_Held {
@@ -2423,7 +2500,7 @@ type HeldExecutionsReply_Answer struct {
 
 func (x *HeldExecutionsReply_Answer) Reset() {
 	*x = HeldExecutionsReply_Answer{}
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[22]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2435,7 +2512,7 @@ func (x *HeldExecutionsReply_Answer) String() string {
 func (*HeldExecutionsReply_Answer) ProtoMessage() {}
 
 func (x *HeldExecutionsReply_Answer) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[21]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[22]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2484,7 +2561,7 @@ type HeldExecutions_Held struct {
 
 func (x *HeldExecutions_Held) Reset() {
 	*x = HeldExecutions_Held{}
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[23]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2496,7 +2573,7 @@ func (x *HeldExecutions_Held) String() string {
 func (*HeldExecutions_Held) ProtoMessage() {}
 
 func (x *HeldExecutions_Held) ProtoReflect() protoreflect.Message {
-	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[22]
+	mi := &file_orchestrator_execution_v1_execution_proto_msgTypes[23]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2509,7 +2586,7 @@ func (x *HeldExecutions_Held) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeldExecutions_Held.ProtoReflect.Descriptor instead.
 func (*HeldExecutions_Held) Descriptor() ([]byte, []int) {
-	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{20, 0}
+	return file_orchestrator_execution_v1_execution_proto_rawDescGZIP(), []int{21, 0}
 }
 
 func (x *HeldExecutions_Held) GetExecutionId() string {
@@ -2674,7 +2751,7 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\blast_seq\x18\t \x01(\x04R\alastSeq\x12\x16\n" +
 	"\x06detail\x18\n" +
 	" \x01(\tR\x06detail\x12\x1a\n" +
-	"\brecovery\x18\v \x01(\bR\brecovery\"\x80\x02\n" +
+	"\brecovery\x18\v \x01(\bR\brecovery\"\xc2\x02\n" +
 	"\vDiffSummary\x12\x1f\n" +
 	"\vbase_commit\x18\x01 \x01(\tR\n" +
 	"baseCommit\x12\x1f\n" +
@@ -2686,7 +2763,12 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"linesAdded\x12#\n" +
 	"\rlines_deleted\x18\x06 \x01(\x04R\flinesDeleted\x12\x14\n" +
 	"\x05bytes\x18\a \x01(\x04R\x05bytes\x12\x16\n" +
-	"\x06sha256\x18\b \x01(\tR\x06sha256\"\xf1\x01\n" +
+	"\x06sha256\x18\b \x01(\tR\x06sha256\x12@\n" +
+	"\aomitted\x18\t \x03(\v2&.orchestrator.execution.v1.OmittedFileR\aomitted\"M\n" +
+	"\vOmittedFile\x12\x12\n" +
+	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
+	"\x05bytes\x18\x02 \x01(\x04R\x05bytes\x12\x14\n" +
+	"\x05added\x18\x03 \x01(\bR\x05added\"\xf1\x01\n" +
 	"\x0eHeldExecutions\x12N\n" +
 	"\n" +
 	"executions\x18\x01 \x03(\v2..orchestrator.execution.v1.HeldExecutions.HeldR\n" +
@@ -2760,7 +2842,7 @@ func file_orchestrator_execution_v1_execution_proto_rawDescGZIP() []byte {
 }
 
 var file_orchestrator_execution_v1_execution_proto_enumTypes = make([]protoimpl.EnumInfo, 11)
-var file_orchestrator_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_orchestrator_execution_v1_execution_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_orchestrator_execution_v1_execution_proto_goTypes = []any{
 	(Policy)(0),                        // 0: orchestrator.execution.v1.Policy
 	(Isolation)(0),                     // 1: orchestrator.execution.v1.Isolation
@@ -2793,9 +2875,10 @@ var file_orchestrator_execution_v1_execution_proto_goTypes = []any{
 	(*Gap)(nil),                        // 28: orchestrator.execution.v1.Gap
 	(*ExecutionEnded)(nil),             // 29: orchestrator.execution.v1.ExecutionEnded
 	(*DiffSummary)(nil),                // 30: orchestrator.execution.v1.DiffSummary
-	(*HeldExecutions)(nil),             // 31: orchestrator.execution.v1.HeldExecutions
-	(*HeldExecutionsReply_Answer)(nil), // 32: orchestrator.execution.v1.HeldExecutionsReply.Answer
-	(*HeldExecutions_Held)(nil),        // 33: orchestrator.execution.v1.HeldExecutions.Held
+	(*OmittedFile)(nil),                // 31: orchestrator.execution.v1.OmittedFile
+	(*HeldExecutions)(nil),             // 32: orchestrator.execution.v1.HeldExecutions
+	(*HeldExecutionsReply_Answer)(nil), // 33: orchestrator.execution.v1.HeldExecutionsReply.Answer
+	(*HeldExecutions_Held)(nil),        // 34: orchestrator.execution.v1.HeldExecutions.Held
 }
 var file_orchestrator_execution_v1_execution_proto_depIdxs = []int32{
 	12, // 0: orchestrator.execution.v1.ExecutionDispatch.workspace:type_name -> orchestrator.execution.v1.Workspace
@@ -2803,7 +2886,7 @@ var file_orchestrator_execution_v1_execution_proto_depIdxs = []int32{
 	0,  // 2: orchestrator.execution.v1.ExecutionDispatch.policy:type_name -> orchestrator.execution.v1.Policy
 	1,  // 3: orchestrator.execution.v1.ExecutionDispatch.isolation:type_name -> orchestrator.execution.v1.Isolation
 	2,  // 4: orchestrator.execution.v1.ApprovalDecision.decision:type_name -> orchestrator.execution.v1.Decision
-	32, // 5: orchestrator.execution.v1.HeldExecutionsReply.answers:type_name -> orchestrator.execution.v1.HeldExecutionsReply.Answer
+	33, // 5: orchestrator.execution.v1.HeldExecutionsReply.answers:type_name -> orchestrator.execution.v1.HeldExecutionsReply.Answer
 	9,  // 6: orchestrator.execution.v1.ExecutionAccepted.state:type_name -> orchestrator.execution.v1.ExecutionAccepted.State
 	29, // 7: orchestrator.execution.v1.ExecutionAccepted.ended:type_name -> orchestrator.execution.v1.ExecutionEnded
 	10, // 8: orchestrator.execution.v1.ExecutionRefused.reason:type_name -> orchestrator.execution.v1.ExecutionRefused.Reason
@@ -2826,14 +2909,15 @@ var file_orchestrator_execution_v1_execution_proto_depIdxs = []int32{
 	7,  // 25: orchestrator.execution.v1.ExecutionEnded.termination:type_name -> orchestrator.execution.v1.Termination
 	24, // 26: orchestrator.execution.v1.ExecutionEnded.usage:type_name -> orchestrator.execution.v1.Usage
 	30, // 27: orchestrator.execution.v1.ExecutionEnded.diff:type_name -> orchestrator.execution.v1.DiffSummary
-	33, // 28: orchestrator.execution.v1.HeldExecutions.executions:type_name -> orchestrator.execution.v1.HeldExecutions.Held
-	8,  // 29: orchestrator.execution.v1.HeldExecutionsReply.Answer.action:type_name -> orchestrator.execution.v1.HeldExecutionsReply.Action
-	9,  // 30: orchestrator.execution.v1.HeldExecutions.Held.state:type_name -> orchestrator.execution.v1.ExecutionAccepted.State
-	31, // [31:31] is the sub-list for method output_type
-	31, // [31:31] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	31, // 28: orchestrator.execution.v1.DiffSummary.omitted:type_name -> orchestrator.execution.v1.OmittedFile
+	34, // 29: orchestrator.execution.v1.HeldExecutions.executions:type_name -> orchestrator.execution.v1.HeldExecutions.Held
+	8,  // 30: orchestrator.execution.v1.HeldExecutionsReply.Answer.action:type_name -> orchestrator.execution.v1.HeldExecutionsReply.Action
+	9,  // 31: orchestrator.execution.v1.HeldExecutions.Held.state:type_name -> orchestrator.execution.v1.ExecutionAccepted.State
+	32, // [32:32] is the sub-list for method output_type
+	32, // [32:32] is the sub-list for method input_type
+	32, // [32:32] is the sub-list for extension type_name
+	32, // [32:32] is the sub-list for extension extendee
+	0,  // [0:32] is the sub-list for field type_name
 }
 
 func init() { file_orchestrator_execution_v1_execution_proto_init() }
@@ -2857,7 +2941,7 @@ func file_orchestrator_execution_v1_execution_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_orchestrator_execution_v1_execution_proto_rawDesc), len(file_orchestrator_execution_v1_execution_proto_rawDesc)),
 			NumEnums:      11,
-			NumMessages:   23,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -94,13 +94,21 @@ type usageJSON struct {
 }
 
 type diffJSON struct {
-	BaseCommit   string `json:"base_commit"`
-	HeadCommit   string `json:"head_commit"`
-	FilesChanged int    `json:"files_changed"`
-	LinesAdded   int    `json:"lines_added"`
-	LinesDeleted int    `json:"lines_deleted"`
-	Bytes        int64  `json:"bytes"`
-	SHA256       string `json:"sha256"`
+	BaseCommit   string        `json:"base_commit"`
+	HeadCommit   string        `json:"head_commit"`
+	FilesChanged int           `json:"files_changed"`
+	LinesAdded   int           `json:"lines_added"`
+	LinesDeleted int           `json:"lines_deleted"`
+	Bytes        int64         `json:"bytes"`
+	SHA256       string        `json:"sha256"`
+	Omitted      []omittedJSON `json:"omitted,omitempty"`
+}
+
+// omittedJSON is one file a diff summary lists as omitted.
+type omittedJSON struct {
+	Path  string `json:"path"`
+	Bytes int64  `json:"bytes"`
+	Added bool   `json:"added"`
 }
 
 type reachabilityJSON struct {
@@ -218,6 +226,12 @@ func toRunJSON(v RunView, withApprovals bool) runJSON {
 		if d := e.Diff; d != nil {
 			x.Diff = &diffJSON{BaseCommit: d.BaseCommit, HeadCommit: d.HeadCommit, FilesChanged: d.FilesChanged,
 				LinesAdded: d.LinesAdded, LinesDeleted: d.LinesDeleted, Bytes: d.Bytes, SHA256: d.SHA256}
+			if len(d.Omitted) > 0 {
+				x.Diff.Omitted = []omittedJSON{}
+				for _, o := range d.Omitted {
+					x.Diff.Omitted = append(x.Diff.Omitted, omittedJSON{Path: o.Path, Bytes: o.Bytes, Added: o.Added})
+				}
+			}
 		}
 		if rc := v.Reachability; rc != nil {
 			x.Reachability = &reachabilityJSON{LastHeardAt: rc.LastHeardAt.UTC(), Unreachable: rc.Unreachable}

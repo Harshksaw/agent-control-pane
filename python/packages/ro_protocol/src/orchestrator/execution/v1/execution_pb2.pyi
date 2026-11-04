@@ -400,6 +400,7 @@ class DiffSummary(_message.Message):
     LINES_DELETED_FIELD_NUMBER: _ClassVar[int]
     BYTES_FIELD_NUMBER: _ClassVar[int]
     SHA256_FIELD_NUMBER: _ClassVar[int]
+    OMITTED_FIELD_NUMBER: _ClassVar[int]
     base_commit: str
     head_commit: str
     branch: str
@@ -408,7 +409,18 @@ class DiffSummary(_message.Message):
     lines_deleted: int
     bytes: int
     sha256: str
-    def __init__(self, base_commit: _Optional[str] = ..., head_commit: _Optional[str] = ..., branch: _Optional[str] = ..., files_changed: _Optional[int] = ..., lines_added: _Optional[int] = ..., lines_deleted: _Optional[int] = ..., bytes: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
+    omitted: _containers.RepeatedCompositeFieldContainer[OmittedFile]
+    def __init__(self, base_commit: _Optional[str] = ..., head_commit: _Optional[str] = ..., branch: _Optional[str] = ..., files_changed: _Optional[int] = ..., lines_added: _Optional[int] = ..., lines_deleted: _Optional[int] = ..., bytes: _Optional[int] = ..., sha256: _Optional[str] = ..., omitted: _Optional[_Iterable[_Union[OmittedFile, _Mapping]]] = ...) -> None: ...
+
+class OmittedFile(_message.Message):
+    __slots__ = ()
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    BYTES_FIELD_NUMBER: _ClassVar[int]
+    ADDED_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    bytes: int
+    added: bool
+    def __init__(self, path: _Optional[str] = ..., bytes: _Optional[int] = ..., added: _Optional[bool] = ...) -> None: ...
 
 class HeldExecutions(_message.Message):
     __slots__ = ()

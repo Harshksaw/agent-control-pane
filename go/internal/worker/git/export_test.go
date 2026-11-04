@@ -19,6 +19,17 @@ func SetMemoryLimitForTest(n uint64) (restore func()) {
 // MemoryLimit is the diff's address-space limit.
 func MemoryLimit() uint64 { return memoryLimit }
 
+// SetOmitThreshold sets the size over which an added or deleted file is
+// listed as omitted, until the returned function restores it.
+func SetOmitThreshold(n int64) (restore func()) {
+	old := omitThreshold
+	omitThreshold = n
+	return func() { omitThreshold = old }
+}
+
+// OmitThreshold is the real threshold, for tests that pin it.
+func RealOmitThreshold() int64 { return OmitThreshold }
+
 // LimitedCommandForTest runs args as the diff's git would be run, but with
 // name in git's place: limitedCommand with its program swapped.
 func LimitedCommandForTest(ctx context.Context, limit uint64, name string, args ...string) (*exec.Cmd, error) {

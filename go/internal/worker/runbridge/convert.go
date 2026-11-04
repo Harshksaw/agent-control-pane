@@ -257,7 +257,29 @@ func DiffSummary(d executor.DiffSummary, branch string) *executionv1.DiffSummary
 		BaseCommit: clean(d.BaseCommit, maxTitle), HeadCommit: clean(d.HeadCommit, maxTitle), Branch: clean(branch, maxTitle),
 		FilesChanged: uint32(min(max(d.FilesChanged, 0), 1<<31)), LinesAdded: uint64(max(d.LinesAdded, 0)),
 		LinesDeleted: uint64(max(d.LinesDeleted, 0)), Bytes: uint64(max(d.Bytes, 0)), Sha256: clean(d.SHA256, maxTitle),
+		Omitted: omittedFiles(d, 16),
 	}
+}
+
+// omittedFiles is the wire's omitted list of d's: paths are cleaned the
+// way protocol strings must be, and at most limit entries go over, so a
+// strange repository cannot grow an end report.
+func omittedFiles(d executor.DiffSummary, limit int) []*executionv1.OmittedFile {
+	kept := make([]*executionv1.OmittedFile, 0, min(len(d.OmittedFiles), limit))
+	for i, o := range d.OmittedFiles {
+		if i == limit {
+			break
+		}
+		kept = append(kept, &executionv1.OmittedFile{
+			Path:  clean(o.Path, 768),
+			Bytes: uint64(max(o.Bytes, 0)),
+			Added: o.Added,
+		})
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }
 
 func outcome(o executor.Outcome) executionv1.Outcome {
