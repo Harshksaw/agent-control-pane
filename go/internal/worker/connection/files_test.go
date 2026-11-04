@@ -79,3 +79,62 @@ func TestFileRepliesGoOnTheDataQueue(t *testing.T) {
 		}
 	}
 }
+
+var contextMsg = &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ContextRequest{
+	ContextRequest: &workerv1.ContextRequest{RequestId: "req_1", Kind: &workerv1.ContextRequest_Abort{Abort: &workerv1.ContextAbort{}}},
+}}
+
+// The context slot follows a connection only when the welcome lists
+// context_slot, and receives its requests, which reach nothing else (D-069).
+func TestContextFollowsContextSlotConnections(t *testing.T) {
+	srv, _ := featureControlPlane(t, 0, []string{workerws.FeatureTerminalSessions, workerws.FeatureContextSlot}, contextMsg)
+	session, contextSlot := newRecordingHooks(), newRecordingHooks()
+	cfg := baseConfig(srv.URL)
+	cfg.Session, cfg.Context = session, contextSlot
+	runUntilDone(t, cfg)
+
+	waitConnected(t, contextSlot)
+	select {
+	case m := <-contextSlot.handled:
+		if m.GetContextRequest().GetRequestId() != "req_1" {
+			t.Fatalf("Handle got %v, want the context request", m)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the context request never reached the slot")
+	}
+	select {
+	case m := <-session.handled:
+		t.Fatalf("the terminal session got %v", m)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
+// Without context_slot in the welcome the slot is never told of the
+// connection, so it cannot reply, and its requests are dropped.
+func TestContextIgnoresConnectionsWithoutContextSlot(t *testing.T) {
+	srv, _ := featureControlPlane(t, 0, testFeatures, contextMsg)
+	session, contextSlot := newRecordingHooks(), newRecordingHooks()
+	cfg := baseConfig(srv.URL)
+	cfg.Session, cfg.Context = session, contextSlot
+	runUntilDone(t, cfg)
+
+	waitConnected(t, session)
+	select {
+	case <-contextSlot.connected:
+		t.Fatal("the slot followed a connection without context_slot")
+	case m := <-contextSlot.handled:
+		t.Fatalf("the slot got %v without context_slot", m)
+	case m := <-session.handled:
+		t.Fatalf("the terminal session got %v", m)
+	case <-time.After(200 * time.Millisecond):
+	}
+}
+
+// A context slot reply goes on the control queue, so a full data queue (an
+// agent printing a lot) cannot lose it.
+func TestContextRepliesAreControlFrames(t *testing.T) {
+	msg := &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ContextReply{ContextReply: &workerv1.ContextReply{RequestId: "req_1"}}}
+	if !connection.ControlFrameForTest(msg) {
+		t.Fatal("a context reply is not a control frame")
+	}
+}

@@ -50,6 +50,9 @@ func TestWorkerAnswersFileRequests(t *testing.T) {
 		if !slices.Contains(h.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser) {
 			t.Fatalf("features = %v, want file_browser", h.GetCapabilities().GetFeatures())
 		}
+		if !slices.Contains(h.GetCapabilities().GetFeatures(), workerws.FeatureContextSlot) {
+			t.Fatalf("features = %v, want context_slot with the file browser's folders", h.GetCapabilities().GetFeatures())
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no hello")
 	}

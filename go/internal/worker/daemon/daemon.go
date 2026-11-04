@@ -31,6 +31,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/transport/workerws"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/agents"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/contextslot"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/hometools"
@@ -285,9 +286,13 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	slotsRunner := session.NewManager(mcfg, log)
 	// The file browser (D-047) needs the folders it may show.
 	var fileBrowser *files.Service
+	// The context slot (D-069) needs them too.
+	var contextSlots *contextslot.Service
 	if mcfg.Roots != nil {
 		fileBrowser = files.New(files.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
 		defer func() { _ = fileBrowser.Close() }()
+		contextSlots = contextslot.New(contextslot.Config{Roots: *mcfg.Roots, RunsDir: cfg.RunsDir}, log)
+		defer func() { _ = contextSlots.Close() }()
 	}
 	// The Home agent's tools (D-046): the socket its MCP server calls, and
 	// the commands it sends to the control plane.
@@ -362,7 +367,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 			Features: helloFeatures(can{
 				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
-				runDiffs: diffs != nil,
+				runDiffs: diffs != nil, contextSlot: contextSlots != nil,
 			}),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
@@ -396,6 +401,9 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	}
 	if diffs != nil {
 		connCfg.Diffs = diffs
+	}
+	if contextSlots != nil {
+		connCfg.Context = contextSlots // never a nil *contextslot.Service in the interface
 	}
 	if updates != nil {
 		connCfg.Updates = updates
@@ -530,7 +538,7 @@ func offeredRelease(w *workerv1.WorkerWelcome) string {
 // can is what this worker can do beyond its terminals and usage, as its
 // hello lists it.
 type can struct {
-	managedRuns, runUser, fileBrowser, updateControl, restart, home, runDiffs bool
+	managedRuns, runUser, fileBrowser, updateControl, restart, home, runDiffs, contextSlot bool
 }
 
 // runDiffs is the executor's run diffs (plan task A10), or nil without
@@ -571,6 +579,9 @@ func helloFeatures(c can) []string {
 	}
 	if c.fileBrowser {
 		features = append(features, workerws.FeatureFileBrowser)
+	}
+	if c.contextSlot {
+		features = append(features, workerws.FeatureContextSlot)
 	}
 	if c.updateControl {
 		features = append(features, workerws.FeatureUpdateControl, workerws.FeatureAutoUpdateSetting)
