@@ -139,9 +139,11 @@ func offerAndWait(t *testing.T, u *Updater, target string, ready <-chan string) 
 			t.Fatal("updater did not finish")
 		case <-time.After(10 * time.Millisecond):
 			u.mu.Lock()
-			idle := !u.running
+			idle, applied := !u.running, u.applied
 			u.mu.Unlock()
-			if idle {
+			// An update in place is marked before ready is called: it is
+			// coming, and this wait's deadline bounds it.
+			if idle && !applied {
 				select {
 				case v := <-ready:
 					return v, true
