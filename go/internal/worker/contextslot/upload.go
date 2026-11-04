@@ -130,7 +130,7 @@ func (s *Service) receive(u *upload, b *workerv1.ContextBegin) *workerv1.WorkerM
 	}
 	defer p.discard()
 	if !u.conn.deliver(u.ctx, reply(u.id, &workerv1.ContextReply{Body: &workerv1.ContextReply_Ready{Ready: &workerv1.ContextReady{}}})) {
-		return nil
+		return s.ended(u)
 	}
 
 	stall := time.NewTimer(s.stall)

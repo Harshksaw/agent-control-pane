@@ -981,6 +981,11 @@ func TestASlowWriteIsNotAStall(t *testing.T) {
 // (the challenge of #165).
 func TestAnAbortFreesTheUploadBehindAStuckQueue(t *testing.T) {
 	f := newFixture(t)
+	// A slot ready beforehand, so the only part file seen is the upload's, and
+	// the abort lands while ready waits on the queue, not during prepare.
+	if err := os.WriteFile(filepath.Join(f.makeSlot(), gitignoreName), []byte("*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	f.refuse.Store(1 << 30)
 	f.begin("r1", f.project, "x.txt", 1, false)
 	deadline := time.Now().Add(waitFor)
@@ -1012,4 +1017,32 @@ func TestRemoveProtectsItsNamesInAnyCase(t *testing.T) {
 		f.remove("r1", f.project, name)
 		f.wantError(workerv1.ContextError_CODE_INVALID_NAME)
 	}
+}
+
+// A fault while ready waits on the queue still gets its error reply.
+func TestAFaultWhileReadyWaitsIsReported(t *testing.T) {
+	f := newFixture(t)
+	if err := os.WriteFile(filepath.Join(f.makeSlot(), gitignoreName), []byte("*\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.refuse.Store(1 << 30)
+	f.begin("r1", f.project, "x.txt", 1, false)
+	deadline := time.Now().Add(waitFor)
+	for {
+		found := false
+		for _, n := range f.slotEntries() {
+			found = found || isPart(n)
+		}
+		if found {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the upload never began")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	f.chunk("r1", 5, []byte("x")) // a gap
+	f.wantNoPart()
+	f.refuse.Store(0)
+	f.wantError(workerv1.ContextError_CODE_FAILED)
 }
