@@ -1780,6 +1780,17 @@ From the two MEDIUMs the third challenge of #159 left open, which #159 merged wi
 **The omitted list reads `git diff --raw -z`, not the patch's headers.** This replaces D-068.1's "one `cat-file`": the rename settings match the patch's, sizes come in batches of 1024, and the list stops at the first 16 files strictly over the threshold. The listing runs only when the patch has a `Binary files` marker. The patch's bytes do not change.
 **Rules out:** parsing paths out of patch headers; padding that hides a huge file; a budget that does not bound the bytes allocated.
 
+## D-068.3 · 2026-11-04 · A huge file no longer costs a run its diff (A10 follow-up, #166)
+
+The challenge of #164 proved one 1.2 GiB file, or a swap of two 600 MiB files, left a run with no diff and no list.
+
+**The listing runs before the patch and reads no blob:** `git diff --raw --no-renames` and `cat-file --batch-check`, with its own 20 s deadline. This replaces D-068.2's listing with the patch's rename settings, so a renamed huge file is listed as one deleted and one added.
+**A blob too large for git is left out of the patch** with a literal exclude pathspec, and named in the list: over three tenths of `memoryLimit` (307 MiB), for an added, deleted, modified or type-changed file. This replaces D-068.1's "the patch's bytes do not change" for those files. It is safe now because nothing is recorded while `RO_MANAGED_RUNS` is off (D-062); **after supervised runs are on, changing this threshold changes recorded sha256s.** Two fifths was tried at the real limit and ran out, because mapped pack windows count against it.
+**The summary says when its list may not be whole:** `omitted_incomplete` (past 16, a cut listing, a failed lookup). `OmittedFile.modified` marks a rewrite left out of the patch.
+**A share is promised to a second account only.** Three accounts can fill the budget and refuse a fourth, at the defaults. The budget bounds live bytes, not the heap.
+**Rules out:** an agent making its branch unviewable with one large commit; a list that is silently cut.
+**Left open:** `IdleRead` also measures the worker's queue, so a terminal flood can end a healthy diff at 15 s.
+
 ## D-069 · 2026-11-03 · A context slot: the owner can give an agent a file from the workspace (amends D-047)
 
 Asked for by the owner on 3 Nov: a place to upload a PDF or any other file so an
