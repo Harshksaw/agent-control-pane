@@ -139,8 +139,9 @@ Agreed with the owner on 23 Oct (Claude Code's and Codex's lists merged).
 **Started 3 Nov at the owner's word (D-069):** the context slot, adding a file
 from the workspace to a project's `.ro-context/` so its agents can read it
 (`docs/superpowers/specs/2026-11-03-context-slot-design.md`, tasks C1–C8, one PR
-each). C1 (protocol) is next. Feature `context_slot` is listed by neither side
-until C2 and C3.
+each). **C1 (protocol) is in PR #162** (`context/c1-protocol`), challenge running;
+the owner merges. C2 (the worker) follows from the new `main`. Feature
+`context_slot` is listed by neither side until C2 and C3.
 
 **Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
 **P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on
