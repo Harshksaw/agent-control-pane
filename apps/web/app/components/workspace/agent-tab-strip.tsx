@@ -143,7 +143,7 @@ export function AgentTabStrip({
           data-testid="agent-tabs"
           onKeyDown={onKeyDown}
           // Only as wide as its tabs, so "+ Agent" follows the last one.
-          className="flex min-w-0 shrink items-center gap-1.5 overflow-x-auto scrollbar-none"
+          className="flex min-w-0 shrink items-center gap-1.5 overflow-x-auto scrollbar-subtle py-0.5"
         >
           {tabs.map((tab) => {
             const selected = tab.key === selectedKey;

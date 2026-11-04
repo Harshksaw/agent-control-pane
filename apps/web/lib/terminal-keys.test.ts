@@ -61,7 +61,14 @@ describe("opensLink", () => {
     expect(opensLink(click({ metaKey: true }), true)).toBe(true);
   });
 
-  it("ignores a plain click, which ends every drag-select", () => {
+  it("opens on a direct tap on touch screens without modifier keys", () => {
+    expect(opensLink(click(), false, true)).toBe(true);
+    expect(opensLink(click(), true, true)).toBe(true);
+    // Non-zero mouse button still refused on touch
+    expect(opensLink(click({ button: 1 }), false, true)).toBe(false);
+  });
+
+  it("ignores a plain click on desktop, which ends every drag-select", () => {
     expect(opensLink(click(), false)).toBe(false);
     expect(opensLink(click(), true)).toBe(false);
   });

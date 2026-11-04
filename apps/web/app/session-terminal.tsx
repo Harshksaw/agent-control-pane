@@ -20,7 +20,6 @@ import {
 import { decodeServer, encodeInput, encodeResize, type SessionStatus } from "@/lib/terminal-wire";
 
 const DISCOVERY_MS = 5000;
-const FIT_DEBOUNCE_MS = 150;
 // Full jitter: each backoff step picks random(0, step) so a fleet of tabs
 // doesn't burst-reconnect in lockstep after a control-plane restart.
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
@@ -289,13 +288,16 @@ export function TerminalView({
     ]).then(([{ Terminal }, { FitAddon }, { WebLinksAddon }]) => {
       if (disposed) return;
       const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
-      const linkHint = isMac ? "Cmd+click" : "Ctrl+click";
+      const isCoarse =
+        typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
+      const linkHint = isCoarse ? "Tap" : isMac ? "Cmd+click" : "Ctrl+click";
       // OSC 8 links can show one URL and point at another, so those ask
       // first, naming the real target. Plain URLs are what they show.
+      // On touch screens (coarse pointer), always confirm before opening.
       const openLink = (ev: MouseEvent, uri: string, ask = false) => {
         const url = safeLink(uri);
-        if (!url || !opensLink(ev, isMac)) return;
-        if (ask && !window.confirm(`Open this link?\n\n${url}`)) return;
+        if (!url || !opensLink(ev, isMac, isCoarse)) return;
+        if ((ask || isCoarse) && !window.confirm(`Open this link?\n\n${url}`)) return;
         window.open(url, "_blank", "noopener,noreferrer");
       };
       const showLink = (_ev: MouseEvent, uri: string) => {
@@ -497,13 +499,15 @@ export function TerminalView({
         send(encodeInput(encoder.encode(input)));
       };
 
-      let fitTimer: ReturnType<typeof setTimeout> | undefined;
+      let fitRaf: number | undefined;
       const observer = new ResizeObserver(() => {
-        clearTimeout(fitTimer);
-        fitTimer = setTimeout(() => {
+        if (fitRaf !== undefined) cancelAnimationFrame(fitRaf);
+        fitRaf = requestAnimationFrame(() => {
+          fitRaf = undefined;
+          if (disposed || host.clientWidth === 0 || host.clientHeight === 0) return;
           fit.fit();
           sendSize();
-        }, FIT_DEBOUNCE_MS);
+        });
       });
       observer.observe(host);
 
@@ -515,7 +519,7 @@ export function TerminalView({
         onClipboard.dispose();
         onSelection.dispose();
         clearTimeout(retry);
-        clearTimeout(fitTimer);
+        if (fitRaf !== undefined) cancelAnimationFrame(fitRaf);
         observer.disconnect();
         onData.dispose();
         onBinary.dispose();
