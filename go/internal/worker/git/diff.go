@@ -73,10 +73,18 @@ const OmitThreshold = 64 << 20
 // it. It is the only reason this is a var.
 var omitThreshold = int64(OmitThreshold)
 
-// OmittedFiles is the most files a summary may list as omitted. Files
-// beyond this are still marked binary in the diff; they are just not
-// listed again.
+// OmittedFiles is the most files a summary may list as omitted: the first
+// this many over OmitThreshold, in the diff's order. Files beyond this are
+// still marked binary in the diff; they are just not listed again.
 const OmittedFiles = 16
+
+// omittedBatch is how many added or deleted files one cat-file looks up.
+// With maxOmittedPath it bounds what looking them up holds in memory.
+const omittedBatch = 1 << 10
+
+// maxOmittedPath is the most of a path kept for the omitted list. The wire
+// keeps less.
+const maxOmittedPath = 1 << 10
 
 // memoryLimit bounds the address space of each git that writes a diff, on
 // Linux. A variable for tests.
@@ -84,7 +92,8 @@ var memoryLimit uint64 = 1 << 30
 
 // DiffSlots is how many gits writing a diff run at once in this worker:
 // requests and end-of-run summaries alike. With memoryLimit, their memory
-// in all is bounded.
+// in all is bounded. A slot's listing of omitted files runs after its diff
+// has ended, and adds only a cat-file, which reads objects' headers.
 const DiffSlots = 2
 
 var diffSlots = make(chan struct{}, DiffSlots)
@@ -115,6 +124,16 @@ var diffArgs = []string{
 	"--find-renames=50%", "-l1000", "--diff-algorithm=myers", "--indent-heuristic",
 	"-U3", "--inter-hunk-context=0", "--src-prefix=a/", "--dst-prefix=b/", "--no-relative",
 	"--ignore-submodules=none", "--submodule=short", "-O/dev/null",
+}
+
+// omittedArgs list the same diff's added and deleted files, NUL-delimited
+// so a path needs no parsing: the rename settings and the order are
+// diffArgs', so a file the patch shows renamed is not listed as one added
+// and one deleted.
+var omittedArgs = []string{
+	"diff", "--raw", "-z", "--no-abbrev", "--no-color", "--no-ext-diff", "--no-textconv",
+	"--find-renames=50%", "-l1000", "--no-relative", "--ignore-submodules=none", "-O/dev/null",
+	"--diff-filter=AD",
 }
 
 // hardenedConfig sets every key that could run a command or change the
@@ -346,37 +365,120 @@ func Diff(ctx context.Context, repo, base, head string, w io.Writer) (DiffSummar
 	}
 	s.FilesChanged, s.LinesAdded, s.LinesDeleted = counts.files, counts.added, counts.deleted
 	s.Bytes, s.SHA256 = counts.bytes, hex.EncodeToString(sum.Sum(nil))
-	// The slot is held until Diff returns, so the batch check runs while
-	// the diff's git could. The listing is information: failing to look
-	// sizes up loses it, not the diff.
-	s.Omitted = omittedSizes(ctx, scratch, counts.omitted)
+	// Any file over OmitThreshold is over core.bigFileThreshold, so without
+	// a "Binary files" marker there is nothing to list. The slot is held
+	// until Diff returns, so the listing runs while the diff's git could.
+	if counts.binary {
+		s.Omitted = omittedFiles(ctx, scratch, empty, s.BaseCommit, s.HeadCommit)
+	}
 	return s, nil
 }
 
+// omittedFiles lists the first OmittedFiles added or deleted files of the
+// diff whose blobs are over omitThreshold. The listing is information:
+// failing to read it loses it, or what is left of it, not the diff.
+func omittedFiles(ctx context.Context, scratch, empty, base, head string) []OmittedFile {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	cmd, err := limitedCommand(ctx, memoryLimit, withConfig(append([]string{"--git-dir=" + scratch, "--attr-source=" + empty},
+		append(slicesClone(omittedArgs), base, head, "--")...)...)...)
+	if err != nil {
+		return nil
+	}
+	cmd.Dir = scratch
+	cmd.Env = hardenedEnv()
+	pipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil
+	}
+	if err := cmd.Start(); err != nil {
+		return nil
+	}
+	defer func() {
+		stop() // it may have more to say that no one will read
+		_ = cmd.Wait()
+	}()
+
+	var kept []OmittedFile
+	batch := make([]omittedNeed, 0, omittedBatch)
+	r := bufio.NewReaderSize(pipe, 64<<10)
+	for len(kept) < OmittedFiles {
+		meta, metaOK := nulField(r, maxOmittedPath)
+		path, pathOK := nulField(r, maxOmittedPath)
+		if metaOK && pathOK {
+			if n, ok := omittedNeedOf(meta, path); ok {
+				batch = append(batch, n)
+			}
+		}
+		if !metaOK || !pathOK || len(batch) == omittedBatch {
+			kept = append(kept, omittedSizes(ctx, scratch, batch)...)
+			batch = batch[:0]
+		}
+		if !metaOK || !pathOK {
+			break
+		}
+	}
+	return kept[:min(len(kept), OmittedFiles)]
+}
+
+// nulField reads up to the next NUL and returns at most limit bytes of what
+// came before it; ok is false at the end of the input.
+func nulField(r *bufio.Reader, limit int) (field string, ok bool) {
+	var b []byte
+	for {
+		chunk, err := r.ReadSlice(0)
+		if err == nil {
+			chunk = chunk[:len(chunk)-1]
+		}
+		if room := limit - len(b); room > 0 {
+			b = append(b, chunk[:min(room, len(chunk))]...)
+		}
+		switch {
+		case err == nil:
+			return string(b), true
+		case !errors.Is(err, bufio.ErrBufferFull):
+			return "", false
+		}
+	}
+}
+
+// omittedNeedOf reads a raw diff entry: ":<mode> <mode> <base> <head> <status>"
+// and its path. An added file's blob is at the branch's head, a deleted
+// one's at the base.
+func omittedNeedOf(meta, path string) (omittedNeed, bool) {
+	f := strings.Fields(meta)
+	if len(f) != 5 || path == "" {
+		return omittedNeed{}, false
+	}
+	n := omittedNeed{path: path}
+	switch f[4] {
+	case "A":
+		n.id, n.added = f[3], true
+	case "D":
+		n.id = f[2]
+	default:
+		return omittedNeed{}, false
+	}
+	return n, isObjectID(n.id)
+}
+
+// omittedNeed is one added or deleted file whose blob's size is asked for.
+type omittedNeed struct {
+	path  string
+	id    string // its blob: at the head if added, at the base if deleted
+	added bool
+}
+
 // omittedSizes asks sizes for the blobs of needs, and returns the entries
-// whose blob is at least OmitThreshold bytes. A blob's id that cat-file
-// does not answer (a broken repository, a race with history rewriting) is
-// dropped.
+// whose blob is over omitThreshold, in needs' order. An id cat-file does not
+// answer as a blob (a submodule's commit, a broken repository) is dropped.
 func omittedSizes(ctx context.Context, scratch string, needs []omittedNeed) []OmittedFile {
 	if len(needs) == 0 {
 		return nil
 	}
-	ids := map[string]struct{}{}
-	for i, n := range needs {
-		// An added file's blob is at the branch's head; a deleted one's at
-		// the base. Full ids only: both summaries agree on the blob ids.
-		if !isObjectID(n.head) || !isObjectID(n.base) {
-			needs[i].added, needs[i].deleted = false, false
-			continue
-		}
-		ids[n.head], ids[n.base] = struct{}{}, struct{}{}
-	}
-	if len(ids) == 0 {
-		return nil
-	}
 	var in, out bytes.Buffer
-	for id := range ids {
-		in.WriteString(id)
+	for _, n := range needs {
+		in.WriteString(n.id)
 		in.WriteByte('\n')
 	}
 	cmd, err := limitedCommand(ctx, memoryLimit, withConfig("--git-dir="+scratch, "cat-file", "--batch-check")...)
@@ -399,25 +501,11 @@ func omittedSizes(ctx context.Context, scratch string, needs []omittedNeed) []Om
 			sizes[f[0]] = n
 		}
 	}
-	kept := make([]OmittedFile, 0, len(needs))
+	var kept []OmittedFile
 	for _, n := range needs {
-		id, added := "", false
-		switch {
-		case n.added:
-			id, added = n.head, true
-		case n.deleted:
-			id = n.base
-		default:
-			continue
+		if size, ok := sizes[n.id]; ok && size > omitThreshold {
+			kept = append(kept, OmittedFile{Path: n.path, Bytes: size, Added: n.added})
 		}
-		size, ok := sizes[id]
-		if !ok || size < omitThreshold {
-			continue
-		}
-		kept = append(kept, OmittedFile{Path: n.path, Bytes: size, Added: added})
-	}
-	if len(kept) == 0 {
-		return nil
 	}
 	return kept
 }
@@ -452,32 +540,15 @@ func slicesClone(s []string) []string { return append([]string(nil), s...) }
 // "+diff --git ...") is never taken for one. It keeps only the start of
 // each line, so a long line costs nothing.
 //
-// It also collects the files an added or deleted blob over OmitThreshold is
-// listed for: each file's header ("diff --git a/x b/x"), its "new file
-// mode" or "deleted file mode" line and its full index line give path,
-// direction and blob id; git's "Binary files" marker (which every file
-// over core.bigFileThreshold gets) says the file needs it. The blob's size
-// comes from git cat-file --batch-check afterwards, over the ids collected.
+// It also notes whether any file came as a "Binary files" marker: only then
+// can the diff have a file for the omitted list.
 type patchCounter struct {
 	bytes            int64
 	files            int
 	added, deleted   int64
 	oldLeft, newLeft int64
 	line             []byte // the start of the current line
-
-	omitted []omittedNeed
-	cur     omittedNeed
-	// inFile is false before the first file and after cur is put away.
-	inFile bool
-}
-
-// omittedNeed is one file whose blob size the batch check asks for.
-type omittedNeed struct {
-	path    string
-	base    string // the blob the file had at the base
-	head    string // the blob the file has at the branch's head
-	added   bool
-	deleted bool
+	binary           bool
 }
 
 const counterPrefix = 160
@@ -523,124 +594,12 @@ func (c *patchCounter) endLine() {
 		}
 	case bytes.HasPrefix(l, []byte("diff --git ")):
 		c.files++
-		// A new file begins; the one before is over, judged or not.
-		c.cur, c.inFile = omittedNeed{}, true
-		if path, ok := splitHeader(l); ok {
-			c.cur.path = path
-		}
-	case bytes.HasPrefix(l, []byte("new file mode ")):
-		c.cur.added = true
-	case bytes.HasPrefix(l, []byte("deleted file mode ")):
-		c.cur.deleted = true
-	case bytes.HasPrefix(l, []byte("index ")):
-		c.cur.base, c.cur.head = indexBlobs(string(l))
 	case bytes.HasPrefix(l, []byte("Binary files ")):
-		// A blob git did not send. If the file is new or deleted, is over
-		// the omission threshold is told by the size later; every blob
-		// this large must be read whole by the batch check, which the
-		// omitted list bounds (OmittedFiles entries, one cat-file).
-		if c.inFile && (c.cur.added || c.cur.deleted) && c.cur.path != "" && len(c.omitted) < OmittedFiles {
-			c.omitted = append(c.omitted, c.cur)
-		}
-		c.cur, c.inFile = omittedNeed{}, false
+		c.binary = true
 	case bytes.HasPrefix(l, []byte("@@ -")):
 		c.oldLeft, c.newLeft = hunkLengths(string(l))
 	}
 	c.line = c.line[:0]
-}
-
-// splitHeader reads the second path of a "diff --git a/x b/y" header line
-// (the paths are the same for a new or a deleted file; only that path is
-// needed), or says a path cannot be read. With core.quotePath a side with
-// a control byte or non-ASCII byte is git's C-quoted form, a/"…".
-func splitHeader(l []byte) (dst string, ok bool) {
-	s := string(l)
-	_, s, _ = strings.Cut(s, "diff --git ")
-	s = strings.TrimSuffix(s, "\r")
-	if s == "" {
-		return "", false
-	}
-	// Either side may be quoted; read both, keep the second.
-	side, rest := "", s
-	for n := 0; n < 2; n++ {
-		var was bool
-		if side, rest, was = nextHeaderSide(rest); !was {
-			return "", false
-		}
-	}
-	return side, true
-}
-
-// nextHeaderSide reads one "a/…" or "b/…" side of a "diff --git " line —
-// plain, or git's quoted form `"a/tab\tbig.bin"` with the prefix inside
-// the quotes — and returns the repo path without the prefix, and what
-// follows the side. It stops the quoted scan at the first unescaped
-// double quote (backslashes escape; git doubles backslashes, so the scan
-// jumps an escape pair whole).
-func nextHeaderSide(s string) (path, rest string, was bool) {
-	s = strings.TrimPrefix(s, " ")
-	if s == "" {
-		return "", "", false
-	}
-	body := ""
-	if strings.HasPrefix(s, `"`) {
-		for i := 1; i < len(s); i++ {
-			if s[i] == '\\' {
-				i++ // the escape's second byte
-				continue
-			}
-			if s[i] == '"' {
-				body, rest = unquoted(s[:i+1]), s[i+1:]
-				break
-			}
-		}
-		if body == "" {
-			return "", s, false
-		}
-	} else {
-		// Unquoted: the side runs to the next side's " a/" or " b/".
-		end := len(s)
-		for _, sep := range []string{" a/", " b/"} {
-			if i := strings.Index(s, sep); i >= 0 && i < end {
-				end = i
-			}
-		}
-		body, rest = s[:end], s[end:]
-	}
-	for _, p := range []string{"a/", "b/"} {
-		if strings.HasPrefix(body, p) {
-			return strings.TrimPrefix(body, p), strings.TrimPrefix(rest, " "), true
-		}
-	}
-	return "", rest, false
-}
-
-// indexBlobs reads an index line's two object ids: "index <base>..<head>",
-// full ones with --full-index.
-func indexBlobs(l string) (base, head string) {
-	_, ids, ok := strings.Cut(l, "index ")
-	if !ok {
-		return "", ""
-	}
-	base, head, ok = strings.Cut(ids, "..")
-	if !ok {
-		return "", ""
-	}
-	if i := strings.IndexByte(head, ' '); i >= 0 {
-		head = head[:i]
-	}
-	return base, head
-}
-
-// unquoted strips git's C-style quotes from a path, if the path has them.
-func unquoted(p string) string {
-	if len(p) < 3 || p[0] != '"' || p[len(p)-1] != '"' {
-		return p
-	}
-	if q, err := strconv.Unquote(p); err == nil {
-		return q
-	}
-	return p
 }
 
 // hunkLengths reads the old and new lengths of a hunk header

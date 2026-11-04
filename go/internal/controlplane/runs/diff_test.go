@@ -318,11 +318,12 @@ func TestDiffHoldsItsSlotUntilDone(t *testing.T) {
 }
 
 // All diffs in flight share one byte budget, whichever worker they are
-// from: over it, a request is busy.
+// from: over it, a request is busy. These tests of the budget itself give
+// the one account the whole of it as its share.
 func TestDiffByteBudget(t *testing.T) {
 	// A diff reserves its recorded size and some 300 KiB of slack: room
 	// for one, not two.
-	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10})
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10, AccountShare: 400 << 10})
 	d, err := f.diffs.Diff(context.Background(), f.runID, f.account)
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +340,7 @@ func TestDiffByteBudget(t *testing.T) {
 // A diff reserves what its run recorded, not the cap: many small diffs fit
 // a budget that holds only one diff of the cap.
 func TestDiffReservesTheRecordedSize(t *testing.T) {
-	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 24 << 20})
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 24 << 20, AccountShare: 24 << 20})
 	var held []runs.Diff
 	defer func() {
 		for _, d := range held {
@@ -358,7 +359,7 @@ func TestDiffReservesTheRecordedSize(t *testing.T) {
 // A diff that outgrows its reservation takes more of the budget, and fails
 // cleanly, busy, when there is none; the budget is whole again after.
 func TestDiffOutgrowingItsReservation(t *testing.T) {
-	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 1 << 20})
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 1 << 20, AccountShare: 1 << 20})
 	grown := []byte("diff --git a/x b/x\n" + strings.Repeat("+a line the run did not record\n", (600<<10)/31))
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
 		return partsOf(req.GetRequestId(), grown, 40<<10, summaryOf(grown, "fed"), false)
@@ -383,7 +384,7 @@ func TestDiffOutgrowingItsReservation(t *testing.T) {
 
 // A bad reply gives its whole reservation back.
 func TestDiffBadReplyLeaksNoBudget(t *testing.T) {
-	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10})
+	f := newDiffFixture(t, runs.DiffConfig{MaxInFlight: 10, MaxPerAccount: 10, Budget: 400 << 10, AccountShare: 400 << 10})
 	good := f.worker.reply
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
 		return partsOf(req.GetRequestId(), f.data, 10, summaryOf([]byte("other"), "def"), false)

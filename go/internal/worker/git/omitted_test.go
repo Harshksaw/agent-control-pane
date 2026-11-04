@@ -3,6 +3,11 @@ package git_test
 import (
 	"bytes"
 	"context"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"sort"
 	"strings"
 	"testing"
 
@@ -140,6 +145,140 @@ func TestDiffListsAQuotedPath(t *testing.T) {
 	}
 	if len(s.Omitted) != 1 || s.Omitted[0].Path != "tab\tbig.bin" {
 		t.Fatalf("omitted = %+v; want the path unquoted", s.Omitted)
+	}
+}
+
+// omittedOf commits what add writes to a new branch and returns the
+// summary of it against the commit before.
+func omittedOf(t *testing.T, repo string, add func()) git.DiffSummary {
+	t.Helper()
+	gittest.Run(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
+	base := gittest.Run(t, repo, "rev-parse", "HEAD")
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/omit")
+	add()
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "add")
+	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/omit", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// Binary files under the threshold cannot use up the list and hide a huge
+// one after them (the challenge of #161).
+func TestDiffPaddingDoesNotHideAFileOverTheThreshold(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(2) << 20)()
+	s := omittedOf(t, repo, func() {
+		for i := range git.OmittedFiles + 1 {
+			write(t, fmt.Sprintf("%s/a-%02d.bin", repo, i), strings.Repeat("\x00\x01", 3<<18), 0o644) // 1.5 MiB
+		}
+		write(t, repo+"/z-huge.bin", strings.Repeat("\x00\x02", 1<<21), 0o644) // 4 MiB
+	})
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "z-huge.bin" {
+		t.Fatalf("omitted = %+v; want z-huge.bin", s.Omitted)
+	}
+}
+
+// Nor can more added files than one lookup takes.
+func TestDiffManyFilesDoNotHideAFileOverTheThreshold(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(2) << 20)()
+	s := omittedOf(t, repo, func() {
+		for i := range 1100 {
+			write(t, fmt.Sprintf("%s/a-%04d.txt", repo, i), fmt.Sprintf("%d\n", i), 0o644)
+		}
+		write(t, repo+"/z-huge.bin", strings.Repeat("\x00\x02", 1<<21), 0o644)
+	})
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "z-huge.bin" {
+		t.Fatalf("omitted = %+v; want z-huge.bin", s.Omitted)
+	}
+}
+
+// The list holds the first OmittedFiles over the threshold, in order.
+func TestDiffListStopsAtItsCap(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(1) << 20)()
+	s := omittedOf(t, repo, func() {
+		for i := range git.OmittedFiles + 3 {
+			write(t, fmt.Sprintf("%s/f-%02d.bin", repo, i), strings.Repeat("\x00"+string(rune('A'+i)), (1<<20)+1), 0o644)
+		}
+	})
+	if len(s.Omitted) != git.OmittedFiles || s.Omitted[0].Path != "f-00.bin" || s.Omitted[git.OmittedFiles-1].Path != "f-15.bin" {
+		t.Fatalf("omitted = %+v", s.Omitted)
+	}
+}
+
+// Over means over: a blob at exactly the threshold is not listed.
+func TestDiffListsOnlyWhatIsOverTheThreshold(t *testing.T) {
+	const threshold = 2 << 20
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(threshold)()
+	s := omittedOf(t, repo, func() {
+		write(t, repo+"/exact.bin", "\x00"+strings.Repeat("a", threshold-1), 0o644)
+		write(t, repo+"/over.bin", "\x00"+strings.Repeat("b", threshold), 0o644)
+	})
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "over.bin" || s.Omitted[0].Bytes != threshold+1 {
+		t.Fatalf("omitted = %+v; want only over.bin", s.Omitted)
+	}
+}
+
+// Paths come back whole, whatever they hold: one that reads like a diff
+// header's separator, one longer than a header line is kept, and one git
+// would quote (the challenge of #161).
+func TestDiffListsAwkwardPathsWhole(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(1) << 20)()
+	long := strings.Repeat("d", 200) + ".bin"
+	want := []string{"caf\u00e9.bin", long, "x b/y a/z.bin"}
+	s := omittedOf(t, repo, func() {
+		if err := os.MkdirAll(repo+"/x b/y a", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		write(t, repo+"/x b/y a/z.bin", strings.Repeat("\x00\x09", (1<<19)+1), 0o644)
+		write(t, repo+"/"+long, strings.Repeat("\x00\x0a", (1<<19)+1), 0o644)
+		write(t, repo+"/"+want[0], strings.Repeat("\x00\x0b", (1<<19)+1), 0o644)
+	})
+	var got []string
+	for _, o := range s.Omitted {
+		got = append(got, o.Path)
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("omitted = %q; want %q", got, want)
+	}
+}
+
+// A file the patch shows renamed is not listed as one added and one
+// deleted.
+func TestDiffDoesNotListARenamedFile(t *testing.T) {
+	ctx := context.Background()
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(1) << 20)()
+	write(t, repo+"/old.bin", strings.Repeat("\x00\x0c", (1<<20)+1), 0o644)
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "base")
+	base := gittest.Run(t, repo, "rev-parse", "HEAD")
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/omit-mv")
+	gittest.Run(t, repo, "mv", "old.bin", "new.bin")
+	write(t, repo+"/other.bin", strings.Repeat("\x00\x0d", 1<<20), 0o644) // a marker, so the listing runs
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "moved")
+
+	var out bytes.Buffer
+	s, err := git.Diff(ctx, repo, base, "refs/heads/ro/omit-mv", &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "rename to new.bin") {
+		t.Fatalf("the patch does not show the rename:\n%.300s", out.String())
+	}
+	for _, o := range s.Omitted {
+		if o.Path == "old.bin" || o.Path == "new.bin" {
+			t.Fatalf("omitted = %+v; a rename is neither added nor deleted", s.Omitted)
+		}
 	}
 }
 
