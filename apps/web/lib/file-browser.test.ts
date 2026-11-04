@@ -26,6 +26,7 @@ import {
   msUntilIdle,
   parentFolder,
   pathSegments,
+  pruneFolderCache,
   rowKey,
   startHereBlock,
   treeKey,
@@ -401,6 +402,28 @@ describe("the tree", () => {
     );
     expect(Object.keys(next).sort()).toEqual([SHOP, `${SHOP}/srcx`]);
     expect([...expanded]).toEqual([`${SHOP}/srcx`]);
+  });
+
+  it("prunes oldest collapsed folders when exceeding cache cap", () => {
+    const mockCache: FolderCache = {
+      "/f1": { status: "loaded", listing: listing("/f1", []) },
+      "/f2": { status: "loaded", listing: listing("/f2", []) },
+      "/f3": { status: "loaded", listing: listing("/f3", []) },
+      "/f4": { status: "loaded", listing: listing("/f4", []) },
+      "/f5": { status: "loaded", listing: listing("/f5", []) },
+    };
+    // Keep /f1 (expanded) and /f5 (protected); cap = 3.
+    // Evictable in insertion order: /f2, /f3, /f4.
+    // 1 slot remaining from cap 3 -> keeps the latest evictable (/f4).
+    const pruned = pruneFolderCache(mockCache, new Set(["/f1"]), new Set(["/f5"]), 3);
+    expect(Object.keys(pruned).sort()).toEqual(["/f1", "/f4", "/f5"]);
+  });
+
+  it("leaves cache untouched when under max limit", () => {
+    const small: FolderCache = {
+      "/a": { status: "loaded", listing: listing("/a", []) },
+    };
+    expect(pruneFolderCache(small, new Set(), new Set(), 5)).toEqual(small);
   });
 
   it("finds the folder holding a path", () => {

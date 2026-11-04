@@ -368,6 +368,46 @@ export function dropFolder(
   return { cache: nextCache, expanded: new Set([...expanded].filter((k) => !under(k))) };
 }
 
+/** Maximum folders retained in the in-memory cache to bound memory growth. */
+export const MAX_FOLDER_CACHE_ENTRIES = 100;
+
+/**
+ * Bounds the in-memory cache to at most maxEntries by evicting the oldest
+ * collapsed (non-expanded) folders when the cap is exceeded. Folders currently
+ * expanded or in protectedPaths (the current top/folder) are retained.
+ */
+export function pruneFolderCache(
+  cache: FolderCache,
+  expanded: ReadonlySet<string>,
+  protectedPaths: ReadonlySet<string> = new Set(),
+  maxEntries = MAX_FOLDER_CACHE_ENTRIES,
+): FolderCache {
+  const keys = Object.keys(cache);
+  if (keys.length <= maxEntries) return cache;
+
+  const next: Record<string, FolderState> = {};
+  const keep = new Set<string>();
+  for (const p of protectedPaths) keep.add(p);
+  for (const e of expanded) keep.add(e);
+
+  const evictable: string[] = [];
+  for (const k of keys) {
+    if (keep.has(k)) {
+      next[k] = cache[k]!;
+    } else {
+      evictable.push(k);
+    }
+  }
+
+  const remainingSlots = Math.max(0, maxEntries - Object.keys(next).length);
+  const toKeep = evictable.slice(-remainingSlots);
+  for (const k of toKeep) {
+    next[k] = cache[k]!;
+  }
+
+  return next;
+}
+
 /** The folder holding a path: /a/b/c → /a/b. */
 export function parentFolder(path: string): string {
   const t = trimSlashes(path);
