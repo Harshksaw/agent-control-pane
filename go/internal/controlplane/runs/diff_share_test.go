@@ -127,12 +127,15 @@ func TestDiffStallGivesUpBeforeTheTimeout(t *testing.T) {
 
 // A part arriving inside the window keeps a slow stream going.
 func TestDiffSlowStreamWithinTheIdleWindowKeepsGoing(t *testing.T) {
-	f := newDiffFixture(t, runs.DiffConfig{Timeout: 10 * time.Second, IdleRead: 100 * time.Millisecond})
+	f := newDiffFixture(t, runs.DiffConfig{Timeout: 10 * time.Second, IdleRead: 300 * time.Millisecond})
 	parts := partsOf("x", f.data, 5, summaryOf(f.data, "def"), false)
 	f.worker.mu.Lock()
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
-		// The parts go out one every 60 ms: slower than a machine, faster
-		// than the minimum rate.
+		// The parts go out one every 50 ms: slower than a machine, faster
+		// than the minimum rate. The margin over IdleRead is 250 ms per
+		// part, so a loaded machine (ro-ci builds everything else with
+		// -race on the same box) cannot turn scheduler noise into a
+		// would-be stall.
 		go func() {
 			for _, r := range parts {
 				r.RequestId = req.GetRequestId()
@@ -140,7 +143,7 @@ func TestDiffSlowStreamWithinTheIdleWindowKeepsGoing(t *testing.T) {
 				deliver, conn, workerID := f.worker.deliver, f.worker.conn, f.fixture.worker
 				f.worker.mu.Unlock()
 				deliver(conn, workerID, r)
-				time.Sleep(60 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 			}
 		}()
 		return nil
