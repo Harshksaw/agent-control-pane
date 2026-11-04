@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/supervisor"
 )
 
@@ -206,6 +207,10 @@ type DiffSummary struct {
 	LinesDeleted int64  `json:"lines_deleted"`
 	Bytes        int64  `json:"bytes"`
 	SHA256       string `json:"sha256"`
+	// OmittedFiles lists the added or deleted files over git's omission
+	// threshold (git.OmitThreshold): the diff shows them as binary
+	// markers, and this says which files those were and how big.
+	OmittedFiles []git.OmittedFile `json:"omitted,omitempty"`
 }
 
 // Reply answers a dispatch.

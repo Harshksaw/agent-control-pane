@@ -116,15 +116,28 @@ type DiffConfig struct {
 	// workers. Default 2: with the default cap and budget, one account
 	// can never hold more than about two thirds of the budget.
 	MaxPerAccount int
+	// AccountShare bounds the bytes one account's calls hold of the
+	// budget: an account may hold its share whatever anyone asked, and
+	// may hold more only while no other account holds any, so one
+	// account can never starve another (the third challenge of #159).
+	// Default Budget/3, which covers one full-cap diff plus its slack.
+	AccountShare int64
 	// Budget bounds the bytes all diffs in flight may hold at once, from
 	// their request until their answer is written. Each reserves what its
 	// run recorded (at most MaxBytes) plus diffSlack at the request, and
-	// more as its parts need it, up to MaxBytes. Default 64 MiB. A request,
-	// or a diff that outgrows its reservation, finding no room is busy.
+	// more as its parts need it, up to MaxBytes. Default 96 MiB, three
+	// shares. A request, or a diff that outgrows its reservation, finding
+	// no room is busy.
 	Budget int64
 	// WriteTimeout bounds writing one diff to its reader. Default 2
 	// minutes.
 	WriteTimeout time.Duration
+	// IdleRead is the minimum read rate: while the parts flow, a diff
+	// whose stream stalls at least this long is given up, and its slot
+	// and share of the budget go back without waiting out the whole
+	// timeout. Default 15 seconds. The reader never iffies: a part
+	// arriving at any speed above one per IdleRead keeps the diff going.
+	IdleRead time.Duration
 }
 
 // diffPartRoom is what a part may carry besides its data: the request id,
@@ -142,7 +155,10 @@ type Diffs struct {
 	calls     map[string]*diffCall // request id -> call
 	inFlight  map[string]int       // worker id -> calls
 	byAccount map[string]int       // account id -> calls
-	used      int64                // bytes reserved by calls, against cfg.Budget
+	// accountBytes are the bytes each account's calls hold of the budget,
+	// against cfg.AccountShare.
+	accountBytes map[string]int64
+	used         int64 // bytes reserved by calls, against cfg.Budget
 }
 
 // diffSlack is what a call reserves beyond its run's recorded size: a
@@ -157,18 +173,38 @@ func (d *Diffs) initialReserve(recorded int64) int64 {
 
 // growLocked reserves room for need bytes of data in c, doubling its
 // reservation up to the cap and its slack, and reports whether the budget
-// had room.
+// and c's account had room.
 func (d *Diffs) growLocked(c *diffCall, need int) bool {
 	want := int64(need) + workerws.MaxFilesPartBytes
 	if want <= c.reserved {
 		return true
 	}
 	want = min(max(want, 2*c.reserved), int64(c.maxBytes)+diffSlack)
+	if !d.canHoldLocked(c.accountID, d.accountBytes[c.accountID]-c.reserved+want) {
+		return false
+	}
 	if d.used-c.reserved+want > d.cfg.Budget {
 		return false
 	}
 	d.used += want - c.reserved
+	d.accountBytes[c.accountID] += want - c.reserved
 	c.reserved = want
+	return true
+}
+
+// canHoldLocked says whether an account whose calls would hold total
+// bytes may: within its share always; beyond it only while every other
+// account holds none of the budget, so no one's share is being starved
+// (the third challenge of #159). The global budget is checked apart.
+func (d *Diffs) canHoldLocked(accountID string, total int64) bool {
+	if total <= d.cfg.AccountShare {
+		return true
+	}
+	for id, held := range d.accountBytes {
+		if id != accountID && held > 0 {
+			return false
+		}
+	}
 	return true
 }
 
@@ -184,7 +220,13 @@ type diffCall struct {
 	last      *workerv1.DiffReply
 	err       error
 	done      chan struct{}
-	finished  bool
+	// firstPart closes when the first part arrives, so the wait stops
+	// measured from it, not from the request: reading's minimum rate is
+	// the part stream, not the worker's computing.
+	firstPart chan struct{}
+	// lastPart is when the last part arrived. Zero until one does.
+	lastPart time.Time
+	finished bool
 }
 
 // NewDiffs returns the relay over runs' records and conns.
@@ -202,13 +244,19 @@ func NewDiffs(runs *Service, conns DiffConns, cfg DiffConfig, log *slog.Logger) 
 		cfg.MaxPerAccount = 2
 	}
 	if cfg.Budget <= 0 {
-		cfg.Budget = 64 << 20
+		cfg.Budget = 96 << 20
+	}
+	if cfg.AccountShare <= 0 {
+		cfg.AccountShare = cfg.Budget / 3
 	}
 	if cfg.WriteTimeout <= 0 {
 		cfg.WriteTimeout = 2 * time.Minute
 	}
+	if cfg.IdleRead <= 0 {
+		cfg.IdleRead = 15 * time.Second
+	}
 	return &Diffs{runs: runs, conns: conns, cfg: cfg, log: log, calls: map[string]*diffCall{}, inFlight: map[string]int{},
-		byAccount: map[string]int{}}
+		byAccount: map[string]int{}, accountBytes: map[string]int64{}}
 }
 
 // Diff fetches the diff of one of the account's runs from its worker.
@@ -231,7 +279,7 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 
 	id := ids.New(ids.DiffRequest)
 	c := &diffCall{workerID: e.WorkerID, accountID: accountID, maxBytes: d.cfg.MaxBytes, done: make(chan struct{}),
-		reserved: d.initialReserve(recorded.Bytes)}
+		firstPart: make(chan struct{}), reserved: d.initialReserve(recorded.Bytes)}
 	d.mu.Lock()
 	switch {
 	case d.byAccount[accountID] >= d.cfg.MaxPerAccount:
@@ -240,6 +288,9 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	case d.inFlight[e.WorkerID] >= d.cfg.MaxInFlight:
 		d.mu.Unlock()
 		return Diff{}, ErrDiffBusy
+	case !d.canHoldLocked(accountID, d.accountBytes[accountID]+c.reserved):
+		d.mu.Unlock()
+		return Diff{}, fmt.Errorf("%w: this account's share of the diff budget is held; wait for its diffs to be written", ErrDiffBusy)
 	case d.used+c.reserved > d.cfg.Budget:
 		d.mu.Unlock()
 		return Diff{}, fmt.Errorf("%w: the control plane holds as many diffs as it allows", ErrDiffBusy)
@@ -247,6 +298,7 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 	d.calls[id] = c
 	d.inFlight[e.WorkerID]++
 	d.byAccount[accountID]++
+	d.accountBytes[accountID] += c.reserved
 	d.used += c.reserved
 	// Reserved first, then allocated: room for the recorded size at once,
 	// never more than the cap.
@@ -279,14 +331,45 @@ func (d *Diffs) Diff(ctx context.Context, runID, accountID string) (Diff, error)
 		return Diff{}, err
 	}
 
+	firstSeen, seen := false, time.Time{}
 	timer := time.NewTimer(d.cfg.Timeout)
 	defer timer.Stop()
-	select {
-	case <-c.done:
-	case <-timer.C:
-		d.finish(c, ErrDiffTimeout)
-	case <-ctx.Done():
-		d.finish(c, ctx.Err())
+	stall := time.NewTimer(d.cfg.IdleRead)
+	defer stall.Stop()
+loop:
+	for {
+		var first <-chan struct{}
+		if !firstSeen {
+			first = c.firstPart
+		}
+		select {
+		case <-c.done:
+			break loop
+		case <-first:
+			firstSeen = true
+			d.mu.Lock()
+			seen = c.lastPart
+			d.mu.Unlock()
+		case <-timer.C:
+			d.finish(c, ErrDiffTimeout)
+			break loop
+		case <-stall.C:
+			d.mu.Lock()
+			last := c.lastPart
+			d.mu.Unlock()
+			// A part may have arrived as the window closed: restart, once
+			// each time the count moves on.
+			if last.IsZero() || last.After(seen) {
+				seen = last
+				stall.Reset(d.cfg.IdleRead)
+				continue
+			}
+			d.finish(c, fmt.Errorf("%w: no part for %s", ErrDiffTimeout, d.cfg.IdleRead))
+			break loop
+		case <-ctx.Done():
+			d.finish(c, ctx.Err())
+			break loop
+		}
 	}
 	d.mu.Lock()
 	data, last, err := c.data, c.last, c.err
@@ -327,6 +410,15 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 			LinesAdded: int(min(s.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(s.GetLinesDeleted(), 1<<31)),
 			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(),
 		},
+	}
+	for _, o := range s.GetOmitted() {
+		p := o.GetPath()
+		if len(p) > 1024 {
+			p = p[:1024]
+		}
+		out.Summary.Omitted = append(out.Summary.Omitted, execution.OmittedFile{
+			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(),
+		})
 	}
 	sum := sha256.Sum256(data)
 	switch {
@@ -372,6 +464,10 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 	// parts that carry little data.
 	c.size += max(proto.Size(reply), 1)
 	c.parts++
+	c.lastPart = time.Now()
+	if c.parts == 1 {
+		close(c.firstPart)
+	}
 	if len(c.data)+len(reply.GetData()) > c.maxBytes || c.size > c.maxBytes+int(c.parts)*diffPartRoom {
 		d.finishLocked(c, fmt.Errorf("%w: more than the %d bytes asked", ErrDiffBadReply, c.maxBytes))
 		return
@@ -437,6 +533,11 @@ func (d *Diffs) forget(id string) {
 	}
 	delete(d.calls, id)
 	d.used -= c.reserved
+	if ab := d.accountBytes[c.accountID] - c.reserved; ab > 0 {
+		d.accountBytes[c.accountID] = ab
+	} else {
+		delete(d.accountBytes, c.accountID)
+	}
 	c.reserved = 0
 	c.data, c.last = nil, nil
 	if d.inFlight[c.workerID]--; d.inFlight[c.workerID] <= 0 {

@@ -486,18 +486,24 @@ func scanApproval(row pgx.CollectableRow) (approval.Request, error) {
 // diffSummaryJSON is the storage shape of execution.DiffSummary, kept here
 // so the domain type carries no persistence concerns.
 type diffSummaryJSON struct {
-	BaseCommit   string `json:"base_commit"`
-	HeadCommit   string `json:"head_commit"`
-	FilesChanged int    `json:"files_changed"`
-	LinesAdded   int    `json:"lines_added"`
-	LinesDeleted int    `json:"lines_deleted"`
-	Bytes        int64  `json:"bytes"`
-	SHA256       string `json:"sha256"`
+	BaseCommit   string                  `json:"base_commit"`
+	HeadCommit   string                  `json:"head_commit"`
+	FilesChanged int                     `json:"files_changed"`
+	LinesAdded   int                     `json:"lines_added"`
+	LinesDeleted int                     `json:"lines_deleted"`
+	Bytes        int64                   `json:"bytes"`
+	SHA256       string                  `json:"sha256"`
+	Omitted      []execution.OmittedFile `json:"omitted,omitempty"`
 }
 
 func diffJSON(d *execution.DiffSummary) ([]byte, error) {
 	if d == nil {
 		return nil, nil
+	}
+	if len(d.Omitted) > 32 {
+		// A repository that lists more cannot happen (the worker sends at
+		// most 16); refuse rather than grow a summary row without bound.
+		return nil, fmt.Errorf("a diff summary cannot list %d omitted files", len(d.Omitted))
 	}
 	b, err := json.Marshal(diffSummaryJSON(*d))
 	if err != nil {

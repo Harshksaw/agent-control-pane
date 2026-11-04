@@ -102,12 +102,26 @@ type runJSON struct {
 		Label    string `json:"label"`
 	} `json:"isolation"`
 	Execution *struct {
-		ID           string  `json:"id"`
-		State        string  `json:"state"`
-		Isolation    string  `json:"isolation"`
-		Branch       *string `json:"branch"`
-		LastSeq      uint64  `json:"last_seq"`
-		Termination  *string `json:"termination"`
+		ID          string  `json:"id"`
+		State       string  `json:"state"`
+		Isolation   string  `json:"isolation"`
+		Branch      *string `json:"branch"`
+		LastSeq     uint64  `json:"last_seq"`
+		Termination *string `json:"termination"`
+		Diff        *struct {
+			BaseCommit   string `json:"base_commit"`
+			HeadCommit   string `json:"head_commit"`
+			FilesChanged int    `json:"files_changed"`
+			LinesAdded   int64  `json:"lines_added"`
+			LinesDeleted int64  `json:"lines_deleted"`
+			Bytes        int64  `json:"bytes"`
+			SHA256       string `json:"sha256"`
+			Omitted      []struct {
+				Path  string `json:"path"`
+				Bytes int64  `json:"bytes"`
+				Added bool   `json:"added"`
+			} `json:"omitted"`
+		} `json:"diff"`
 		Reachability *struct {
 			Unreachable bool `json:"unreachable"`
 		} `json:"reachability"`
@@ -835,5 +849,38 @@ func TestRunsRoutesNeedASessionAndOrigin(t *testing.T) {
 	var got runJSON
 	if r.call(r.token, "GET", "/api/v1/runs/"+run.ID, nil, &got); got.CancelRequested {
 		t.Errorf("a refused cancel was recorded")
+	}
+}
+
+// The run's recorded summary carries the omitted list to GET /runs/{id}:
+// the added or deleted files git never sends (D-068.1).
+func TestRunDiffSummaryCarriesTheOmittedFiles(t *testing.T) {
+	r := newRunsEnv(t)
+	run := r.create("fix it")
+	execID := run.Execution.ID
+	r.report(r.worker, acceptedMsg(execID), eventMsg(execID, 1, startedEvent()))
+	ended := &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ExecutionEnded{ExecutionEnded: &executionv1.ExecutionEnded{
+		ExecutionId: execID, Outcome: executionv1.Outcome_OUTCOME_SUCCEEDED,
+		StopReason: executionv1.StopReason_STOP_REASON_END_TURN, Termination: executionv1.Termination_TERMINATION_VERIFIED,
+		LastSeq: 2,
+		Diff: &executionv1.DiffSummary{BaseCommit: "abc", HeadCommit: "def", Branch: "ro/x", Bytes: 4, Sha256: "00",
+			Omitted: []*executionv1.OmittedFile{
+				{Path: "assets/movie.mp4", Bytes: 805306368, Added: true},
+				{Path: "old.tgz", Bytes: 134217728, Added: false},
+			}},
+	}}}
+	r.report(r.worker, ended)
+
+	var got runJSON
+	if code := r.call(r.token, "GET", "/api/v1/runs/"+run.ID, nil, &got); code != 200 || got.Execution == nil || got.Execution.Diff == nil {
+		t.Fatalf("GET run = %d %+v", code, got)
+	}
+	d := got.Execution.Diff
+	if d.BaseCommit != "abc" || d.SHA256 != "00" {
+		t.Fatalf("diff = %+v", d)
+	}
+	if len(d.Omitted) != 2 || d.Omitted[0].Path != "assets/movie.mp4" || d.Omitted[0].Bytes != 805306368 || !d.Omitted[0].Added ||
+		d.Omitted[1].Path != "old.tgz" || d.Omitted[1].Added {
+		t.Fatalf("omitted = %+v", d.Omitted)
 	}
 }

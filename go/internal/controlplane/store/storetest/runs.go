@@ -340,7 +340,8 @@ func testExecutionReports(t *testing.T, s store.Store) {
 		Termination: execution.TerminationUnverified, LeftoverPIDs: []int{4242, 4243},
 		Usage: execution.Usage{InputTokens: 1200, OutputTokens: 340},
 		Diff: &execution.DiffSummary{BaseCommit: "abc", HeadCommit: "def", FilesChanged: 2,
-			LinesAdded: 10, LinesDeleted: 3, Bytes: 512, SHA256: "0f1e"},
+			LinesAdded: 10, LinesDeleted: 3, Bytes: 512, SHA256: "0f1e",
+			Omitted: []execution.OmittedFile{{Path: "big.bin", Bytes: 67108864, Added: true}}},
 	}
 	ended := mustReport(t, s, f.exec.ID, f.rep(accepting), end)
 	got := getExec(t, s, f.exec.ID)
@@ -348,7 +349,9 @@ func testExecutionReports(t *testing.T, s store.Store) {
 		t.Errorf("stored = %+v\nreturned = %+v", got, ended)
 	}
 	if got.State != execution.StateEnded || got.Outcome != execution.OutcomeCancelled || got.Termination != execution.TerminationUnverified ||
-		!slices.Equal(got.LeftoverPIDs, []int{4242, 4243}) || got.Usage != end.Usage || *got.Diff != *end.Diff ||
+		!slices.Equal(got.LeftoverPIDs, []int{4242, 4243}) || got.Usage != end.Usage ||
+		got.Diff == nil || len(got.Diff.Omitted) != 1 || got.Diff.Omitted[0].Path != "big.bin" ||
+		got.Diff.Omitted[0].Bytes != 67108864 || !got.Diff.Omitted[0].Added ||
 		got.AcceptedAt == nil || got.EndedAt == nil || got.ReceivedLate || got.RecoveringInstanceID != "" {
 		t.Errorf("ended execution = %+v", got)
 	}

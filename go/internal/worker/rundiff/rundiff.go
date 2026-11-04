@@ -249,7 +249,24 @@ func (s *Server) compute(ctx context.Context, id string, req *workerv1.DiffReque
 		BaseCommit: sum.BaseCommit, HeadCommit: sum.HeadCommit, Branch: clean(t.Branch, maxRequestID),
 		FilesChanged: uint32(min(sum.FilesChanged, 1<<31)), LinesAdded: uint64(max(sum.LinesAdded, 0)),
 		LinesDeleted: uint64(max(sum.LinesDeleted, 0)), Bytes: uint64(max(sum.Bytes, 0)), Sha256: sum.SHA256,
+		Omitted: omittedParts(sum.Omitted),
 	}, truncated), 0, nil
+}
+
+// omittedParts is the wire's omitted list of git's: the paths are cleaned
+// the way protocol strings must be, and the worker only ever collected
+// OmittedFiles entries, so there is nothing further to cap.
+func omittedParts(fs []git.OmittedFile) []*executionv1.OmittedFile {
+	kept := make([]*executionv1.OmittedFile, 0, len(fs))
+	for _, f := range fs {
+		kept = append(kept, &executionv1.OmittedFile{
+			Path: clean(f.Path, 768), Bytes: uint64(max(f.Bytes, 0)), Added: f.Added,
+		})
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
 }
 
 // Cut is where a diff cut at the cap ends, given the bytes up to the cap,

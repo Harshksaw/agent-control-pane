@@ -168,6 +168,22 @@ func endReport(m *executionv1.ExecutionEnded) (execution.EndReport, error) {
 			LinesAdded: int(min(d.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(d.GetLinesDeleted(), 1<<31)),
 			Bytes: int64(min(d.GetBytes(), 1<<62)), SHA256: d.GetSha256(),
 		}
+		remaining := 32 // the store refuses beyond 32; the worker sends at most 16
+		for _, o := range d.GetOmitted() {
+			if remaining == 0 {
+				break
+			}
+			p := o.GetPath()
+			if len(p) > 1024 {
+				p = p[:1024]
+			}
+			r.Diff.Omitted = append(r.Diff.Omitted, execution.OmittedFile{
+				Path:  p,
+				Bytes: int64(min(o.GetBytes(), 1<<62)),
+				Added: o.GetAdded(),
+			})
+			remaining--
+		}
 	}
 	return r, nil
 }

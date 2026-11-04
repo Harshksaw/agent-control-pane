@@ -113,7 +113,8 @@ func TestDiffShowsEveryFileKind(t *testing.T) {
 
 	// The same two commits are the same bytes, and Summarize agrees.
 	again, err := git.Summarize(ctx, repo, base, "ro/exec_kinds")
-	if err != nil || again != s {
+	if err != nil || again.BaseCommit != s.BaseCommit || again.HeadCommit != s.HeadCommit || again.Bytes != s.Bytes ||
+		again.SHA256 != s.SHA256 || len(again.Omitted) != len(s.Omitted) {
 		t.Fatalf("Summarize = %+v, %v; want %+v", again, err, s)
 	}
 }

@@ -167,7 +167,13 @@ func TestRunUserEndReportClaimsNothingWhenTheFetchBackFails(t *testing.T) {
 	h := newHarness(t, withRunUser(ru))
 	rec := h.runAs(h.runUserDispatch("scenario:commit file=work.txt drop-branch=1"))
 	e := rec.End
-	if e.Worktree == "" || e.Diff == nil || *e.Diff != (executor.DiffSummary{BaseCommit: e.BaseCommit}) {
+	if e.Worktree == "" || !sameSummaryBase(e.Diff, e.BaseCommit) {
 		t.Fatalf("end = %+v, diff %+v; want the kept clone and the base alone", e, e.Diff)
 	}
+}
+
+// sameSummaryBase says whether d is exactly the base-alone summary.
+func sameSummaryBase(d *executor.DiffSummary, base string) bool {
+	return d != nil && d.BaseCommit == base && d.HeadCommit == "" && d.FilesChanged == 0 &&
+		d.LinesAdded == 0 && d.LinesDeleted == 0 && d.Bytes == 0 && d.SHA256 == "" && d.OmittedFiles == nil
 }

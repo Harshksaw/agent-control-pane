@@ -374,6 +374,7 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 	end.Diff = &DiffSummary{
 		BaseCommit: s.BaseCommit, HeadCommit: s.HeadCommit, FilesChanged: s.FilesChanged,
 		LinesAdded: s.LinesAdded, LinesDeleted: s.LinesDeleted, Bytes: s.Bytes, SHA256: s.SHA256,
+		OmittedFiles: s.Omitted,
 	}
 }
 

@@ -1708,6 +1708,22 @@ export interface components {
             bytes: number;
             /** @description Hex, of the diff's bytes. */
             sha256: string;
+            /**
+             * @description Added or deleted files whose blob is over the worker's
+             *     omission threshold (64 MiB), which git never sends: the diff
+             *     marks each one binary, and this says which files those were
+             *     and how large, so a review of a run that added or deleted one
+             *     huge file still knows what it holds. At most 16 entries.
+             */
+            omitted?: components["schemas"]["OmittedFile"][];
+        };
+        OmittedFile: {
+            /** @description The file's path in the worker's repository. */
+            path: string;
+            /** @description The blob's size: at the base for a deleted file, at the branch's head for a new one. */
+            bytes: number;
+            /** @description true when the file is new; false when it was deleted. */
+            added: boolean;
         };
         Reachability: {
             /** Format: date-time */
@@ -3513,10 +3529,12 @@ export interface operations {
             /**
              * @description code busy. As many diffs as allowed are in flight: from this
              *     worker (two at once), from this account (two at once), or
-             *     across the control plane (a 64 MiB budget: each diff holds its
+             *     across the control plane (a 96 MiB budget: each diff holds its
              *     recorded size plus some slack, more as it needs, until its
-             *     answer is written; a diff that outgrows the room left is busy
-             *     too). Try again after Retry-After seconds.
+             *     answer is written; one account holds at most a third of it, so
+             *     it can never starve another account's diffs; a diff that
+             *     outgrows the room left is busy too). Try again after
+             *     Retry-After seconds.
              */
             503: {
                 headers: {

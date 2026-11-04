@@ -272,7 +272,15 @@ func (e Execution) sameEnd(r EndReport) bool {
 	if e.Diff == nil || r.Diff == nil {
 		return e.Diff == nil && r.Diff == nil
 	}
-	return *e.Diff == *r.Diff
+	d, o := *e.Diff, *r.Diff
+	// The slices compare by their contents: a summary that lists omitted
+	// files equals one listing the same files.
+	return d.BaseCommit == o.BaseCommit && d.HeadCommit == o.HeadCommit &&
+		d.FilesChanged == o.FilesChanged && d.LinesAdded == o.LinesAdded &&
+		d.LinesDeleted == o.LinesDeleted && d.Bytes == o.Bytes && d.SHA256 == o.SHA256 &&
+		slices.EqualFunc(d.Omitted, o.Omitted, func(a, b OmittedFile) bool {
+			return a == b
+		})
 }
 
 // CheckEventSender decides whether the worker process instanceID of worker
