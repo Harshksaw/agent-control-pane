@@ -1,9 +1,8 @@
 # Context slot: give an agent a file from the browser — Design
 
-Date: 2026-11-03. Asked for by the owner. Backend and UI by Claude Code (D-037).
-Status: **proposal; the owner has not chosen yet.** §8 lists what they decide.
-No decision number until they do. It would amend D-047, which ruled out uploads
-for v1.
+Date: 2026-11-03. Decision: D-069, amending D-047, which ruled out uploads for
+v1. Backend and UI by Claude Code (D-037).
+Status: approved by the owner on 3 Nov with the recommended choices (§8).
 
 ## 1. Goal
 
@@ -108,7 +107,7 @@ message ContextRequest {
     ContextChunk chunk = 3;
     ContextCommit commit = 4;
     ContextAbort abort = 5;
-    ContextDelete delete = 6;
+    ContextRemove remove = 6;
   }
 }
 
@@ -130,7 +129,7 @@ message ContextCommit {
 
 message ContextAbort {}
 
-message ContextDelete {
+message ContextRemove {
   string directory = 1;
   string name = 2;             // a name in the slot, not a path; never .gitignore
 }
@@ -141,7 +140,7 @@ message ContextReply {
     ContextReady ready = 2;      // begin accepted; send chunks
     ContextAck ack = 3;          // chunks written
     ContextStored stored = 4;    // committed
-    ContextDeleted deleted = 5;
+    ContextRemoved removed = 5;
     ContextError error = 6;      // final; the partial file is gone
   }
 }
@@ -159,14 +158,14 @@ message ContextStored {
   string sha256 = 4;
 }
 
-message ContextDeleted {}
+message ContextRemoved {}
 
 message ContextError {
   Code code = 1;
   string detail = 2;           // may name files: relayed, never logged
   enum Code {
     CODE_UNSPECIFIED = 0;
-    CODE_NOT_FOUND = 1;        // no such folder, or no such file on delete
+    CODE_NOT_FOUND = 1;        // no such folder, or no such file on remove
     CODE_OUTSIDE_ROOT = 2;     // outside the roots, under RO_RUNS_DIR, or a symlinked slot
     CODE_NOT_A_DIRECTORY = 3;
     CODE_PERMISSION_DENIED = 4;
@@ -427,12 +426,10 @@ One PR each, in this order. Builder and challenger as D-037.
 
 Ships with the next worker release and control-plane deploy.
 
-## 8. What the owner decides
+## 8. What the owner chose (3 Nov, D-069)
 
-1. **Where it lives:** a folder in each project (A, recommended), one per worker
-   (B), or a library on the control plane (C).
-2. **Insert:** a click may put a path in the terminal, never with Enter
-   (recommended), or Copy path only, keeping D-047's "nothing types into an agent".
-3. **Caps:** 50 MiB a file and 200 MiB a slot, or other numbers.
-4. **Order:** where this goes against the open A10 follow-up and the rest of
-   `STATUS.md`'s list.
+1. **Where it lives:** a folder in each project (A).
+2. **Insert:** a click may put a path in the terminal, never with Enter.
+3. **Caps:** 50 MiB a file and 200 MiB a slot, as first guesses to revisit.
+4. **Order:** start now. #161 (the A10 follow-up) should merge first, but C1 does
+   not touch its files' messages: it changes `worker.proto`, #161 `execution.proto`.

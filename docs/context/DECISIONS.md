@@ -1769,3 +1769,38 @@ From the two MEDIUMs the third challenge of #159 left open, which #159 merged wi
 **The budget has a minimum read rate.** Once a diff's parts flow, a stream with no part for `IdleRead` (15 s) ends with the timeout error, its slot and bytes go back, and the worker is asked to stop. Before the first part the whole timeout still bounds the wait: the worker may legitimately be computing.
 **A run that adds or deletes one huge file stays reviewable.** Files over a new `git.OmitThreshold` (64 MiB), added or deleted, are listed beside the summary — path, blob size (at the base for a deletion, at the head for an addition), direction, at most 16 entries — and the patch's bytes do not change, so a recorded sha256 keeps meaning what it meant. The list rides additive protocol field `DiffSummary.omitted = 9` (`OmittedFile`) through the end report, the `diff_summary` jsonb column, `Execution.diff.omitted` and the OpenAPI; sizes come from one hardened `cat-file --batch-check` in the diff's scratch repository, inside the diff slot.
 **Rules out:** one account starving another's diffs (the third challenge's finding); a stalled stream holding the budget to the whole timeout; a review of a huge-file run that cannot say what the run holds; changing the canonical diff's bytes to carry the list.
+
+## D-069 · 2026-11-03 · A context slot: the owner can give an agent a file from the workspace (amends D-047)
+
+Asked for by the owner on 3 Nov: a place to upload a PDF or any other file so an
+agent in a terminal can use it. They took the recommended choices. Spec
+`docs/superpowers/specs/2026-11-03-context-slot-design.md`, tasks C1–C8.
+
+- **A slot is a folder on the worker:** `<project>/.ro-context/`, `0700`, with its
+  own `.gitignore` holding `*`. No table and no entity. Any agent in that folder
+  can read it, and the files stay after the agent ends.
+- **Files are relayed and never stored** by the control plane, whose logs and
+  ledger never hold a name. The ledger records `bytes` and `sha256` only.
+- **The browser writes only there.** D-047's "no writing from the browser" stands
+  for everywhere else. The worker builds the path and cleans the name, never
+  overwrites a file, and refuses a symlinked slot or a folder under `RO_RUNS_DIR`.
+- **Insert puts the path in the terminal on an explicit click, never with Enter.**
+  This amends the file browser spec's "nothing types into an agent", for that
+  click only. It takes the same path as a paste.
+- **Caps, first guesses to revisit:** 50 MiB a file, 200 MiB and 100 files a slot,
+  1 GiB of disk left free, one upload at a time per worker. At most 4 chunks of
+  32 KiB are unacknowledged, so an upload cannot crowd out terminal input.
+
+**Why:** the owner runs agents on machines other than the one in front of them,
+and `scp` plus a typed path is the only way to hand one a file. A folder in the
+project needs no storage on the control plane, works with every agent, and lets
+agents read the file without asking permission to leave their folder.
+
+By `docs/product.md`'s rule this kills none of the four fears, so it is a plugin
+built at the owner's word. That is why it stays one folder with no processing.
+
+**Rules out (v1):** one inbox per worker; a library on the control plane; reading
+or processing contents (OCR, extraction, embeddings, the context engine); telling
+agents about the slot automatically; supervised runs seeing it (`ro-run` must
+never be pointed at the source folder, D-049); resuming an upload; folders and
+archives.
