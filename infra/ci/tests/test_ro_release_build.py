@@ -130,8 +130,12 @@ class ReleaseBuildTests(unittest.TestCase):
         deadline = time.time() + 30
         while answers and proc.poll() is None and time.time() < deadline:
             if request.exists() and request.stat().st_mtime_ns > before:
-                before = request.stat().st_mtime_ns
                 time.sleep(0.05)
+                # The shell's redirect truncates and then writes: two times,
+                # if a clock tick falls between them. Taken after the wait, so
+                # one request never counts as two; the next comes only after
+                # this answer.
+                before = request.stat().st_mtime_ns
                 self.result.write_text(f"{answers.pop(0)} {tag}\n")
                 continue
             time.sleep(0.02)
