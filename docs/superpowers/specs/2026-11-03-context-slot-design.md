@@ -195,7 +195,14 @@ with 409 `busy`. Terminal input is unchanged.
 A new package, `internal/worker/contextslot`, with its own service, routed from
 the connection like `files`. One upload at a time per worker; another is
 `CODE_BUSY`. A reply goes only on the connection its request came on, and a
-connection that closes aborts its upload.
+connection that closes aborts its upload. A chunk, commit or abort for an unknown
+`request_id` is ignored.
+
+**Replies go on the worker's control queue** (`controlFrame` in `connection.go`),
+not the shared `out` queue, which refuses when an agent is printing a lot. Otherwise
+a lost `ready` or `ack` stalls the upload, and a lost `stored` tells the browser it
+failed when the file is on disk. An upload sends only a few small replies. A
+reply's `detail` is fixed text with a bounded name, as the file browser's is.
 
 **Where it may write.** Only `<folder>/.ro-context/`, a path the worker builds
 itself:
@@ -225,7 +232,8 @@ itself:
 **Writing.**
 
 1. On begin, check the caps and free space, then create
-   `.upload-<request_id>.part`, `O_CREAT|O_EXCL`, `0600`. Reply `ready`.
+   `.upload-<random>.part` with a name the worker generates (the request id
+   never becomes a file name), `O_CREAT|O_EXCL`, `0600`. Reply `ready`.
 2. Chunks go through a bounded channel to one goroutine that writes them and
    hashes them. A byte count past `size` fails the upload.
 3. On commit, check the size and hash, `fsync`, then link the part file to its
@@ -260,6 +268,20 @@ An `ENOSPC` while writing is also `CODE_NO_SPACE`.
 come **before** any of the body is read. `Content-Length` is required and at most
 50 MiB (else 411 or 413). The body is read through `http.MaxBytesReader` into
 32 KiB chunks and is never held whole, never written to the control plane's disk.
+
+**Before anything is sent:** `directory` is checked as the file routes check a
+path (at most 4 KiB, UTF-8, no control character; 422 `invalid_path`), and `name` is
+at most 1 KiB, UTF-8, no control character (422 `invalid_name`). An oversized
+`ContextBegin` would exceed the frame limit and close the worker's connection, so
+this is not only tidiness.
+
+**The relay.** `Registry.SendConn` gains a `case` refusing `ContextRequest` on a
+connection without the feature. Every send compares the `ConnID` it returns with the
+upload's: a change means a reconnect, and the upload fails. A commit is final: no
+abort follows it, even if the client has gone, and the control plane waits for
+`stored` so that the ledger event is written. If it times out after a commit, the
+answer is 504 and the browser says the file may have been stored, and refreshes the
+list rather than offering a plain retry, which would make a `-2` copy.
 
 **Limits.** One upload per worker and 8 in total, so all uploads together hold
 about 1 MiB of memory. 30 s without progress in either direction ends the upload,
@@ -354,6 +376,11 @@ proxy in front of Run Control refused this size: see the install guide").
 Sensitive names ask first: "This file may hold passwords or keys, and every agent
 in this folder can read it. Add it anyway?"
 
+A refusal sent before a large body is read (`slot_full`, `busy`) may reach
+`XMLHttpRequest` as a network error rather than a status, depending on the Go
+server, nginx and Next's rewrite. So the browser checks the size and the slot's total
+from its list first, and C4 tests a refused 50 MiB upload through each path.
+
 The Home tab shows no section in v1: its folder is the projects root, not a
 project.
 
@@ -398,23 +425,31 @@ question guards against accidents only, on names, not contents.
 
 One PR each, in this order. Builder and challenger as D-037.
 
-- [ ] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
+- [x] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
       `buf breaking` clean; golden fixtures.
 - [ ] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
       `$(...)` names, a planted symlink (slot and `.gitignore`), a folder under
       `RO_RUNS_DIR`, never overwriting, each cap, `ENOSPC`, hash mismatch, a chunk
       gap, past the window, past `size`, the 60 s stall, a closed connection, the
-      sweep. Git stays clean with a slot present (`git status --porcelain` empty).
+      sweep, messages for an unknown request id, a full `out` queue with replies
+      still delivered, and no reply without the feature. Git stays clean with a slot
+      present (`git status --porcelain` empty).
 - [ ] C3 Control plane and API: the relay with its window, the routes, limits,
       deadlines, the two ledger events, `context_slot` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), the body unread when
-      refused, each row of §4.4, and no name in any log or event.
+      refused, each row of §4.4, feature gating as `updates_test.go` does, a `ConnID`
+      change failing the upload, a timeout after commit, and no name in any log or
+      event.
 - [ ] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
-      through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream.
+      through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream,
+      and a refused 50 MiB upload through nginx and through the rewrite (§4.6).
       The owner applies nginx at deploy, before C6 ships.
 - [ ] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
-      checked by hash, with keystrokes and heartbeats flowing and keystroke latency
-      recorded; a disconnect mid-upload leaves no part file; delete.
+      checked by hash, with keystrokes and heartbeats flowing, an agent printing
+      heavily, and keystroke latency recorded; a disconnect mid-upload leaves no part
+      file; remove. One pass on a shaped slow link: the gateway's 5 s frame write
+      timeout closes the whole connection on an error, and 32 KiB frames have not
+      been measured against it.
 - [ ] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
       Insert, Copy path, Delete, every state in §4.6. Playwright with a mocked API at
       1280 and 390 px.

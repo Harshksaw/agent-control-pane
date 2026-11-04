@@ -561,3 +561,87 @@ describe("home agent contract (D-046)", () => {
     ]);
   });
 });
+
+describe("context slot contract (D-069)", () => {
+  const requestId = "creq_01j00000000000000000000000";
+  const sha256 = "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c";
+
+  function reply(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.WorkerMessageSchema, bytes);
+    expect(toBinary(workerV1.WorkerMessageSchema, msg)).toEqual(bytes);
+    if (msg.body.case !== "contextReply") throw new Error(`body ${msg.body.case}`);
+    expect(msg.body.value.requestId).toBe(requestId);
+    return msg.body.value.body;
+  }
+
+  function request(name: string) {
+    const bytes = fixture(name);
+    const msg = fromBinary(workerV1.ControlPlaneMessageSchema, bytes);
+    expect(toBinary(workerV1.ControlPlaneMessageSchema, msg)).toEqual(bytes);
+    if (msg.body.case !== "contextRequest") throw new Error(`body ${msg.body.case}`);
+    expect(msg.body.value.requestId).toBe(requestId);
+    return msg.body.value.kind;
+  }
+
+  it("decodes a hello with context_slot", () => {
+    const hello = fromBinary(
+      workerV1.WorkerMessageSchema,
+      fixture("worker_message_hello_context_slot.binpb"),
+    ).body;
+    if (hello.case !== "hello") throw new Error(`body ${hello.case}`);
+    expect(hello.value.capabilities?.features).toContain("context_slot");
+  });
+
+  it("decodes an upload's requests and a remove", () => {
+    const begin = request("control_plane_message_context_begin.binpb");
+    if (begin.case !== "begin") throw new Error(`kind ${begin.case}`);
+    expect([
+      begin.value.directory,
+      begin.value.name,
+      begin.value.size,
+      begin.value.allowSensitive,
+    ]).toEqual(["~/projects/website", "spec.pdf", 2202009n, true]);
+
+    const chunk = request("control_plane_message_context_chunk.binpb");
+    if (chunk.case !== "chunk") throw new Error(`kind ${chunk.case}`);
+    expect(chunk.value.index).toBe(3);
+    expect(chunk.value.data).toEqual(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x00, 0xff]));
+
+    const commit = request("control_plane_message_context_commit.binpb");
+    if (commit.case !== "commit") throw new Error(`kind ${commit.case}`);
+    expect(commit.value.sha256).toBe(sha256);
+
+    expect(request("control_plane_message_context_abort.binpb").case).toBe("abort");
+
+    const remove = request("control_plane_message_context_remove.binpb");
+    if (remove.case !== "remove") throw new Error(`kind ${remove.case}`);
+    expect([remove.value.directory, remove.value.name]).toEqual(["~/projects/website", "spec.pdf"]);
+  });
+
+  it("decodes the worker's replies", () => {
+    expect(reply("worker_message_context_ready.binpb").case).toBe("ready");
+
+    const ack = reply("worker_message_context_ack.binpb");
+    if (ack.case !== "ack") throw new Error(`body ${ack.case}`);
+    expect(ack.value.nextIndex).toBe(4);
+
+    const stored = reply("worker_message_context_stored.binpb");
+    if (stored.case !== "stored") throw new Error(`body ${stored.case}`);
+    expect([stored.value.path, stored.value.name, stored.value.size, stored.value.sha256]).toEqual([
+      "/home/ro-agent/projects/website/.ro-context/spec-2.pdf",
+      "spec-2.pdf",
+      2202009n,
+      sha256,
+    ]);
+
+    expect(reply("worker_message_context_removed.binpb").case).toBe("removed");
+
+    const error = reply("worker_message_context_error.binpb");
+    if (error.case !== "error") throw new Error(`body ${error.case}`);
+    expect([error.value.code, error.value.detail]).toEqual([
+      workerV1.ContextError_Code.SLOT_FULL,
+      "the slot holds 200 MiB, its limit",
+    ]);
+  });
+});

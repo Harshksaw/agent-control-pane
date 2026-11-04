@@ -512,6 +512,89 @@ func goldenHomeCommandResultRefused() *workerv1.ControlPlaneMessage {
 	}}}
 }
 
+const (
+	goldenContextRequestID = "creq_01j00000000000000000000000"
+	goldenContextDirectory = "~/projects/website"
+	goldenContextSHA256    = "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+)
+
+func goldenContextRequest(req *workerv1.ContextRequest) *workerv1.ControlPlaneMessage {
+	req.RequestId = goldenContextRequestID
+	return &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ContextRequest{ContextRequest: req}}
+}
+
+func goldenContextBegin() *workerv1.ControlPlaneMessage {
+	return goldenContextRequest(&workerv1.ContextRequest{Kind: &workerv1.ContextRequest_Begin{Begin: &workerv1.ContextBegin{
+		Directory:      goldenContextDirectory,
+		Name:           "spec.pdf",
+		Size:           2202009,
+		AllowSensitive: true,
+	}}})
+}
+
+func goldenContextChunk() *workerv1.ControlPlaneMessage {
+	return goldenContextRequest(&workerv1.ContextRequest{Kind: &workerv1.ContextRequest_Chunk{Chunk: &workerv1.ContextChunk{
+		Index: 3,
+		Data:  []byte{0x25, 0x50, 0x44, 0x46, 0x00, 0xff},
+	}}})
+}
+
+func goldenContextCommit() *workerv1.ControlPlaneMessage {
+	return goldenContextRequest(&workerv1.ContextRequest{Kind: &workerv1.ContextRequest_Commit{Commit: &workerv1.ContextCommit{
+		Sha256: goldenContextSHA256,
+	}}})
+}
+
+func goldenContextAbort() *workerv1.ControlPlaneMessage {
+	return goldenContextRequest(&workerv1.ContextRequest{Kind: &workerv1.ContextRequest_Abort{Abort: &workerv1.ContextAbort{}}})
+}
+
+func goldenContextRemove() *workerv1.ControlPlaneMessage {
+	return goldenContextRequest(&workerv1.ContextRequest{Kind: &workerv1.ContextRequest_Remove{Remove: &workerv1.ContextRemove{
+		Directory: goldenContextDirectory,
+		Name:      "spec.pdf",
+	}}})
+}
+
+func goldenContextReply(reply *workerv1.ContextReply) *workerv1.WorkerMessage {
+	reply.RequestId = goldenContextRequestID
+	return &workerv1.WorkerMessage{Body: &workerv1.WorkerMessage_ContextReply{ContextReply: reply}}
+}
+
+func goldenHelloContextSlot() *workerv1.WorkerMessage {
+	m := goldenHello()
+	m.GetHello().Capabilities.Features = []string{workerws.FeatureContextSlot}
+	return m
+}
+
+func goldenContextReady() *workerv1.WorkerMessage {
+	return goldenContextReply(&workerv1.ContextReply{Body: &workerv1.ContextReply_Ready{Ready: &workerv1.ContextReady{}}})
+}
+
+func goldenContextAck() *workerv1.WorkerMessage {
+	return goldenContextReply(&workerv1.ContextReply{Body: &workerv1.ContextReply_Ack{Ack: &workerv1.ContextAck{NextIndex: 4}}})
+}
+
+func goldenContextStored() *workerv1.WorkerMessage {
+	return goldenContextReply(&workerv1.ContextReply{Body: &workerv1.ContextReply_Stored{Stored: &workerv1.ContextStored{
+		Path:   "/home/ro-agent/projects/website/.ro-context/spec-2.pdf",
+		Name:   "spec-2.pdf",
+		Size:   2202009,
+		Sha256: goldenContextSHA256,
+	}}})
+}
+
+func goldenContextRemoved() *workerv1.WorkerMessage {
+	return goldenContextReply(&workerv1.ContextReply{Body: &workerv1.ContextReply_Removed{Removed: &workerv1.ContextRemoved{}}})
+}
+
+func goldenContextError() *workerv1.WorkerMessage {
+	return goldenContextReply(&workerv1.ContextReply{Body: &workerv1.ContextReply_Error{Error: &workerv1.ContextError{
+		Code:   workerv1.ContextError_CODE_SLOT_FULL,
+		Detail: "the slot holds 200 MiB, its limit",
+	}}})
+}
+
 func checkGolden[M proto.Message](t *testing.T, name string, golden func() M) {
 	t.Helper()
 	path := filepath.Join("..", "..", "..", "..", "tests", "contract", "fixtures", "worker", "v1", name)
@@ -705,5 +788,42 @@ func TestGoldenHomeAgentMessages(t *testing.T) {
 		"worker_message_home_command_status.binpb":   goldenHomeCommandStatus,
 	} {
 		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+func TestGoldenContextSlotMessages(t *testing.T) {
+	for name, golden := range map[string]func() *workerv1.ControlPlaneMessage{
+		"control_plane_message_context_begin.binpb":  goldenContextBegin,
+		"control_plane_message_context_chunk.binpb":  goldenContextChunk,
+		"control_plane_message_context_commit.binpb": goldenContextCommit,
+		"control_plane_message_context_abort.binpb":  goldenContextAbort,
+		"control_plane_message_context_remove.binpb": goldenContextRemove,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+	for name, golden := range map[string]func() *workerv1.WorkerMessage{
+		"worker_message_hello_context_slot.binpb": goldenHelloContextSlot,
+		"worker_message_context_ready.binpb":      goldenContextReady,
+		"worker_message_context_ack.binpb":        goldenContextAck,
+		"worker_message_context_stored.binpb":     goldenContextStored,
+		"worker_message_context_removed.binpb":    goldenContextRemoved,
+		"worker_message_context_error.binpb":      goldenContextError,
+	} {
+		t.Run(name, func(t *testing.T) { checkGolden(t, name, golden) })
+	}
+}
+
+// A frame over MaxFrameBytes closes the whole connection, so a full chunk must
+// fit with room to spare, even with a request id far longer than a real one.
+func TestContextChunkFitsAFrame(t *testing.T) {
+	m := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ContextRequest{ContextRequest: &workerv1.ContextRequest{
+		RequestId: strings.Repeat("r", 128),
+		Kind: &workerv1.ContextRequest_Chunk{Chunk: &workerv1.ContextChunk{
+			Index: 1<<32 - 1,
+			Data:  bytes.Repeat([]byte{0xff}, workerws.MaxContextChunkBytes),
+		}},
+	}}}
+	if n := proto.Size(m); n > workerws.MaxFilesPartBytes {
+		t.Errorf("a full chunk is %d bytes, more than %d", n, workerws.MaxFilesPartBytes)
 	}
 }

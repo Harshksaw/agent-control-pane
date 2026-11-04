@@ -53,6 +53,9 @@ message WorkerMessage {
     // Run diffs (plan task A10). Sent only on a connection where the hello
     // and the welcome both listed "managed_runs" and "run_diffs".
     DiffReply diff_reply = 20;
+    // Context slot (D-069). Sent only on a connection where the hello and the
+    // welcome both listed "context_slot".
+    ContextReply context_reply = 21;
   }
 }
 
@@ -92,6 +95,9 @@ message ControlPlaneMessage {
     // Run diffs (plan task A10). Sent only on a connection where the hello
     // and the welcome both listed "managed_runs" and "run_diffs".
     DiffRequest diff_request = 19;
+    // Context slot (D-069). Sent only on a connection where the hello and the
+    // welcome both listed "context_slot".
+    ContextRequest context_request = 20;
   }
 }
 
@@ -902,5 +908,148 @@ message DiffError {
     CODE_BUSY = 4;
     // Anything else: git failed or timed out.
     CODE_FAILED = 5;
+  }
+}
+
+// Context slot (D-069): adds a file to, or removes one from, a project's
+// .ro-context/ folder on the worker. The worker builds that path itself; the
+// browser never names anything else. Names and contents are relayed by the
+// control plane and never stored or logged.
+//
+// An upload is begin, then chunks, then commit, all with one request_id. The
+// worker answers begin with ready. The control plane sends chunks only after
+// that, with at most workerws.ContextWindowChunks unacknowledged, because they
+// share a queue with terminal input and may not crowd it out. It fails the
+// upload if the worker answers neither ack nor stored in time, and the worker
+// deletes the partial file on abort, on any error, when the connection closes,
+// or after 60 s with no chunk.
+//
+// The worker ignores a chunk, commit or abort whose request_id it does not know:
+// up to a window of chunks can still be on the way after it answers an error, and
+// a reconnect ends the upload on both sides. The control plane sends no abort
+// after a commit.
+//
+// Replies are matched by connection and request_id: a reply arriving on another
+// connection than its request is dropped.
+message ContextRequest {
+  // Made by the control plane; every reply carries it.
+  string request_id = 1;
+  oneof kind {
+    ContextBegin begin = 2;
+    ContextChunk chunk = 3;
+    ContextCommit commit = 4;
+    ContextAbort abort = 5;
+    ContextRemove remove = 6;
+  }
+}
+
+message ContextBegin {
+  // The project folder, absolute or "~/...". UTF-8 only. The worker requires it
+  // inside the projects root or the workspace, and not under RO_RUNS_DIR.
+  string directory = 1;
+  // The name the browser sent, UTF-8 only and bounded by the control plane. The
+  // worker cleans it and reports what it stored in ContextStored.name.
+  string name = 2;
+  // The file's size in bytes. More bytes than this fails the upload, and so do
+  // fewer at commit.
+  uint64 size = 3;
+  // The owner confirmed a sensitive name (.env, keys).
+  bool allow_sensitive = 4;
+}
+
+message ContextChunk {
+  // Counts from 0. A gap fails the upload.
+  uint32 index = 1;
+  // At most workerws.MaxContextChunkBytes (32 KiB).
+  bytes data = 2;
+}
+
+message ContextCommit {
+  // Hex SHA-256 of all the bytes, computed by the control plane as it read them.
+  // A mismatch is CODE_HASH_MISMATCH and nothing is kept.
+  string sha256 = 1;
+}
+
+// The control plane no longer wants this upload (its client went away, or it
+// timed out). The worker deletes the partial file and answers nothing.
+message ContextAbort {}
+
+message ContextRemove {
+  // The project folder, as in ContextBegin.
+  string directory = 1;
+  // A name in the slot, as ContextStored.name gave it; not a path. Never
+  // .gitignore, the slot's own file.
+  string name = 2;
+}
+
+// Begin is answered with ready, chunks with ack (one ack may cover several),
+// commit with stored and remove with removed. Abort is not answered. An error
+// ends the upload at any point.
+message ContextReply {
+  string request_id = 1;
+  oneof body {
+    ContextReady ready = 2;
+    ContextAck ack = 3;
+    ContextStored stored = 4;
+    ContextRemoved removed = 5;
+    ContextError error = 6;
+  }
+}
+
+// The upload is accepted: send chunks.
+message ContextReady {}
+
+message ContextAck {
+  // Every chunk below this index is written.
+  uint32 next_index = 1;
+}
+
+message ContextStored {
+  // Absolute, resolved.
+  string path = 1;
+  // The name it was stored under, which may differ from the one sent: cleaned,
+  // and never overwriting a file already there ("spec-2.pdf").
+  string name = 2;
+  uint64 size = 3;
+  // Hex SHA-256 of the stored bytes.
+  string sha256 = 4;
+}
+
+message ContextRemoved {}
+
+message ContextError {
+  Code code = 1;
+  // May name files: relayed, never logged.
+  string detail = 2;
+
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    // No such folder, or no such file on remove.
+    CODE_NOT_FOUND = 1;
+    // Outside the projects root and the workspace, under RO_RUNS_DIR, or a slot
+    // that is not a real folder (a symlink planted there).
+    CODE_OUTSIDE_ROOT = 2;
+    CODE_NOT_A_DIRECTORY = 3;
+    // The worker's user cannot write there.
+    CODE_PERMISSION_DENIED = 4;
+    // A sensitive name without allow_sensitive.
+    CODE_SENSITIVE = 5;
+    // Nothing is left of the name after cleaning, a name or folder that is not
+    // UTF-8 or holds a control character, or on remove a path or .gitignore.
+    CODE_INVALID_NAME = 6;
+    // Over the limit for one file.
+    CODE_TOO_LARGE = 7;
+    // Over the limit for one slot, in bytes or files.
+    CODE_SLOT_FULL = 8;
+    // The worker's disk: too little would be left free, or a write hit ENOSPC.
+    CODE_NO_SPACE = 9;
+    // Another upload is running on this worker.
+    CODE_BUSY = 10;
+    // At commit, the bytes written do not match ContextCommit.sha256, or are
+    // fewer than ContextBegin.size.
+    CODE_HASH_MISMATCH = 11;
+    // Anything else: a chunk gap, past the window, more bytes than
+    // ContextBegin.size, a stall.
+    CODE_FAILED = 12;
   }
 }

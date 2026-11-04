@@ -301,3 +301,38 @@ def test_decodes_home_agent_messages() -> None:
     ).home_command_result
     assert (refused.state, refused.reason) == (result.STATE_REFUSED, "folder_in_use")
     assert refused.detail == "codex is already running in /home/ro-agent/projects/website"
+
+
+def test_decodes_context_slot_messages() -> None:
+    request_id = "creq_01j00000000000000000000000"
+    digest = "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c"
+
+    hello = _worker("worker_message_hello_context_slot.binpb").hello
+    assert "context_slot" in hello.capabilities.features
+
+    begin = _control_plane("control_plane_message_context_begin.binpb").context_request
+    assert begin.request_id == request_id
+    assert begin.WhichOneof("kind") == "begin"
+    assert (begin.begin.directory, begin.begin.name) == ("~/projects/website", "spec.pdf")
+    assert (begin.begin.size, begin.begin.allow_sensitive) == (2202009, True)
+    chunk = _control_plane("control_plane_message_context_chunk.binpb").context_request
+    assert (chunk.chunk.index, chunk.chunk.data) == (3, b"%PDF\x00\xff")
+    commit = _control_plane("control_plane_message_context_commit.binpb").context_request
+    assert commit.commit.sha256 == digest
+    abort = _control_plane("control_plane_message_context_abort.binpb").context_request
+    assert abort.WhichOneof("kind") == "abort"
+    remove = _control_plane("control_plane_message_context_remove.binpb").context_request
+    assert (remove.remove.directory, remove.remove.name) == ("~/projects/website", "spec.pdf")
+
+    ready = _worker("worker_message_context_ready.binpb").context_reply
+    assert (ready.request_id, ready.WhichOneof("body")) == (request_id, "ready")
+    ack = _worker("worker_message_context_ack.binpb").context_reply
+    assert ack.ack.next_index == 4
+    stored = _worker("worker_message_context_stored.binpb").context_reply.stored
+    assert stored.path == "/home/ro-agent/projects/website/.ro-context/spec-2.pdf"
+    assert (stored.name, stored.size, stored.sha256) == ("spec-2.pdf", 2202009, digest)
+    removed = _worker("worker_message_context_removed.binpb").context_reply
+    assert removed.WhichOneof("body") == "removed"
+    error = _worker("worker_message_context_error.binpb").context_reply.error
+    assert error.code == worker_pb2.ContextError.CODE_SLOT_FULL
+    assert error.detail == "the slot holds 200 MiB, its limit"
