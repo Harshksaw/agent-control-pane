@@ -1,0 +1,435 @@
+# Context slot: give an agent a file from the browser — Design
+
+Date: 2026-11-03. Decision: D-069, amending D-047, which ruled out uploads for
+v1. Backend and UI by Claude Code (D-037).
+Status: approved by the owner on 3 Nov with the recommended choices (§8).
+
+## 1. Goal
+
+The owner has a PDF, a screenshot or a log on the computer in front of them,
+and an agent running on a worker somewhere else. Today they must `scp` it across
+and type the path.
+
+1. **Add a file** to the project from the workspace: a button, drag and drop,
+   or paste.
+2. **See what the project has been given,** beside the terminal.
+3. **Point an agent at it** with one click, then finish the prompt themselves.
+4. **Remove it** when it is no longer wanted.
+
+**Which fear this kills.** Honestly, none of the four in `docs/product.md`: it
+is a convenience, and by that rule a plugin. It gets built because the owner
+wants it. The rule is why it stays small: one folder, no entity, no processing.
+A list of what agents were given helps a little with "I will come back and not
+know what happened", and that is all it claims.
+
+## 2. The idea
+
+Each project folder on a worker gets one hidden folder, `.ro-context/`, holding
+files the owner added. It is a normal folder on the worker's disk:
+
+```text
+~/projects/my-app/
+├── src/
+└── .ro-context/
+    ├── .gitignore      contains "*", so git ignores the folder and itself
+    ├── spec.pdf
+    └── screenshot-2.png
+```
+
+- **Every agent in that folder can read it,** Claude Code, Codex or OpenCode,
+  with no agent-specific code and nothing new in the data model.
+- **It stays after the agent ends,** so the next agent in that folder can read
+  it too.
+- **The repository does not change.** The `.gitignore` lives inside the slot, so
+  `git status` stays clean and `git add -A` skips it. Nothing edits the project's
+  own `.gitignore`, and the worker runs no git for this.
+- **It is inside the project on purpose.** Agents commonly ask permission to
+  read outside their folder; a path inside it does not stop the work.
+
+### Options considered
+
+| Option | For | Against |
+|---|---|---|
+| **A. A folder in each project (chosen)** | No table, no storage; follows "relayed, never stored"; every agent can read it | One project at a time; another worker needs its own copy |
+| B. One inbox per worker (`~/.ro-context/`) | Shared across projects | Outside the project, so agents ask permission; files pile up with no owner |
+| C. A library on the control plane | Reaches every worker; survives losing a machine | New tables, blob storage, backups and retention; the first file contents the control plane would keep, which the file browser and the diff design refuse; the biggest change by far |
+
+C can be added later on top of A, by copying from the library into a slot.
+
+## 3. Rules this design keeps
+
+- File names and contents are relayed by the control plane and **never stored**
+  and never logged. Logs carry request ids and error codes only.
+- **No new table.** A slot is a folder, not an entity. `state-model.md` gains a
+  short note saying so.
+- **Nothing reads the contents.** No text extraction, OCR, embeddings or
+  summaries. The context engine (a stub today) is not involved. The agent reads
+  the file itself.
+- Nothing parses terminal output.
+- Additive protobuf only. A worker or control plane without the feature behaves
+  exactly as today.
+- Owner-only, like every worker route: another account gets 404.
+- **The slot is no security boundary.** The agent runs as the worker's user and
+  can change or delete anything in it. An agent can also write there, and a file
+  there is not proof that the owner added it. The docs say so.
+
+## 4. Design
+
+### 4.1 What had to be checked first
+
+These are in the code today, and they shape the design:
+
+| Fact | Where | Consequence |
+|---|---|---|
+| Production nginx caps bodies at 1 MiB | `infra/deploy/nginx/ro.conf:42` | Uploads need their own location (§4.5) |
+| Frames are at most 64 KiB; a larger one closes the connection | `workerws.MaxFrameBytes` | The file goes in chunks |
+| Control plane to worker is one queue of 256 messages, shared with terminal input. `enqueue` never blocks and refuses when full | `gateway/registry.go` | A window, or an upload would crowd out keystrokes (§4.2) |
+| The file browser's 4 slots have an 8 s deadline | `worker/files` | Uploads get their own service, not those slots |
+| The worker's read loop must not block on one message | `connection.go` | Writing to disk happens off the read loop |
+| The HTTP server has no read timeout, only `ReadHeaderTimeout` | `app/app.go:185` | The route sets its own deadlines (§4.4) |
+
+### 4.2 Protocol (additive, `orchestrator.worker.v1`)
+
+Feature string: `context_slot`, in the hello's and the welcome's features. The
+next free fields are shown; check them again when building, since #161 is open.
+
+```proto
+// ControlPlaneMessage
+ContextRequest context_request = 20;
+
+// WorkerMessage
+ContextReply context_reply = 21;
+
+message ContextRequest {
+  string request_id = 1;
+  oneof kind {
+    ContextBegin begin = 2;
+    ContextChunk chunk = 3;
+    ContextCommit commit = 4;
+    ContextAbort abort = 5;
+    ContextRemove remove = 6;
+  }
+}
+
+message ContextBegin {
+  string directory = 1;        // the project folder: absolute or "~/..."
+  string name = 2;             // as the browser sent it; the worker cleans it
+  uint64 size = 3;             // from Content-Length
+  bool allow_sensitive = 4;    // the owner confirmed a sensitive name
+}
+
+message ContextChunk {
+  uint32 index = 1;            // from 0; a gap fails the upload
+  bytes data = 2;              // at most 32 KiB
+}
+
+message ContextCommit {
+  string sha256 = 1;           // of all bytes, computed by the control plane
+}
+
+message ContextAbort {}
+
+message ContextRemove {
+  string directory = 1;
+  string name = 2;             // a name in the slot, not a path; never .gitignore
+}
+
+message ContextReply {
+  string request_id = 1;
+  oneof body {
+    ContextReady ready = 2;      // begin accepted; send chunks
+    ContextAck ack = 3;          // chunks written
+    ContextStored stored = 4;    // committed
+    ContextRemoved removed = 5;
+    ContextError error = 6;      // final; the partial file is gone
+  }
+}
+
+message ContextReady {}
+
+message ContextAck {
+  uint32 next_index = 1;       // every chunk below this is written
+}
+
+message ContextStored {
+  string path = 1;             // absolute, resolved
+  string name = 2;             // the name it was stored under
+  uint64 size = 3;
+  string sha256 = 4;
+}
+
+message ContextRemoved {}
+
+message ContextError {
+  Code code = 1;
+  string detail = 2;           // may name files: relayed, never logged
+  enum Code {
+    CODE_UNSPECIFIED = 0;
+    CODE_NOT_FOUND = 1;        // no such folder, or no such file on remove
+    CODE_OUTSIDE_ROOT = 2;     // outside the roots, under RO_RUNS_DIR, or a symlinked slot
+    CODE_NOT_A_DIRECTORY = 3;
+    CODE_PERMISSION_DENIED = 4;
+    CODE_SENSITIVE = 5;
+    CODE_INVALID_NAME = 6;     // nothing left after cleaning
+    CODE_TOO_LARGE = 7;
+    CODE_SLOT_FULL = 8;
+    CODE_NO_SPACE = 9;
+    CODE_BUSY = 10;
+    CODE_HASH_MISMATCH = 11;
+    CODE_FAILED = 12;
+  }
+}
+```
+
+**The window.** The control plane has at most 4 chunks unacknowledged, 128 KiB
+in total. So an upload holds at most 4 of the queue's 256 places, and a keystroke
+waits behind at most 128 KiB. That also bounds the worker's buffer. Speed is about
+128 KiB per round trip: a 50 MiB file at 100 ms takes around 40 s. A fifth
+chunk from the control plane fails the upload.
+
+A chunk refused by a full queue is retried for up to 5 s, then the upload fails
+with 409 `busy`. Terminal input is unchanged.
+
+### 4.3 The worker
+
+A new package, `internal/worker/contextslot`, with its own service, routed from
+the connection like `files`. One upload at a time per worker; another is
+`CODE_BUSY`. A reply goes only on the connection its request came on, and a
+connection that closes aborts its upload.
+
+**Where it may write.** Only `<folder>/.ro-context/`, a path the worker builds
+itself:
+
+- `Roots.ResolvePath(directory)` must resolve to a folder inside the projects
+  root or the workspace, and not at or under `RO_RUNS_DIR` (a run's clone
+  belongs to the run; D-049).
+- The folder is opened with `os.OpenRoot`, and everything below goes through
+  that handle, so nothing can walk out of the project.
+- `.ro-context` is created `0700` if missing. If it exists and `Lstat` says it is
+  not a real folder (an agent may plant a symlink), the request is
+  `CODE_OUTSIDE_ROOT`.
+- Its `.gitignore`, holding `*`, is written if missing.
+
+**Cleaning the name.** The browser's name is never trusted:
+
+- Keep the base name only, so `../../x` becomes `x`.
+- Keep Unicode letters and digits, plus `.`, `_`, `-` and space. Anything else
+  becomes `_`. So `$(rm -rf ~).pdf` and a right-to-left override both come out
+  harmless, which matters because the name gets pasted into a terminal.
+- Trim leading dots and spaces, so a name cannot hide, or become `.gitignore`,
+  and cap it at 200 bytes, keeping the extension. Nothing left is
+  `CODE_INVALID_NAME`.
+- A name on the file browser's sensitive list (`.env`, `*.pem`, `id_rsa*`...),
+  checked before trimming, is `CODE_SENSITIVE` without `allow_sensitive`.
+
+**Writing.**
+
+1. On begin, check the caps and free space, then create
+   `.upload-<request_id>.part`, `O_CREAT|O_EXCL`, `0600`. Reply `ready`.
+2. Chunks go through a bounded channel to one goroutine that writes them and
+   hashes them. A byte count past `size` fails the upload.
+3. On commit, check the size and hash, `fsync`, then link the part file to its
+   final name. **A file is never overwritten:** `spec.pdf` exists, so this one
+   is `spec-2.pdf`. An agent may already have read the first one.
+4. On abort, any error, a closed connection, or 60 s without a chunk: delete the
+   part file. Part files older than an hour are swept on the next upload to that
+   slot, which covers a worker killed mid-upload.
+
+**Caps** (first guesses, not measured; constants, and said so in the docs):
+
+| Cap | Value | Past it |
+|---|---|---|
+| One file | 50 MiB | `CODE_TOO_LARGE` |
+| One slot | 200 MiB and 100 files | `CODE_SLOT_FULL` |
+| Free disk left after the upload | 1 GiB | `CODE_NO_SPACE`; agents share this disk |
+
+An `ENOSPC` while writing is also `CODE_NO_SPACE`.
+
+### 4.4 Control plane and API
+
+| Route | Answers |
+|---|---|
+| `POST /api/v1/workers/{id}/context?directory=&name=&allow_sensitive=` | The raw file as the body (not multipart, so it streams). 201: `path`, `relative_path` (`.ro-context/spec.pdf`), `name`, `size`, `sha256` |
+| `DELETE /api/v1/workers/{id}/context?directory=&name=` | 204 |
+| `GET /api/v1/workers/{id}/files?path=<folder>/.ro-context` | **The existing route** is the list. The browser treats 404 as an empty slot and hides `.gitignore` and `*.part` |
+
+`GET /api/v1/workers/{id}` gains `context_slot: true | false | null`. OpenAPI and
+`@ro/api-client` are regenerated.
+
+**Streaming.** Authentication, ownership, the origin check and the feature check
+come **before** any of the body is read. `Content-Length` is required and at most
+50 MiB (else 411 or 413). The body is read through `http.MaxBytesReader` into
+32 KiB chunks and is never held whole, never written to the control plane's disk.
+
+**Limits.** One upload per worker and 8 in total, so all uploads together hold
+about 1 MiB of memory. 30 s without progress in either direction ends the upload,
+and so does 10 minutes overall, using `http.NewResponseController` deadlines,
+since the server sets no read timeout. A client that goes away aborts the upload.
+
+**Ledger.** A new event, `context.file_added`, subject the worker, with `bytes`
+and `sha256` only, never the name, and `context.file_removed` with an empty
+payload. This follows the rule for terminal input: record that it happened,
+not what it was. *No new table.*
+
+**Errors** are problem details with a `code`:
+
+| Status | `code` | When |
+|---|---|---|
+| 404 | `not_found` | Unknown or another account's worker; a missing folder or file |
+| 409 | `worker_offline` / `not_supported` | No live connection; the hello lacked `context_slot` |
+| 409 | `busy` | Another upload on this worker, or the global limit |
+| 409 | `confirm_sensitive` | A sensitive name without `allow_sensitive=1` |
+| 409 | `slot_full` | Past the slot's cap |
+| 411 / 413 | `length_required` / `too_large` | No `Content-Length`; over 50 MiB |
+| 422 | `invalid_path` / `outside_root` / `not_a_directory` / `invalid_name` | As in the file browser, plus under `RO_RUNS_DIR` or a symlinked slot |
+| 403 | `permission_denied` | The worker's user cannot write there |
+| 502 | `worker_error` | A hash mismatch, a malformed reply, `CODE_FAILED` |
+| 504 | `worker_timeout` | No progress for 30 s |
+| 507 | `no_space` | The worker's disk |
+
+### 4.5 nginx
+
+`client_max_body_size 1m` stays for everything else. One location opens it, for
+this route only. Every `proxy_set_header` stays at server level, as the comment
+in `ro.conf` requires:
+
+```nginx
+location ~ ^/api/v1/workers/[^/]+/context$ {
+    proxy_pass http://ro_control_plane;
+    client_max_body_size 51m;
+    proxy_request_buffering off;   # stream; don't spool to nginx's disk
+    proxy_buffering off;
+    proxy_read_timeout 11m;
+    proxy_send_timeout 11m;
+}
+```
+
+`proxy_request_buffering off` also means an unauthenticated client cannot make
+nginx store 51 MiB: the control plane refuses it before reading. **Without this
+change, every upload over 1 MiB gets a 413 from nginx in production**, and the
+browser must say something useful when it does. Installs that don't use this
+nginx file go through Next's rewrite instead; task C4 tests a large upload through
+it, since that hasn't been checked.
+
+### 4.6 Browser
+
+**A Context section** at the top of the Explorer panel, for the active tab's
+folder. On a phone the same section is in the Files drawer.
+
+```text
+┌ Explorer ─────────────────┐
+│ CONTEXT                 + │   + opens the file picker
+│  spec.pdf          2.1 MB │   hover or tap: Insert, Copy path, Delete
+│  screenshot-2.png  340 KB │
+│───────────────────────────│
+│ ▾ my-app      main ↑1     │
+│   src/                    │
+```
+
+**Three ways in:**
+
+- The **+** button: the native picker, several files allowed, works on phones.
+- **Drag and drop** onto the terminal or the Explorer. An overlay names the
+  destination: "Add to my-app's context".
+- **Paste** a file or screenshot into the terminal. Text paste is unchanged: only
+  a `paste` event whose `clipboardData` holds files is taken, the rest goes to
+  xterm.js as today. Clipboard images have no real name, so the browser names
+  them `pasted-<time>.png`. Its own task, C7, since it touches the terminal.
+
+**Insert** puts the path in the terminal through `term.paste()`, **with no
+Enter**: `.ro-context/spec.pdf`, in double quotes if the name has a space. The
+owner writes the rest of the prompt and sends it. It uses the same path as a
+paste, so only its byte count is recorded. After an upload the row is highlighted
+and Insert has focus, so the common case is two keys.
+
+The file browser's spec (§5) put inserting a path out of scope, saying "nothing
+types into an agent". This changes that for an explicit click only. Nothing is
+ever inserted on its own, and never with Enter (§8).
+
+**Progress and states:** a bar with the percentage and Cancel per file; several
+files go one after another. Each state gets its own sentence: "Update this worker
+to add files" (`not_supported`), offline, busy (retry once, then say so), too
+large ("The limit is 50 MB"), slot full, no space, and a 413 from a proxy ("A
+proxy in front of Run Control refused this size: see the install guide").
+Sensitive names ask first: "This file may hold passwords or keys, and every agent
+in this folder can read it. Add it anyway?"
+
+The Home tab shows no section in v1: its folder is the projects root, not a
+project.
+
+The upload uses `XMLHttpRequest`, since `fetch` reports no upload progress. It sends
+the `File` directly, so a 50 MiB file isn't read into page memory first.
+
+### 4.7 Failure cases
+
+| Case | Result |
+|---|---|
+| The connection drops mid-upload | Upload fails, the part file is deleted, the browser offers Retry from the start. No resume in v1 |
+| The worker is killed mid-upload | The part file stays, hidden from the list; swept on a later upload |
+| A keystroke during a 50 MiB upload | Waits behind at most 128 KiB (C5 measures this) |
+| Same name twice | `spec.pdf`, then `spec-2.pdf`; nothing overwritten |
+| The agent replaces `.ro-context` with a symlink | `CODE_OUTSIDE_ROOT`; nothing written through it |
+| `git clean -fdx` in the project | The slot is deleted, as any ignored file would be. Said in the docs |
+| A worktree of the project (later, D-035) | Ignored files aren't in a worktree, so its agent needs the absolute path. Copy path gives it; Insert is relative to the tab's own folder |
+| A supervised run | Not reachable: it works in `ro-run`'s own clone, and the slot is `0700`. §5 |
+| Worker on an older release | 409 `not_supported`; the section says to update |
+
+## 5. Out of scope for v1
+
+- **Supervised runs.** The later shape: a run's dispatch names slot files and the
+  worker copies them into the run's clone, so `ro-run` is never pointed at the
+  source folder (D-049). It waits until supervised runs are on (D-062).
+- Sharing a file across projects or workers (option C), and folders or archives.
+- Resuming an upload. Downloading a file. Editing, renaming, or previewing images
+  and PDFs (D-047 stands).
+- Writing anywhere else from the browser. This is one folder, not general upload.
+- Reading or processing contents, and telling agents about the slot automatically.
+  An agent knows about a file when the owner points it there.
+
+## 6. What this does not protect you from
+
+For `docs/install.md`: a file in the slot can be read by every agent in that
+folder, and what an agent reads may go to its model provider. Don't add what you
+wouldn't paste into the prompt. A PDF can also hold instructions aimed at the
+agent (prompt injection), and nothing here checks for that. The sensitive-name
+question guards against accidents only, on names, not contents.
+
+## 7. Tasks
+
+One PR each, in this order. Builder and challenger as D-037.
+
+- [ ] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
+      `buf breaking` clean; golden fixtures.
+- [ ] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
+      `$(...)` names, a planted symlink (slot and `.gitignore`), a folder under
+      `RO_RUNS_DIR`, never overwriting, each cap, `ENOSPC`, hash mismatch, a chunk
+      gap, past the window, past `size`, the 60 s stall, a closed connection, the
+      sweep. Git stays clean with a slot present (`git status --porcelain` empty).
+- [ ] C3 Control plane and API: the relay with its window, the routes, limits,
+      deadlines, the two ledger events, `context_slot` on `Worker`, OpenAPI,
+      `@ro/api-client`. Handler tests: ownership (404), the body unread when
+      refused, each row of §4.4, and no name in any log or event.
+- [ ] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
+      through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream.
+      The owner applies nginx at deploy, before C6 ships.
+- [ ] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
+      checked by hash, with keystrokes and heartbeats flowing and keystroke latency
+      recorded; a disconnect mid-upload leaves no part file; delete.
+- [ ] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
+      Insert, Copy path, Delete, every state in §4.6. Playwright with a mocked API at
+      1280 and 390 px.
+- [ ] C7 Browser: paste a file or screenshot into the terminal; text paste shown
+      unchanged by test.
+- [ ] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
+      note; the roadmap. Try one real PDF with Claude Code, Codex and OpenCode and
+      write down what each did. Only Claude Code's PDF reading is assumed so far.
+
+Ships with the next worker release and control-plane deploy.
+
+## 8. What the owner chose (3 Nov, D-069)
+
+1. **Where it lives:** a folder in each project (A).
+2. **Insert:** a click may put a path in the terminal, never with Enter.
+3. **Caps:** 50 MiB a file and 200 MiB a slot, as first guesses to revisit.
+4. **Order:** start now. #161 (the A10 follow-up) should merge first, but C1 does
+   not touch its files' messages: it changes `worker.proto`, #161 `execution.proto`.
