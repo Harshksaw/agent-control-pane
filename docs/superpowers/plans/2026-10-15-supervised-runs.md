@@ -308,29 +308,45 @@ Milestones, in order of payoff:
   - a worker offline gives a clear error;
   - a changed diff is detected.
 
-  **Done** (stacked on #157):
+  **Done** in #158, fixed by the follow-up after #158's challenge (H1, H2,
+  M1–M3 and the LOWs) and #159's (its two MEDIUMs and the LOWs):
   - **The canonical diff** (`worker/git/diff.go`): the branch against the
-    base commit, always in the worker's own repository, never in a run's
-    clone (S8), with git hardened: no system or global config, the empty
-    tree as the only attribute source (`--attr-source`, so no diff,
-    textconv or filter driver and no binary or eol attribute of anyone's),
-    `-c` overrides for fsmonitor, hooks, pager, external diff and every
-    `diff.*` key that shapes output, the caller's `GIT_*` variables
-    dropped, `LC_ALL=C`, and every output option on the command line
-    (`--full-index`, since abbreviations grow with the repository). The
-    same two commits give the same bytes, so the sha256 tells whether the
-    branch moved. Binary files are marked, renames detected at 50%.
-  - **Untracked and uncommitted work** counts once committed: at the end,
-    the run user commits its clone's leftovers (`add --all`, then commit
-    if anything is staged) as the run user, before the fetch back, so with
-    the agent's rights only (S9); the worker commits a host worktree's
-    leftovers itself, hardened, and only if the worktree is still on
-    `ro/<id>`. Ignored files never count. A clone kept because the fetch
-    failed is left alone.
+    base commit, read from the worker's own repository, never from a
+    run's clone (S8). The two commits are resolved there (hardened
+    `rev-parse`, no replace refs); the diff runs in an empty bare scratch
+    repository made per diff, whose `objects/info/alternates` names the
+    repository's object directory (`rev-parse --git-path objects`, so a
+    worktree's common directory too). So the repository's config,
+    `info/attributes`, replace refs and hooks are never read, and
+    git-annex repositories diff. On top of that: an environment from an
+    allowlist (PATH, HOME, TMPDIR and fixed values), no system or global
+    config, the empty tree as the attribute source, `-c` settings for
+    fsmonitor, hooks, pager, external diff and every `diff.*` key that
+    shapes output, `LC_ALL=C`, every output option on the command line
+    (`--full-index`). Files over 1 MiB show as binary
+    (`core.bigFileThreshold`); the counts come from the same git run as
+    the patch; on Linux each such git runs under a 1 GiB `RLIMIT_AS` set
+    by `/bin/sh`'s `ulimit -v` before git starts, and at most
+    `git.DiffSlots` (2) run at once in the worker, requests and
+    end-of-run summaries alike. With the same git, the same two commits
+    give the same bytes; a git upgrade can change them, and then a diff
+    shows as changed.
+  - **Only committed work comes back.** There is no end-of-run snapshot
+    (#158 had one; its `git add` in the run user's clone ran the agent's
+    clean filter as `ro-run` outside its stopped scope, H1). The agent's
+    prompt ends with one fixed line, `executor.CommitReminder`: "When you
+    finish, commit your work to the current branch; uncommitted changes
+    are not kept." The worker runs no git in the clone after the agent
+    starts, and the end report says nothing about uncommitted files.
   - **End report:** `EndReport.Diff` (base and head commits, files, lines,
-    bytes, sha256), computed after the fetch back or the snapshot, sent as
+    bytes, sha256), computed after the fetch back, sent as
     `ExecutionEnded.diff` and stored in `executions.diff_summary` (the
-    column existed; no state-model change).
+    column existed; no state-model change). A fetch back that failed
+    records the base alone; a summary git cannot make, or that cannot get
+    a diff slot within `SummaryTimeout` (2 minutes), records the head
+    without a sha256: both show as `unrecorded`, never as a match. The
+    fetch back's `upload-pack` runs with `pack.*` limits on its command
+    line, over the clone's own config.
   - **Protocol** (additive): `DiffRequest` (control plane to worker) and
     `DiffReply`/`DiffError` (`orchestrator.worker.v1` fields 19 and 20),
     gated on a new feature `run_diffs` that rides on `managed_runs` (both
@@ -339,38 +355,53 @@ Milestones, in order of payoff:
   - **Worker** (`worker/rundiff`): looks the execution up in its own
     record (unknown, not ended, no branch are typed errors), hashes all of
     git's output while keeping at most the cap (20 MiB), cuts a longer
-    diff after its last whole file, two diffs at once (else busy). Parts
-    go on a new **bulk queue** that the connection's writer drains only
-    when neither the control nor the data queue has a frame; the sender
-    waits for room rather than dropping, and stops with its connection.
+    diff so that no hunk is broken (before the last hunk of the last file
+    reached that has a whole hunk before it, else before that file), two
+    diffs at once (else busy), and stops one on a `DiffRequest` with
+    `cancel` set. Parts go on a new **bulk queue** that the connection's
+    writer drains only when neither the control nor the data queue has a
+    frame; a sender waiting for room wakes on the writer's signal
+    (`connection.BulkHooks`), and stops with its connection.
   - **Control plane** (`runs.Diffs`, the gateway's `DiffsHandler`): joins
     the parts in memory (never stored, never logged), checks an untruncated
     diff's bytes against the worker's summary, compares that with the
     recorded summary (`matches`, `changed`, `unrecorded`), fails calls on
-    a connection that goes (offline before any part, timeout after).
-  - **API:** `GET /api/v1/runs/{id}/diff`, `text/x-diff` body with the
-    summary in `X-RO-Diff-*` headers; `409 diff_changed` unless
-    `allow_changed=true`; `409 no_diff`, `worker_offline`,
-    `not_supported`, `busy`, `diff_gone`; `502 worker_error`,
+    a connection that goes (offline before any part, timeout after). A
+    diff holds its worker's slot (two per worker), its account's (two per
+    account) and its share of a 64 MiB byte budget until its response is
+    written, under a 2-minute write deadline. Its share is its recorded
+    size plus 300 KiB of slack, more as its parts need it up to the cap,
+    busy when there is no room. A reader that goes away, or a timeout,
+    cancels the worker's diff.
+  - **API:** `GET /api/v1/runs/{id}/diff`, `text/x-diff` body served as an
+    attachment under `Content-Security-Policy: sandbox`, the summary in
+    `X-RO-Diff-*` headers; `409 diff_changed` unless `allow_changed=true`;
+    `409 no_diff`, `worker_offline`, `not_supported`, `diff_gone`;
+    `502 worker_error`; `503 busy` with `Retry-After`;
     `504 worker_timeout`; another account's run 404. OpenAPI, the TS
     client's `getRunDiff` (bytes, decoded text for react-diff-view, and
     the summary), `docs/install.md`.
-  - Tests: `git/diff_test.go` (every file kind: added, modified, deleted,
-    renamed, binary, mode change, symlink changed and added; nothing
-    configured runs; the snapshot), `executor/diff_test.go` (run user and
-    host, with an untracked leftover), `rundiff/rundiff_test.go`
-    (truncation at the cap, errors, busy, a full queue, the connection
-    going), `rundiff/heartbeat_test.go` (a 21 MiB diff over the real
-    connection to a slow reader: heartbeats at their interval and terminal
-    output not held up), `connection/diffs_test.go`,
-    `gateway/diffs_test.go`, `runs/diff_test.go` (relay, changed,
-    truncated, bad replies, worker errors, offline before and during,
-    timeout, busy, ownership, the HTTP route), `e2e/diff_test.go` (the
-    real control plane and worker over HTTP).
-  - Not done: a global cap on the control plane's diff memory (two
-    20 MiB diffs per worker at once); streaming the HTTP body before the
-    whole diff has arrived (it is joined first so the check is known
-    before the status).
+  - Tests: `git/diff_test.go` and `git/hardening_test.go` (every file
+    kind; counts equal to git's numstat, header-like content lines
+    included; nothing configured runs; the working tree's attributes,
+    `info/attributes` with `diff.evil.binary`, replace refs, a worktree's
+    path, the 1 MiB threshold, the memory limit and that it is set before
+    exec, the diff slots, the environment), `executor/diff_test.go` (only committed work,
+    under both isolations; no git in the clone after the agent starts;
+    the prompt's reminder; a failed summary and a failed fetch back claim
+    nothing), `rundiff/rundiff_test.go` (truncation and the cut, errors,
+    busy, a full queue, the room signal, cancel), `rundiff/heartbeat_test.go`
+    (a 21 MiB diff over the real connection to a slow reader: heartbeats
+    at their interval and terminal output not held up),
+    `connection/diffs_test.go`, `gateway/diffs_test.go` (with and without
+    each feature), `runs/diff_test.go` (relay, changed, truncated, bad
+    replies and integrity, worker errors, offline before and during,
+    timeout, busy, the slot held until written, the byte budget, the recorded-size reservation and its growth, one account not starving another, cancel,
+    the write deadline, ownership, the HTTP route), `e2e/diff_test.go`
+    (the real control plane and worker over HTTP).
+  - Not done: streaming the HTTP body before the whole diff has arrived
+    (it is joined first so the check is known before the status); the
+    memory limit off Linux.
 - [ ] **A11 (proposed 15 Oct, owner to confirm). Hand the work back as a
   pull request.** On the review page, "Open PR" asks the worker to push
   the run's branch and open a pull request against the base ref. It happens

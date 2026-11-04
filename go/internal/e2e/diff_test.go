@@ -21,7 +21,7 @@ import (
 )
 
 // Run diffs (plan task A10) end to end: a run of the mock agent commits a
-// file and leaves another uncommitted; its end report records the diff
+// file and leaves another uncommitted, which does not come back; its end report records the diff
 // summary; the owner reads the diff over HTTP, pulled through the real
 // control plane from the real worker and checked against that summary;
 // another account gets 404; a branch moved since is a 409 the owner can
@@ -57,7 +57,7 @@ func TestRunDiffOverTheAPI(t *testing.T) {
 		return got.State == "ended"
 	})
 	rec := got.Execution.Diff
-	if rec == nil || rec.FilesChanged != 2 || rec.HeadCommit == rec.BaseCommit || len(rec.SHA256) != 64 || got.Execution.Branch == nil {
+	if rec == nil || rec.FilesChanged != 1 || rec.HeadCommit == rec.BaseCommit || len(rec.SHA256) != 64 || got.Execution.Branch == nil {
 		t.Fatalf("the run's diff summary = %+v", rec)
 	}
 	path := "/api/v1/runs/" + run.ID + "/diff"
@@ -73,10 +73,11 @@ func TestRunDiffOverTheAPI(t *testing.T) {
 		int64(len(body)) != rec.Bytes || h.Get(runs.HeaderDiffHeadCommit) != rec.HeadCommit {
 		t.Fatalf("GET diff = %d %v\n%s", resp.StatusCode, h, body)
 	}
-	for _, want := range []string{"diff --git a/work.txt b/work.txt\nnew file mode 100644\n", "diff --git a/left.txt b/left.txt\n", "+left.txt\n"} {
-		if !strings.Contains(string(body), want) {
-			t.Errorf("the diff lacks %q:\n%s", want, body)
-		}
+	if !strings.Contains(string(body), "diff --git a/work.txt b/work.txt\nnew file mode 100644\n") || strings.Contains(string(body), "diff --git a/left.txt") {
+		t.Errorf("the diff must hold the committed file and not the one left uncommitted:\n%s", body)
+	}
+	if h.Get("Content-Security-Policy") != "sandbox" || !strings.HasPrefix(h.Get("Content-Disposition"), "attachment") {
+		t.Errorf("headers %v", h)
 	}
 
 	// Another account: not found, as every route of a run it does not own.

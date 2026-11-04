@@ -765,10 +765,12 @@ class DiffRequest(_message.Message):
     REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
     EXECUTION_ID_FIELD_NUMBER: _ClassVar[int]
     MAX_BYTES_FIELD_NUMBER: _ClassVar[int]
+    CANCEL_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     execution_id: str
     max_bytes: int
-    def __init__(self, request_id: _Optional[str] = ..., execution_id: _Optional[str] = ..., max_bytes: _Optional[int] = ...) -> None: ...
+    cancel: bool
+    def __init__(self, request_id: _Optional[str] = ..., execution_id: _Optional[str] = ..., max_bytes: _Optional[int] = ..., cancel: _Optional[bool] = ...) -> None: ...
 
 class DiffReply(_message.Message):
     __slots__ = ()

@@ -481,7 +481,9 @@ message DiffSummary {
   uint32 files_changed = 4;
   uint64 lines_added = 5;
   uint64 lines_deleted = 6;
-  // Size of the diff, untracked files included.
+  // Size of the diff: of what the agent committed (work left uncommitted
+  // does not come back). With base_commit alone, and no sha256, nothing is
+  // claimed: the fetch back failed or git could not summarize the branch.
   uint64 bytes = 7;
   // SHA-256 of the diff, lowercase hex.
   string sha256 = 8;

@@ -4349,12 +4349,17 @@ func (x *HomeCommandResult) GetSessionId() string {
 // task A10, design §10): pull-through, never stored on the control plane.
 //
 // The diff is the canonical one (git.Diff in the worker): the branch
-// ro/<execution_id> as it is now, against the base commit the execution's
-// record holds, computed in the worker's own repository, never in a run's
-// clone (credential boundary S8), with no external diff, textconv, filter,
-// attribute or hook of anyone's. Renames are detected; a binary file is
-// marked ("Binary files ... differ") and its content is not sent. Unless
-// the branch moved since, the bytes are those the end report's
+// ro/<execution_id> as it is now, what the agent committed, against the
+// base commit the execution's record holds, read from the worker's own
+// repository, never from a run's clone (credential boundary S8). Both
+// commits are resolved there; the diff runs in an empty scratch repository
+// borrowing the repository's objects, so its config, info/attributes,
+// replace refs and hooks are never read. Git runs with an allowlisted
+// environment, no system or global config, no external diff, textconv,
+// hook or fsmonitor, and the empty tree as its attribute source. Renames
+// are detected; a binary file, and any file over 1 MiB, is marked ("Binary
+// files ... differ") and its content is not sent. Unless the branch moved
+// since, or git's version changed, the bytes are those the end report's
 // DiffSummary.sha256 was taken over.
 //
 // Replies are matched by connection and request_id, as FilesRequest's.
@@ -4363,11 +4368,18 @@ type DiffRequest struct {
 	// Made by the control plane; every reply carries it.
 	RequestId   string `protobuf:"bytes,1,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	ExecutionId string `protobuf:"bytes,2,opt,name=execution_id,json=executionId,proto3" json:"execution_id,omitempty"`
-	// The most diff bytes to send. A longer diff is cut at the last file
-	// boundary within it (else the last line break, else exactly), and the
-	// last reply says truncated. Zero is the worker's default, 20 MiB, which
-	// is also the most it sends whatever is asked.
-	MaxBytes      uint64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// The most diff bytes to send. A longer diff is cut so that no hunk is
+	// broken: before the last hunk of the last file reached that has a whole
+	// hunk before it, else before that file (nothing at all when the first
+	// file alone is longer), and the last reply says truncated. Zero is the
+	// worker's default, 20 MiB, which is also the most it sends whatever is
+	// asked.
+	MaxBytes uint64 `protobuf:"varint,3,opt,name=max_bytes,json=maxBytes,proto3" json:"max_bytes,omitempty"`
+	// Set: the control plane no longer waits for the diff with this
+	// request_id (its reader went away, or it timed out). The worker stops
+	// computing and sending it and answers nothing; execution_id and
+	// max_bytes are not read.
+	Cancel        bool `protobuf:"varint,4,opt,name=cancel,proto3" json:"cancel,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4421,6 +4433,13 @@ func (x *DiffRequest) GetMaxBytes() uint64 {
 		return x.MaxBytes
 	}
 	return 0
+}
+
+func (x *DiffRequest) GetCancel() bool {
+	if x != nil {
+		return x.Cancel
+	}
+	return false
 }
 
 // Answers a DiffRequest in one or more replies with its request_id, by the
@@ -5413,12 +5432,13 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"STATE_DONE\x10\x03\x12\x11\n" +
 	"\rSTATE_REFUSED\x10\x04\x12\x10\n" +
 	"\fSTATE_DENIED\x10\x05\x12\x11\n" +
-	"\rSTATE_EXPIRED\x10\x06\"l\n" +
+	"\rSTATE_EXPIRED\x10\x06\"\x84\x01\n" +
 	"\vDiffRequest\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12!\n" +
 	"\fexecution_id\x18\x02 \x01(\tR\vexecutionId\x12\x1b\n" +
-	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\"\xff\x01\n" +
+	"\tmax_bytes\x18\x03 \x01(\x04R\bmaxBytes\x12\x16\n" +
+	"\x06cancel\x18\x04 \x01(\bR\x06cancel\"\xff\x01\n" +
 	"\tDiffReply\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12\x12\n" +

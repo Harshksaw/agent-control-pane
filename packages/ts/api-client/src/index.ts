@@ -311,10 +311,11 @@ export interface ApiClient {
    * The run's diff, pulled through from its worker (A10). ApiError carries
    * problem.code: no_diff (409: not ended, or no workspace), worker_offline
    * (409: the diff stays on the worker; the run's summary still stands),
-   * not_supported, busy, diff_gone, diff_changed (409: the branch changed
-   * since the run ended; pass allowChanged to see it, marked changed),
-   * not_found (404, another account's run too), worker_error (502),
-   * worker_timeout (504).
+   * not_supported, diff_gone, diff_changed (409: the branch changed since
+   * the run ended, or the worker's git was upgraded; pass allowChanged to
+   * see it, marked changed), not_found (404, another account's run too),
+   * worker_error (502), busy (503: retry after retryAfterSeconds),
+   * worker_timeout (504). Only what the agent committed is in the diff.
    */
   getRunDiff(
     id: string,

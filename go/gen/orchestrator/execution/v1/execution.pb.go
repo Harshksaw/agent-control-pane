@@ -2265,7 +2265,9 @@ type DiffSummary struct {
 	FilesChanged uint32                 `protobuf:"varint,4,opt,name=files_changed,json=filesChanged,proto3" json:"files_changed,omitempty"`
 	LinesAdded   uint64                 `protobuf:"varint,5,opt,name=lines_added,json=linesAdded,proto3" json:"lines_added,omitempty"`
 	LinesDeleted uint64                 `protobuf:"varint,6,opt,name=lines_deleted,json=linesDeleted,proto3" json:"lines_deleted,omitempty"`
-	// Size of the diff, untracked files included.
+	// Size of the diff: of what the agent committed (work left uncommitted
+	// does not come back). With base_commit alone, and no sha256, nothing is
+	// claimed: the fetch back failed or git could not summarize the branch.
 	Bytes uint64 `protobuf:"varint,7,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// SHA-256 of the diff, lowercase hex.
 	Sha256        string `protobuf:"bytes,8,opt,name=sha256,proto3" json:"sha256,omitempty"`

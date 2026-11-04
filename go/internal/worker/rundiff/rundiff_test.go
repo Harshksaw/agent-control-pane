@@ -58,10 +58,11 @@ func target(repo, base string) rundiff.Lookup {
 
 // collector is a connection's send that keeps every message.
 type collector struct {
-	mu   sync.Mutex
-	msgs []*workerv1.WorkerMessage
-	last chan struct{}
-	full bool // refuse everything
+	mu      sync.Mutex
+	msgs    []*workerv1.WorkerMessage
+	last    chan struct{}
+	full    bool // refuse everything
+	refused int
 }
 
 func newCollector() *collector { return &collector{last: make(chan struct{}, 8)} }
@@ -70,6 +71,7 @@ func (c *collector) send(m *workerv1.WorkerMessage) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.full {
+		c.refused++
 		return false
 	}
 	c.msgs = append(c.msgs, m)
@@ -175,9 +177,14 @@ func TestCut(t *testing.T) {
 		in   string
 		want int
 	}{
-		{"diff --git a/x b/x\n+1\ndiff --git a/y b/y\n+2", 22},
-		{"diff --git a/x b/x\n+1\n+2", 22},
-		{"no line break at all", 20},
+		// Two files, the second reached without a hunk: before it.
+		{"diff --git a/x b/x\n@@ -1 +1 @@\n+1\ndiff --git a/y b/y\n--- a/y\n", 34},
+		// The last file has a whole hunk: before its next hunk.
+		{"diff --git a/x b/x\n@@ -1 +1 @@\n+1\ndiff --git a/y b/y\n@@ -1 +1 @@\n+2\n@@ -9 +9 @@\n+3", 68},
+		// The first file's first hunk is over the cap: nothing.
+		{"diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,90 +1,90 @@\n+1\n+2", 0},
+		// A content line that looks like a header is not one.
+		{"diff --git a/x b/x\n@@ -1,3 +1,3 @@\n+diff --git a/z b/z\n+@@ -1 +1 @@\n+", 0},
 		{"", 0},
 	} {
 		if got := rundiff.Cut([]byte(tc.in)); got != tc.want {
@@ -250,6 +257,68 @@ func TestDiffWaitsForRoomAndEndsWithItsConnection(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("a diff outlived its connection")
+	}
+}
+
+// A part waiting for room goes as soon as the connection signals it, not
+// at the next recheck.
+func TestDiffGoesOnTheRoomSignal(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	c.full = true
+	room := make(chan struct{}, 1)
+	s.BulkRoom(room)
+	s.Connected(nil, c.send)
+	s.Handle(request("req_1", "exec_t", 0))
+	// Wait until it has offered and been refused at least once.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		c.mu.Lock()
+		refused := c.refused
+		c.mu.Unlock()
+		if refused > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no part was offered")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	c.mu.Lock()
+	c.full = false
+	c.mu.Unlock()
+	at := time.Now()
+	room <- struct{}{}
+	c.wait(t)
+	if took := time.Since(at); took > 50*time.Millisecond {
+		t.Fatalf("the part went %v after the signal", took)
+	}
+}
+
+// A request with cancel set stops the diff with that id: nothing more is
+// sent for it.
+func TestDiffCancel(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	c.full = true
+	s.Connected(nil, c.send)
+	s.Handle(request("req_1", "exec_t", 0))
+	time.Sleep(50 * time.Millisecond)
+	s.Handle(&workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_DiffRequest{
+		DiffRequest: &workerv1.DiffRequest{RequestId: "req_1", Cancel: true}}})
+	done := make(chan struct{})
+	go func() { s.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a cancelled diff went on")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.msgs) != 0 {
+		t.Fatalf("a cancelled diff sent %d parts", len(c.msgs))
 	}
 }
 
