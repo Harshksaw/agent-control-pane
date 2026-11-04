@@ -153,8 +153,7 @@ deployed where try 3 is expected) failed **only** in that one loaded check —
 change without a reproduction; the candidate is the `ro-release-build`
 answer-drive pairing a result written for try *n* with try *n+1*'s
 request, and the fix (a per-try serial in the request and the result)
-goes to a follow-up if it recurs. **Next for #161: `ro-ci run` on its new
-head `6d3b9e0`;** the owner merges; then C2.
+goes to a follow-up if it recurs. **Update 4 Nov, later:** #161 merged at 08:30 (`1493d32`) **without its challenge**, and #163 (the two flakes: `worker/update` and the deploy test) merged too. The audit findings on #161's code are fixed in **PR #164** (`runs/a10-audit-fixes`, D-068.2), and its challenge covers #161's code as well (`docs/context/handoff/2026-11-04-a10c-challenge.md`). None of this is reachable in production while `RO_MANAGED_RUNS` stays off. **Next:** #164's challenge, its findings, the owner's merge; then C2 of the context slot once #162 merges.
 
 **Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
 **P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on

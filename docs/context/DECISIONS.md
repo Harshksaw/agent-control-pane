@@ -1770,6 +1770,16 @@ From the two MEDIUMs the third challenge of #159 left open, which #159 merged wi
 **A run that adds or deletes one huge file stays reviewable.** Files over a new `git.OmitThreshold` (64 MiB), added or deleted, are listed beside the summary — path, blob size (at the base for a deletion, at the head for an addition), direction, at most 16 entries — and the patch's bytes do not change, so a recorded sha256 keeps meaning what it meant. The list rides additive protocol field `DiffSummary.omitted = 9` (`OmittedFile`) through the end report, the `diff_summary` jsonb column, `Execution.diff.omitted` and the OpenAPI; sizes come from one hardened `cat-file --batch-check` in the diff's scratch repository, inside the diff slot.
 **Rules out:** one account starving another's diffs (the third challenge's finding); a stalled stream holding the budget to the whole timeout; a review of a huge-file run that cannot say what the run holds; changing the canonical diff's bytes to carry the list.
 
+## D-068.2 · 2026-11-04 · The idle window, the reservation and the omitted list (A10 follow-up, #164)
+
+#161 merged without its challenge (the challenger hit a usage limit); these come from its audit subagents' reports and a CI failure, each checked against the code.
+
+**`IdleRead` runs from the latest part.** Before, the timer ran from the request and the first part did not reset it, so a stream could be cut off just after its first part.
+**What a call allocates is within what it reserved.** The buffer grows to the reservation and no further; when doubling the reservation does not fit, the call takes just what it needs.
+**A lone account leaves one share free.** This replaces D-068.1's "a lone account can still use it all": past its share an account may hold at most `Budget - AccountShare`, so a second account's share always fits, with no queue to manage. It holds while `AccountShare` is at most half the budget.
+**The omitted list reads `git diff --raw -z`, not the patch's headers.** This replaces D-068.1's "one `cat-file`": the rename settings match the patch's, sizes come in batches of 1024, and the list stops at the first 16 files strictly over the threshold. The listing runs only when the patch has a `Binary files` marker. The patch's bytes do not change.
+**Rules out:** parsing paths out of patch headers; padding that hides a huge file; a budget that does not bound the bytes allocated.
+
 ## D-069 · 2026-11-03 · A context slot: the owner can give an agent a file from the workspace (amends D-047)
 
 Asked for by the owner on 3 Nov: a place to upload a PDF or any other file so an
