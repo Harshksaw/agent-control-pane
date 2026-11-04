@@ -1710,20 +1710,28 @@ export interface components {
             sha256: string;
             /**
              * @description Added or deleted files whose blob is over the worker's
-             *     omission threshold (64 MiB), which git never sends: the diff
-             *     marks each one binary, and this says which files those were
-             *     and how large, so a review of a run that added or deleted one
-             *     huge file still knows what it holds. At most 16 entries.
+             *     omission threshold (64 MiB): the diff marks each one binary, and
+             *     this says which files those were and how large. Also any file
+             *     left out of the diff because it is too large for the worker's
+             *     git. At most 16 entries.
              */
             omitted?: components["schemas"]["OmittedFile"][];
+            /**
+             * @description True when `omitted` may not be all of them: there were more than
+             *     it holds, or the worker could not finish listing them. Absent
+             *     otherwise.
+             */
+            omitted_incomplete?: boolean;
         };
         OmittedFile: {
             /** @description The file's path in the worker's repository. */
             path: string;
             /** @description The blob's size: at the base for a deleted file, at the branch's head for a new one. */
             bytes: number;
-            /** @description true when the file is new; false when it was deleted. */
+            /** @description true when the file is new; false when it was deleted, unless modified. */
             added: boolean;
+            /** @description true when the file changed and was left out of the diff. Absent otherwise. */
+            modified?: boolean;
         };
         Reachability: {
             /** Format: date-time */

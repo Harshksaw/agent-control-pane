@@ -114,14 +114,16 @@ type DiffConfig struct {
 	MaxInFlight int
 	// MaxPerAccount bounds one account's diffs at once, across its
 	// workers. Default 2: with the default cap and budget, one account
-	// can never hold more than about two thirds of the budget.
+	// can never hold more than about 42% of the budget.
 	MaxPerAccount int
 	// AccountShare bounds the bytes one account's calls hold of the
 	// budget: an account may hold its share whatever anyone asked, and
 	// may hold more only while no other account holds any, and never so
 	// much that another account's share would not fit. So a second account
 	// always has room for its share, however the first got there (the
-	// third challenge of #159, the challenge of #161). Default Budget/3,
+	// third challenge of #159, the challenge of #161). Past a second account
+	// this promises nothing: three accounts can fill the budget and refuse a
+	// fourth, at the defaults. Default Budget/3,
 	// which covers one full-cap diff plus its slack.
 	AccountShare int64
 	// Budget bounds the bytes all diffs in flight may hold at once, from
@@ -176,42 +178,45 @@ func (d *Diffs) initialReserve(recorded int64) int64 {
 
 // growLocked reserves room for need bytes of data in c and one part more,
 // and reports whether the budget and c's account had room. It doubles the
-// reservation, up to the cap and its slack, when that fits, and takes just
-// what is needed when only that does.
+// reservation, up to the cap and its slack, or takes all the room there is if
+// less, so a diff near the budget's edge does not grow, and copy, part by part.
 func (d *Diffs) growLocked(c *diffCall, need int) bool {
 	exact := int64(need) + workerws.MaxFilesPartBytes
 	if exact <= c.reserved {
 		return true
 	}
-	for _, want := range []int64{min(max(exact, 2*c.reserved), int64(c.maxBytes)+diffSlack), exact} {
-		if !d.canHoldLocked(c.accountID, d.accountBytes[c.accountID]-c.reserved+want) || d.used-c.reserved+want > d.cfg.Budget {
-			continue
-		}
-		d.used += want - c.reserved
-		d.accountBytes[c.accountID] += want - c.reserved
-		c.reserved = want
-		return true
+	want := min(max(exact, 2*c.reserved), int64(c.maxBytes)+diffSlack)
+	others := d.accountBytes[c.accountID] - c.reserved
+	want = min(want, d.cfg.Budget-(d.used-c.reserved), d.mostHeldLocked(c.accountID)-others)
+	if want < exact {
+		return false
 	}
-	return false
+	d.used += want - c.reserved
+	d.accountBytes[c.accountID] += want - c.reserved
+	c.reserved = want
+	return true
+}
+
+// mostHeldLocked is the most an account's calls may hold now: canHoldLocked's
+// limit. The global budget is checked apart.
+func (d *Diffs) mostHeldLocked(accountID string) int64 {
+	for id, held := range d.accountBytes {
+		if id != accountID && held > 0 {
+			return d.cfg.AccountShare
+		}
+	}
+	return max(d.cfg.AccountShare, d.cfg.Budget-d.cfg.AccountShare)
 }
 
 // canHoldLocked says whether an account whose calls would hold total
 // bytes may: within its share always; beyond it only while every other
 // account holds none of the budget and a share would still fit beside it,
-// so a newcomer's share is never starved, even with no queue to wait in
+// so a second account's share is never starved, even with no queue to wait in
 // (the third challenge of #159, the challenge of #161). This holds while
 // AccountShare is at most half the budget, as its default is. The global
 // budget is checked apart.
 func (d *Diffs) canHoldLocked(accountID string, total int64) bool {
-	if total <= d.cfg.AccountShare {
-		return true
-	}
-	for id, held := range d.accountBytes {
-		if id != accountID && held > 0 {
-			return false
-		}
-	}
-	return total <= d.cfg.Budget-d.cfg.AccountShare
+	return total <= d.mostHeldLocked(accountID)
 }
 
 type diffCall struct {
@@ -404,7 +409,7 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 		Summary: execution.DiffSummary{
 			BaseCommit: s.GetBaseCommit(), HeadCommit: s.GetHeadCommit(), FilesChanged: int(s.GetFilesChanged()),
 			LinesAdded: int(min(s.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(s.GetLinesDeleted(), 1<<31)),
-			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(),
+			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(), OmittedIncomplete: s.GetOmittedIncomplete(),
 		},
 	}
 	for _, o := range s.GetOmitted() {
@@ -413,7 +418,7 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 			p = p[:1024]
 		}
 		out.Summary.Omitted = append(out.Summary.Omitted, execution.OmittedFile{
-			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(),
+			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
 		})
 	}
 	sum := sha256.Sum256(data)
@@ -472,9 +477,10 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 			return
 		}
 		// To what is reserved and no further, leaving the one part the
-		// reservation counts on, so the budget covers what is allocated, never
-		// past the cap. The old buffer outlives this copy only under d.mu, so
-		// at most one such copy is on top of the budget at a time.
+		// reservation counts on, so the budget covers the live bytes, never
+		// past the cap. Old buffers wait for the garbage collector, so the heap
+		// can run well past the budget for a while: it bounds what is held, not
+		// what has been allocated.
 		grown := make([]byte, len(c.data), min(c.reserved-workerws.MaxFilesPartBytes, int64(c.maxBytes)))
 		copy(grown, c.data)
 		c.data = grown

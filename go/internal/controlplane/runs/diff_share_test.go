@@ -274,7 +274,8 @@ func TestDiffCarriesTheOmittedList(t *testing.T) {
 	f.worker.mu.Lock()
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
 		summary := summaryOf(f.data, "def")
-		summary.Omitted = []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 67108864, Added: true}}
+		summary.Omitted = []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 67108864, Added: true}, {Path: "re.bin", Bytes: 1 << 30, Modified: true}}
+		summary.OmittedIncomplete = true
 		return partsOf(req.GetRequestId(), f.data, 10, summary, false)
 	}
 	f.worker.mu.Unlock()
@@ -283,8 +284,9 @@ func TestDiffCarriesTheOmittedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Done()
-	if len(d.Summary.Omitted) != 1 || d.Summary.Omitted[0].Path != "big.bin" ||
-		d.Summary.Omitted[0].Bytes != 67108864 || !d.Summary.Omitted[0].Added {
+	if len(d.Summary.Omitted) != 2 || d.Summary.Omitted[0].Path != "big.bin" ||
+		d.Summary.Omitted[0].Bytes != 67108864 || !d.Summary.Omitted[0].Added ||
+		!d.Summary.Omitted[1].Modified || !d.Summary.OmittedIncomplete {
 		t.Fatalf("the relayed summary's omitted list = %+v", d.Summary.Omitted)
 	}
 }

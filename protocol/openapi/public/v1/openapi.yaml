@@ -2406,19 +2406,26 @@ components:
           type: array
           description: |
             Added or deleted files whose blob is over the worker's
-            omission threshold (64 MiB), which git never sends: the diff
-            marks each one binary, and this says which files those were
-            and how large, so a review of a run that added or deleted one
-            huge file still knows what it holds. At most 16 entries.
+            omission threshold (64 MiB): the diff marks each one binary, and
+            this says which files those were and how large. Also any file
+            left out of the diff because it is too large for the worker's
+            git. At most 16 entries.
           items:
             $ref: '#/components/schemas/OmittedFile'
+        omitted_incomplete:
+          type: boolean
+          description: |
+            True when `omitted` may not be all of them: there were more than
+            it holds, or the worker could not finish listing them. Absent
+            otherwise.
     OmittedFile:
       type: object
       required: [path, bytes, added]
       properties:
         path: { type: string, description: "The file's path in the worker's repository." }
         bytes: { type: integer, minimum: 0, description: "The blob's size: at the base for a deleted file, at the branch's head for a new one." }
-        added: { type: boolean, description: "true when the file is new; false when it was deleted." }
+        added: { type: boolean, description: "true when the file is new; false when it was deleted, unless modified." }
+        modified: { type: boolean, description: "true when the file changed and was left out of the diff. Absent otherwise." }
     Reachability:
       type: object
       required: [last_heard_at, unreachable]

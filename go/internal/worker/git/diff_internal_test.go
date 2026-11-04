@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 // drives the counter with a patch's bytes, as the streaming multiwriter
@@ -27,18 +28,6 @@ func TestPatchCounterHunksStayContent(t *testing.T) {
 	if c.files != 1 || c.added != 3 {
 		t.Fatalf("files %d, added %d; want 1 and 3: the hunks' content leaked", c.files, c.added)
 	}
-	if c.binary {
-		t.Fatal("a marker inside a hunk's content was taken for a binary file")
-	}
-}
-
-// A "Binary files" line outside a hunk is the marker.
-func TestPatchCounterNotesABinaryFile(t *testing.T) {
-	c := feed(t, "diff --git a/x b/x\nnew file mode 100644\nindex "+strings.Repeat("0", 40)+".."+strings.Repeat("a", 40)+
-		"\nBinary files /dev/null and b/x differ\n")
-	if !c.binary || c.files != 1 {
-		t.Fatalf("binary %v, files %d", c.binary, c.files)
-	}
 }
 
 // Fields are read to their NUL however long, and kept only up to the limit.
@@ -56,22 +45,45 @@ func TestNulField(t *testing.T) {
 	}
 }
 
-// Only a whole raw entry of an added or deleted file with a full id counts.
-func TestOmittedNeedOf(t *testing.T) {
-	zero, id := strings.Repeat("0", 40), strings.Repeat("a", 40)
+// A side counts only if its mode is a file's.
+func TestChangedFileOf(t *testing.T) {
+	zero, a, b := strings.Repeat("0", 40), strings.Repeat("a", 40), strings.Repeat("b", 40)
 	for _, c := range []struct {
-		meta, want string
-		added, ok  bool
+		meta           string
+		oldID, newID   string
+		modified, keep bool
 	}{
-		{":000000 100644 " + zero + " " + id + " A", id, true, true},
-		{":100644 000000 " + id + " " + zero + " D", id, false, true},
-		{":100644 100644 " + id + " " + id + " M", "", false, false},
-		{":000000 100644 " + zero + " abc A", "", false, false},
-		{"nonsense", "", false, false},
+		{":000000 100644 " + zero + " " + a + " A", "", a, false, true},
+		{":100755 000000 " + a + " " + zero + " D", a, "", false, true},
+		{":100644 100644 " + a + " " + b + " M", a, b, true, true},
+		{":100644 120000 " + a + " " + b + " T", a, "", false, true},
+		{":120000 100644 " + a + " " + b + " T", "", b, false, true},
+		{":000000 160000 " + zero + " " + a + " A", "", "", false, false},
+		{":120000 120000 " + a + " " + b + " M", "", "", true, false},
+		{":000000 100644 " + zero + " abc A", "", "", false, false},
+		{"nonsense", "", "", false, false},
 	} {
-		n, ok := omittedNeedOf(c.meta, "p")
-		if ok != c.ok || (ok && (n.id != c.want || n.added != c.added || n.path != "p")) {
-			t.Errorf("%q: %+v %v", c.meta, n, ok)
+		got, ok := changedFileOf(c.meta, "p")
+		if ok != c.keep || (ok && (got.oldID != c.oldID || got.newID != c.newID || got.modified != c.modified || got.path != "p")) {
+			t.Errorf("%q: %+v, %v", c.meta, got, ok)
 		}
+	}
+}
+
+// One cleaning, and doing it twice changes nothing, so a record and what is
+// re-sent from it agree.
+func TestCleanPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain/path.bin":       "plain/path.bin",
+		"caf\xe9\xe8.bin":      "caf\uFFFD.bin",
+		"evil\x1b]0;x\x07.bin": "evil\uFFFD]0;x\uFFFD.bin",
+	} {
+		got := cleanPath(in)
+		if got != want || cleanPath(got) != got {
+			t.Errorf("cleanPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := cleanPath(strings.Repeat("é", 1000)); len(got) > maxOmittedPath || !utf8.ValidString(got) {
+		t.Errorf("a long path: %d bytes, valid %v", len(got), utf8.ValidString(got))
 	}
 }

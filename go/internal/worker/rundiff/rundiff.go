@@ -259,7 +259,7 @@ func (s *Server) compute(ctx context.Context, id string, req *workerv1.DiffReque
 		BaseCommit: sum.BaseCommit, HeadCommit: sum.HeadCommit, Branch: clean(t.Branch, maxRequestID),
 		FilesChanged: uint32(min(sum.FilesChanged, 1<<31)), LinesAdded: uint64(max(sum.LinesAdded, 0)),
 		LinesDeleted: uint64(max(sum.LinesDeleted, 0)), Bytes: uint64(max(sum.Bytes, 0)), Sha256: sum.SHA256,
-		Omitted: omittedParts(sum.Omitted),
+		Omitted: omittedParts(sum.Omitted), OmittedIncomplete: sum.OmittedIncomplete,
 	}, truncated), 0, nil
 }
 
@@ -270,7 +270,7 @@ func omittedParts(fs []git.OmittedFile) []*executionv1.OmittedFile {
 	kept := make([]*executionv1.OmittedFile, 0, len(fs))
 	for _, f := range fs {
 		kept = append(kept, &executionv1.OmittedFile{
-			Path: clean(f.Path, 768), Bytes: uint64(max(f.Bytes, 0)), Added: f.Added,
+			Path: clean(f.Path, 768), Bytes: uint64(max(f.Bytes, 0)), Added: f.Added, Modified: f.Modified,
 		})
 	}
 	if len(kept) == 0 {

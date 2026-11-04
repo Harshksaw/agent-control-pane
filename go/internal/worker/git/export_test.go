@@ -3,6 +3,7 @@ package git
 import (
 	"context"
 	"os/exec"
+	"time"
 )
 
 // HardenedEnvForTest exposes hardenedEnv.
@@ -25,6 +26,14 @@ func SetOmitThreshold(n int64) (restore func()) {
 	old := omitThreshold
 	omitThreshold = n
 	return func() { omitThreshold = old }
+}
+
+// SetOmitListTimeoutForTest sets the listing's deadline until the returned
+// function restores it.
+func SetOmitListTimeoutForTest(d time.Duration) (restore func()) {
+	old := omitListTimeout
+	omitListTimeout = d
+	return func() { omitListTimeout = old }
 }
 
 // OmitThreshold is the real threshold, for tests that pin it.

@@ -488,11 +488,15 @@ message DiffSummary {
   // SHA-256 of the diff, lowercase hex.
   string sha256 = 8;
   // Added or deleted files whose blob is over the worker's omission
-  // threshold (64 MiB) git never sends (the third challenge of #159): the
-  // diff marks each as binary, and this says which files those were and
-  // how large, so a review of a run that added or deleted one huge file
-  // still knows what it held. At most 16 entries.
+  // threshold (64 MiB): the diff marks each as binary, and this says which
+  // files those were and how large. Also any file left out of the diff
+  // because a blob of it is too large for the worker's git (D-068.3), so a
+  // review of a run that holds a huge file still knows what it held. At most
+  // 16 entries.
   repeated OmittedFile omitted = 9;
+  // omitted may not be all of them: there were more than it holds, or the
+  // worker could not finish listing them. The diff's bytes hold either way.
+  bool omitted_incomplete = 10;
 }
 
 message OmittedFile {
@@ -501,8 +505,10 @@ message OmittedFile {
   // The blob's size: at the base for a deleted file, at the branch's head
   // for a new one.
   uint64 bytes = 2;
-  // true when the file is new; false when it was deleted.
+  // true when the file is new; false when it was deleted, unless modified.
   bool added = 3;
+  // true when the file changed and was left out of the diff (D-068.3).
+  bool modified = 4;
 }
 
 // Sent after every welcome that lists "managed_runs", before any other
