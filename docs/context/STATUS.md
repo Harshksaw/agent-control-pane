@@ -136,6 +136,12 @@ and merged; challenge reports for #106 and #109 copied to the untracked
 
 Agreed with the owner on 23 Oct (Claude Code's and Codex's lists merged).
 
+**Proposed 3 Nov, not chosen yet:** the context slot, adding a file from the
+workspace to a project's `.ro-context/` so its agents can read it
+(`docs/superpowers/specs/2026-11-03-context-slot-design.md`, tasks C1–C8). It
+would amend D-047. The owner's choices are in its §8; nothing is built, and it
+has no place in this order until they choose.
+
 **Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
 **P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on
 `ui/parallel-agent-tabs`), then the **file browser** F1–F6
