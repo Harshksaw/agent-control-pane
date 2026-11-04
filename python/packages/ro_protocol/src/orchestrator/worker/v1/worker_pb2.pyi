@@ -37,6 +37,7 @@ class WorkerMessage(_message.Message):
     WORKER_RESTART_REPLY_FIELD_NUMBER: _ClassVar[int]
     HOME_COMMAND_FIELD_NUMBER: _ClassVar[int]
     DIFF_REPLY_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_REPLY_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -57,7 +58,8 @@ class WorkerMessage(_message.Message):
     worker_restart_reply: WorkerRestartReply
     home_command: HomeCommand
     diff_reply: DiffReply
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ..., diff_reply: _Optional[_Union[DiffReply, _Mapping]] = ...) -> None: ...
+    context_reply: ContextReply
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ..., diff_reply: _Optional[_Union[DiffReply, _Mapping]] = ..., context_reply: _Optional[_Union[ContextReply, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -80,6 +82,7 @@ class ControlPlaneMessage(_message.Message):
     WORKER_RESTART_FIELD_NUMBER: _ClassVar[int]
     HOME_COMMAND_RESULT_FIELD_NUMBER: _ClassVar[int]
     DIFF_REQUEST_FIELD_NUMBER: _ClassVar[int]
+    CONTEXT_REQUEST_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -99,7 +102,8 @@ class ControlPlaneMessage(_message.Message):
     worker_restart: WorkerRestart
     home_command_result: HomeCommandResult
     diff_request: DiffRequest
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ..., diff_request: _Optional[_Union[DiffRequest, _Mapping]] = ...) -> None: ...
+    context_request: ContextRequest
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ..., diff_request: _Optional[_Union[DiffRequest, _Mapping]] = ..., context_request: _Optional[_Union[ContextRequest, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -811,3 +815,135 @@ class DiffError(_message.Message):
     code: DiffError.Code
     detail: str
     def __init__(self, code: _Optional[_Union[DiffError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class ContextRequest(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    BEGIN_FIELD_NUMBER: _ClassVar[int]
+    CHUNK_FIELD_NUMBER: _ClassVar[int]
+    COMMIT_FIELD_NUMBER: _ClassVar[int]
+    ABORT_FIELD_NUMBER: _ClassVar[int]
+    REMOVE_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    begin: ContextBegin
+    chunk: ContextChunk
+    commit: ContextCommit
+    abort: ContextAbort
+    remove: ContextRemove
+    def __init__(self, request_id: _Optional[str] = ..., begin: _Optional[_Union[ContextBegin, _Mapping]] = ..., chunk: _Optional[_Union[ContextChunk, _Mapping]] = ..., commit: _Optional[_Union[ContextCommit, _Mapping]] = ..., abort: _Optional[_Union[ContextAbort, _Mapping]] = ..., remove: _Optional[_Union[ContextRemove, _Mapping]] = ...) -> None: ...
+
+class ContextBegin(_message.Message):
+    __slots__ = ()
+    DIRECTORY_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    ALLOW_SENSITIVE_FIELD_NUMBER: _ClassVar[int]
+    directory: str
+    name: str
+    size: int
+    allow_sensitive: bool
+    def __init__(self, directory: _Optional[str] = ..., name: _Optional[str] = ..., size: _Optional[int] = ..., allow_sensitive: _Optional[bool] = ...) -> None: ...
+
+class ContextChunk(_message.Message):
+    __slots__ = ()
+    INDEX_FIELD_NUMBER: _ClassVar[int]
+    DATA_FIELD_NUMBER: _ClassVar[int]
+    index: int
+    data: bytes
+    def __init__(self, index: _Optional[int] = ..., data: _Optional[bytes] = ...) -> None: ...
+
+class ContextCommit(_message.Message):
+    __slots__ = ()
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    sha256: str
+    def __init__(self, sha256: _Optional[str] = ...) -> None: ...
+
+class ContextAbort(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ContextRemove(_message.Message):
+    __slots__ = ()
+    DIRECTORY_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    directory: str
+    name: str
+    def __init__(self, directory: _Optional[str] = ..., name: _Optional[str] = ...) -> None: ...
+
+class ContextReply(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    READY_FIELD_NUMBER: _ClassVar[int]
+    ACK_FIELD_NUMBER: _ClassVar[int]
+    STORED_FIELD_NUMBER: _ClassVar[int]
+    REMOVED_FIELD_NUMBER: _ClassVar[int]
+    ERROR_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    ready: ContextReady
+    ack: ContextAck
+    stored: ContextStored
+    removed: ContextRemoved
+    error: ContextError
+    def __init__(self, request_id: _Optional[str] = ..., ready: _Optional[_Union[ContextReady, _Mapping]] = ..., ack: _Optional[_Union[ContextAck, _Mapping]] = ..., stored: _Optional[_Union[ContextStored, _Mapping]] = ..., removed: _Optional[_Union[ContextRemoved, _Mapping]] = ..., error: _Optional[_Union[ContextError, _Mapping]] = ...) -> None: ...
+
+class ContextReady(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ContextAck(_message.Message):
+    __slots__ = ()
+    NEXT_INDEX_FIELD_NUMBER: _ClassVar[int]
+    next_index: int
+    def __init__(self, next_index: _Optional[int] = ...) -> None: ...
+
+class ContextStored(_message.Message):
+    __slots__ = ()
+    PATH_FIELD_NUMBER: _ClassVar[int]
+    NAME_FIELD_NUMBER: _ClassVar[int]
+    SIZE_FIELD_NUMBER: _ClassVar[int]
+    SHA256_FIELD_NUMBER: _ClassVar[int]
+    path: str
+    name: str
+    size: int
+    sha256: str
+    def __init__(self, path: _Optional[str] = ..., name: _Optional[str] = ..., size: _Optional[int] = ..., sha256: _Optional[str] = ...) -> None: ...
+
+class ContextRemoved(_message.Message):
+    __slots__ = ()
+    def __init__(self) -> None: ...
+
+class ContextError(_message.Message):
+    __slots__ = ()
+    class Code(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        CODE_UNSPECIFIED: _ClassVar[ContextError.Code]
+        CODE_NOT_FOUND: _ClassVar[ContextError.Code]
+        CODE_OUTSIDE_ROOT: _ClassVar[ContextError.Code]
+        CODE_NOT_A_DIRECTORY: _ClassVar[ContextError.Code]
+        CODE_PERMISSION_DENIED: _ClassVar[ContextError.Code]
+        CODE_SENSITIVE: _ClassVar[ContextError.Code]
+        CODE_INVALID_NAME: _ClassVar[ContextError.Code]
+        CODE_TOO_LARGE: _ClassVar[ContextError.Code]
+        CODE_SLOT_FULL: _ClassVar[ContextError.Code]
+        CODE_NO_SPACE: _ClassVar[ContextError.Code]
+        CODE_BUSY: _ClassVar[ContextError.Code]
+        CODE_HASH_MISMATCH: _ClassVar[ContextError.Code]
+        CODE_FAILED: _ClassVar[ContextError.Code]
+    CODE_UNSPECIFIED: ContextError.Code
+    CODE_NOT_FOUND: ContextError.Code
+    CODE_OUTSIDE_ROOT: ContextError.Code
+    CODE_NOT_A_DIRECTORY: ContextError.Code
+    CODE_PERMISSION_DENIED: ContextError.Code
+    CODE_SENSITIVE: ContextError.Code
+    CODE_INVALID_NAME: ContextError.Code
+    CODE_TOO_LARGE: ContextError.Code
+    CODE_SLOT_FULL: ContextError.Code
+    CODE_NO_SPACE: ContextError.Code
+    CODE_BUSY: ContextError.Code
+    CODE_HASH_MISMATCH: ContextError.Code
+    CODE_FAILED: ContextError.Code
+    CODE_FIELD_NUMBER: _ClassVar[int]
+    DETAIL_FIELD_NUMBER: _ClassVar[int]
+    code: ContextError.Code
+    detail: str
+    def __init__(self, code: _Optional[_Union[ContextError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...

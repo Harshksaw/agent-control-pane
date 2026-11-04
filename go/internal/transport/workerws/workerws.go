@@ -107,6 +107,13 @@ const FeatureUsage = "usage"
 // lists it before H3.
 const FeatureHomeAgent = "home_agent"
 
+// FeatureContextSlot names the context slot (D-069): the owner can add a file
+// to a project's .ro-context/ folder from the browser. A worker lists it in
+// WorkerCapabilities.features; a control plane lists it in
+// WorkerWelcome.features. ContextRequest and ContextReply flow only on a
+// connection where both did. Neither side lists it before C2 and C3.
+const FeatureContextSlot = "context_slot"
+
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control
 // plane that sets WorkerWelcome.worker_release, the release its workers
 // update to (D-040). A worker follows server_version only without it.
@@ -139,6 +146,17 @@ const MaxFrameBytes = 64 << 10
 // the whole WorkerMessage that carries it. It leaves MaxFrameBytes room to
 // spare, so a part never fails the frame limit.
 const MaxFilesPartBytes = 48 << 10
+
+// MaxContextChunkBytes bounds the data in one ContextChunk (D-069). It leaves
+// MaxFrameBytes room to spare for the frame around it.
+const MaxContextChunkBytes = 32 << 10
+
+// ContextWindowChunks is the most ContextChunks of one upload that may be
+// unacknowledged (D-069). Control plane to worker is one queue, shared with
+// terminal input, and it refuses what does not fit rather than blocking. So an
+// upload holds few of its places, and a keystroke waits behind at most this many
+// chunks. A worker fails an upload that goes past it.
+const ContextWindowChunks = 4
 
 // MaxFilesEntries is the most entries one file browser listing holds, across
 // its parts (D-047). The worker cuts a folder to it; the control plane

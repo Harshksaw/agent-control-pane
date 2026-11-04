@@ -398,7 +398,7 @@ question guards against accidents only, on names, not contents.
 
 One PR each, in this order. Builder and challenger as D-037.
 
-- [ ] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
+- [x] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
       `buf breaking` clean; golden fixtures.
 - [ ] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
       `$(...)` names, a planted symlink (slot and `.gitignore`), a folder under
