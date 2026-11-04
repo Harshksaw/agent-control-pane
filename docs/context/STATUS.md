@@ -153,7 +153,7 @@ deployed where try 3 is expected) failed **only** in that one loaded check —
 change without a reproduction; the candidate is the `ro-release-build`
 answer-drive pairing a result written for try *n* with try *n+1*'s
 request, and the fix (a per-try serial in the request and the result)
-goes to a follow-up if it recurs. **Update 4 Nov, later:** #161 merged at 08:30 (`1493d32`) **without its challenge**, and #163 (the two flakes: `worker/update` and the deploy test) merged too. The audit findings on #161's code are fixed in **PR #164** (`runs/a10-audit-fixes`, D-068.2), and its challenge covers #161's code as well (`docs/context/handoff/2026-11-04-a10c-challenge.md`). None of this is reachable in production while `RO_MANAGED_RUNS` stays off. **Next:** #164's challenge, its findings, the owner's merge; then C2 of the context slot once #162 merges.
+goes to a follow-up if it recurs. **Update 4 Nov, later:** the owner merged #161 (08:30, `1493d32`), #163 (the two test flakes, `ca53d1c`), #162 (C1, `355b9db`) and #164 (#161's audit fixes, D-068.2, `0731704`). **#161 and #164 have had no challenge, and #164 merged before its PR checks ran.** A challenge of both is running on `runs/a10-audit-fixes`, the same tree as `0731704` (`docs/context/handoff/2026-11-04-a10c-challenge.md`); its findings go to a new PR. None of this is reachable in production while `RO_MANAGED_RUNS` stays off; keep it off until that challenge is answered. **Next:** the challenge's findings; C2 of the context slot.
 
 **Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
 **P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on
