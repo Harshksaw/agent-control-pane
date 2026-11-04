@@ -31,14 +31,18 @@ export function clipboardKey(ev: Key, hasSelection: boolean, isMac: boolean): Cl
 
 /**
  * Reports whether a click on a link opens it: a left click with Ctrl (Cmd on
- * a Mac). A plain click would also fire at the end of a drag that selects the
+ * a Mac), or on a touch/coarse pointer device, a direct tap with no modifier keys.
+ * A plain click on desktop would also fire at the end of a drag that selects the
  * URL to copy it.
  */
 export function opensLink(
   ev: Pick<MouseEvent, "button" | "ctrlKey" | "metaKey">,
   isMac: boolean,
+  isCoarse = false,
 ): boolean {
-  return ev.button === 0 && (isMac ? ev.metaKey : ev.ctrlKey);
+  if (ev.button !== 0) return false;
+  if (isMac ? ev.metaKey : ev.ctrlKey) return true;
+  return isCoarse && !ev.ctrlKey && !ev.metaKey;
 }
 
 /**

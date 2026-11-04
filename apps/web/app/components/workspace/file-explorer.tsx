@@ -73,11 +73,11 @@ const iconButton =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100";
 
 const BADGE_TONE: Record<string, string> = {
-  M: "text-amber-600 dark:text-amber-400",
-  A: "text-emerald-600 dark:text-emerald-400",
-  U: "text-emerald-600 dark:text-emerald-400",
-  R: "text-blue-600 dark:text-blue-400",
-  "!": "text-rose-600 dark:text-rose-400",
+  M: "text-amber-600 bg-amber-500/10 dark:text-amber-400 dark:bg-amber-400/10",
+  A: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400 dark:bg-emerald-400/10",
+  U: "text-emerald-600 bg-emerald-500/10 dark:text-emerald-400 dark:bg-emerald-400/10",
+  R: "text-blue-600 bg-blue-500/10 dark:text-blue-400 dark:bg-blue-400/10",
+  "!": "text-rose-600 bg-rose-500/10 dark:text-rose-400 dark:bg-rose-400/10",
 };
 
 /**
@@ -195,7 +195,7 @@ export function FileExplorer({
           : "h-full",
       )}
     >
-      <div className="flex shrink-0 items-center gap-1 border-b border-zinc-100 px-2 py-1.5 dark:border-zinc-800">
+      <div className="flex shrink-0 items-center gap-1 border-b border-zinc-200/80 px-2 py-1.5 dark:border-zinc-800">
         <h2 className="min-w-0 flex-1 px-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           Files
         </h2>
@@ -236,7 +236,7 @@ export function FileExplorer({
       </div>
 
       {listing && !block && (
-        <div className="shrink-0 space-y-1 border-b border-zinc-100 px-2 py-1.5 dark:border-zinc-800">
+        <div className="shrink-0 space-y-1 border-b border-zinc-200/80 px-2 py-1.5 dark:border-zinc-800">
           <PathBar
             listing={listing}
             back={top !== folder && folder !== "" ? folderName(folder) || folder : null}
@@ -376,7 +376,7 @@ function PathBar({
       <ol
         ref={scroller}
         data-testid="explorer-path"
-        className="flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap font-mono text-[11px] scrollbar-none"
+        className="flex min-w-0 flex-1 items-center overflow-x-auto whitespace-nowrap font-mono text-[11px] scrollbar-subtle"
       >
         {segments.map((s, i) => {
           const last = i === segments.length - 1;
@@ -722,7 +722,7 @@ function Item({
             data-testid="git-badge"
             title={badge.label}
             className={cn(
-              "w-3 shrink-0 text-center font-mono text-[11px] font-bold",
+              "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded px-0.5 text-center font-mono text-[10px] font-bold",
               BADGE_TONE[badge.letter],
             )}
           >

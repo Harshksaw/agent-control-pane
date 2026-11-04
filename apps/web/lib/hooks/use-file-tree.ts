@@ -8,6 +8,7 @@ import {
   dropFolder,
   filesProblem,
   foldersToRefresh,
+  pruneFolderCache,
   withBusyRetry,
 } from "../file-browser";
 
@@ -65,7 +66,13 @@ export function useFileTree(workerId: string): FileTree {
         if (seq.current.get(path) !== n) return;
         // Whatever answered, the tree only walks a listing with entries.
         if (!Array.isArray(listing?.entries)) throw new Error("not a listing");
-        setCache((c) => ({ ...c, [path]: { status: "loaded", listing } }));
+        setCache((c) =>
+          pruneFolderCache(
+            { ...c, [path]: { status: "loaded", listing } },
+            latest.current.expanded,
+            new Set([path]),
+          ),
+        );
       } catch (err) {
         if (seq.current.get(path) !== n) return;
         const problem = filesProblem(err);
