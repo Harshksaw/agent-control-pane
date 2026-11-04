@@ -814,7 +814,7 @@ func TestGoldenContextSlotMessages(t *testing.T) {
 }
 
 // A frame over MaxFrameBytes closes the whole connection, so a full chunk must
-// fit with room to spare, whatever the request id.
+// fit with room to spare, even with a request id far longer than a real one.
 func TestContextChunkFitsAFrame(t *testing.T) {
 	m := &workerv1.ControlPlaneMessage{Body: &workerv1.ControlPlaneMessage_ContextRequest{ContextRequest: &workerv1.ContextRequest{
 		RequestId: strings.Repeat("r", 128),

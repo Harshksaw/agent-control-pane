@@ -2895,6 +2895,11 @@ export const DiffError_CodeSchema: GenEnum<DiffError_Code> = /*@__PURE__*/
  * deletes the partial file on abort, on any error, when the connection closes,
  * or after 60 s with no chunk.
  *
+ * The worker ignores a chunk, commit or abort whose request_id it does not know:
+ * up to a window of chunks can still be on the way after it answers an error, and
+ * a reconnect ends the upload on both sides. The control plane sends no abort
+ * after a commit.
+ *
  * Replies are matched by connection and request_id: a reply arriving on another
  * connection than its request is dropped.
  *
@@ -2964,8 +2969,8 @@ export type ContextBegin = Message<"orchestrator.worker.v1.ContextBegin"> & {
   directory: string;
 
   /**
-   * The name the browser sent. The worker cleans it and reports what it stored
-   * in ContextStored.name.
+   * The name the browser sent, UTF-8 only and bounded by the control plane. The
+   * worker cleans it and reports what it stored in ContextStored.name.
    *
    * @generated from field: string name = 2;
    */
@@ -3293,7 +3298,8 @@ export enum ContextError_Code {
   SENSITIVE = 5,
 
   /**
-   * Nothing is left of the name after cleaning.
+   * Nothing is left of the name after cleaning, a name or folder that is not
+   * UTF-8 or holds a control character, or on remove a path or .gitignore.
    *
    * @generated from enum value: CODE_INVALID_NAME = 6;
    */
@@ -3328,14 +3334,16 @@ export enum ContextError_Code {
   BUSY = 10,
 
   /**
-   * The bytes written do not match ContextCommit.sha256 or ContextBegin.size.
+   * At commit, the bytes written do not match ContextCommit.sha256, or are
+   * fewer than ContextBegin.size.
    *
    * @generated from enum value: CODE_HASH_MISMATCH = 11;
    */
   HASH_MISMATCH = 11,
 
   /**
-   * Anything else: a chunk gap, past the window, past the size, a stall.
+   * Anything else: a chunk gap, past the window, more bytes than
+   * ContextBegin.size, a stall.
    *
    * @generated from enum value: CODE_FAILED = 12;
    */

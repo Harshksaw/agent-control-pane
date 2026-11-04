@@ -924,6 +924,11 @@ message DiffError {
 // deletes the partial file on abort, on any error, when the connection closes,
 // or after 60 s with no chunk.
 //
+// The worker ignores a chunk, commit or abort whose request_id it does not know:
+// up to a window of chunks can still be on the way after it answers an error, and
+// a reconnect ends the upload on both sides. The control plane sends no abort
+// after a commit.
+//
 // Replies are matched by connection and request_id: a reply arriving on another
 // connection than its request is dropped.
 message ContextRequest {
@@ -942,8 +947,8 @@ message ContextBegin {
   // The project folder, absolute or "~/...". UTF-8 only. The worker requires it
   // inside the projects root or the workspace, and not under RO_RUNS_DIR.
   string directory = 1;
-  // The name the browser sent. The worker cleans it and reports what it stored
-  // in ContextStored.name.
+  // The name the browser sent, UTF-8 only and bounded by the control plane. The
+  // worker cleans it and reports what it stored in ContextStored.name.
   string name = 2;
   // The file's size in bytes. More bytes than this fails the upload, and so do
   // fewer at commit.
@@ -1029,7 +1034,8 @@ message ContextError {
     CODE_PERMISSION_DENIED = 4;
     // A sensitive name without allow_sensitive.
     CODE_SENSITIVE = 5;
-    // Nothing is left of the name after cleaning.
+    // Nothing is left of the name after cleaning, a name or folder that is not
+    // UTF-8 or holds a control character, or on remove a path or .gitignore.
     CODE_INVALID_NAME = 6;
     // Over the limit for one file.
     CODE_TOO_LARGE = 7;
@@ -1039,9 +1045,11 @@ message ContextError {
     CODE_NO_SPACE = 9;
     // Another upload is running on this worker.
     CODE_BUSY = 10;
-    // The bytes written do not match ContextCommit.sha256 or ContextBegin.size.
+    // At commit, the bytes written do not match ContextCommit.sha256, or are
+    // fewer than ContextBegin.size.
     CODE_HASH_MISMATCH = 11;
-    // Anything else: a chunk gap, past the window, past the size, a stall.
+    // Anything else: a chunk gap, past the window, more bytes than
+    // ContextBegin.size, a stall.
     CODE_FAILED = 12;
   }
 }

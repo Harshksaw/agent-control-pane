@@ -894,7 +894,8 @@ const (
 	ContextError_CODE_PERMISSION_DENIED ContextError_Code = 4
 	// A sensitive name without allow_sensitive.
 	ContextError_CODE_SENSITIVE ContextError_Code = 5
-	// Nothing is left of the name after cleaning.
+	// Nothing is left of the name after cleaning, a name or folder that is not
+	// UTF-8 or holds a control character, or on remove a path or .gitignore.
 	ContextError_CODE_INVALID_NAME ContextError_Code = 6
 	// Over the limit for one file.
 	ContextError_CODE_TOO_LARGE ContextError_Code = 7
@@ -904,9 +905,11 @@ const (
 	ContextError_CODE_NO_SPACE ContextError_Code = 9
 	// Another upload is running on this worker.
 	ContextError_CODE_BUSY ContextError_Code = 10
-	// The bytes written do not match ContextCommit.sha256 or ContextBegin.size.
+	// At commit, the bytes written do not match ContextCommit.sha256, or are
+	// fewer than ContextBegin.size.
 	ContextError_CODE_HASH_MISMATCH ContextError_Code = 11
-	// Anything else: a chunk gap, past the window, past the size, a stall.
+	// Anything else: a chunk gap, past the window, more bytes than
+	// ContextBegin.size, a stall.
 	ContextError_CODE_FAILED ContextError_Code = 12
 )
 
@@ -4741,6 +4744,11 @@ func (x *DiffError) GetDetail() string {
 // deletes the partial file on abort, on any error, when the connection closes,
 // or after 60 s with no chunk.
 //
+// The worker ignores a chunk, commit or abort whose request_id it does not know:
+// up to a window of chunks can still be on the way after it answers an error, and
+// a reconnect ends the upload on both sides. The control plane sends no abort
+// after a commit.
+//
 // Replies are matched by connection and request_id: a reply arriving on another
 // connection than its request is dropped.
 type ContextRequest struct {
@@ -4887,8 +4895,8 @@ type ContextBegin struct {
 	// The project folder, absolute or "~/...". UTF-8 only. The worker requires it
 	// inside the projects root or the workspace, and not under RO_RUNS_DIR.
 	Directory string `protobuf:"bytes,1,opt,name=directory,proto3" json:"directory,omitempty"`
-	// The name the browser sent. The worker cleans it and reports what it stored
-	// in ContextStored.name.
+	// The name the browser sent, UTF-8 only and bounded by the control plane. The
+	// worker cleans it and reports what it stored in ContextStored.name.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// The file's size in bytes. More bytes than this fails the upload, and so do
 	// fewer at commit.
