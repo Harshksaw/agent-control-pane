@@ -153,7 +153,7 @@ deployed where try 3 is expected) failed **only** in that one loaded check —
 change without a reproduction; the candidate is the `ro-release-build`
 answer-drive pairing a result written for try *n* with try *n+1*'s
 request, and the fix (a per-try serial in the request and the result)
-goes to a follow-up if it recurs. **Update 4 Nov, later:** the owner merged #161, #163, #162 (C1) and #164. The challenge of #161 and #164 came back **FAIL** (two HIGHs: a huge file cost a run its diff), on code in `main`; fixed in **PR #166** (`runs/a10-huge-blobs`, D-068.3). **C2 is in PR #165** (`context/c2-worker`). Both need a challenge before merging: #165's is running, #166's is next. None of this is reachable in production while `RO_MANAGED_RUNS` stays off and no control plane lists `context_slot`; keep it off until #166 passes. **Next:** those challenges, then C3.
+goes to a follow-up if it recurs. **Update 4 Nov, later:** the owner merged #161, #163, #162 (C1) and #164. The challenge of #161 and #164 came back **FAIL** (two HIGHs: a huge file cost a run its diff), on code in `main`; fixed in **PR #166** (`runs/a10-huge-blobs`, D-068.3). **C2 is in PR #165** (`context/c2-worker`): its first challenge FAILed on three MEDIUMs, now fixed, and a second round is running. #166's challenge is running too. Neither should merge before its report. None of this is reachable in production while `RO_MANAGED_RUNS` stays off and no control plane lists `context_slot`; keep it off until #166 passes. **Next:** those challenges, then C3.
 
 **Reordered 24 Oct (D-047), at the owner's choice:** after steps 2–4, first
 **P8** (tabs and the "+ Agent" project picker; builder started 24 Oct on
