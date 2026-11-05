@@ -2271,14 +2271,16 @@ type DiffSummary struct {
 	Bytes uint64 `protobuf:"varint,7,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// SHA-256 of the diff, lowercase hex.
 	Sha256 string `protobuf:"bytes,8,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	// Added or deleted files whose blob is over the worker's omission
-	// threshold (64 MiB) git never sends (the third challenge of #159): the
-	// diff marks each as binary, and this says which files those were and
-	// how large, so a review of a run that added or deleted one huge file
-	// still knows what it held. At most 16 entries.
-	Omitted       []*OmittedFile `protobuf:"bytes,9,rep,name=omitted,proto3" json:"omitted,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// Changed files with a blob over the worker's omission threshold (64 MiB):
+	// the diff marks each as binary, and this says which files those were and
+	// how large. Set even when git could not write the diff, with no sha256,
+	// and it may be why (D-068.4). At most 16 entries.
+	Omitted []*OmittedFile `protobuf:"bytes,9,rep,name=omitted,proto3" json:"omitted,omitempty"`
+	// omitted may not be all of them: there were more than it holds, or the
+	// worker could not finish listing them. The diff's bytes hold either way.
+	OmittedIncomplete bool `protobuf:"varint,10,opt,name=omitted_incomplete,json=omittedIncomplete,proto3" json:"omitted_incomplete,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *DiffSummary) Reset() {
@@ -2374,15 +2376,25 @@ func (x *DiffSummary) GetOmitted() []*OmittedFile {
 	return nil
 }
 
+func (x *DiffSummary) GetOmittedIncomplete() bool {
+	if x != nil {
+		return x.OmittedIncomplete
+	}
+	return false
+}
+
 type OmittedFile struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The file's path in the worker's repository.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// The blob's size: at the base for a deleted file, at the branch's head
-	// for a new one.
+	// for a new one, the larger side's for a modified one.
 	Bytes uint64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
-	// true when the file is new; false when it was deleted.
-	Added         bool `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	// true when the file is new; false when it was deleted, unless modified.
+	Added bool `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
+	// true when the path is on both sides, with other contents or as another
+	// type (a file and a symlink): neither new nor deleted.
+	Modified      bool `protobuf:"varint,4,opt,name=modified,proto3" json:"modified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2434,6 +2446,13 @@ func (x *OmittedFile) GetBytes() uint64 {
 func (x *OmittedFile) GetAdded() bool {
 	if x != nil {
 		return x.Added
+	}
+	return false
+}
+
+func (x *OmittedFile) GetModified() bool {
+	if x != nil {
+		return x.Modified
 	}
 	return false
 }
@@ -2751,7 +2770,7 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\blast_seq\x18\t \x01(\x04R\alastSeq\x12\x16\n" +
 	"\x06detail\x18\n" +
 	" \x01(\tR\x06detail\x12\x1a\n" +
-	"\brecovery\x18\v \x01(\bR\brecovery\"\xc2\x02\n" +
+	"\brecovery\x18\v \x01(\bR\brecovery\"\xf1\x02\n" +
 	"\vDiffSummary\x12\x1f\n" +
 	"\vbase_commit\x18\x01 \x01(\tR\n" +
 	"baseCommit\x12\x1f\n" +
@@ -2764,11 +2783,14 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\rlines_deleted\x18\x06 \x01(\x04R\flinesDeleted\x12\x14\n" +
 	"\x05bytes\x18\a \x01(\x04R\x05bytes\x12\x16\n" +
 	"\x06sha256\x18\b \x01(\tR\x06sha256\x12@\n" +
-	"\aomitted\x18\t \x03(\v2&.orchestrator.execution.v1.OmittedFileR\aomitted\"M\n" +
+	"\aomitted\x18\t \x03(\v2&.orchestrator.execution.v1.OmittedFileR\aomitted\x12-\n" +
+	"\x12omitted_incomplete\x18\n" +
+	" \x01(\bR\x11omittedIncomplete\"i\n" +
 	"\vOmittedFile\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\tR\x04path\x12\x14\n" +
 	"\x05bytes\x18\x02 \x01(\x04R\x05bytes\x12\x14\n" +
-	"\x05added\x18\x03 \x01(\bR\x05added\"\xf1\x01\n" +
+	"\x05added\x18\x03 \x01(\bR\x05added\x12\x1a\n" +
+	"\bmodified\x18\x04 \x01(\bR\bmodified\"\xf1\x01\n" +
 	"\x0eHeldExecutions\x12N\n" +
 	"\n" +
 	"executions\x18\x01 \x03(\v2..orchestrator.execution.v1.HeldExecutions.HeldR\n" +

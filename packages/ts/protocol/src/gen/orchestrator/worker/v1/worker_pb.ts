@@ -2777,7 +2777,8 @@ export type DiffReply = Message<"orchestrator.worker.v1.DiffReply"> & {
   /**
    * On the last part only: the summary of the whole diff, as the end report
    * has it (sha256 and bytes of the whole canonical diff, not only of what
-   * was sent), with head_commit the branch's commit now.
+   * was sent), with head_commit the branch's commit now. Beside an error from
+   * git it holds the commits and the omitted list and no sha256 (D-068.4).
    *
    * @generated from field: orchestrator.execution.v1.DiffSummary summary = 5;
    */

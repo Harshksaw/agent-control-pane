@@ -2,10 +2,14 @@ package runs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
@@ -274,7 +278,8 @@ func TestDiffCarriesTheOmittedList(t *testing.T) {
 	f.worker.mu.Lock()
 	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
 		summary := summaryOf(f.data, "def")
-		summary.Omitted = []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 67108864, Added: true}}
+		summary.Omitted = []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 67108864, Added: true}, {Path: "re.bin", Bytes: 1 << 30, Modified: true}}
+		summary.OmittedIncomplete = true
 		return partsOf(req.GetRequestId(), f.data, 10, summary, false)
 	}
 	f.worker.mu.Unlock()
@@ -283,8 +288,149 @@ func TestDiffCarriesTheOmittedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer d.Done()
-	if len(d.Summary.Omitted) != 1 || d.Summary.Omitted[0].Path != "big.bin" ||
-		d.Summary.Omitted[0].Bytes != 67108864 || !d.Summary.Omitted[0].Added {
+	if len(d.Summary.Omitted) != 2 || d.Summary.Omitted[0].Path != "big.bin" ||
+		d.Summary.Omitted[0].Bytes != 67108864 || !d.Summary.Omitted[0].Added ||
+		!d.Summary.Omitted[1].Modified || !d.Summary.OmittedIncomplete {
 		t.Fatalf("the relayed summary's omitted list = %+v", d.Summary.Omitted)
+	}
+}
+
+// A branch git could not diff answers 502 with no body of a patch, and the
+// problem names the huge files, so the reader knows why (D-068.4).
+func TestDiffRouteNamesTheFilesWhenGitFailed(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return []*workerv1.DiffReply{{
+			RequestId: req.GetRequestId(), Last: true,
+			Error: &workerv1.DiffError{Code: workerv1.DiffError_CODE_FAILED, Detail: "git diff: Out of memory"},
+			Summary: &executionv1.DiffSummary{BaseCommit: "abc", HeadCommit: "def", OmittedIncomplete: true,
+				Omitted: []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 1 << 31, Added: true}}},
+		}}
+	}
+	f.worker.mu.Unlock()
+	w := f.get(t, f.account, "")
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var p struct {
+		Code    string `json:"code"`
+		Detail  string `json:"detail"`
+		Status  int    `json:"status"`
+		Omitted []struct {
+			Path  string `json:"path"`
+			Bytes int64  `json:"bytes"`
+			Added bool   `json:"added"`
+		} `json:"omitted"`
+		Incomplete bool `json:"omitted_incomplete"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Code != "worker_error" || p.Status != http.StatusBadGateway || !strings.Contains(p.Detail, "Out of memory") ||
+		len(p.Omitted) != 1 || p.Omitted[0].Path != "big.bin" || p.Omitted[0].Bytes != 1<<31 || !p.Omitted[0].Added || !p.Incomplete {
+		t.Fatalf("problem = %+v", p)
+	}
+}
+
+// A refusal with no list stays the plain problem it was.
+func TestDiffRouteHasNoListWithoutOne(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return []*workerv1.DiffReply{{RequestId: req.GetRequestId(), Last: true,
+			Error: &workerv1.DiffError{Code: workerv1.DiffError_CODE_FAILED, Detail: "no"}}}
+	}
+	f.worker.mu.Unlock()
+	w := f.get(t, f.account, "")
+	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "omitted") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// A worker's list enters the API bounded and clean, whatever it sends: jsonb
+// refuses a NUL, and a bidirectional control makes a name read as another.
+func TestDiffRouteCleansAWorkersList(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		omitted := []*executionv1.OmittedFile{{Path: "a\x00b\x1b\u202ec", Bytes: 1, Modified: true}, {Path: strings.Repeat("é", 1000)}}
+		for range 40 {
+			omitted = append(omitted, &executionv1.OmittedFile{Path: "x"})
+		}
+		return []*workerv1.DiffReply{{RequestId: req.GetRequestId(), Last: true,
+			Error:   &workerv1.DiffError{Code: workerv1.DiffError_CODE_FAILED},
+			Summary: &executionv1.DiffSummary{Omitted: omitted}}}
+	}
+	f.worker.mu.Unlock()
+	w := f.get(t, f.account, "")
+	var p struct {
+		Omitted []struct {
+			Path     string `json:"path"`
+			Modified bool   `json:"modified"`
+		} `json:"omitted"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Omitted) != 32 || p.Omitted[0].Path != "a\uFFFDb\uFFFD\uFFFDc" || !p.Omitted[0].Modified {
+		t.Fatalf("status %d, %d entries, first %+v", w.Code, len(p.Omitted), p.Omitted[0])
+	}
+	if long := p.Omitted[1].Path; len(long) > 1024 || !utf8.ValidString(long) || long == "" {
+		t.Fatalf("a long path: %d bytes, valid %v", len(long), utf8.ValidString(long))
+	}
+}
+
+// A run that recorded a head and no sha256 still has a head to compare: a branch
+// moved after a failed summary is changed, not merely unrecorded (the second
+// challenge of #166).
+func TestDiffOfAMovedBranchWithNoRecordedSHA256IsChanged(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	_, id := f.running(time.Hour)
+	end := succeeded(id, 1)
+	end.GetExecutionEnded().Diff = &executionv1.DiffSummary{BaseCommit: "abc", HeadCommit: "old", Branch: "ro/x"}
+	f.send(instA, end)
+	run := f.exec(id).RunID
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), f.data, 10, summaryOf(f.data, "new"), false)
+	}
+	f.worker.mu.Unlock()
+	d, err := f.diffs.Diff(context.Background(), run, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Done()
+	if d.Check != runs.DiffChanged {
+		t.Fatalf("check = %s, want changed", d.Check)
+	}
+
+	// The same head is only unrecorded: nothing moved.
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return partsOf(req.GetRequestId(), f.data, 10, summaryOf(f.data, "old"), false)
+	}
+	f.worker.mu.Unlock()
+	same, err := f.diffs.Diff(context.Background(), run, f.account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer same.Done()
+	if same.Check != runs.DiffUnrecorded {
+		t.Fatalf("check = %s, want unrecorded", same.Check)
+	}
+}
+
+// What a worker says of its list reaches the run's record.
+func TestEndReportRecordsTheOmittedList(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	_, id := f.running(time.Hour)
+	end := succeeded(id, 1)
+	end.GetExecutionEnded().Diff = &executionv1.DiffSummary{BaseCommit: "abc", HeadCommit: "def", Branch: "ro/x", OmittedIncomplete: true,
+		Omitted: []*executionv1.OmittedFile{{Path: "re.bin", Bytes: 9, Modified: true}}}
+	f.send(instA, end)
+	d := f.exec(id).Diff
+	if d == nil || !d.OmittedIncomplete || len(d.Omitted) != 1 || !d.Omitted[0].Modified || d.Omitted[0].Path != "re.bin" {
+		t.Fatalf("recorded %+v", d)
 	}
 }
