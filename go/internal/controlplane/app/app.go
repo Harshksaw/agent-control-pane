@@ -74,6 +74,9 @@ type Config struct {
 	// Runs tunes the runs service (plan task A8); the zero value takes its
 	// defaults.
 	Runs runs.Config
+	// ErrorDSN is where error reports go (RO_ERROR_DSN, D-070): a
+	// Sentry-protocol DSN such as Better Stack's. Empty sends none.
+	ErrorDSN string
 	// RunDiffs tunes run diffs (plan task A10); the zero value takes its
 	// defaults (a 20 MiB cap).
 	RunDiffs runs.DiffConfig
@@ -92,6 +95,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		SessionTimeout:    e.Duration("RO_WORKER_SESSION_TIMEOUT", 30*time.Second),
 		SetupToken:        e.String("RO_SETUP_TOKEN", ""),
 		SessionTTL:        e.Duration("RO_SESSION_TTL", accounts.DefaultSessionTTL),
+		ErrorDSN:          e.String("RO_ERROR_DSN", ""),
 	}
 	// Auto-migration is convenient locally and surprising in production.
 	c.AutoMigrate = e.Bool("RO_DATABASE_AUTO_MIGRATE", c.Env == "development")
@@ -138,8 +142,19 @@ func splitList(v string) []string {
 
 // Serve runs the control plane until ctx is cancelled.
 func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
-	shutdownTelemetry := observability.Setup(ctx, log)
-	defer func() { _ = shutdownTelemetry(context.Background()) }()
+	tel := observability.Setup(ctx, log, observability.Options{
+		Service:     "control-plane",
+		Release:     version.Version,
+		Environment: cfg.Env,
+		ErrorDSN:    cfg.ErrorDSN,
+	})
+	defer func() {
+		if err := tel.ShutdownTimeout(); err != nil {
+			log.Warn("error reports did not all send", slog.Any("error", err))
+		}
+	}()
+	// While reporting is on, this logger also reports each Error record.
+	log = tel.Logger()
 
 	db, err := postgres.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -184,7 +199,7 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           mux,
+		Handler:           tel.Recover(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

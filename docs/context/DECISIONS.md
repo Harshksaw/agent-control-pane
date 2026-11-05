@@ -1141,6 +1141,8 @@ site, the database or the backup failed. Kuma is light, free, and has push
 monitors for jobs; Netdata was already there.
 **Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
 VPS); a hosted monitoring service; a public status page.
+**Amended by D-070 (5 Nov):** a hosted service, Better Stack, now watches from
+outside the VPS and takes an allowlist of errors, traffic, logs and metrics.
 
 ## D-049 · 2026-10-25 · Supervised agents run as a separate run user; same-user runs are for tests only
 
@@ -1839,3 +1841,51 @@ or processing contents (OCR, extraction, embeddings, the context engine); tellin
 agents about the slot automatically; supervised runs seeing it (`ro-run` must
 never be pointed at the source folder, D-049); resuming an upload; folders and
 archives.
+
+## D-070 · 2026-11-05 · Better Stack watches production from outside; only an allowlist leaves the VPS (amends D-048)
+
+Asked for by the owner on 5 Nov: a free tool for "load, users and traffic",
+using as much of it as possible. They chose Better Stack alone over Sentry plus
+Better Stack, and over a self-hosted Prometheus and Grafana. Setup in
+`infra/monitoring/betterstack/README.md`.
+
+- **Outside the box:** uptime monitors (the site, `/downloads/LATEST`) and
+  heartbeats (the control plane with its database, the dashboard, `ro-ci`,
+  `ro-release`, the nightly backup). A failure is pushed at once with a reason
+  the machine wrote; a dead machine is noticed by the missed beat. This is what
+  D-048's tools on the VPS could not do.
+- **Error reports** from the control plane through the Sentry SDK
+  (`sentry-go`), to any Sentry-protocol DSN in `RO_ERROR_DSN`: panics in HTTP
+  handlers (answered 500, reported once with the stack and the route pattern)
+  and every `Error` log record. At most 30 a minute. Off when the variable is
+  empty.
+- **Traffic, the app log and host metrics** through Vector: nginx's own
+  `ro_traffic` log, the control plane's journal, and `host_metrics` by
+  Prometheus remote write.
+- **Only an allowlist leaves the machine.** Error reports: the message, the
+  `error` text, ids, `code`, `status`, the route pattern; no request, user,
+  breadcrumbs, source lines or other attributes; secrets masked as the log
+  redactor masks them (`observability.ReportedAttr`). Traffic: `$uri` (never a
+  query string, which carries names), each non-route path segment as `{id}`, a
+  /24 or /48 instead of the address, no cookie, referer or header. The app log:
+  the same fields as reports. A test keeps the two lists equal.
+- **Users are counted from traffic,** as events Vector derives (login, sign-up,
+  worker connected, terminal opened, run created) and distinct networks a day.
+  Nothing new is recorded by the control plane.
+- **Monitoring stays outside the product:** nothing waits on Better Stack, and
+  `observability.Setup` never fails a start. D-048's Uptime Kuma, Netdata and
+  CodeBurn stay as the local view.
+
+**Why:** nothing told the owner when production broke (Kuma had no alert
+channel), and there was no view of errors, traffic or use. Better Stack's free
+plan covers all of it in one place, takes the Sentry SDK as it is, and is the one
+tool that can see the VPS stop.
+
+**Rules out:** session replay (it would record the terminal); sending request
+data, file names, folder paths, prompts or terminal bytes to any third party;
+reports from workers (other people's machines); the default nginx access log
+leaving the machine (it holds query strings); a self-hosted Prometheus, Loki and
+Grafana on this VPS (D-048's reason stands).
+
+**Left for later:** the dashboard's own errors (`@sentry/nextjs`, UI side under
+D-017), exact product counts as a localhost `/metrics`, Postgres metrics.
