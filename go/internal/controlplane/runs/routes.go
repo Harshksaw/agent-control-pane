@@ -538,9 +538,13 @@ func (e *Endpoints) Diff(w http.ResponseWriter, r *http.Request) {
 	h.Set(HeaderDiffLinesAdded, strconv.Itoa(d.Summary.LinesAdded))
 	h.Set(HeaderDiffLinesDeleted, strconv.Itoa(d.Summary.LinesDeleted))
 	if d.Check == DiffChanged && !allowChanged {
+		recorded := d.Recorded.SHA256
+		if recorded == "" {
+			recorded = "none"
+		}
 		problem(w, http.StatusConflict, "diff_changed", fmt.Sprintf(
 			"the run's branch changed since the run ended: it recorded head %s (sha256 %s), and is now at %s (sha256 %s); ask with allow_changed=true to see it as it is now",
-			d.Recorded.HeadCommit, d.Recorded.SHA256, d.Summary.HeadCommit, d.Summary.SHA256))
+			d.Recorded.HeadCommit, recorded, d.Summary.HeadCommit, d.Summary.SHA256))
 		return
 	}
 	h.Set("Content-Type", "text/x-diff")

@@ -459,6 +459,50 @@ func TestDiffKeepsWhatLiesBesideAListedFile(t *testing.T) {
 	}
 }
 
+// A file turned into a symlink keeping its blob: the patch reads that blob for
+// the deletion and the addition, so the entry is listed, unlike a change of mode
+// alone (the second challenge of #166).
+func TestDiffListsATypeChangeWithTheSameBlob(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	defer git.SetOmitThreshold(int64(1) << 20)()
+	write(t, repo+"/f", strings.Repeat("\x00\x14", (1<<20)+1), 0o644)
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "base")
+	base := gittest.Run(t, repo, "rev-parse", "HEAD")
+	id := gittest.Run(t, repo, "rev-parse", "HEAD:f")
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/same-blob")
+	gittest.Run(t, repo, "update-index", "--cacheinfo", "120000,"+id+",f")
+	gittest.Run(t, repo, "commit", "-q", "-m", "now a link")
+
+	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/same-blob", io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "f" || !s.Omitted[0].Modified {
+		t.Fatalf("omitted = %+v", s.Omitted)
+	}
+}
+
+// A failure before the listing ran says the list may not be whole, however empty
+// it is (the second challenge of #166).
+func TestDiffSaysItsListIsIncompleteWhenItNeverRan(t *testing.T) {
+	repo := gittest.NewRepo(t)
+	base := gittest.Run(t, repo, "rev-parse", "HEAD")
+	for range git.DiffSlots {
+		release, err := git.AcquireDiffSlot(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer release()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	s, err := git.Diff(ctx, repo, base, "HEAD", io.Discard)
+	if err == nil || !s.OmittedIncomplete || s.SHA256 != "" {
+		t.Fatalf("summary %+v, error %v", s, err)
+	}
+}
+
 // A submodule's entry is no file, whatever its id names (the challenge of
 // #164).
 func TestDiffDoesNotListASubmoduleEntry(t *testing.T) {

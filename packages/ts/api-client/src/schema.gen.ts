@@ -3494,8 +3494,9 @@ export interface operations {
                     /**
                      * @description matches: these are the bytes the run recorded. changed: the
                      *     branch changed since the run ended (only with
-                     *     allow_changed=true). unrecorded: the run recorded no sha256
-                     *     to compare with.
+                     *     allow_changed=true), including a run that recorded a head and
+                     *     no sha256. unrecorded: the run recorded no sha256 to compare
+                     *     with, and its head, if it recorded one, is unchanged.
                      */
                     "X-RO-Diff-Check": "matches" | "changed" | "unrecorded";
                     /** @description true when the body is only the start of the diff. */

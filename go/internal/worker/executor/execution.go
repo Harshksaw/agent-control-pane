@@ -352,7 +352,7 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 	}
 	rec := x.record()
 	if rec.Dispatch.Isolation == IsolationRunUser && end.Worktree != "" {
-		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit, OmittedIncomplete: true}
 		return
 	}
 	// Bounded: the wait for one of the worker's diff slots included, so a

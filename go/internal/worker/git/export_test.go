@@ -20,8 +20,8 @@ func SetMemoryLimitForTest(n uint64) (restore func()) {
 // MemoryLimit is the diff's address-space limit.
 func MemoryLimit() uint64 { return memoryLimit }
 
-// SetOmitThreshold sets the size over which an added or deleted file is
-// listed as omitted, until the returned function restores it.
+// SetOmitThreshold sets the size over which a changed file is listed as
+// omitted, until the returned function restores it.
 func SetOmitThreshold(n int64) (restore func()) {
 	old := omitThreshold
 	omitThreshold = n

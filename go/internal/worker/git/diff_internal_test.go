@@ -64,6 +64,7 @@ func TestChangedFileOf(t *testing.T) {
 		{":100644 160000 " + a + " " + b + " T", a, "", false, true, true},
 		{":000000 160000 " + zero + " " + a + " A", "", "", false, false, false},
 		{":100644 100755 " + a + " " + a + " M", "", "", false, false, false},
+		{":100644 120000 " + a + " " + a + " T", a, a, false, true, true},
 		{":000000 100644 " + zero + " abc A", "", "", false, false, false},
 		{"nonsense", "", "", false, false, false},
 	} {

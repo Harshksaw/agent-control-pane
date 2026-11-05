@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -64,7 +65,9 @@ const (
 	// rewrote it): these bytes are not what the run recorded.
 	DiffChanged DiffCheck = "changed"
 	// DiffUnrecorded: the end report recorded no sha256 (the worker could
-	// not summarize the branch then), so there is nothing to compare.
+	// not summarize the branch then), so there is nothing to compare the bytes
+	// with. A head it did record still has to match, or the diff is
+	// DiffChanged.
 	DiffUnrecorded DiffCheck = "unrecorded"
 )
 
@@ -424,9 +427,13 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 		return Diff{}, fmt.Errorf("%w: the diff is against %s, not the run's base %s", ErrDiffBadReply, out.Summary.BaseCommit, recorded.BaseCommit)
 	}
 	switch {
+	case recorded.HeadCommit != "" && recorded.HeadCommit != out.Summary.HeadCommit:
+		// Before the sha256: a run that recorded none is no way to move a branch
+		// past its review.
+		out.Check = DiffChanged
 	case recorded.SHA256 == "":
 		out.Check = DiffUnrecorded
-	case recorded.SHA256 == out.Summary.SHA256 && recorded.HeadCommit == out.Summary.HeadCommit:
+	case recorded.SHA256 == out.Summary.SHA256:
 		out.Check = DiffMatches
 	default:
 		out.Check = DiffChanged
@@ -555,23 +562,36 @@ type DiffFailure struct {
 func (f *DiffFailure) Error() string { return f.err.Error() }
 func (f *DiffFailure) Unwrap() error { return f.err }
 
-// omittedOf is a worker's omitted list, bounded as an end report's is: the
-// worker sends at most 16 entries.
+// omittedOf is a worker's omitted list, bounded and cleaned here too: a worker
+// sends at most 16 entries with clean paths, but this is where its word enters
+// the store and the API, and jsonb refuses a NUL.
 func omittedOf(s *executionv1.DiffSummary) []execution.OmittedFile {
 	var out []execution.OmittedFile
 	for _, o := range s.GetOmitted() {
 		if len(out) == maxOmittedFiles {
 			break
 		}
-		p := o.GetPath()
-		if len(p) > 1024 {
-			p = p[:1024]
-		}
 		out = append(out, execution.OmittedFile{
-			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
+			Path: omittedPath(o.GetPath()), Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
 		})
 	}
 	return out
+}
+
+// omittedPath makes a worker's path safe to store and show: control characters
+// and bidirectional controls become U+FFFD, and it is cut at 1024 bytes on a
+// rune boundary.
+func omittedPath(p string) string {
+	p = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return utf8.RuneError
+		}
+		return r
+	}, strings.ToValidUTF8(p, string(utf8.RuneError)))
+	if len(p) > 1024 {
+		p = strings.ToValidUTF8(p[:1024], "")
+	}
+	return p
 }
 
 // maxOmittedFiles is the most omitted files kept from a worker: the store

@@ -329,37 +329,38 @@ func scratchRepo(format, objects string) (string, error) {
 // the omitted list, and no SHA256: it claims nothing about the diff, and says
 // what may have cost it.
 func Diff(ctx context.Context, repo, base, head string, w io.Writer) (DiffSummary, error) {
-	var s DiffSummary
+	// Until the listing has run, nothing says the list is whole.
+	s := DiffSummary{OmittedIncomplete: true}
 	var err error
 	if s.BaseCommit, err = commitOf(ctx, repo, base); err != nil {
-		return DiffSummary{}, err
+		return s, err
 	}
 	if s.HeadCommit, err = commitOf(ctx, repo, head); err != nil {
-		return DiffSummary{}, err
+		return s, err
 	}
 	// --git-path honours a worktree's common directory and GIT_OBJECT_DIRECTORY
 	// alike; it may be relative to repo.
 	out, err := inSource(ctx, repo, "rev-parse", "--show-object-format", "--git-path", "objects")
 	if err != nil {
-		return DiffSummary{}, err
+		return s, err
 	}
 	format, objects, _ := strings.Cut(out, "\n")
 	empty, ok := emptyTrees[format]
 	if !ok {
-		return DiffSummary{}, fmt.Errorf("unknown object format %q", format)
+		return s, fmt.Errorf("unknown object format %q", format)
 	}
 	if !filepath.IsAbs(objects) {
 		objects = filepath.Join(repo, objects)
 	}
 	scratch, err := scratchRepo(format, objects)
 	if err != nil {
-		return DiffSummary{}, err
+		return s, err
 	}
 	defer func() { _ = os.RemoveAll(scratch) }()
 
 	release, err := AcquireDiffSlot(ctx)
 	if err != nil {
-		return DiffSummary{}, err
+		return s, err
 	}
 	defer release()
 	// Before the patch, so the list outlives a patch that runs out of memory.
@@ -532,7 +533,9 @@ type changedFile struct {
 // and its path. A side counts if it is a blob, a file's or a symlink's: git
 // reads a symlink's blob whole too. A submodule's entry holds a commit's id, or
 // anything a crafted repository put there, so it never counts. Nor does a
-// change of mode alone, which reads no blob and shows in the patch.
+// change of mode alone, which reads no blob and shows in the patch; a change of
+// type with the same blob does count, since the patch writes it as a deletion
+// and an addition and reads the blob for them.
 func changedFileOf(meta, path string) (changedFile, bool) {
 	f := strings.Fields(meta)
 	if len(f) != 5 || path == "" {
@@ -545,7 +548,7 @@ func changedFileOf(meta, path string) (changedFile, bool) {
 	if isBlobMode(f[1]) && isObjectID(f[3]) {
 		c.newID = f[3]
 	}
-	return c, (c.oldID != "" || c.newID != "") && c.oldID != c.newID
+	return c, (c.oldID != "" || c.newID != "") && (c.oldID != c.newID || f[4] == "T")
 }
 
 // isBlobMode says whether a raw diff's mode is a regular file's or a symlink's.

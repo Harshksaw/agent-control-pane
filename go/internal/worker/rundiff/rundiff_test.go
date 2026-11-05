@@ -235,6 +235,13 @@ func TestDiffErrors(t *testing.T) {
 // here, since the memory limit is the git package's to set.
 func TestDiffFailureKeepsItsList(t *testing.T) {
 	repo, base := repoWithBranch(t, 1, 1<<10)
+	gittest.Run(t, repo, "checkout", "-q", "ro/exec_t")
+	if err := os.WriteFile(filepath.Join(repo, "huge.bin"), make([]byte, 65<<20), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "huge")
+	gittest.Run(t, repo, "checkout", "-q", "main")
 	id := gittest.Run(t, repo, "rev-parse", "ro/exec_t:f000.txt")
 	if err := os.Remove(filepath.Join(repo, ".git", "objects", id[:2], id[2:])); err != nil {
 		t.Fatal(err)
@@ -250,6 +257,9 @@ func TestDiffFailureKeepsItsList(t *testing.T) {
 	sum := parts[0].GetSummary()
 	if sum.GetBaseCommit() != base || sum.GetHeadCommit() == "" || sum.GetSha256() != "" || sum.GetBytes() != 0 || !sum.GetOmittedIncomplete() {
 		t.Fatalf("summary = %v", sum)
+	}
+	if o := sum.GetOmitted(); len(o) != 1 || o[0].GetPath() != "huge.bin" || o[0].GetBytes() != 65<<20 || !o[0].GetAdded() {
+		t.Fatalf("omitted = %v", o)
 	}
 }
 
