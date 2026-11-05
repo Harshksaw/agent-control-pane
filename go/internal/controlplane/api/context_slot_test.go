@@ -1168,6 +1168,18 @@ func TestUploadLimits(t *testing.T) {
 	if got := first.count("begin"); got != 1 {
 		t.Fatalf("%d begins reached the worker", got)
 	}
+	// Refused like the others, before any of the body is read.
+	body := &countingBody{}
+	req := httptest.NewRequest("POST", contextPath(first.id, slotQuery()), body)
+	req.Header.Set("Origin", "http://"+req.Host)
+	req.Header.Set("Content-Length", "100")
+	req.ContentLength = 100
+	req.AddCookie(&http.Cookie{Name: "ro_session", Value: owner})
+	rec := httptest.NewRecorder()
+	e.srv.Config.Handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict || body.reads != 0 {
+		t.Fatalf("a busy worker = %d, its body read %d times", rec.Code, body.reads)
+	}
 
 	// An account's share of the 8: half.
 	for range contextslot.MaxUploadsPerAccount - 1 {
