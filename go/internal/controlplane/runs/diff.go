@@ -14,6 +14,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
@@ -410,16 +411,8 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 			BaseCommit: s.GetBaseCommit(), HeadCommit: s.GetHeadCommit(), FilesChanged: int(s.GetFilesChanged()),
 			LinesAdded: int(min(s.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(s.GetLinesDeleted(), 1<<31)),
 			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(), OmittedIncomplete: s.GetOmittedIncomplete(),
+			Omitted: omittedOf(s),
 		},
-	}
-	for _, o := range s.GetOmitted() {
-		p := o.GetPath()
-		if len(p) > 1024 {
-			p = p[:1024]
-		}
-		out.Summary.Omitted = append(out.Summary.Omitted, execution.OmittedFile{
-			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
-		})
 	}
 	sum := sha256.Sum256(data)
 	switch {
@@ -454,7 +447,7 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 		return
 	}
 	if e := reply.GetError(); e != nil {
-		d.finishLocked(c, diffWorkerError(e))
+		d.finishLocked(c, diffWorkerError(e, reply.GetSummary()))
 		return
 	}
 	if reply.GetPart() != c.parts {
@@ -550,9 +543,45 @@ func (d *Diffs) forget(id string) {
 	}
 }
 
+// DiffFailure is ErrDiffFailed when the worker could still say which huge files
+// the branch holds: git could not write the diff, so nothing is shown, and this
+// is what may have cost it (D-068.4).
+type DiffFailure struct {
+	err               error
+	Omitted           []execution.OmittedFile
+	OmittedIncomplete bool
+}
+
+func (f *DiffFailure) Error() string { return f.err.Error() }
+func (f *DiffFailure) Unwrap() error { return f.err }
+
+// omittedOf is a worker's omitted list, bounded as an end report's is: the
+// worker sends at most 16 entries.
+func omittedOf(s *executionv1.DiffSummary) []execution.OmittedFile {
+	var out []execution.OmittedFile
+	for _, o := range s.GetOmitted() {
+		if len(out) == maxOmittedFiles {
+			break
+		}
+		p := o.GetPath()
+		if len(p) > 1024 {
+			p = p[:1024]
+		}
+		out = append(out, execution.OmittedFile{
+			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
+		})
+	}
+	return out
+}
+
+// maxOmittedFiles is the most omitted files kept from a worker: the store
+// refuses more, and a worker sends at most 16.
+const maxOmittedFiles = 32
+
 // diffWorkerError turns the worker's refusal into one of the errors above,
-// with its detail, shortened and without control characters.
-func diffWorkerError(e *workerv1.DiffError) error {
+// with its detail, shortened and without control characters. summary is what
+// came with it, if anything.
+func diffWorkerError(e *workerv1.DiffError, summary *executionv1.DiffSummary) error {
 	var base error
 	switch e.GetCode() {
 	case workerv1.DiffError_CODE_UNKNOWN_EXECUTION, workerv1.DiffError_CODE_NO_BRANCH:
@@ -573,10 +602,14 @@ func diffWorkerError(e *workerv1.DiffError) error {
 	if r := []rune(detail); len(r) > 300 {
 		detail = string(r[:300]) + "…"
 	}
-	if detail == "" {
-		return base
+	err := base
+	if detail != "" {
+		err = fmt.Errorf("%w: %s", base, detail)
 	}
-	return fmt.Errorf("%w: %s", base, detail)
+	if errors.Is(base, ErrDiffFailed) && (len(summary.GetOmitted()) > 0 || summary.GetOmittedIncomplete()) {
+		return &DiffFailure{err: err, Omitted: omittedOf(summary), OmittedIncomplete: summary.GetOmittedIncomplete()}
+	}
+	return err
 }
 
 // diffErrorCode names err for logs, without its detail, which may name

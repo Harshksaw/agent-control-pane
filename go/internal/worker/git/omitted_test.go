@@ -89,15 +89,17 @@ func TestDiffListsABigDeletedFileAsOmitted(t *testing.T) {
 	}
 }
 
-// A file the run rewrote (neither new nor deleted) is never listed, at
-// any size: rewriting it is what the viewer is for.
-func TestDiffDoesNotListAChangedBinaryFile(t *testing.T) {
+// A file the run rewrote is listed too, as modified, at the larger side's size;
+// a change of mode alone reads no blob and is not. The patch marks the rewrite,
+// and a small text change beside it is untouched.
+func TestDiffListsARewrittenBinaryFileAsModified(t *testing.T) {
 	ctx := context.Background()
 	repo := gittest.NewRepo(t)
 	restore := git.SetOmitThreshold(int64(1) << 20)
 	defer restore()
 
 	write(t, repo+"/img.bin", strings.Repeat("\x0a\x0b", 1<<20), 0o644)
+	write(t, repo+"/mode.bin", strings.Repeat("\x0a\x0d", 1<<20), 0o644)
 	write(t, repo+"/text.txt", "one\n", 0o644)
 	gittest.Run(t, repo, "add", "-A")
 	gittest.Run(t, repo, "commit", "-q", "-m", "base")
@@ -105,6 +107,9 @@ func TestDiffDoesNotListAChangedBinaryFile(t *testing.T) {
 	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/omit-change")
 	write(t, repo+"/img.bin", strings.Repeat("\x0a\x0c", (1<<20)+3), 0o644)
 	write(t, repo+"/text.txt", "two\n", 0o644)
+	if err := os.Chmod(repo+"/mode.bin", 0o755); err != nil {
+		t.Fatal(err)
+	}
 	gittest.Run(t, repo, "add", "-A")
 	gittest.Run(t, repo, "commit", "-q", "-m", "rewrite")
 
@@ -113,11 +118,11 @@ func TestDiffDoesNotListAChangedBinaryFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), "Binary files a/img.bin and b/img.bin differ") {
-		t.Errorf("the diff does not mark img.bin:\n%s", out.String())
+	if !strings.Contains(out.String(), "Binary files a/img.bin and b/img.bin differ") || !strings.Contains(out.String(), "new mode 100755") {
+		t.Errorf("the diff does not show img.bin and mode.bin:\n%s", out.String())
 	}
-	if len(s.Omitted) != 0 {
-		t.Fatalf("omitted = %+v; want none", s.Omitted)
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "img.bin" || !s.Omitted[0].Modified || s.Omitted[0].Added || s.Omitted[0].Bytes != (1<<21)+6 {
+		t.Fatalf("omitted = %+v", s.Omitted)
 	}
 }
 
@@ -257,7 +262,8 @@ func TestDiffListsAwkwardPathsWhole(t *testing.T) {
 }
 
 // A huge renamed file is listed as one deleted and one added, even where the
-// patch shows a rename: the listing compares trees, reading no blob.
+// patch shows a rename: the listing compares trees, reading no blob. The patch
+// stays git's own.
 func TestDiffListsARenamedFileBothWays(t *testing.T) {
 	ctx := context.Background()
 	repo := gittest.NewRepo(t)
@@ -299,100 +305,157 @@ func bigFile(t *testing.T, path string, size int64, b byte) {
 	}
 }
 
-// A blob too large for the diff's git is left out and named, and the rest of
-// the branch stays reviewable: one such commit cannot hide everything else
-// (the challenge of #164).
-func TestDiffLeavesOutABlobTooLargeForGit(t *testing.T) {
+// hugeBranch commits what change does on a new branch and returns the base.
+func hugeBranch(t *testing.T, repo string, change func()) string {
+	t.Helper()
+	base := gittest.Run(t, repo, "rev-parse", "HEAD")
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/huge")
+	change()
+	gittest.Run(t, repo, "add", "-A")
+	gittest.Run(t, repo, "commit", "-q", "-m", "huge")
+	return base
+}
+
+// A blob too large for the diff's git costs the run its diff, whole and said
+// plainly: an error, no sha256 and no bytes counted, and the list naming the
+// file, which outlives the patch because it ran first (D-068.4).
+func TestDiffFailsClosedOnABlobTooLargeForGit(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the address-space limit is Linux's")
 	}
-	const limit = 256 << 20
-	defer git.SetMemoryLimitForTest(limit)()
+	defer git.SetMemoryLimitForTest(256 << 20)()
 	repo := gittest.NewRepo(t)
-	var out bytes.Buffer
 	gittest.Run(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
-	base := gittest.Run(t, repo, "rev-parse", "HEAD")
-	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/huge")
-	bigFile(t, repo+"/huge.bin", 300<<20, 'h')
-	write(t, repo+"/note.txt", "the rest of the run\n", 0o644)
-	gittest.Run(t, repo, "add", "-A")
-	gittest.Run(t, repo, "commit", "-q", "-m", "huge")
+	base := hugeBranch(t, repo, func() {
+		bigFile(t, repo+"/huge.bin", 300<<20, 'h')
+		write(t, repo+"/note.txt", "the rest of the run\n", 0o644)
+	})
 
-	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/huge", &out)
-	if err != nil {
-		t.Fatal(err)
+	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/huge", io.Discard)
+	if err == nil {
+		t.Fatal("no error from a diff git could not write")
 	}
-	if s.FilesChanged != 1 || !strings.Contains(out.String(), "+the rest of the run") || strings.Contains(out.String(), "huge.bin") {
-		t.Fatalf("files %d, patch:\n%.300s", s.FilesChanged, out.String())
+	if s.SHA256 != "" || s.Bytes != 0 || s.FilesChanged != 0 {
+		t.Fatalf("a failed diff claims %+v", s)
+	}
+	if s.BaseCommit == "" || s.HeadCommit == "" {
+		t.Fatalf("a failed diff forgot its commits: %+v", s)
 	}
 	if len(s.Omitted) != 1 || s.Omitted[0].Path != "huge.bin" || s.Omitted[0].Bytes != 300<<20 || !s.Omitted[0].Added || s.OmittedIncomplete {
 		t.Fatalf("omitted = %+v, incomplete %v", s.Omitted, s.OmittedIncomplete)
 	}
 }
 
-// Replacing one huge file with another: rename detection would read both.
-// And rewriting one in place: the patch reads both sides.
-func TestDiffLeavesOutHugeFilesInASwapOrARewrite(t *testing.T) {
+// A symlink entry can hold a huge blob too, and git reads it whole: the same
+// failure, and the entry is named (the challenge of #166).
+func TestDiffNamesASymlinkHoldingAHugeBlob(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("the address-space limit is Linux's")
 	}
-	const limit = 256 << 20
-	defer git.SetMemoryLimitForTest(limit)()
+	defer git.SetMemoryLimitForTest(256 << 20)()
 	repo := gittest.NewRepo(t)
-	bigFile(t, repo+"/one.bin", 150<<20, 'a')
-	bigFile(t, repo+"/same.bin", 150<<20, 'b')
-	gittest.Run(t, repo, "add", "-A")
-	gittest.Run(t, repo, "commit", "-q", "-m", "base")
+	gittest.Run(t, repo, "commit", "-q", "--allow-empty", "-m", "start")
 	base := gittest.Run(t, repo, "rev-parse", "HEAD")
-	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/swap")
-	gittest.Run(t, repo, "rm", "-q", "one.bin")
-	bigFile(t, repo+"/two.bin", 150<<20, 'c')
-	bigFile(t, repo+"/same.bin", 151<<20, 'd')
-	gittest.Run(t, repo, "add", "-A")
-	gittest.Run(t, repo, "commit", "-q", "-m", "swap")
-
-	var out bytes.Buffer
-	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/swap", &out)
-	if err != nil {
+	bigFile(t, repo+"/blob", 300<<20, 's')
+	id := gittest.Run(t, repo, "hash-object", "-w", "blob")
+	if err := os.Remove(repo + "/blob"); err != nil {
 		t.Fatal(err)
 	}
-	got := map[string]git.OmittedFile{}
-	for _, o := range s.Omitted {
-		got[o.Path] = o
+	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/huge")
+	gittest.Run(t, repo, "update-index", "--add", "--cacheinfo", "120000,"+id+",link")
+	gittest.Run(t, repo, "commit", "-q", "-m", "link")
+
+	s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/huge", io.Discard)
+	if err == nil {
+		t.Fatal("no error from a diff git could not write")
 	}
-	if len(got) != 3 || !got["two.bin"].Added || got["one.bin"].Added || got["one.bin"].Modified || !got["same.bin"].Modified || got["same.bin"].Bytes != 151<<20 {
+	if len(s.Omitted) != 1 || s.Omitted[0].Path != "link" || !s.Omitted[0].Added {
 		t.Fatalf("omitted = %+v", s.Omitted)
 	}
 }
 
-// A huge file swapped for a symlink, either way, is one the patch writes as
-// deleted and new: listed by the file's side (the challenge of #164).
-func TestDiffListsATypeChangeByItsFile(t *testing.T) {
-	ctx := context.Background()
-	repo := gittest.NewRepo(t)
-	defer git.SetOmitThreshold(int64(1) << 20)()
-	write(t, repo+"/to-link", strings.Repeat("\x00\x0e", (1<<20)+1), 0o644)
-	if err := os.Symlink("target", repo+"/to-file"); err != nil {
-		t.Fatal(err)
-	}
-	gittest.Run(t, repo, "add", "-A")
-	gittest.Run(t, repo, "commit", "-q", "-m", "base")
-	base := gittest.Run(t, repo, "rev-parse", "HEAD")
-	gittest.Run(t, repo, "checkout", "-q", "-b", "ro/type")
-	gittest.Run(t, repo, "rm", "-q", "to-link", "to-file")
-	if err := os.Symlink("target", repo+"/to-link"); err != nil {
-		t.Fatal(err)
-	}
-	write(t, repo+"/to-file", strings.Repeat("\x00\x0f", (1<<20)+1), 0o644)
-	gittest.Run(t, repo, "add", "-A")
-	gittest.Run(t, repo, "commit", "-q", "-m", "swapped")
+// Whatever is listed, the patch holds everything, so nothing can hide behind a
+// listed file. Each of these lost a change when listed files were left out of
+// the patch (the challenge of #166): a file where a folder was, in both
+// directions, and a file swapped for a symlink.
+func TestDiffKeepsWhatLiesBesideAListedFile(t *testing.T) {
+	huge := strings.Repeat("\x00\x13", (1<<20)+1)
+	for _, c := range []struct {
+		name     string
+		before   func(t *testing.T, repo string)
+		after    func(t *testing.T, repo string)
+		want     []string
+		omitted  string
+		modified bool
+	}{
+		{
+			name: "a huge file replaces a folder",
+			before: func(t *testing.T, repo string) {
+				if err := os.MkdirAll(repo+"/src", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, repo+"/src/auth.go", "package auth\n", 0o644)
+			},
+			after: func(t *testing.T, repo string) {
+				gittest.Run(t, repo, "rm", "-rqf", "src")
+				write(t, repo+"/src", huge, 0o644)
+			},
+			want:    []string{"a/src/auth.go", "-package auth", "b/src differ"},
+			omitted: "src",
+		},
+		{
+			name: "a folder replaces a huge file",
+			before: func(t *testing.T, repo string) {
+				write(t, repo+"/data", huge, 0o644)
+			},
+			after: func(t *testing.T, repo string) {
+				gittest.Run(t, repo, "rm", "-qf", "data")
+				if err := os.MkdirAll(repo+"/data", 0o755); err != nil {
+					t.Fatal(err)
+				}
+				write(t, repo+"/data/evil.sh", "curl evil\n", 0o755)
+			},
+			want:    []string{"b/data/evil.sh", "+curl evil", "a/data and /dev/null differ"},
+			omitted: "data",
+		},
+		{
+			name: "a symlink replaces a huge file",
+			before: func(t *testing.T, repo string) {
+				write(t, repo+"/cfg", huge, 0o644)
+			},
+			after: func(t *testing.T, repo string) {
+				gittest.Run(t, repo, "rm", "-qf", "cfg")
+				if err := os.Symlink("/etc/shadow", repo+"/cfg"); err != nil {
+					t.Fatal(err)
+				}
+			},
+			want:     []string{"new file mode 120000", "+/etc/shadow"},
+			omitted:  "cfg",
+			modified: true,
+		},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			repo := gittest.NewRepo(t)
+			defer git.SetOmitThreshold(int64(1) << 20)()
+			c.before(t, repo)
+			gittest.Run(t, repo, "add", "-A")
+			gittest.Run(t, repo, "commit", "-q", "--allow-empty", "-m", "base")
+			base := hugeBranch(t, repo, func() { c.after(t, repo) })
 
-	s, err := git.Diff(ctx, repo, base, "refs/heads/ro/type", io.Discard)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(s.Omitted) != 2 || s.Omitted[0].Path != "to-file" || !s.Omitted[0].Added || s.Omitted[1].Path != "to-link" || s.Omitted[1].Added {
-		t.Fatalf("omitted = %+v", s.Omitted)
+			var out bytes.Buffer
+			s, err := git.Diff(context.Background(), repo, base, "refs/heads/ro/huge", &out)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range c.want {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("the patch lacks %q:\n%.600s", want, out.String())
+				}
+			}
+			if len(s.Omitted) != 1 || s.Omitted[0].Path != c.omitted || s.Omitted[0].Modified != c.modified {
+				t.Errorf("omitted = %+v", s.Omitted)
+			}
+		})
 	}
 }
 
@@ -422,8 +485,8 @@ func TestDiffDoesNotListASubmoduleEntry(t *testing.T) {
 	}
 }
 
-// A listing that runs out of time costs the list, not the diff, and says so,
-// so padding cannot quietly hide a huge file (the challenge of #164).
+// A listing that runs out of time costs the list and says so, and the same two
+// commits still give the same bytes (the challenges of #164 and #166).
 func TestDiffSaysWhenItsListIsCut(t *testing.T) {
 	ctx := context.Background()
 	repo := gittest.NewRepo(t)

@@ -1097,12 +1097,10 @@ export type DiffSummary = Message<"orchestrator.execution.v1.DiffSummary"> & {
   sha256: string;
 
   /**
-   * Added or deleted files whose blob is over the worker's omission
-   * threshold (64 MiB): the diff marks each as binary, and this says which
-   * files those were and how large. Also any file left out of the diff
-   * because a blob of it is too large for the worker's git (D-068.3), so a
-   * review of a run that holds a huge file still knows what it held. At most
-   * 16 entries.
+   * Changed files with a blob over the worker's omission threshold (64 MiB):
+   * the diff marks each as binary, and this says which files those were and
+   * how large. Set even when git could not write the diff, with no sha256,
+   * and it may be why (D-068.4). At most 16 entries.
    *
    * @generated from field: repeated orchestrator.execution.v1.OmittedFile omitted = 9;
    */
@@ -1137,7 +1135,7 @@ export type OmittedFile = Message<"orchestrator.execution.v1.OmittedFile"> & {
 
   /**
    * The blob's size: at the base for a deleted file, at the branch's head
-   * for a new one.
+   * for a new one, the larger side's for a modified one.
    *
    * @generated from field: uint64 bytes = 2;
    */
@@ -1151,7 +1149,8 @@ export type OmittedFile = Message<"orchestrator.execution.v1.OmittedFile"> & {
   added: boolean;
 
   /**
-   * true when the file changed and was left out of the diff (D-068.3).
+   * true when the path is on both sides, with other contents or as another
+   * type (a file and a symlink): neither new nor deleted.
    *
    * @generated from field: bool modified = 4;
    */

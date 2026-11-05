@@ -207,9 +207,8 @@ type DiffSummary struct {
 	LinesDeleted int64  `json:"lines_deleted"`
 	Bytes        int64  `json:"bytes"`
 	SHA256       string `json:"sha256"`
-	// OmittedFiles lists the added or deleted files over git's omission
-	// threshold (git.OmitThreshold), and any file left out of the diff as too
-	// large for git: this says which files those were and how big.
+	// OmittedFiles lists the changed files with a blob over git's omission
+	// threshold (git.OmitThreshold), set even when git could not write the diff.
 	OmittedFiles []git.OmittedFile `json:"omitted,omitempty"`
 	// OmittedIncomplete says OmittedFiles may not be all of them.
 	OmittedIncomplete bool `json:"omitted_incomplete,omitempty"`

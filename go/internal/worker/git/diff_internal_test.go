@@ -45,26 +45,30 @@ func TestNulField(t *testing.T) {
 	}
 }
 
-// A side counts only if its mode is a file's.
+// A side counts if it is a blob; a submodule's never does, and a change of mode
+// alone reads none.
 func TestChangedFileOf(t *testing.T) {
 	zero, a, b := strings.Repeat("0", 40), strings.Repeat("a", 40), strings.Repeat("b", 40)
 	for _, c := range []struct {
-		meta           string
-		oldID, newID   string
-		modified, keep bool
+		meta                  string
+		oldID, newID          string
+		added, modified, keep bool
 	}{
-		{":000000 100644 " + zero + " " + a + " A", "", a, false, true},
-		{":100755 000000 " + a + " " + zero + " D", a, "", false, true},
-		{":100644 100644 " + a + " " + b + " M", a, b, true, true},
-		{":100644 120000 " + a + " " + b + " T", a, "", false, true},
-		{":120000 100644 " + a + " " + b + " T", "", b, false, true},
-		{":000000 160000 " + zero + " " + a + " A", "", "", false, false},
-		{":120000 120000 " + a + " " + b + " M", "", "", true, false},
-		{":000000 100644 " + zero + " abc A", "", "", false, false},
-		{"nonsense", "", "", false, false},
+		{":000000 100644 " + zero + " " + a + " A", "", a, true, false, true},
+		{":100755 000000 " + a + " " + zero + " D", a, "", false, false, true},
+		{":100644 100644 " + a + " " + b + " M", a, b, false, true, true},
+		{":100644 120000 " + a + " " + b + " T", a, b, false, true, true},
+		{":120000 100644 " + a + " " + b + " T", a, b, false, true, true},
+		{":120000 120000 " + a + " " + b + " M", a, b, false, true, true},
+		{":000000 120000 " + zero + " " + a + " A", "", a, true, false, true},
+		{":100644 160000 " + a + " " + b + " T", a, "", false, true, true},
+		{":000000 160000 " + zero + " " + a + " A", "", "", false, false, false},
+		{":100644 100755 " + a + " " + a + " M", "", "", false, false, false},
+		{":000000 100644 " + zero + " abc A", "", "", false, false, false},
+		{"nonsense", "", "", false, false, false},
 	} {
 		got, ok := changedFileOf(c.meta, "p")
-		if ok != c.keep || (ok && (got.oldID != c.oldID || got.newID != c.newID || got.modified != c.modified || got.path != "p")) {
+		if ok != c.keep || (ok && (got.oldID != c.oldID || got.newID != c.newID || got.added != c.added || got.modified != c.modified || got.path != "p")) {
 			t.Errorf("%q: %+v, %v", c.meta, got, ok)
 		}
 	}
@@ -74,9 +78,11 @@ func TestChangedFileOf(t *testing.T) {
 // re-sent from it agree.
 func TestCleanPath(t *testing.T) {
 	for in, want := range map[string]string{
-		"plain/path.bin":       "plain/path.bin",
-		"caf\xe9\xe8.bin":      "caf\uFFFD.bin",
-		"evil\x1b]0;x\x07.bin": "evil\uFFFD]0;x\uFFFD.bin",
+		"plain/path.bin":           "plain/path.bin",
+		"caf\xe9\xe8.bin":          "caf\uFFFD.bin",
+		"evil\x1b]0;x\x07.bin":     "evil\uFFFD]0;x\uFFFD.bin",
+		"gpj.\u202eexe.bin":        "gpj.\uFFFDexe.bin",
+		"\u0645\u06cc\u200c\u062e": "\u0645\u06cc\u200c\u062e", // a ZWNJ is part of the name
 	} {
 		got := cleanPath(in)
 		if got != want || cleanPath(got) != got {

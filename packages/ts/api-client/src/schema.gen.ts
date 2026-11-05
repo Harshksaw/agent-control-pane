@@ -858,6 +858,11 @@ export interface paths {
          *     clone, the run's summary holds only its base commit, and
          *     X-RO-Diff-Check is unrecorded.
          *
+         *     The diff is whole or absent: no file is ever left out of it. A branch
+         *     too large for the worker's git to diff (one huge blob can be enough)
+         *     answers 502 worker_error, and the problem names the files over 64 MiB
+         *     that may be why. Treat a run without a diff as not reviewed.
+         *
          *     A diff longer than the cap (20 MiB) is cut so that no hunk is
          *     broken: before the last hunk reached of a file with a whole hunk
          *     before it, else before that file (an empty body when the first
@@ -1709,11 +1714,11 @@ export interface components {
             /** @description Hex, of the diff's bytes. */
             sha256: string;
             /**
-             * @description Added or deleted files whose blob is over the worker's
-             *     omission threshold (64 MiB): the diff marks each one binary, and
-             *     this says which files those were and how large. Also any file
-             *     left out of the diff because it is too large for the worker's
-             *     git. At most 16 entries.
+             * @description Changed files with a blob over the worker's omission threshold
+             *     (64 MiB): the diff marks each one binary, and this says which files
+             *     those were and how large. Set even when sha256 is empty because
+             *     git could not write the diff, which one of these may have caused.
+             *     At most 16 entries.
              */
             omitted?: components["schemas"]["OmittedFile"][];
             /**
@@ -1726,11 +1731,11 @@ export interface components {
         OmittedFile: {
             /** @description The file's path in the worker's repository. */
             path: string;
-            /** @description The blob's size: at the base for a deleted file, at the branch's head for a new one. */
+            /** @description The blob's size: at the base for a deleted file, at the branch's head for a new one, the larger side's for a modified one. */
             bytes: number;
             /** @description true when the file is new; false when it was deleted, unless modified. */
             added: boolean;
-            /** @description true when the file changed and was left out of the diff. Absent otherwise. */
+            /** @description true when the path is on both sides, with other contents or as another type: neither new nor deleted. Absent otherwise. */
             modified?: boolean;
         };
         Reachability: {
@@ -1890,6 +1895,13 @@ export interface components {
             next_cursor: string | null;
             /** @description More events are stored after this page already. */
             has_more: boolean;
+        };
+        /** @description A Problem, with what the worker could still say about a branch it could not diff. */
+        RunDiffProblem: components["schemas"]["Problem"] & {
+            /** @description Files over the worker's omission threshold (64 MiB) on the run's branch, at most 16. */
+            omitted?: components["schemas"]["OmittedFile"][];
+            /** @description True when `omitted` may not be all of them. */
+            omitted_incomplete?: boolean;
         };
         Problem: {
             type: string;
@@ -3525,13 +3537,17 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
-            /** @description code worker_error. The worker could not compute the diff, or sent one that did not match its own summary. */
+            /**
+             * @description code worker_error. The worker could not compute the diff, or sent
+             *     one that did not match its own summary. Retrying will not help a
+             *     branch too large for the worker's git.
+             */
             502: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/problem+json": components["schemas"]["Problem"];
+                    "application/problem+json": components["schemas"]["RunDiffProblem"];
                 };
             };
             /**

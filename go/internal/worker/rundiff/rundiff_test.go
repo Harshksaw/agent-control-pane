@@ -229,6 +229,30 @@ func TestDiffErrors(t *testing.T) {
 	}
 }
 
+// Git cannot write the diff: the error comes with the summary, which claims no
+// bytes and no sha256 but keeps the commits and what the listing found, so the
+// reader learns why there is no diff (D-068.4). A missing object is the failure
+// here, since the memory limit is the git package's to set.
+func TestDiffFailureKeepsItsList(t *testing.T) {
+	repo, base := repoWithBranch(t, 1, 1<<10)
+	id := gittest.Run(t, repo, "rev-parse", "ro/exec_t:f000.txt")
+	if err := os.Remove(filepath.Join(repo, ".git", "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	s := rundiff.New(target(repo, base), quiet)
+	c := newCollector()
+	s.Connected(nil, c.send)
+	s.Handle(request("req_f", "exec_t", 0))
+	parts := c.wait(t)
+	if len(parts) != 1 || !parts[0].GetLast() || parts[0].GetError().GetCode() != workerv1.DiffError_CODE_FAILED {
+		t.Fatalf("replies = %v", parts)
+	}
+	sum := parts[0].GetSummary()
+	if sum.GetBaseCommit() != base || sum.GetHeadCommit() == "" || sum.GetSha256() != "" || sum.GetBytes() != 0 || !sum.GetOmittedIncomplete() {
+		t.Fatalf("summary = %v", sum)
+	}
+}
+
 // A full queue: the parts wait for room, and the diff ends with its
 // connection without sending more.
 func TestDiffWaitsForRoomAndEndsWithItsConnection(t *testing.T) {

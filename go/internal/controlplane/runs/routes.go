@@ -113,6 +113,14 @@ type omittedJSON struct {
 	Modified bool   `json:"modified,omitempty"`
 }
 
+func omittedJSONs(files []execution.OmittedFile) []omittedJSON {
+	out := make([]omittedJSON, 0, len(files))
+	for _, o := range files {
+		out = append(out, omittedJSON{Path: o.Path, Bytes: o.Bytes, Added: o.Added, Modified: o.Modified})
+	}
+	return out
+}
+
 type reachabilityJSON struct {
 	LastHeardAt time.Time `json:"last_heard_at"`
 	Unreachable bool      `json:"unreachable"`
@@ -229,10 +237,7 @@ func toRunJSON(v RunView, withApprovals bool) runJSON {
 			x.Diff = &diffJSON{BaseCommit: d.BaseCommit, HeadCommit: d.HeadCommit, FilesChanged: d.FilesChanged,
 				LinesAdded: d.LinesAdded, LinesDeleted: d.LinesDeleted, Bytes: d.Bytes, SHA256: d.SHA256, OmittedIncomplete: d.OmittedIncomplete}
 			if len(d.Omitted) > 0 {
-				x.Diff.Omitted = []omittedJSON{}
-				for _, o := range d.Omitted {
-					x.Diff.Omitted = append(x.Diff.Omitted, omittedJSON{Path: o.Path, Bytes: o.Bytes, Added: o.Added, Modified: o.Modified})
-				}
+				x.Diff.Omitted = omittedJSONs(d.Omitted)
 			}
 		}
 		if rc := v.Reachability; rc != nil {
@@ -506,6 +511,14 @@ func (e *Endpoints) Diff(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusServiceUnavailable, "busy", err.Error())
 		return
 	}
+	var failure *DiffFailure
+	if errors.As(err, &failure) {
+		writeProblem(w, http.StatusBadGateway, map[string]any{
+			"code": "worker_error", "detail": failure.Error(),
+			"omitted": omittedJSONs(failure.Omitted), "omitted_incomplete": failure.OmittedIncomplete,
+		})
+		return
+	}
 	if err != nil {
 		e.fail(w, "get run diff", noRun, err)
 		return
@@ -679,12 +692,16 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 // problem writes an RFC 9457 problem with the machine-readable code member
 // the dashboard switches on.
 func problem(w http.ResponseWriter, status int, code, detail string) {
+	writeProblem(w, status, map[string]any{"code": code, "detail": detail})
+}
+
+// writeProblem answers a problem with fields, its code and detail among them.
+func writeProblem(w http.ResponseWriter, status int, fields map[string]any) {
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"type": "about:blank", "title": http.StatusText(status), "status": status, "code": code, "detail": detail,
-	})
+	fields["type"], fields["title"], fields["status"] = "about:blank", http.StatusText(status), status
+	_ = json.NewEncoder(w).Encode(fields)
 }
 
 func accountID(r *http.Request) string {

@@ -249,7 +249,14 @@ func (s *Server) compute(ctx context.Context, id string, req *workerv1.DiffReque
 	case ctx.Err() != nil:
 		return nil, workerv1.DiffError_CODE_FAILED, errors.New("computing the diff timed out")
 	case err != nil:
-		return nil, workerv1.DiffError_CODE_FAILED, err
+		// The list outlives the patch: it is why a branch has no diff (D-068.4).
+		s.log.Info("diff failed", slog.String("request_id", id), slog.String("execution_id", clean(req.GetExecutionId(), maxRequestID)))
+		reply := errorReply(id, workerv1.DiffError_CODE_FAILED, err.Error())
+		reply.GetDiffReply().Summary = &executionv1.DiffSummary{
+			BaseCommit: sum.BaseCommit, HeadCommit: sum.HeadCommit, Branch: clean(t.Branch, maxRequestID),
+			Omitted: omittedParts(sum.Omitted), OmittedIncomplete: sum.OmittedIncomplete,
+		}
+		return []*workerv1.WorkerMessage{reply}, 0, nil
 	}
 	data, truncated := buf.b.Bytes(), sum.Bytes > int64(limit)
 	if truncated {

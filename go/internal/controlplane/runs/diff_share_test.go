@@ -2,7 +2,10 @@ package runs_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -288,5 +291,58 @@ func TestDiffCarriesTheOmittedList(t *testing.T) {
 		d.Summary.Omitted[0].Bytes != 67108864 || !d.Summary.Omitted[0].Added ||
 		!d.Summary.Omitted[1].Modified || !d.Summary.OmittedIncomplete {
 		t.Fatalf("the relayed summary's omitted list = %+v", d.Summary.Omitted)
+	}
+}
+
+// A branch git could not diff answers 502 with no body of a patch, and the
+// problem names the huge files, so the reader knows why (D-068.4).
+func TestDiffRouteNamesTheFilesWhenGitFailed(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return []*workerv1.DiffReply{{
+			RequestId: req.GetRequestId(), Last: true,
+			Error: &workerv1.DiffError{Code: workerv1.DiffError_CODE_FAILED, Detail: "git diff: Out of memory"},
+			Summary: &executionv1.DiffSummary{BaseCommit: "abc", HeadCommit: "def", OmittedIncomplete: true,
+				Omitted: []*executionv1.OmittedFile{{Path: "big.bin", Bytes: 1 << 31, Added: true}}},
+		}}
+	}
+	f.worker.mu.Unlock()
+	w := f.get(t, f.account, "")
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var p struct {
+		Code    string `json:"code"`
+		Detail  string `json:"detail"`
+		Status  int    `json:"status"`
+		Omitted []struct {
+			Path  string `json:"path"`
+			Bytes int64  `json:"bytes"`
+			Added bool   `json:"added"`
+		} `json:"omitted"`
+		Incomplete bool `json:"omitted_incomplete"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Code != "worker_error" || p.Status != http.StatusBadGateway || !strings.Contains(p.Detail, "Out of memory") ||
+		len(p.Omitted) != 1 || p.Omitted[0].Path != "big.bin" || p.Omitted[0].Bytes != 1<<31 || !p.Omitted[0].Added || !p.Incomplete {
+		t.Fatalf("problem = %+v", p)
+	}
+}
+
+// A refusal with no list stays the plain problem it was.
+func TestDiffRouteHasNoListWithoutOne(t *testing.T) {
+	f := newDiffFixture(t, runs.DiffConfig{})
+	f.worker.mu.Lock()
+	f.worker.reply = func(req *workerv1.DiffRequest) []*workerv1.DiffReply {
+		return []*workerv1.DiffReply{{RequestId: req.GetRequestId(), Last: true,
+			Error: &workerv1.DiffError{Code: workerv1.DiffError_CODE_FAILED, Detail: "no"}}}
+	}
+	f.worker.mu.Unlock()
+	w := f.get(t, f.account, "")
+	if w.Code != http.StatusBadGateway || strings.Contains(w.Body.String(), "omitted") {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
 }

@@ -2271,12 +2271,10 @@ type DiffSummary struct {
 	Bytes uint64 `protobuf:"varint,7,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// SHA-256 of the diff, lowercase hex.
 	Sha256 string `protobuf:"bytes,8,opt,name=sha256,proto3" json:"sha256,omitempty"`
-	// Added or deleted files whose blob is over the worker's omission
-	// threshold (64 MiB): the diff marks each as binary, and this says which
-	// files those were and how large. Also any file left out of the diff
-	// because a blob of it is too large for the worker's git (D-068.3), so a
-	// review of a run that holds a huge file still knows what it held. At most
-	// 16 entries.
+	// Changed files with a blob over the worker's omission threshold (64 MiB):
+	// the diff marks each as binary, and this says which files those were and
+	// how large. Set even when git could not write the diff, with no sha256,
+	// and it may be why (D-068.4). At most 16 entries.
 	Omitted []*OmittedFile `protobuf:"bytes,9,rep,name=omitted,proto3" json:"omitted,omitempty"`
 	// omitted may not be all of them: there were more than it holds, or the
 	// worker could not finish listing them. The diff's bytes hold either way.
@@ -2390,11 +2388,12 @@ type OmittedFile struct {
 	// The file's path in the worker's repository.
 	Path string `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
 	// The blob's size: at the base for a deleted file, at the branch's head
-	// for a new one.
+	// for a new one, the larger side's for a modified one.
 	Bytes uint64 `protobuf:"varint,2,opt,name=bytes,proto3" json:"bytes,omitempty"`
 	// true when the file is new; false when it was deleted, unless modified.
 	Added bool `protobuf:"varint,3,opt,name=added,proto3" json:"added,omitempty"`
-	// true when the file changed and was left out of the diff (D-068.3).
+	// true when the path is on both sides, with other contents or as another
+	// type (a file and a symlink): neither new nor deleted.
 	Modified      bool `protobuf:"varint,4,opt,name=modified,proto3" json:"modified,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

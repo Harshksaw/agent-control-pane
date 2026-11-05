@@ -92,10 +92,10 @@ type DiffSummary struct {
 	LinesDeleted int
 	Bytes        int64
 	SHA256       string // hex
-	// Omitted lists the added or deleted files over the worker's blob
+	// Omitted lists the changed files with a blob over the worker's
 	// threshold (64 MiB, D-068.1): the diff marks each one binary, and this
-	// says which files those were and how large. Also any file left out of
-	// the diff as too large for the worker's git (D-068.3).
+	// says which files those were and how large. Set even when git could not
+	// write the diff, with no sha256 (D-068.4).
 	Omitted []OmittedFile `json:"omitted,omitempty"`
 	// OmittedIncomplete says Omitted may not be all of them.
 	OmittedIncomplete bool `json:"omitted_incomplete,omitempty"`

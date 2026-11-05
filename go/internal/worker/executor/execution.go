@@ -363,7 +363,9 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 	s, err := git.Summarize(ctx, repo, end.BaseCommit, end.Branch)
 	if err != nil {
 		e.log.Warn("cannot summarize an execution's diff", "execution_id", x.id, "err", err)
-		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		// No sha256: nothing is claimed about the diff. The list, if git got
+		// that far, says what may have cost it (D-068.4).
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit, OmittedFiles: s.Omitted, OmittedIncomplete: s.OmittedIncomplete}
 		hctx, hcancel := context.WithTimeout(context.Background(), headTimeout)
 		defer hcancel()
 		if head, herr := git.Head(hctx, repo, end.Branch); herr == nil {
