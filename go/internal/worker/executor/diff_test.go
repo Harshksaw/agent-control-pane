@@ -4,6 +4,8 @@ package executor_test
 
 import (
 	"context"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -138,8 +140,38 @@ func TestEndReportNamesTheHeadWhenTheSummaryFails(t *testing.T) {
 	_, rec := h.run("scenario:commit file=work.txt")
 	e := rec.End
 	head := gittest.Run(t, h.repo, "rev-parse", e.Branch)
-	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit {
-		t.Fatalf("diff = %+v, want base and head %s without a sha256", e.Diff, head)
+	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit || !e.Diff.OmittedIncomplete {
+		t.Fatalf("diff = %+v, want base and head %s without a sha256, and a list that says it never ran", e.Diff, head)
+	}
+}
+
+// A patch git cannot write costs the end report its sha256, not its list
+// (D-068.4). A git in PATH fails the patch and calls every blob huge.
+func TestEndReportKeepsTheListWhenThePatchFails(t *testing.T) {
+	real, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	shim := "#!/bin/sh\n" +
+		"for a in \"$@\"; do case \"$a\" in\n" +
+		"--full-index) echo 'Out of memory' >&2; exit 128;;\n" +
+		"--batch-check) while read -r id; do echo \"$id blob 99999999999\"; done; exit 0;;\n" +
+		"esac; done\n" +
+		"exec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	h := newHarness(t)
+	_, rec := h.run("scenario:commit file=work.txt")
+	d := rec.End.Diff
+	if d == nil || d.SHA256 != "" || d.HeadCommit == "" || d.OmittedIncomplete {
+		t.Fatalf("diff = %+v, want a head, no sha256 and a whole list", d)
+	}
+	if len(d.OmittedFiles) != 1 || d.OmittedFiles[0].Path != "work.txt" || !d.OmittedFiles[0].Added {
+		t.Fatalf("omitted = %+v, want work.txt", d.OmittedFiles)
 	}
 }
 
@@ -175,5 +207,5 @@ func TestRunUserEndReportClaimsNothingWhenTheFetchBackFails(t *testing.T) {
 // sameSummaryBase says whether d is exactly the base-alone summary.
 func sameSummaryBase(d *executor.DiffSummary, base string) bool {
 	return d != nil && d.BaseCommit == base && d.HeadCommit == "" && d.FilesChanged == 0 &&
-		d.LinesAdded == 0 && d.LinesDeleted == 0 && d.Bytes == 0 && d.SHA256 == "" && d.OmittedFiles == nil
+		d.LinesAdded == 0 && d.LinesDeleted == 0 && d.Bytes == 0 && d.SHA256 == "" && d.OmittedFiles == nil && d.OmittedIncomplete
 }

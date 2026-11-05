@@ -1169,6 +1169,11 @@ paths:
         clone, the run's summary holds only its base commit, and
         X-RO-Diff-Check is unrecorded.
 
+        The diff is whole or absent: no file is ever left out of it. A branch
+        too large for the worker's git to diff (one huge blob can be enough)
+        answers 502 worker_error, and the problem names the files over 64 MiB
+        that may be why. Treat a run without a diff as not reviewed.
+
         A diff longer than the cap (20 MiB) is cut so that no hunk is
         broken: before the last hunk reached of a file with a whole hunk
         before it, else before that file (an empty body when the first
@@ -1200,8 +1205,9 @@ paths:
               description: |
                 matches: these are the bytes the run recorded. changed: the
                 branch changed since the run ended (only with
-                allow_changed=true). unrecorded: the run recorded no sha256
-                to compare with.
+                allow_changed=true), including a run that recorded a head and
+                no sha256. unrecorded: the run recorded no sha256 to compare
+                with, and its head, if it recorded one, is unchanged.
               required: true
               schema: { type: string, enum: [matches, changed, unrecorded] }
             X-RO-Diff-Truncated:
@@ -1251,10 +1257,13 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "502":
-          description: code worker_error. The worker could not compute the diff, or sent one that did not match its own summary.
+          description: |
+            code worker_error. The worker could not compute the diff, or sent
+            one that did not match its own summary. Retrying will not help a
+            branch too large for the worker's git.
           content:
             application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
+              schema: { $ref: "#/components/schemas/RunDiffProblem" }
         "503":
           description: |
             code busy. As many diffs as allowed are in flight: from this
@@ -2405,20 +2414,27 @@ components:
         omitted:
           type: array
           description: |
-            Added or deleted files whose blob is over the worker's
-            omission threshold (64 MiB), which git never sends: the diff
-            marks each one binary, and this says which files those were
-            and how large, so a review of a run that added or deleted one
-            huge file still knows what it holds. At most 16 entries.
+            Changed files with a blob over the worker's omission threshold
+            (64 MiB): the diff marks each one binary, and this says which files
+            those were and how large. Set even when sha256 is empty because
+            git could not write the diff, which one of these may have caused.
+            At most 16 entries.
           items:
             $ref: '#/components/schemas/OmittedFile'
+        omitted_incomplete:
+          type: boolean
+          description: |
+            True when `omitted` may not be all of them: there were more than
+            it holds, or the worker could not finish listing them. Absent
+            otherwise.
     OmittedFile:
       type: object
       required: [path, bytes, added]
       properties:
         path: { type: string, description: "The file's path in the worker's repository." }
-        bytes: { type: integer, minimum: 0, description: "The blob's size: at the base for a deleted file, at the branch's head for a new one." }
-        added: { type: boolean, description: "true when the file is new; false when it was deleted." }
+        bytes: { type: integer, minimum: 0, description: "The blob's size: at the base for a deleted file, at the branch's head for a new one, the larger side's for a modified one." }
+        added: { type: boolean, description: "true when the file is new; false when it was deleted, unless modified." }
+        modified: { type: boolean, description: "true when the path is on both sides, with other contents or as another type: neither new nor deleted. Absent otherwise." }
     Reachability:
       type: object
       required: [last_heard_at, unreachable]
@@ -2565,6 +2581,19 @@ components:
             data: { account_id: acct_01jbx2z8x6v4t2r0p8n6m4k2j0 }
         next_cursor: evt_01jbx4b2d4f6h8k0n2q4s6v8x0
         has_more: false
+    RunDiffProblem:
+      description: A Problem, with what the worker could still say about a branch it could not diff.
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          properties:
+            omitted:
+              type: array
+              description: Files over the worker's omission threshold (64 MiB) on the run's branch, at most 16.
+              items: { $ref: "#/components/schemas/OmittedFile" }
+            omitted_incomplete:
+              type: boolean
+              description: True when `omitted` may not be all of them.
     Problem:
       type: object
       required: [type, title, status]

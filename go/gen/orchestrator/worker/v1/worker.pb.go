@@ -4589,7 +4589,8 @@ type DiffReply struct {
 	Data []byte `protobuf:"bytes,4,opt,name=data,proto3" json:"data,omitempty"`
 	// On the last part only: the summary of the whole diff, as the end report
 	// has it (sha256 and bytes of the whole canonical diff, not only of what
-	// was sent), with head_commit the branch's commit now.
+	// was sent), with head_commit the branch's commit now. Beside an error from
+	// git it holds the commits and the omitted list and no sha256 (D-068.4).
 	Summary *v1.DiffSummary `protobuf:"bytes,5,opt,name=summary,proto3" json:"summary,omitempty"`
 	// On the last part only: the diff is longer than max_bytes, and only its
 	// start was sent.
