@@ -36,6 +36,14 @@ func NewTestFilesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessag
 	return o, o.ch
 }
 
+// NewTestContextOutbound is NewTestOutbound for a connection that negotiated
+// the context slot (D-069).
+func NewTestContextOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
+	o := newOutbound(n)
+	o.contextSlot = true
+	return o, o.ch
+}
+
 // NewTestUpdatesOutbound is NewTestOutbound for a connection that negotiated
 // update control (D-056).
 func NewTestUpdatesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {

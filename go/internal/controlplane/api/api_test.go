@@ -15,6 +15,8 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/api"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextslot"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
@@ -40,9 +42,15 @@ func (p probe) Ping(context.Context) error   { return p.err }
 func (p probe) Health(context.Context) error { return p.err }
 
 type envOptions struct {
-	db, ce       error    // database and context engine health
-	terminals    bool     // register the terminal routes
-	files        bool     // register the file browser routes
+	db, ce      error // database and context engine health
+	terminals   bool  // register the terminal routes
+	files       bool  // register the file browser routes
+	contextSlot bool  // register the context slot routes
+	contextCfg  contextslot.Config
+	// contextRecordErr makes the context slot's ledger events fail.
+	contextRecordErr error
+	// logTo receives the API's logs, down to debug; none without it.
+	logTo        io.Writer
 	updates      bool     // register the update control routes
 	usage        bool     // serve AI usage on the worker read model
 	runs         bool     // register the runs routes, over fake worker connections (runs_test.go)
@@ -58,6 +66,7 @@ type env struct {
 	workers *workers.Service
 	terms   *terminals.Service
 	files   *files.Service
+	context *contextslot.Service
 	updates *updates.Service
 	usage   *usage.Store
 	runs    *runs.Service
@@ -70,7 +79,11 @@ type env struct {
 
 func newEnv(t *testing.T, o envOptions) *env {
 	t.Helper()
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	logTo := o.logTo
+	if logTo == nil {
+		logTo = io.Discard
+	}
+	log := slog.New(slog.NewTextHandler(logTo, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	st := memory.New()
 	svc, err := workers.NewService(st, clock.Real{}, workers.Config{HeartbeatInterval: time.Second, SessionTimeout: 3 * time.Second}, log)
 	if err != nil {
@@ -100,6 +113,18 @@ func newEnv(t *testing.T, o envOptions) *env {
 		}, reg, 0, log)
 		d.Files = files.NewEndpoints(fileBrowser, log)
 	}
+	var contextSlots *contextslot.Service
+	if o.contextSlot {
+		record := svc.RecordWorkerEvent
+		if o.contextRecordErr != nil {
+			record = func(context.Context, string, events.Type, map[string]any) error { return o.contextRecordErr }
+		}
+		contextSlots = contextslot.New(func(ctx context.Context, workerID, accountID string) error {
+			_, err := svc.Get(ctx, workerID, accountID)
+			return err
+		}, record, reg, o.contextCfg, log)
+		d.ContextSlot = contextslot.NewEndpoints(contextSlots, log)
+	}
 	var updateControl *updates.Service
 	if o.updates {
 		updateControl = updates.New(func(ctx context.Context, workerID, accountID string) error {
@@ -124,7 +149,7 @@ func newEnv(t *testing.T, o envOptions) *env {
 	api.Routes(mux, d)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
-	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, updates: updateControl, usage: usageStore,
+	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, context: contextSlots, updates: updateControl, usage: usageStore,
 		runs: runsSvc, runConn: rc, reg: reg, conns: conns, accts: accts}
 }
 

@@ -314,6 +314,63 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/context": {
+        parameters: {
+            query: {
+                /** @description The project folder, absolute or starting with ~/. Checked as the file browser checks a path. */
+                directory: string;
+                /**
+                 * @description For addContextFile, the file's name as the browser has it; the worker
+                 *     cleans it and may number it, and the answer says what it became. For
+                 *     removeContextFile, a name in the slot, as the list shows it.
+                 */
+                name: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Give a project a file from the browser, in its .ro-context/ folder on the worker (D-069).
+         * @description The body is the raw file, not multipart, with its Content-Length. The
+         *     session, the origin, the owner and the feature are checked before any
+         *     of the body is read, and then the worker checks the folder, the name
+         *     and the room it has, so a refusal comes without the file being sent.
+         *     A refusal of a large body may therefore reach a browser as a closed
+         *     connection rather than a status.
+         *
+         *     The file is relayed and never stored, and its name is never logged or
+         *     recorded. The ledger records context.file_added with the bytes and the
+         *     sha256 only. A file is never overwritten: a second spec.pdf is
+         *     spec-2.pdf. At most 50 MiB a file, 200 MiB and 100 files a slot, and 1
+         *     GiB of the worker's disk left free, all first guesses. One upload per
+         *     worker, four per account and eight in all at once (409 busy). 30
+         *     seconds with no progress either way, or 10 minutes overall, ends an
+         *     upload (504).
+         *
+         *     A 504 may come after the worker was given the whole file, so the file
+         *     may be there: list the folder before adding it again, since a plain
+         *     retry would make a second copy. The slot is no security boundary: the
+         *     agent runs as the worker's user and can change or delete anything in
+         *     it.
+         */
+        post: operations["addContextFile"];
+        /**
+         * Remove a file from a project's .ro-context/ folder (D-069).
+         * @description A name in the slot, not a path; never its .gitignore. To list the slot,
+         *     use listFiles on <directory>/.ro-context, where 404 means an empty slot.
+         *     The ledger records context.file_removed with an empty payload.
+         */
+        delete: operations["removeContextFile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workers/{id}/update/check": {
         parameters: {
             query?: never;
@@ -1120,6 +1177,13 @@ export interface components {
              */
             file_browser?: boolean | null;
             /**
+             * @description Only on GET /api/v1/workers/{id}. Whether the worker's connection
+             *     takes files for a project's context slot (D-069, addContextFile and
+             *     removeContextFile): null while the worker is offline, false for a
+             *     worker that predates it.
+             */
+            context_slot?: boolean | null;
+            /**
              * @description On GET /api/v1/workers and GET /api/v1/workers/{id}, when usage is
              *     served (D-053). The worker's latest AI usage report, read by CodeBurn
              *     when it is installed there; null until the worker has sent one since
@@ -1465,6 +1529,18 @@ export interface components {
             sha256: string;
             /** @description The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary. */
             text: string | null;
+        };
+        ContextFile: {
+            /** @description Where the worker stored it: absolute, resolved. */
+            path: string;
+            /** @description From the project folder: .ro-context/<name>. */
+            relative_path: string;
+            /** @description The name it was stored under: cleaned, and numbered if the name was taken. */
+            name: string;
+            /** @description Its size in bytes. */
+            size: number;
+            /** @description The SHA-256, in lowercase hex, of the bytes the control plane sent. The worker hashed them as it wrote them and they matched; nothing read the file back, and an agent may change it at any time. */
+            sha256: string;
         };
         /**
          * @description What the worker's live connection offers for supervised runs (plan
@@ -2084,6 +2160,96 @@ export interface components {
         };
         /** @description The worker could not answer (its own 8-second deadline included), or its answer was malformed, had a part missing or out of order, had a sha256 that does not match its bytes, or was too large (more than 4 MiB of listing replies, more than 512 KiB of file, or more parts than an answer of that size needs) (code worker_error) */
         FilesWorkerError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The upload ended before all of the file arrived (code incomplete_body). Nothing was stored. */
+        ContextIncomplete: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker's user cannot write there (code permission_denied), or the Origin is not allowed */
+        ContextForbidden: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No such worker, another account's, or no such folder or file (code not_found) */
+        ContextNotFound: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection, or the worker reconnected during the upload), not_supported (the worker predates the context slot; update it), busy (another upload to this worker, the limits on uploads at once, or a connection not keeping up), confirm_sensitive (a sensitive name without allow_sensitive=1), slot_full (past the slot's cap). */
+        ContextConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No Content-Length (code length_required) */
+        ContextLengthRequired: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description Over 50 MiB (code too_large) */
+        ContextTooLarge: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: invalid_path (not absolute and not starting with ~/, over 4 KiB, not UTF-8 or with a control character), invalid_name (empty, over 1 KiB, not UTF-8 or with a control character, or nothing left once the worker cleaned it), outside_root (outside the projects folder and the workspace, belonging to a run, or a symlinked slot), not_a_directory. */
+        ContextUnprocessable: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description A hash mismatch, a malformed reply, or the worker could not store the file (code worker_error) */
+        ContextWorkerError: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description No progress for 30 seconds, or 10 minutes overall, or the connection ended after the commit (code worker_timeout). The file may have been stored: list the folder before adding it again. */
+        ContextTimeout: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description The worker's disk is too full (code no_space) */
+        ContextNoSpace: {
             headers: {
                 [name: string]: unknown;
             };
@@ -2717,6 +2883,90 @@ export interface operations {
             502: components["responses"]["FilesWorkerError"];
             503: components["responses"]["FilesStuck"];
             504: components["responses"]["FilesTimeout"];
+        };
+    };
+    addContextFile: {
+        parameters: {
+            query: {
+                /** @description The project folder, absolute or starting with ~/. Checked as the file browser checks a path. */
+                directory: string;
+                /**
+                 * @description For addContextFile, the file's name as the browser has it; the worker
+                 *     cleans it and may number it, and the answer says what it became. For
+                 *     removeContextFile, a name in the slot, as the list shows it.
+                 */
+                name: string;
+                /** @description 1 when the owner confirmed adding a file with a sensitive name. */
+                allow_sensitive?: "1";
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "*/*": string;
+            };
+        };
+        responses: {
+            /** @description The worker has stored the file */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContextFile"];
+                };
+            };
+            400: components["responses"]["ContextIncomplete"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ContextForbidden"];
+            404: components["responses"]["ContextNotFound"];
+            409: components["responses"]["ContextConflict"];
+            411: components["responses"]["ContextLengthRequired"];
+            413: components["responses"]["ContextTooLarge"];
+            422: components["responses"]["ContextUnprocessable"];
+            502: components["responses"]["ContextWorkerError"];
+            504: components["responses"]["ContextTimeout"];
+            507: components["responses"]["ContextNoSpace"];
+        };
+    };
+    removeContextFile: {
+        parameters: {
+            query: {
+                /** @description The project folder, absolute or starting with ~/. Checked as the file browser checks a path. */
+                directory: string;
+                /**
+                 * @description For addContextFile, the file's name as the browser has it; the worker
+                 *     cleans it and may number it, and the answer says what it became. For
+                 *     removeContextFile, a name in the slot, as the list shows it.
+                 */
+                name: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ContextForbidden"];
+            404: components["responses"]["ContextNotFound"];
+            409: components["responses"]["ContextConflict"];
+            422: components["responses"]["ContextUnprocessable"];
+            502: components["responses"]["ContextWorkerError"];
+            504: components["responses"]["ContextTimeout"];
         };
     };
     checkWorkerUpdate: {

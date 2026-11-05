@@ -406,6 +406,48 @@ describe("file browser (D-047)", () => {
   });
 });
 
+describe("context slot (D-069)", () => {
+  it("builds the upload's URL, with the folder and name encoded and the base included", () => {
+    const client = createApiClient({ baseUrl: "https://ro.example/", fetch: globalThis.fetch });
+    expect(
+      client.contextUploadUrl("worker_a/b", { directory: "~/projects/my web&co", name: "a b&c.pdf" }),
+    ).toBe(
+      "https://ro.example/api/v1/workers/worker_a%2Fb/context?directory=%7E%2Fprojects%2Fmy+web%26co&name=a+b%26c.pdf",
+    );
+    expect(
+      client.contextUploadUrl("worker_x", { directory: "/srv", name: ".env", allowSensitive: true }),
+    ).toBe("https://ro.example/api/v1/workers/worker_x/context?directory=%2Fsrv&name=.env&allow_sensitive=1");
+    expect(
+      client.contextUploadUrl("worker_x", { directory: "/srv", name: ".env", allowSensitive: false }),
+    ).toBe("https://ro.example/api/v1/workers/worker_x/context?directory=%2Fsrv&name=.env");
+  });
+
+  it("removes a file, and exposes the problem code of a refusal", async () => {
+    const seen: { url: string; method: string | undefined }[] = [];
+    const ok: typeof fetch = async (input, init) => {
+      seen.push({ url: String(input), method: init?.method });
+      return new Response(null, { status: 204 });
+    };
+    await expect(
+      createApiClient({ baseUrl: "", fetch: ok }).removeContextFile("worker_x", {
+        directory: "/srv",
+        name: "a b.pdf",
+      }),
+    ).resolves.toBeUndefined();
+    expect(seen).toEqual([
+      { url: "/api/v1/workers/worker_x/context?directory=%2Fsrv&name=a+b.pdf", method: "DELETE" },
+    ]);
+
+    const problem = { type: "about:blank", title: "Not Found", status: 404, code: "not_found" };
+    const { f } = fakeFetch(404, problem, "application/problem+json");
+    const err = await createApiClient({ baseUrl: "", fetch: f })
+      .removeContextFile("worker_x", { directory: "/srv", name: "gone.pdf" })
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(ApiError);
+    expect((err as ApiError).problem?.code).toBe("not_found");
+  });
+});
+
 describe("update control (D-056)", () => {
   const info = {
     supported: true,

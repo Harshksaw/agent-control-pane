@@ -444,6 +444,13 @@ func (s *Service) RecordWorkerControl(ctx context.Context, workerID, accountID, 
 	for k, v := range extra {
 		payload[k] = v
 	}
+	return s.RecordWorkerEvent(ctx, workerID, typ, payload)
+}
+
+// RecordWorkerEvent appends the ledger event typ about a worker with exactly
+// this payload, for an event that records no more than that it happened, such
+// as context.file_added (D-069).
+func (s *Service) RecordWorkerEvent(ctx context.Context, workerID string, typ events.Type, payload map[string]any) error {
 	now := s.clock.Now()
 	err := s.store.InTx(ctx, func(tx store.Tx) error {
 		return tx.AppendEvents(ctx, events.New(typ, events.SubjectWorker, workerID, now, payload))

@@ -434,7 +434,7 @@ One PR each, in this order. Builder and challenger as D-037.
       sweep, messages for an unknown request id, a full `out` queue with replies
       still delivered, and no reply without the feature. Git stays clean with a slot
       present (`git status --porcelain` empty).
-- [ ] C3 Control plane and API: the relay with its window, the routes, limits,
+- [x] C3 Control plane and API: the relay with its window, the routes, limits,
       deadlines, the two ledger events, `context_slot` on `Worker`, OpenAPI,
       `@ro/api-client`. Handler tests: ownership (404), the body unread when
       refused, each row of §4.4, feature gating as `updates_test.go` does, a `ConnID`

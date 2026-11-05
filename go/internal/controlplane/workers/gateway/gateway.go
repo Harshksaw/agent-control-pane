@@ -140,6 +140,18 @@ type FilesHandler interface {
 	ConnGone(ctx context.Context, conn ConnID)
 }
 
+// ContextHandler receives a worker's context slot replies (D-069). The gateway
+// calls it only for the worker's current connection, and only when that
+// connection negotiated context_slot. Called from the connection's read loop;
+// it must not block.
+type ContextHandler interface {
+	// FromWorker takes a reply that arrived on connection conn.
+	FromWorker(ctx context.Context, conn ConnID, workerID string, reply *workerv1.ContextReply)
+	// ConnGone runs once for a connection that negotiated context_slot, when
+	// a newer connection retires it or, failing that, when it ends.
+	ConnGone(ctx context.Context, conn ConnID)
+}
+
 // DiffsHandler receives a worker's run diff parts (plan task A10). The
 // gateway calls it only for the worker's current connection, and only when
 // that connection negotiated managed_runs and run_diffs. Called from the
@@ -189,6 +201,7 @@ type Handler struct {
 	sessions       SessionHandler
 	executions     ExecutionHandler
 	files          FilesHandler
+	contextSlot    ContextHandler
 	diffs          DiffsHandler
 	updates        UpdatesHandler
 	usage          UsageHandler
@@ -209,6 +222,15 @@ func New(svc *workers.Service, reg *Registry, sessions SessionHandler, sessionTi
 // h serves any connection.
 func (h *Handler) WithFiles(f FilesHandler) *Handler {
 	h.files = f
+	return h
+}
+
+// WithContextSlot makes h relay context slot uploads (D-069): its welcome lists
+// context_slot, and context replies from a worker that listed it too go to c.
+// A worker that did not list it is sent no ContextRequest, and ignores the
+// feature it does not know. Call it before h serves any connection.
+func (h *Handler) WithContextSlot(c ContextHandler) *Handler {
+	h.contextSlot = c
 	return h
 }
 
@@ -370,6 +392,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.parallel = h.sessions != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureParallelTerminals)
 	out.maxTerminals = hello.GetCapabilities().GetMaxTerminalSessions()
 	out.files = h.files != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureFileBrowser)
+	out.contextSlot = h.contextSlot != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureContextSlot)
 	out.updates = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUpdateControl)
 	// The auto-update switch rides on update control (D-057).
 	out.autoUpdateSetting = out.updates && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureAutoUpdateSetting)
@@ -414,6 +437,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.files != nil {
 		features = append(features, workerws.FeatureFileBrowser)
+	}
+	if h.contextSlot != nil {
+		features = append(features, workerws.FeatureContextSlot)
 	}
 	if h.updates != nil {
 		features = append(features, workerws.FeatureUpdateControl, workerws.FeatureAutoUpdateSetting, workerws.FeatureWorkerRestart)
@@ -470,6 +496,16 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		h.files.ConnGone(goneCtx, out.id)
 	})
 
+	// The context slot hears this connection go once, like the file browser.
+	contextGone := sync.OnceFunc(func() {
+		if h.contextSlot == nil || !out.contextSlot {
+			return
+		}
+		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		h.contextSlot.ConnGone(goneCtx, out.id)
+	})
+
 	// Run diffs hear this connection go once, like the file browser.
 	diffsGone := sync.OnceFunc(func() {
 		if h.diffs == nil || !out.runDiffs {
@@ -501,6 +537,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 			// the close handshake, which waits seconds for a worker that
 			// stopped reading.
 			filesGone()
+			contextGone()
 			diffsGone()
 			updatesGone()
 			log.Info("worker connection replaced by a newer one; closing")
@@ -542,6 +579,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 		}
 	})
 	filesGone()
+	contextGone()
 	diffsGone()
 	updatesGone()
 	h.closeSession(log, welcome.SessionID, reason)
@@ -644,6 +682,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.files.FromWorker(ctx, out.id, workerID, b.FilesReply) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_ContextReply:
+			wd.Kick()
+			if h.contextSlot == nil || !out.contextSlot {
+				log.Debug("ignoring a context slot reply on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.contextSlot.FromWorker(ctx, out.id, workerID, b.ContextReply) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_DiffReply:
