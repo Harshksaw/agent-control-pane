@@ -1791,6 +1791,19 @@ The challenge of #164 proved one 1.2 GiB file, or a swap of two 600 MiB files, l
 **Rules out:** an agent making its branch unviewable with one large commit; a list that is silently cut.
 **Left open:** `IdleRead` also measures the worker's queue, so a terminal flood can end a healthy diff at 15 s.
 
+## D-068.4 · 2026-11-04 · A diff fails closed: nothing is left out of a patch (A10 follow-up, #166; replaces D-068.3's exclusion)
+
+The owner's choice, 4 Nov, on the challenge of #166. That challenge proved that leaving a huge file out of the patch with an exclude pathspec can hide what lies beside it: a file `src` replacing `src/` removed the whole folder with `omitted_incomplete` false, and a huge file replaced by a symlink hid the symlink. No threshold makes git's memory safe either: a rename pair of deltas costs three blobs, and rename detection alone can run out with no file near any threshold.
+
+**The patch is always git's own bytes for the two commits.** Nothing filters it, so the same commits give the same bytes whatever the load, and no threshold reaches a recorded sha256.
+**A branch too large for its git has no diff.** `git.Diff` returns an error, no sha256 is claimed, and `GET /runs/{id}/diff` answers 502 `worker_error`.
+**The list outlives the patch.** It runs first and reads no blob, so the end report and the 502 (`RunDiffProblem`, additive) still name the files over 64 MiB. It is information: a cut listing says so and changes nothing else. It now covers every changed file with a blob over the threshold, symlink entries included, with `OmittedFile.modified` for a path on both sides (M or T); a change of mode alone reads no blob and is not listed.
+**The run UI must treat a run without a diff as not reviewed.** No gate exists today: approvals (A7) are for tool calls, and the completion review (roadmap §8 step 9) is not built. That review must offer no way to accept a run without a diff.
+**Rules out:** any filtered patch; a list that is silently wrong.
+**Accepts:** an agent can make its own run unreviewable with one large commit. It gains nothing by it: the run shows no diff and says why. Also: a legitimate run holding a huge file cannot be reviewed through the dashboard, only with git on the worker.
+**Rules back in, later, only with real runs hitting this:** synthesized trees, with their own decision. Those would change recorded sha256s for runs that hit the threshold.
+**Left open:** `IdleRead` also measures the worker's queue (D-068.3).
+
 ## D-069 · 2026-11-03 · A context slot: the owner can give an agent a file from the workspace (amends D-047)
 
 Asked for by the owner on 3 Nov: a place to upload a PDF or any other file so an
