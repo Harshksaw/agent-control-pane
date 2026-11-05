@@ -278,6 +278,7 @@ func (e Execution) sameEnd(r EndReport) bool {
 	return d.BaseCommit == o.BaseCommit && d.HeadCommit == o.HeadCommit &&
 		d.FilesChanged == o.FilesChanged && d.LinesAdded == o.LinesAdded &&
 		d.LinesDeleted == o.LinesDeleted && d.Bytes == o.Bytes && d.SHA256 == o.SHA256 &&
+		d.OmittedIncomplete == o.OmittedIncomplete &&
 		slices.EqualFunc(d.Omitted, o.Omitted, func(a, b OmittedFile) bool {
 			return a == b
 		})

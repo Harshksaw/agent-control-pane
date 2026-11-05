@@ -315,6 +315,32 @@ func TestRecoveryEndReport(t *testing.T) {
 	}
 }
 
+// A re-sent end must carry the same list: its files and whether it was whole.
+func TestAnEndWithAnotherOmittedListIsNoRepeat(t *testing.T) {
+	file := OmittedFile{Path: "big.bin", Bytes: 9, Added: true}
+	end := EndReport{Outcome: OutcomeSucceeded, StopReason: StopCompleted, Termination: TerminationVerified,
+		Diff: &DiffSummary{BaseCommit: "b1", Omitted: []OmittedFile{file}, OmittedIncomplete: true}}
+	running := execIn(t, StateRunning)
+	ended, err := running.Apply(running.WorkerID, inst1, end, t0.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ended.RepeatsEnd(ended.WorkerID, inst1, end) {
+		t.Fatal("the same end is not a repeat")
+	}
+	for name, d := range map[string]*DiffSummary{
+		"another file": {BaseCommit: "b1", Omitted: []OmittedFile{{Path: "other", Bytes: 9, Added: true}}, OmittedIncomplete: true},
+		"modified":     {BaseCommit: "b1", Omitted: []OmittedFile{{Path: "big.bin", Bytes: 9, Modified: true}}, OmittedIncomplete: true},
+		"whole":        {BaseCommit: "b1", Omitted: []OmittedFile{file}},
+	} {
+		other := end
+		other.Diff = d
+		if ended.RepeatsEnd(ended.WorkerID, inst1, other) {
+			t.Errorf("%s: taken for a repeat", name)
+		}
+	}
+}
+
 // D-064: an end identical to the stored one, from any instance of the
 // worker (the accepting one after a lost ack, the recovering one again, or
 // a later restart relaying it), changes nothing and is not refused. A

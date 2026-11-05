@@ -92,17 +92,21 @@ type DiffSummary struct {
 	LinesDeleted int
 	Bytes        int64
 	SHA256       string // hex
-	// Omitted lists the added or deleted files over the worker's blob
-	// threshold (64 MiB), git never sends (D-068.1): the diff marks each
-	// one binary, and this says which files those were and how large.
+	// Omitted lists the changed files with a blob over the worker's
+	// threshold (64 MiB, D-068.1): the diff marks each one binary, and this
+	// says which files those were and how large. Set even when git could not
+	// write the diff, with no sha256 (D-068.4).
 	Omitted []OmittedFile `json:"omitted,omitempty"`
+	// OmittedIncomplete says Omitted may not be all of them.
+	OmittedIncomplete bool `json:"omitted_incomplete,omitempty"`
 }
 
 // OmittedFile is one file a diff summary lists as omitted.
 type OmittedFile struct {
-	Path  string `json:"path"`
-	Bytes int64  `json:"bytes"`
-	Added bool   `json:"added"`
+	Path     string `json:"path"`
+	Bytes    int64  `json:"bytes"`
+	Added    bool   `json:"added"`
+	Modified bool   `json:"modified,omitempty"`
 }
 
 // EndReport is what a worker reports when an execution ends.

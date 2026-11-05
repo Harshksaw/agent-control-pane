@@ -345,14 +345,15 @@ func openFence(text string) string {
 // failed (its clone is kept, named by Worktree) leaves the branch where it
 // was: the summary then holds the base alone and claims nothing about the
 // branch. A summary that fails still names the head when it resolves, with
-// no sha256, so the control plane shows the diff as unrecorded.
+// no sha256 and whatever list it reached, so the control plane shows a diff of
+// that head as unrecorded and of any other as changed.
 func (e *Executor) summarize(x *execution, end *EndReport) {
 	if end.Branch == "" || end.BaseCommit == "" {
 		return
 	}
 	rec := x.record()
 	if rec.Dispatch.Isolation == IsolationRunUser && end.Worktree != "" {
-		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit, OmittedIncomplete: true}
 		return
 	}
 	// Bounded: the wait for one of the worker's diff slots included, so a
@@ -363,7 +364,9 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 	s, err := git.Summarize(ctx, repo, end.BaseCommit, end.Branch)
 	if err != nil {
 		e.log.Warn("cannot summarize an execution's diff", "execution_id", x.id, "err", err)
-		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit}
+		// No sha256: nothing is claimed about the diff. The list, if git got
+		// that far, says what may have cost it (D-068.4).
+		end.Diff = &DiffSummary{BaseCommit: end.BaseCommit, OmittedFiles: s.Omitted, OmittedIncomplete: s.OmittedIncomplete}
 		hctx, hcancel := context.WithTimeout(context.Background(), headTimeout)
 		defer hcancel()
 		if head, herr := git.Head(hctx, repo, end.Branch); herr == nil {
@@ -374,7 +377,7 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 	end.Diff = &DiffSummary{
 		BaseCommit: s.BaseCommit, HeadCommit: s.HeadCommit, FilesChanged: s.FilesChanged,
 		LinesAdded: s.LinesAdded, LinesDeleted: s.LinesDeleted, Bytes: s.Bytes, SHA256: s.SHA256,
-		OmittedFiles: s.Omitted,
+		OmittedFiles: s.Omitted, OmittedIncomplete: s.OmittedIncomplete,
 	}
 }
 

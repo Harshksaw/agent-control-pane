@@ -486,14 +486,15 @@ func scanApproval(row pgx.CollectableRow) (approval.Request, error) {
 // diffSummaryJSON is the storage shape of execution.DiffSummary, kept here
 // so the domain type carries no persistence concerns.
 type diffSummaryJSON struct {
-	BaseCommit   string                  `json:"base_commit"`
-	HeadCommit   string                  `json:"head_commit"`
-	FilesChanged int                     `json:"files_changed"`
-	LinesAdded   int                     `json:"lines_added"`
-	LinesDeleted int                     `json:"lines_deleted"`
-	Bytes        int64                   `json:"bytes"`
-	SHA256       string                  `json:"sha256"`
-	Omitted      []execution.OmittedFile `json:"omitted,omitempty"`
+	BaseCommit        string                  `json:"base_commit"`
+	HeadCommit        string                  `json:"head_commit"`
+	FilesChanged      int                     `json:"files_changed"`
+	LinesAdded        int                     `json:"lines_added"`
+	LinesDeleted      int                     `json:"lines_deleted"`
+	Bytes             int64                   `json:"bytes"`
+	SHA256            string                  `json:"sha256"`
+	Omitted           []execution.OmittedFile `json:"omitted,omitempty"`
+	OmittedIncomplete bool                    `json:"omitted_incomplete,omitempty"`
 }
 
 func diffJSON(d *execution.DiffSummary) ([]byte, error) {
