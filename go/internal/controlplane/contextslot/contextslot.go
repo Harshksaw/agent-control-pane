@@ -49,7 +49,7 @@ var (
 	// ErrInvalidPath is the file browser's: a directory is checked as its
 	// paths are.
 	ErrInvalidPath      = files.ErrInvalidPath
-	ErrInvalidName      = errors.New("the name must be 1 KiB at most, and UTF-8 without control characters")
+	ErrInvalidName      = errors.New("that name cannot be used")
 	ErrOutsideRoot      = errors.New("the folder is outside the projects folder and the workspace, belongs to a run, or its context folder is not a real folder")
 	ErrNotADirectory    = errors.New("that is not a folder")
 	ErrPathNotFound     = errors.New("no such file or folder")
@@ -312,7 +312,7 @@ func checkTarget(directory, name string) error {
 		return err
 	}
 	if name == "" || len(name) > maxNameBytes || !utf8.ValidString(name) || strings.ContainsFunc(name, unicode.IsControl) {
-		return ErrInvalidName
+		return fmt.Errorf("%w: it must be 1 KiB at most, and UTF-8 without control characters", ErrInvalidName)
 	}
 	return nil
 }
