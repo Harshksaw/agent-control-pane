@@ -12,6 +12,7 @@ import (
 
 	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/git"
 )
 
 func TestEndReportTranslation(t *testing.T) {
@@ -147,5 +148,15 @@ func TestDispatchTranslation(t *testing.T) {
 	m.Limits.WallClockMs = 1 << 63
 	if d, _ := fromDispatch(m); d.Limits.Duration <= 0 {
 		t.Fatalf("a huge wall clock overflowed to %s", d.Limits.Duration)
+	}
+}
+
+// The list's flags go over the wire as they are.
+func TestDiffSummaryCarriesTheList(t *testing.T) {
+	m := DiffSummary(executor.DiffSummary{BaseCommit: "b", OmittedIncomplete: true,
+		OmittedFiles: []git.OmittedFile{{Path: "re.bin", Bytes: 9, Modified: true}, {Path: "new.bin", Bytes: 8, Added: true}}}, "ro/x")
+	o := m.GetOmitted()
+	if !m.GetOmittedIncomplete() || len(o) != 2 || !o[0].GetModified() || o[0].GetAdded() || !o[1].GetAdded() || o[1].GetModified() {
+		t.Fatalf("summary = %v", m)
 	}
 }

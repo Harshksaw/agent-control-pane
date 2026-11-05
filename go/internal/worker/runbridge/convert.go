@@ -257,7 +257,7 @@ func DiffSummary(d executor.DiffSummary, branch string) *executionv1.DiffSummary
 		BaseCommit: clean(d.BaseCommit, maxTitle), HeadCommit: clean(d.HeadCommit, maxTitle), Branch: clean(branch, maxTitle),
 		FilesChanged: uint32(min(max(d.FilesChanged, 0), 1<<31)), LinesAdded: uint64(max(d.LinesAdded, 0)),
 		LinesDeleted: uint64(max(d.LinesDeleted, 0)), Bytes: uint64(max(d.Bytes, 0)), Sha256: clean(d.SHA256, maxTitle),
-		Omitted: omittedFiles(d, 16),
+		Omitted: omittedFiles(d, 16), OmittedIncomplete: d.OmittedIncomplete,
 	}
 }
 
@@ -271,9 +271,10 @@ func omittedFiles(d executor.DiffSummary, limit int) []*executionv1.OmittedFile 
 			break
 		}
 		kept = append(kept, &executionv1.OmittedFile{
-			Path:  clean(o.Path, 768),
-			Bytes: uint64(max(o.Bytes, 0)),
-			Added: o.Added,
+			Path:     clean(o.Path, 768),
+			Bytes:    uint64(max(o.Bytes, 0)),
+			Added:    o.Added,
+			Modified: o.Modified,
 		})
 	}
 	if len(kept) == 0 {

@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
+	executionv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/execution/v1"
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/workers/gateway"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
@@ -63,7 +65,9 @@ const (
 	// rewrote it): these bytes are not what the run recorded.
 	DiffChanged DiffCheck = "changed"
 	// DiffUnrecorded: the end report recorded no sha256 (the worker could
-	// not summarize the branch then), so there is nothing to compare.
+	// not summarize the branch then), so there is nothing to compare the bytes
+	// with. A head it did record still has to match, or the diff is
+	// DiffChanged.
 	DiffUnrecorded DiffCheck = "unrecorded"
 )
 
@@ -114,14 +118,16 @@ type DiffConfig struct {
 	MaxInFlight int
 	// MaxPerAccount bounds one account's diffs at once, across its
 	// workers. Default 2: with the default cap and budget, one account
-	// can never hold more than about two thirds of the budget.
+	// can never hold more than about 42% of the budget.
 	MaxPerAccount int
 	// AccountShare bounds the bytes one account's calls hold of the
 	// budget: an account may hold its share whatever anyone asked, and
 	// may hold more only while no other account holds any, and never so
 	// much that another account's share would not fit. So a second account
 	// always has room for its share, however the first got there (the
-	// third challenge of #159, the challenge of #161). Default Budget/3,
+	// third challenge of #159, the challenge of #161). Past a second account
+	// this promises nothing: three accounts can fill the budget and refuse a
+	// fourth, at the defaults. Default Budget/3,
 	// which covers one full-cap diff plus its slack.
 	AccountShare int64
 	// Budget bounds the bytes all diffs in flight may hold at once, from
@@ -176,42 +182,45 @@ func (d *Diffs) initialReserve(recorded int64) int64 {
 
 // growLocked reserves room for need bytes of data in c and one part more,
 // and reports whether the budget and c's account had room. It doubles the
-// reservation, up to the cap and its slack, when that fits, and takes just
-// what is needed when only that does.
+// reservation, up to the cap and its slack, or takes all the room there is if
+// less, so a diff near the budget's edge does not grow, and copy, part by part.
 func (d *Diffs) growLocked(c *diffCall, need int) bool {
 	exact := int64(need) + workerws.MaxFilesPartBytes
 	if exact <= c.reserved {
 		return true
 	}
-	for _, want := range []int64{min(max(exact, 2*c.reserved), int64(c.maxBytes)+diffSlack), exact} {
-		if !d.canHoldLocked(c.accountID, d.accountBytes[c.accountID]-c.reserved+want) || d.used-c.reserved+want > d.cfg.Budget {
-			continue
-		}
-		d.used += want - c.reserved
-		d.accountBytes[c.accountID] += want - c.reserved
-		c.reserved = want
-		return true
+	want := min(max(exact, 2*c.reserved), int64(c.maxBytes)+diffSlack)
+	others := d.accountBytes[c.accountID] - c.reserved
+	want = min(want, d.cfg.Budget-(d.used-c.reserved), d.mostHeldLocked(c.accountID)-others)
+	if want < exact {
+		return false
 	}
-	return false
+	d.used += want - c.reserved
+	d.accountBytes[c.accountID] += want - c.reserved
+	c.reserved = want
+	return true
+}
+
+// mostHeldLocked is the most an account's calls may hold now: canHoldLocked's
+// limit. The global budget is checked apart.
+func (d *Diffs) mostHeldLocked(accountID string) int64 {
+	for id, held := range d.accountBytes {
+		if id != accountID && held > 0 {
+			return d.cfg.AccountShare
+		}
+	}
+	return max(d.cfg.AccountShare, d.cfg.Budget-d.cfg.AccountShare)
 }
 
 // canHoldLocked says whether an account whose calls would hold total
 // bytes may: within its share always; beyond it only while every other
 // account holds none of the budget and a share would still fit beside it,
-// so a newcomer's share is never starved, even with no queue to wait in
+// so a second account's share is never starved, even with no queue to wait in
 // (the third challenge of #159, the challenge of #161). This holds while
 // AccountShare is at most half the budget, as its default is. The global
 // budget is checked apart.
 func (d *Diffs) canHoldLocked(accountID string, total int64) bool {
-	if total <= d.cfg.AccountShare {
-		return true
-	}
-	for id, held := range d.accountBytes {
-		if id != accountID && held > 0 {
-			return false
-		}
-	}
-	return total <= d.cfg.Budget-d.cfg.AccountShare
+	return total <= d.mostHeldLocked(accountID)
 }
 
 type diffCall struct {
@@ -404,17 +413,9 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 		Summary: execution.DiffSummary{
 			BaseCommit: s.GetBaseCommit(), HeadCommit: s.GetHeadCommit(), FilesChanged: int(s.GetFilesChanged()),
 			LinesAdded: int(min(s.GetLinesAdded(), 1<<31)), LinesDeleted: int(min(s.GetLinesDeleted(), 1<<31)),
-			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(),
+			Bytes: int64(min(s.GetBytes(), 1<<62)), SHA256: s.GetSha256(), OmittedIncomplete: s.GetOmittedIncomplete(),
+			Omitted: omittedOf(s),
 		},
-	}
-	for _, o := range s.GetOmitted() {
-		p := o.GetPath()
-		if len(p) > 1024 {
-			p = p[:1024]
-		}
-		out.Summary.Omitted = append(out.Summary.Omitted, execution.OmittedFile{
-			Path: p, Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(),
-		})
 	}
 	sum := sha256.Sum256(data)
 	switch {
@@ -426,6 +427,10 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 		return Diff{}, fmt.Errorf("%w: the diff is against %s, not the run's base %s", ErrDiffBadReply, out.Summary.BaseCommit, recorded.BaseCommit)
 	}
 	switch {
+	case recorded.HeadCommit != "" && recorded.HeadCommit != out.Summary.HeadCommit:
+		// Before the sha256: a run that recorded none is no way to move a branch
+		// past its review.
+		out.Check = DiffChanged
 	case recorded.SHA256 == "":
 		out.Check = DiffUnrecorded
 	case recorded.SHA256 == out.Summary.SHA256 && recorded.HeadCommit == out.Summary.HeadCommit:
@@ -449,7 +454,7 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 		return
 	}
 	if e := reply.GetError(); e != nil {
-		d.finishLocked(c, diffWorkerError(e))
+		d.finishLocked(c, diffWorkerError(e, reply.GetSummary()))
 		return
 	}
 	if reply.GetPart() != c.parts {
@@ -472,9 +477,10 @@ func (d *Diffs) FromWorker(_ context.Context, conn gateway.ConnID, workerID stri
 			return
 		}
 		// To what is reserved and no further, leaving the one part the
-		// reservation counts on, so the budget covers what is allocated, never
-		// past the cap. The old buffer outlives this copy only under d.mu, so
-		// at most one such copy is on top of the budget at a time.
+		// reservation counts on, so the budget covers the live bytes, never
+		// past the cap. Old buffers wait for the garbage collector, so the heap
+		// can run well past the budget for a while: it bounds what is held, not
+		// what has been allocated.
 		grown := make([]byte, len(c.data), min(c.reserved-workerws.MaxFilesPartBytes, int64(c.maxBytes)))
 		copy(grown, c.data)
 		c.data = grown
@@ -544,9 +550,58 @@ func (d *Diffs) forget(id string) {
 	}
 }
 
+// DiffFailure is ErrDiffFailed when the worker could still say which huge files
+// the branch holds: git could not write the diff, so nothing is shown, and this
+// is what may have cost it (D-068.4).
+type DiffFailure struct {
+	err               error
+	Omitted           []execution.OmittedFile
+	OmittedIncomplete bool
+}
+
+func (f *DiffFailure) Error() string { return f.err.Error() }
+func (f *DiffFailure) Unwrap() error { return f.err }
+
+// omittedOf is a worker's omitted list, bounded and cleaned here too: a worker
+// sends at most 16 entries with clean paths, but this is where its word enters
+// the store and the API, and jsonb refuses a NUL.
+func omittedOf(s *executionv1.DiffSummary) []execution.OmittedFile {
+	var out []execution.OmittedFile
+	for _, o := range s.GetOmitted() {
+		if len(out) == maxOmittedFiles {
+			break
+		}
+		out = append(out, execution.OmittedFile{
+			Path: omittedPath(o.GetPath()), Bytes: int64(min(o.GetBytes(), 1<<62)), Added: o.GetAdded(), Modified: o.GetModified(),
+		})
+	}
+	return out
+}
+
+// omittedPath makes a worker's path safe to store and show: control characters
+// and bidirectional controls become U+FFFD, and it is cut at 1024 bytes on a
+// rune boundary.
+func omittedPath(p string) string {
+	p = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			return utf8.RuneError
+		}
+		return r
+	}, strings.ToValidUTF8(p, string(utf8.RuneError)))
+	if len(p) > 1024 {
+		p = strings.ToValidUTF8(p[:1024], "")
+	}
+	return p
+}
+
+// maxOmittedFiles is the most omitted files kept from a worker: the store
+// refuses more, and a worker sends at most 16.
+const maxOmittedFiles = 32
+
 // diffWorkerError turns the worker's refusal into one of the errors above,
-// with its detail, shortened and without control characters.
-func diffWorkerError(e *workerv1.DiffError) error {
+// with its detail, shortened and without control characters. summary is what
+// came with it, if anything.
+func diffWorkerError(e *workerv1.DiffError, summary *executionv1.DiffSummary) error {
 	var base error
 	switch e.GetCode() {
 	case workerv1.DiffError_CODE_UNKNOWN_EXECUTION, workerv1.DiffError_CODE_NO_BRANCH:
@@ -567,10 +622,14 @@ func diffWorkerError(e *workerv1.DiffError) error {
 	if r := []rune(detail); len(r) > 300 {
 		detail = string(r[:300]) + "…"
 	}
-	if detail == "" {
-		return base
+	err := base
+	if detail != "" {
+		err = fmt.Errorf("%w: %s", base, detail)
 	}
-	return fmt.Errorf("%w: %s", base, detail)
+	if errors.Is(base, ErrDiffFailed) && (len(summary.GetOmitted()) > 0 || summary.GetOmittedIncomplete()) {
+		return &DiffFailure{err: err, Omitted: omittedOf(summary), OmittedIncomplete: summary.GetOmittedIncomplete()}
+	}
+	return err
 }
 
 // diffErrorCode names err for logs, without its detail, which may name

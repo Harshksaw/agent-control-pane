@@ -76,9 +76,9 @@ func TestForgetReleasesAnEndedExecution(t *testing.T) {
 	if err := h.ex.Forget(d.ExecutionID); err != nil {
 		t.Fatal(err)
 	}
-	if held := h.ex.Held(); len(held) != 0 {
-		t.Fatalf("held after it was forgotten: %+v", held)
-	}
+	// At once if it had finished; if its end report had only just gone, finish
+	// forgets it moments later.
+	waitFor(t, func() bool { return len(h.ex.Held()) == 0 })
 	// The containment is released in the background.
 	waitFor(t, func() bool { r, _ := h.ex.Record(d.ExecutionID); return r.Released })
 	rec, _ := h.ex.Record(d.ExecutionID)
