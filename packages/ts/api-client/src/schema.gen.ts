@@ -2239,7 +2239,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description No progress for 30 seconds, or 10 minutes overall, or the connection ended after the commit (code worker_timeout). The file may have been stored: list the folder before adding it again. */
+        /** @description No progress for 30 seconds, or 10 minutes overall, or the connection ended after the commit or after a removal was sent (code worker_timeout). The file may have been stored, or removed: list the folder before trying again. */
         ContextTimeout: {
             headers: {
                 [name: string]: unknown;

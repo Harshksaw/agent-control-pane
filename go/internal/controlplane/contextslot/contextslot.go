@@ -20,6 +20,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -97,7 +98,9 @@ const (
 	// gives way.
 	DefaultQueueWait = 5 * time.Second
 
-	queueRetry    = 20 * time.Millisecond
+	queueRetry = 20 * time.Millisecond
+	// slotDir is the slot's folder in a project (spec §4.1).
+	slotDir       = ".ro-context"
 	maxNameBytes  = 1 << 10
 	maxStoredPath = 8 << 10
 	recordTimeout = 5 * time.Second
@@ -650,6 +653,9 @@ func (s *Service) ConnGone(_ context.Context, conn gateway.ConnID) {
 		}
 		if c.committed {
 			s.finishLocked(c, fmt.Errorf("%w: the connection ended", ErrTimeout))
+		} else if !c.upload {
+			// A removal is one message: it may have been carried out.
+			s.finishLocked(c, fmt.Errorf("%w: the connection ended; the file may already be gone", ErrTimeout))
 		} else {
 			s.finishLocked(c, ErrWorkerOffline)
 		}
@@ -689,24 +695,42 @@ func (s *Service) recordEvent(ctx context.Context, id, workerID string, typ even
 	}
 }
 
+// storedName says whether name is one a worker's cleaning can give (spec §4.3):
+// letters, digits, their marks, ".", "_", "-" and space, with no leading dot or
+// space. The name goes into a terminal on a click, so nothing else gets through.
+func storedName(name string) bool {
+	if name == "" || len(name) > maxNameBytes || !utf8.ValidString(name) || name[0] == '.' || name[0] == ' ' {
+		return false
+	}
+	return !strings.ContainsFunc(name, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsMark(r) && r != '.' && r != '_' && r != '-' && r != ' '
+	})
+}
+
+// storedPath says whether p is an absolute, clean path to name in a slot. The
+// project's resolved folder is the worker's to know, so the rest is its word.
+func storedPath(p, name string) bool {
+	return len(p) <= maxStoredPath && path.IsAbs(p) && path.Clean(p) == p && utf8.ValidString(p) &&
+		strings.HasSuffix(p, "/"+slotDir+"/"+name) && !strings.ContainsFunc(p, unicode.IsControl)
+}
+
 // checkStored checks the worker's stored against what was sent. The size and
 // the hash must be what the control plane sent, so that the ledger's come from
-// the control plane's own count, not from the worker's word. The name goes into
-// a terminal on a click, so a worker that does not clean its names fails here.
+// the control plane's own count, not from the worker's word. A name or path of
+// a shape the worker never writes fails here.
 func checkStored(st *workerv1.ContextStored, size uint64, sum string) (Stored, error) {
-	name, path := st.GetName(), st.GetPath()
+	name, p := st.GetName(), st.GetPath()
 	switch {
 	case st.GetSize() != size:
 		return Stored{}, fmt.Errorf("%w: stored %d bytes of %d", ErrBadReply, st.GetSize(), size)
 	case st.GetSha256() != sum:
 		return Stored{}, fmt.Errorf("%w: stored with another checksum", ErrBadReply)
-	case name == "" || name == "." || name == ".." || len(name) > maxNameBytes ||
-		strings.ContainsAny(name, `/\`) || strings.ContainsFunc(name, unicode.IsControl):
+	case !storedName(name):
 		return Stored{}, fmt.Errorf("%w: stored under a name that is not one", ErrBadReply)
-	case len(path) > maxStoredPath || !strings.HasSuffix(path, name) || strings.ContainsFunc(path, unicode.IsControl):
+	case !storedPath(p, name):
 		return Stored{}, fmt.Errorf("%w: stored at a path that is not its name's", ErrBadReply)
 	}
-	return Stored{Path: path, Name: name, Size: size, SHA256: sum}, nil
+	return Stored{Path: p, Name: name, Size: size, SHA256: sum}, nil
 }
 
 // workerError turns a worker's refusal into one of the errors above, with its

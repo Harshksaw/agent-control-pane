@@ -410,15 +410,28 @@ describe("context slot (D-069)", () => {
   it("builds the upload's URL, with the folder and name encoded and the base included", () => {
     const client = createApiClient({ baseUrl: "https://ro.example/", fetch: globalThis.fetch });
     expect(
-      client.contextUploadUrl("worker_a/b", { directory: "~/projects/my web&co", name: "a b&c.pdf" }),
+      client.contextUploadUrl("worker_a/b", {
+        directory: "~/projects/my web&co",
+        name: "a b&c.pdf",
+      }),
     ).toBe(
       "https://ro.example/api/v1/workers/worker_a%2Fb/context?directory=%7E%2Fprojects%2Fmy+web%26co&name=a+b%26c.pdf",
     );
     expect(
-      client.contextUploadUrl("worker_x", { directory: "/srv", name: ".env", allowSensitive: true }),
-    ).toBe("https://ro.example/api/v1/workers/worker_x/context?directory=%2Fsrv&name=.env&allow_sensitive=1");
+      client.contextUploadUrl("worker_x", {
+        directory: "/srv",
+        name: ".env",
+        allowSensitive: true,
+      }),
+    ).toBe(
+      "https://ro.example/api/v1/workers/worker_x/context?directory=%2Fsrv&name=.env&allow_sensitive=1",
+    );
     expect(
-      client.contextUploadUrl("worker_x", { directory: "/srv", name: ".env", allowSensitive: false }),
+      client.contextUploadUrl("worker_x", {
+        directory: "/srv",
+        name: ".env",
+        allowSensitive: false,
+      }),
     ).toBe("https://ro.example/api/v1/workers/worker_x/context?directory=%2Fsrv&name=.env");
   });
 

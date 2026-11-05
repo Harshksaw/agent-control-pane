@@ -49,6 +49,8 @@ type envOptions struct {
 	contextCfg  contextslot.Config
 	// contextRecordErr makes the context slot's ledger events fail.
 	contextRecordErr error
+	// contextRecordSaw is given the context each ledger event is written with.
+	contextRecordSaw func(context.Context)
 	// logTo receives the API's logs, down to debug; none without it.
 	logTo        io.Writer
 	updates      bool     // register the update control routes
@@ -118,6 +120,13 @@ func newEnv(t *testing.T, o envOptions) *env {
 		record := svc.RecordWorkerEvent
 		if o.contextRecordErr != nil {
 			record = func(context.Context, string, events.Type, map[string]any) error { return o.contextRecordErr }
+		}
+		if saw := o.contextRecordSaw; saw != nil {
+			inner := record
+			record = func(ctx context.Context, id string, typ events.Type, payload map[string]any) error {
+				saw(ctx)
+				return inner(ctx, id, typ, payload)
+			}
 		}
 		contextSlots = contextslot.New(func(ctx context.Context, workerID, accountID string) error {
 			_, err := svc.Get(ctx, workerID, accountID)

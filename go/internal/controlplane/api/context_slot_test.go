@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1274,6 +1275,12 @@ func TestAMalformedReplyFailsTheUpload(t *testing.T) {
 		{"stored as ..", atCommit(storedAs("/srv/..", "..", 5, sum))},
 		{"stored with a control character", atCommit(storedAs("/srv/a\x1bb", "a\x1bb", 5, sum))},
 		{"stored at another path", atCommit(storedAs("/srv/other", "a.pdf", 5, sum))},
+		{"stored with a shell in its name", atCommit(storedAs(`/srv/.ro-context/a"; rm -rf ~; ".pdf`, `a"; rm -rf ~; ".pdf`, 5, sum))},
+		{"stored with a leading dot", atCommit(storedAs("/srv/.ro-context/.env", ".env", 5, sum))},
+		{"stored outside a slot", atCommit(storedAs("/etc/passwd", "passwd", 5, sum))},
+		{"stored under a longer name", atCommit(storedAs("/srv/.ro-context/evila.pdf", "a.pdf", 5, sum))},
+		{"stored at a relative path", atCommit(storedAs(".ro-context/a.pdf", "a.pdf", 5, sum))},
+		{"stored at a path that is not clean", atCommit(storedAs("/srv/x/../.ro-context/a.pdf", "a.pdf", 5, sum))},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e, token := newContextEnv(t, contextslot.Config{Stall: 5 * time.Second})
@@ -1384,6 +1391,87 @@ func TestRemovalsPerWorkerAreBounded(t *testing.T) {
 	// One upload at a time does not keep a removal out, nor these an upload.
 	if evts := e.contextEvents(t, w.id); len(evts) != contextslot.MaxRemovals {
 		t.Fatalf("%d events", len(evts))
+	}
+}
+
+// Places come back when calls end: one after another, more of them than any limit
+// allows at once, all go through.
+func TestFinishedCallsGiveTheirPlacesBack(t *testing.T) {
+	e, token := newContextEnv(t, contextslot.Config{})
+	w := e.startWorker(t, e.ownerID, goodWorker())
+	for i := range contextslot.MaxUploads + 1 {
+		if code, out := e.uploadFile(t, token, w.id, slotQuery(), []byte("hello")); code != http.StatusCreated {
+			t.Fatalf("upload %d = %d %v", i, code, out)
+		}
+	}
+	for i := range contextslot.MaxRemovals + 1 {
+		if code, out := e.removeFile(t, token, w.id, slotQuery()); code != http.StatusNoContent {
+			t.Fatalf("removal %d = %d %v", i, code, out)
+		}
+	}
+}
+
+// A removal already sent, then a lost connection: it may have been carried out,
+// so the answer is a time-out, not "offline", which reads as nothing happened.
+func TestTheConnectionGoingDuringARemovalIsATimeout(t *testing.T) {
+	e, token := newContextEnv(t, contextslot.Config{})
+	w := e.startWorker(t, e.ownerID, func(w *slotWorker, req *workerv1.ContextRequest) {
+		if req.GetRemove() != nil {
+			e.context.ConnGone(context.Background(), w.o.ID())
+		}
+	})
+	code, p := e.removeFile(t, token, w.id, slotQuery())
+	wantProblem(t, code, p, http.StatusGatewayTimeout, "worker_timeout")
+	if d, _ := p["detail"].(string); !strings.Contains(d, "may already be gone") {
+		t.Errorf("detail = %q", d)
+	}
+}
+
+// A client that leaves does not cost a removal its answer or its ledger event: the
+// worker has done it (spec §4.4).
+func TestAClientGoingAwayDuringARemovalStillRecordsIt(t *testing.T) {
+	var live atomic.Int32
+	e := newEnv(t, envOptions{contextSlot: true, contextRecordSaw: func(ctx context.Context) {
+		if ctx.Err() == nil {
+			live.Add(1)
+		}
+	}})
+	token := e.signIn(t)
+	got := make(chan *workerv1.ContextRequest, 1)
+	w := e.startWorker(t, e.ownerID, func(_ *slotWorker, req *workerv1.ContextRequest) {
+		if req.GetRemove() != nil {
+			got <- req
+		}
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "DELETE", e.srv.URL+contextPath(w.id, slotQuery()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Origin", e.srv.URL)
+	req.AddCookie(&http.Cookie{Name: "ro_session", Value: token})
+	gone := make(chan struct{})
+	go func() {
+		defer close(gone)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}()
+	var sent *workerv1.ContextRequest
+	select {
+	case sent = <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no removal reached the worker")
+	}
+	cancel()
+	<-gone
+	// Long enough for the server to see the connection close.
+	time.Sleep(50 * time.Millisecond)
+	w.reply(sent, &workerv1.ContextReply{Body: &workerv1.ContextReply_Removed{Removed: &workerv1.ContextRemoved{}}})
+	eventuallyTrue(t, "the ledger event", func() bool { return len(e.contextEvents(t, w.id)) == 1 })
+	if live.Load() != 1 {
+		t.Fatalf("%d events written with a live context, want 1", live.Load())
 	}
 }
 
