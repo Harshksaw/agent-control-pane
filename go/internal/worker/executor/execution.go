@@ -345,7 +345,8 @@ func openFence(text string) string {
 // failed (its clone is kept, named by Worktree) leaves the branch where it
 // was: the summary then holds the base alone and claims nothing about the
 // branch. A summary that fails still names the head when it resolves, with
-// no sha256, so the control plane shows the diff as unrecorded.
+// no sha256 and whatever list it reached, so the control plane shows a diff of
+// that head as unrecorded and of any other as changed.
 func (e *Executor) summarize(x *execution, end *EndReport) {
 	if end.Branch == "" || end.BaseCommit == "" {
 		return

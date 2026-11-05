@@ -315,11 +315,6 @@ func TestRecoveryEndReport(t *testing.T) {
 	}
 }
 
-// D-064: an end identical to the stored one, from any instance of the
-// worker (the accepting one after a lost ack, the recovering one again, or
-// a later restart relaying it), changes nothing and is not refused. A
-// different end from any of them still is, and so is the same end from
-// another worker.
 // A re-sent end must carry the same list: its files and whether it was whole.
 func TestAnEndWithAnotherOmittedListIsNoRepeat(t *testing.T) {
 	file := OmittedFile{Path: "big.bin", Bytes: 9, Added: true}
@@ -346,6 +341,11 @@ func TestAnEndWithAnotherOmittedListIsNoRepeat(t *testing.T) {
 	}
 }
 
+// D-064: an end identical to the stored one, from any instance of the
+// worker (the accepting one after a lost ack, the recovering one again, or
+// a later restart relaying it), changes nothing and is not refused. A
+// different end from any of them still is, and so is the same end from
+// another worker.
 func TestIdenticalEndRepeatsChangeNothing(t *testing.T) {
 	at := t0.Add(time.Minute)
 	limit := EndReport{Outcome: OutcomeLimitReached, StopReason: StopWallClock, Termination: TerminationUnverified,

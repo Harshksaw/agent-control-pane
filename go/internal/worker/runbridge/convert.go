@@ -243,7 +243,7 @@ func ended(id string, end executor.EndReport) *executionv1.ExecutionEnded {
 		m.LeftoverPids = append(m.LeftoverPids, int32(pid))
 	}
 	if end.Branch != "" || end.BaseCommit != "" {
-		m.Diff = &executionv1.DiffSummary{BaseCommit: clean(end.BaseCommit, maxTitle), Branch: clean(end.Branch, maxTitle), OmittedIncomplete: true}
+		m.Diff = &executionv1.DiffSummary{BaseCommit: clean(end.BaseCommit, maxTitle), Branch: clean(end.Branch, maxTitle)}
 		if d := end.Diff; d != nil {
 			m.Diff = DiffSummary(*d, end.Branch)
 		}

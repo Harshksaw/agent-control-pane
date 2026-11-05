@@ -433,7 +433,7 @@ func (d *Diffs) check(data []byte, last *workerv1.DiffReply, recorded execution.
 		out.Check = DiffChanged
 	case recorded.SHA256 == "":
 		out.Check = DiffUnrecorded
-	case recorded.SHA256 == out.Summary.SHA256:
+	case recorded.SHA256 == out.Summary.SHA256 && recorded.HeadCommit == out.Summary.HeadCommit:
 		out.Check = DiffMatches
 	default:
 		out.Check = DiffChanged

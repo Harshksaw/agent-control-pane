@@ -140,8 +140,8 @@ func TestEndReportNamesTheHeadWhenTheSummaryFails(t *testing.T) {
 	_, rec := h.run("scenario:commit file=work.txt")
 	e := rec.End
 	head := gittest.Run(t, h.repo, "rev-parse", e.Branch)
-	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit {
-		t.Fatalf("diff = %+v, want base and head %s without a sha256", e.Diff, head)
+	if e.Diff == nil || e.Diff.BaseCommit != e.BaseCommit || e.Diff.HeadCommit != head || e.Diff.SHA256 != "" || head == e.BaseCommit || !e.Diff.OmittedIncomplete {
+		t.Fatalf("diff = %+v, want base and head %s without a sha256, and a list that says it never ran", e.Diff, head)
 	}
 }
 
@@ -158,7 +158,7 @@ func TestEndReportKeepsTheListWhenThePatchFails(t *testing.T) {
 		"--full-index) echo 'Out of memory' >&2; exit 128;;\n" +
 		"--batch-check) while read -r id; do echo \"$id blob 99999999999\"; done; exit 0;;\n" +
 		"esac; done\n" +
-		"exec " + real + " \"$@\"\n"
+		"exec '" + real + "' \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "git"), []byte(shim), 0o755); err != nil {
 		t.Fatal(err)
 	}
