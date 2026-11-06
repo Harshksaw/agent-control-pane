@@ -132,6 +132,8 @@ type Registry struct {
 	// worker IDs cannot grow it; workers sharing a stripe only wait for each
 	// other's admission, which is short.
 	admission [admissionStripes]sync.Mutex
+	// counters feed the metrics (D-070); they are never read for decisions.
+	counters registryCounters
 }
 
 const admissionStripes = 64
@@ -191,6 +193,7 @@ func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unreg
 		c.LastRefusedAt = time.Now()
 		r.conflicts[workerID] = c
 		r.mu.Unlock()
+		r.counters.refused.Add(1)
 		return nil, ErrAnotherInstance
 	}
 	r.mu.Unlock()
@@ -218,8 +221,10 @@ func (r *Registry) Register(workerID string, o *Outbound) (unregister func(gone 
 	r.mu.Unlock()
 	if old != nil && old != o {
 		close(old.retired)
+		r.counters.replaced.Add(1)
 	}
 	l.Unlock()
+	r.counters.connects.Add(1)
 
 	return func(gone func()) {
 		l.Lock()
@@ -332,6 +337,7 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		}
 	}
 	if !o.enqueue(msg) {
+		r.counters.queueFull.Add(1)
 		return 0, ErrQueueFull
 	}
 	return o.id, nil

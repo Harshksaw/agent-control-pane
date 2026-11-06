@@ -2,7 +2,9 @@
 #
 #   traffic  nginx's ro_traffic log: route, status, timing, a /24 network.
 #   app      the control plane's JSON log, reduced to an allowlist.
-#   metrics  host CPU, memory, load, disk and network.
+#   metrics  host CPU, memory, load, disk and network; the control plane's
+#            /metrics (product counts, routes, workers, the pool, Go
+#            runtime); Postgres (connections, cache hits, size, locks).
 #
 # Rendered by install.sh into /etc/vector/vector.yaml: each @@...@@ name is replaced
 # by that variable from /etc/remote-orchestrator/betterstack.env. Vector 0.57 and
@@ -38,6 +40,20 @@ sources:
     network:
       devices:
         excludes: ["veth*", "docker*", "br-*", "lo"]
+
+  control_plane:
+    type: prometheus_scrape
+    # RO_METRICS_ADDR in the control plane's env file; loopback only.
+    endpoints: ["http://127.0.0.1:9180/metrics"]
+    scrape_interval_secs: 30
+    scrape_timeout_secs: 10
+
+  postgres:
+    type: postgresql_metrics
+    # ro_monitor: pg_monitor and nothing else, read-only (install.sh).
+    endpoints: ["@@RO_MONITOR_DATABASE_URL@@"]
+    include_databases: ["^ro_prod$"]
+    scrape_interval_secs: 30
 
 transforms:
   traffic:
@@ -184,7 +200,7 @@ sinks:
 
   metrics_out:
     type: prometheus_remote_write
-    inputs: [host]
+    inputs: [host, control_plane, postgres]
     endpoint: "https://@@RO_BETTERSTACK_METRICS_HOST@@/metrics"
     auth:
       strategy: bearer

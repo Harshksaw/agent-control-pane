@@ -77,6 +77,9 @@ type Config struct {
 	// ErrorDSN is where error reports go (RO_ERROR_DSN, D-070): a
 	// Sentry-protocol DSN such as Better Stack's. Empty sends none.
 	ErrorDSN string
+	// MetricsAddr is the loopback address /metrics is served on
+	// (RO_METRICS_ADDR, D-070), such as 127.0.0.1:9180. Empty serves none.
+	MetricsAddr string
 	// RunDiffs tunes run diffs (plan task A10); the zero value takes its
 	// defaults (a 20 MiB cap).
 	RunDiffs runs.DiffConfig
@@ -96,6 +99,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		SetupToken:        e.String("RO_SETUP_TOKEN", ""),
 		SessionTTL:        e.Duration("RO_SESSION_TTL", accounts.DefaultSessionTTL),
 		ErrorDSN:          e.String("RO_ERROR_DSN", ""),
+		MetricsAddr:       e.String("RO_METRICS_ADDR", ""),
 	}
 	// Auto-migration is convenient locally and surprising in production.
 	c.AutoMigrate = e.Bool("RO_DATABASE_AUTO_MIGRATE", c.Env == "development")
@@ -197,9 +201,18 @@ func Serve(ctx context.Context, cfg Config, log *slog.Logger) error {
 	}
 	svc, mux, gw, streams := st.Workers, st.Handler, st.gateway, st.streams
 
+	// Metrics (D-070): product counts, the pool, worker connections and the
+	// HTTP routes, on a loopback listener for the machine's own collector.
+	tel.Metrics().Register(db.Collectors()...)
+	tel.Metrics().Register(st.Connections.Collectors()...)
+	if err := tel.ServeMetrics(ctx, cfg.MetricsAddr); err != nil {
+		// Never a reason not to start.
+		log.Warn("metrics are off", slog.Any("error", err))
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           tel.Recover(mux),
+		Handler:           tel.Instrument(tel.Recover(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
 	}

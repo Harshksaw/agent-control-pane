@@ -3,6 +3,8 @@ packages:
   - packages/ts/*
 
 # Build scripts are denied unless listed. unrs-resolver ships prebuilt
-# binaries; its postinstall is not needed.
+# binaries; its postinstall is not needed. @sentry/cli's postinstall downloads
+# a binary for uploading source maps, which the dashboard does not do (D-070).
 allowBuilds:
+  '@sentry/cli': false
   unrs-resolver: false

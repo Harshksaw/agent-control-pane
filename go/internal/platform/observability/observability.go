@@ -59,6 +59,7 @@ type Telemetry struct {
 	log     *slog.Logger
 	hub     *sentry.Hub // nil: reporting off
 	limiter *rate.Limiter
+	metrics *Metrics
 }
 
 // Setup initialises telemetry for a component. It never fails: with a bad
@@ -68,7 +69,7 @@ func Setup(_ context.Context, log *slog.Logger, o Options) *Telemetry {
 		log.Warn("OTEL_EXPORTER_OTLP_ENDPOINT is set but trace export is not implemented yet; continuing with logs only",
 			slog.String("endpoint", ep))
 	}
-	t := &Telemetry{log: log}
+	t := &Telemetry{log: log, metrics: newMetrics(o.Service, o.Release)}
 	if o.ErrorDSN == "" {
 		return t
 	}

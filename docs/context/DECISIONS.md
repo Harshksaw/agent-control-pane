@@ -1889,3 +1889,46 @@ Grafana on this VPS (D-048's reason stands).
 
 **Left for later:** the dashboard's own errors (`@sentry/nextjs`, UI side under
 D-017), exact product counts as a localhost `/metrics`, Postgres metrics.
+
+## D-071 · 2026-11-05 · Metrics for everything the service does, labelled by nothing personal (extends D-070)
+
+Asked for by the owner on 5 Nov ("integrate Better Stack deeply, all possible
+metrics"), with three choices made: this builds on #169; Claude Code adds the
+dashboard's error reporting this once (configuration only, no page or
+component changed, an exception to D-017); and `install.sh` creates the
+Postgres monitoring role. Alerts go to email.
+
+- **The control plane serves Prometheus `/metrics`** on `RO_METRICS_ADDR`, which
+  must be a loopback address (refused otherwise; empty serves none). Vector
+  scrapes it every 30 s. It has:
+  - **HTTP:** requests by route pattern, method and status; timings by route
+    (WebSocket upgrades counted, not timed); requests in flight.
+  - **Workers:** connected now; connections, reconnects, instance refusals, and
+    messages dropped on a full queue.
+  - **Product counts**, read at scrape time with a 3 s limit: accounts; accounts
+    active in 1, 7 and 30 days (by login sessions seen); live login sessions;
+    workers by OS and release; open worker sessions; open terminals by agent
+    type; runs by state; unended executions; pending approvals; approvals
+    decided in 24 h by outcome. `ro_db_counts_up` says whether they were read.
+  - **The pool, the Go runtime and the process,** and `ro_build_info{version}`.
+- **Labels are bounded and impersonal:** route pattern, method, status, agent
+  type, state, outcome, OS, release. Never an account, a worker, an email, a path
+  or a name. A grouped count stops at 20 series and sums the rest as "other".
+- **Postgres** through Vector's `postgresql_metrics` as `ro_monitor`: `pg_monitor`
+  and `CONNECT` on `ro_prod`, read-only, three connections at most, no table
+  grants. Its password is made once and kept root-only.
+- **The dashboard reports errors** with `@sentry/nextjs` (server: `RO_WEB_ERROR_DSN`
+  at start; browser: built in from the same value by `infra/deploy/install.sh`,
+  a public-by-design DSN). Only the error's type, message and stack leave, with
+  secrets masked and query strings cut; no request, user, breadcrumbs, tracing,
+  replay, source lines or variables. `@sentry/cli`'s postinstall stays denied:
+  no source maps are uploaded.
+
+**Why:** the owner wants the whole service visible: who uses it, how much, how
+fast, and what breaks. Counting from the database's own state is exact where
+D-070's traffic events are estimates, and a scrape-time read adds no table and
+no write.
+
+**Rules out:** per-account or per-worker series; a public `/metrics`; metrics
+from workers; tracing, Web Vitals and replay in the browser; uploading source
+maps.

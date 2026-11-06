@@ -185,7 +185,8 @@ class WhatLeaves(unittest.TestCase):
                 re.MULTILINE,
             )
         )
-        self.assertEqual(placeholders, env_names)
+        # install.sh makes the monitor role's URL itself (monitor-db.env).
+        self.assertEqual(placeholders - {"RO_MONITOR_DATABASE_URL"}, env_names)
         script = (HERE / "install.sh").read_text()
         for p in placeholders:
             self.assertIn(p, script)
@@ -210,6 +211,23 @@ class WhatLeaves(unittest.TestCase):
         keep = keep[: keep.index("]")]
         vec_keys = set(re.findall(r'"(\w+)"', keep))
         self.assertEqual(go_keys, vec_keys)
+
+    def test_the_monitor_role_can_read_statistics_and_nothing_else(self):
+        script = (HERE / "install.sh").read_text()
+        sql = script[script.index("ensure_monitor_role() {") :]
+        sql = sql[: sql.index("\n}\n")]
+        self.assertIn("GRANT pg_monitor TO ro_monitor;", sql)
+        self.assertIn("default_transaction_read_only = on", sql)
+        self.assertNotIn("GRANT SELECT", sql)
+        self.assertNotIn("SUPERUSER PASSWORD", sql.replace("NOSUPERUSER", ""))
+        # The password goes on psql's stdin, never on a command line.
+        self.assertIn("<<SQL", sql)
+
+    def test_metrics_are_scraped_from_loopback(self):
+        vec = (HERE / "vector.yaml").read_text()
+        self.assertIn('endpoints: ["http://127.0.0.1:9180/metrics"]', vec)
+        self.assertIn("inputs: [host, control_plane, postgres]", vec)
+        self.assertIn("metrics_addr=127.0.0.1:9180", (HERE / "install.sh").read_text())
 
     def test_the_backup_dropin_cannot_fail_the_backup(self):
         text = (HERE / "ro-backup-betterstack.conf").read_text()
