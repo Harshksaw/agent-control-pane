@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 from playwright.sync_api import sync_playwright
@@ -127,6 +128,16 @@ SHOP_ENTRIES = [
     entry(RTL_NAME, SHOP),
 ]
 README = "# Shop API\n\nRun task dev.\n"
+GUIDE = (
+    "# Guide\n\n"
+    "See the [plan](docs/plan.md), the [site](https://example.com/x), "
+    "[bad](javascript:alert(1)) and [usage](#usage).\n\n"
+    "![logo](logo.png)\n\n<script>window.__md_script = 1</script>\n\n"
+    "| a | b |\n|---|---|\n| 1 | 2 |\n\n"
+    + "filler\n\n" * 60
+    + "## Usage\n\nRun it.\n\n```go\nfmt.Println(1)\n```\n"
+)
+PLAN = "# Plan\n\nBack to the [guide](../GUIDE.md#usage).\n"
 MAIN_GO = 'package main\n\nimport "fmt"\n\nfunc main() {\n\tfmt.Println("hi")\n}\n'
 
 
@@ -207,6 +218,8 @@ def seed():
 
     C = mock.files_contents
     C[("wrk_files", f"{SHOP}/README.md")] = content(f"{SHOP}/README.md", README)
+    C[("wrk_files", f"{SHOP}/GUIDE.md")] = content(f"{SHOP}/GUIDE.md", GUIDE)
+    C[("wrk_files", f"{SHOP}/docs/plan.md")] = content(f"{SHOP}/docs/plan.md", PLAN)
     C[("wrk_files", f"{SHOP}/src/main.go")] = content(f"{SHOP}/src/main.go", MAIN_GO)
     C[("wrk_files", f"{SHOP}/logo.png")] = content(f"{SHOP}/logo.png", "", binary=True, size=2048)
     C[("wrk_files", f"{SHOP}/big.log")] = content(
@@ -272,6 +285,11 @@ def new_page(browser, w, h=800):
     )
     ctx.add_init_script(REDIRECT_STREAM)
     return ctx, ctx.new_page()
+
+
+def show_source(page):
+    """Markdown opens rendered; the raw text is behind the Source switch."""
+    page.click("[data-testid=preview-view-source]")
 
 
 def item(page, name):
@@ -426,9 +444,14 @@ def check_desktop(browser):
     assert opened_before >= 1, "the terminal stream is open"
     item(page, "README.md").focus()
     page.keyboard.press("Enter")
+    page.wait_for_selector("[data-testid=md-rendered]")
+    show_source(page)
     page.wait_for_selector("[data-testid=preview-code]")
     preview = page.locator("[data-testid=file-preview]").bounding_box()
-    assert preview["x"] >= box["x"] + box["width"], "the preview covers the terminal, not the Explorer"
+    assert preview["x"] >= box["x"] + box["width"], "the preview sits right of the Explorer"
+    term = page.locator(".xterm").bounding_box()
+    assert term["x"] + term["width"] <= preview["x"] + 1, "the pane sits beside the terminal, not over it"
+    assert term["width"] > 200, "the terminal keeps room"
     assert page.locator(".xterm").count() == 1 and page.evaluate("document.querySelector('.xterm').dataset.mark") == "kept"
     assert page.inner_text("[data-testid=preview-name]") == "README.md"
     assert page.inner_text("[data-testid=preview-path]") == f"{SHOP}/README.md"
@@ -438,7 +461,10 @@ def check_desktop(browser):
     assert page.inner_text("[data-testid=preview-gutter]") == "1\n2\n3"
     assert page.text_content("[data-testid=preview-code]") == README
     assert item(page, "README.md").get_attribute("aria-selected") == "true"
+    # Beside the terminal the pane stays; Esc is the agent's, so it does not close it.
     page.keyboard.press("Escape")
+    assert page.is_visible("[data-testid=file-preview]")
+    page.click("[data-testid=preview-close]")
     page.wait_for_selector("[data-testid=file-preview]", state="detached")
     assert page.evaluate("document.querySelector('.xterm').dataset.mark") == "kept"
     with lock:
@@ -446,14 +472,16 @@ def check_desktop(browser):
         assert len(streams["closed"]) == closed_before, "the terminal stream stayed open"
     # The close button too.
     row(page, "README.md").click()
+    page.wait_for_selector("[data-testid=md-rendered]")
+    show_source(page)
     page.wait_for_selector("[data-testid=preview-code]")
     page.click("[data-testid=preview-close]")
     page.wait_for_selector("[data-testid=file-preview]", state="detached")
-    print("  ✓ The preview opens over the terminal with path, size, time and line numbers; Esc and × close it")
+    print("  ✓ The file opens beside the terminal with path, size, time and line numbers; × closes it")
 
     print("  6. Copy path and copy contents")
     row(page, "README.md").click()
-    page.wait_for_selector("[data-testid=preview-code]")
+    page.wait_for_selector("[data-testid=md-rendered]")
     page.click("[data-testid=preview-copy-path]")
     wait_until(lambda: page.evaluate("navigator.clipboard.readText()") == f"{SHOP}/README.md", "path copied")
     page.click("[data-testid=preview-copy-contents]")
@@ -468,7 +496,7 @@ def check_desktop(browser):
     assert page.locator("[data-testid=preview-code] .hljs-keyword").count() >= 2
     assert page.text_content("[data-testid=preview-code]") == MAIN_GO
     wait_until(lambda: any("ignoreIllegals" in text for _, text in js), "highlight.js loaded with the preview")
-    page.keyboard.press("Escape")
+    page.click("[data-testid=preview-close]")
     row(page, "src").click()
     print("  ✓ Go keywords coloured; highlight.js arrived with the first preview")
 
@@ -481,7 +509,7 @@ def check_desktop(browser):
     page.wait_for_selector("[data-testid=preview-binary]")
     assert page.inner_text("[data-testid=preview-binary]") == "Binary file, not shown"
     assert page.is_disabled("[data-testid=preview-copy-contents]")
-    page.keyboard.press("Escape")
+    page.click("[data-testid=preview-close]")
     page.wait_for_selector("[data-testid=file-preview]", state="detached")
     print("  ✓ Truncated at 512 KiB; Binary file, not shown")
 
@@ -508,7 +536,7 @@ def check_desktop(browser):
     page.click("[data-testid=preview-sensitive-show]")
     page.wait_for_selector("[data-testid=preview-code]")
     assert page.text_content("[data-testid=preview-code]") == "PRIVATE KEY\n"
-    page.keyboard.press("Escape")
+    page.click("[data-testid=preview-close]")
     print("  ✓ Asked, then read again with allow_sensitive=1; a second sensitive file asks again")
 
     print("  9b. Error details are isolated")
@@ -523,7 +551,7 @@ def check_desktop(browser):
     el = page.locator("[data-testid=preview-error-detail]")
     assert el.evaluate("e => e.tagName") == "BDI"
     assert RTL_DETAIL in el.text_content()
-    page.keyboard.press("Escape")
+    page.click("[data-testid=preview-close]")
     page.wait_for_selector("[data-testid=file-preview]", state="detached")
     print("  ✓ A folder's and a preview's error detail render inside <bdi>")
 
@@ -654,6 +682,88 @@ def check_states(browser):
     ctx.close()
 
 
+def check_markdown(browser):
+    print("  M. Markdown renders; links open files in tabs; the file is in the address")
+    ctx, page = new_page(browser, 1440, 900)
+    page.goto(f"{BASE}/workers/wrk_files#file={SHOP}/GUIDE.md")
+    page.wait_for_selector("[data-testid=md-rendered]")
+    assert page.get_attribute("[data-testid=file-preview]", "data-variant") == "pane"
+    assert page.locator("[data-testid=file-tab]").count() == 1
+    assert page.inner_text("[data-testid=md-rendered] h1") == "Guide"
+    assert page.locator("[data-testid=md-rendered] table").count() == 1
+    assert page.locator("[data-testid=md-code-block]").count() == 1
+    # Safe by construction: raw HTML is dropped, images and odd schemes are not followed.
+    assert page.evaluate("window.__md_script") is None
+    assert page.locator("[data-testid=md-rendered] script").count() == 0
+    assert page.locator("[data-testid=md-image]").count() == 1
+    assert page.locator("[data-testid=md-rendered] img").count() == 0
+    assert page.locator("[data-testid=md-link-blocked]").count() == 1
+    ext = page.locator("[data-testid=md-link-external]")
+    assert ext.get_attribute("target") == "_blank" and "noopener" in ext.get_attribute("rel")
+    assert page.get_attribute("[data-testid=md-link-file]", "data-path") == f"{SHOP}/docs/plan.md"
+    # Source and back.
+    show_source(page)
+    assert page.text_content("[data-testid=preview-code]") == GUIDE
+    page.click("[data-testid=preview-view-rendered]")
+    page.wait_for_selector("[data-testid=md-rendered]")
+
+    # An in-page link scrolls to its heading.
+    before = page.evaluate("document.querySelector('[data-testid=preview-body]').scrollTop")
+    page.click("[data-testid=md-link-anchor]")
+    wait_until(
+        lambda: page.evaluate("document.querySelector('[data-testid=preview-body]').scrollTop") > before,
+        "scrolled to the heading",
+    )
+
+    # A file link opens a second tab and keeps the first.
+    page.click("[data-testid=md-link-file]")
+    page.wait_for_selector("[data-testid=file-tab][data-path$='docs/plan.md'][data-active=true]")
+    assert page.locator("[data-testid=file-tab]").count() == 2
+    assert page.inner_text("[data-testid=md-rendered] h1") == "Plan"
+    assert page.evaluate("location.hash") == "#file=" + urllib.parse.quote(f"{SHOP}/docs/plan.md", safe="")
+    assert "file=" not in page.evaluate("location.search"), "the path is in the fragment, not the query"
+    # The link back goes up a folder and lands on the heading.
+    page.click("[data-testid=md-link-file]")
+    page.wait_for_selector("[data-testid=file-tab][data-path$='GUIDE.md'][data-active=true]")
+    assert page.locator("[data-testid=file-tab]").count() == 2, "an open file is reused, not duplicated"
+    wait_until(
+        lambda: page.evaluate("document.querySelector('[data-testid=preview-body]').scrollTop") > 0,
+        "the linked heading was scrolled to",
+    )
+
+    # Closing a tab shows its neighbour; the address follows.
+    page.click("[data-testid=file-tab][data-path$='GUIDE.md'] [data-testid=file-tab-close]")
+    page.wait_for_selector("[data-testid=file-tab][data-path$='docs/plan.md'][data-active=true]")
+    assert "plan.md" in page.evaluate("location.hash")
+    page.reload()
+    page.wait_for_selector("[data-testid=md-rendered]")
+    assert page.inner_text("[data-testid=md-rendered] h1") == "Plan", "the address reopens the file"
+
+    # Closing the last tab closes the pane and clears the address.
+    page.click("[data-testid=file-tab-close]")
+    page.wait_for_selector("[data-testid=file-pane]", state="detached")
+    wait_until(lambda: page.evaluate("location.hash") == "", "the address was cleared")
+
+    # The pane's width: drag the handle, then the keys; it is remembered.
+    page.goto(f"{BASE}/workers/wrk_files#file={SHOP}/docs/plan.md")
+    page.wait_for_selector("[data-testid=file-pane-resizer]")
+    handle = page.locator("[data-testid=file-pane-resizer]")
+    start = int(handle.get_attribute("aria-valuenow"))
+    handle.focus()
+    page.keyboard.press("ArrowLeft")
+    assert int(handle.get_attribute("aria-valuenow")) > start
+    for _ in range(30):
+        page.keyboard.press("ArrowLeft")
+    assert int(handle.get_attribute("aria-valuenow")) == 75, "capped at three quarters"
+    for _ in range(30):
+        page.keyboard.press("ArrowRight")
+    assert int(handle.get_attribute("aria-valuenow")) == 25, "never under a quarter"
+    stored = page.evaluate("localStorage.getItem('ro.workspace.filePane.width')")
+    assert stored is not None and abs(float(stored) - 0.25) < 0.001
+    print("  ✓ Rendered and source views; unsafe links and HTML are inert; links open tabs; #file= and the width persist")
+    ctx.close()
+
+
 def check_narrow(browser):
     for w, h in ((800, 800), (390, 844)):
         print(f"  17. {w} px: the Files button opens a drawer")
@@ -674,7 +784,10 @@ def check_narrow(browser):
         page.click("[data-testid=files-button]")
         row(page, "README.md").click()
         page.wait_for_selector("[data-testid=explorer-drawer]", state="detached")
+        page.wait_for_selector("[data-testid=md-rendered]")
+        show_source(page)
         page.wait_for_selector("[data-testid=preview-code]")
+        assert page.locator("[data-testid=file-preview]").get_attribute("data-variant") == "overlay"
         assert page.locator(".xterm").count() == 1
         no_sideways_scroll(page, f"{w}px preview")
         page.keyboard.press("Escape")
@@ -710,6 +823,7 @@ def main():
             browser = p.chromium.launch(headless=True)
             check_desktop(browser)
             check_states(browser)
+            check_markdown(browser)
             check_narrow(browser)
             browser.close()
         print("ALL FILE BROWSER CHECKS PASSED")
