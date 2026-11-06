@@ -354,16 +354,16 @@ func TestManagerRefusesUnknownAndMissingAgentsAndEnforcesTheLimit(t *testing.T) 
 	}
 }
 
-// A plain shell is opt-in per worker (D-073): off, a start for it is refused
-// and a surviving shell tmux session is not adopted; on, it starts like any
-// agent and is announced as agent_type "shell".
-func TestManagerShellIsOptIn(t *testing.T) {
+// A worker can turn the plain shell off (RO_SHELL=off, D-073): then a start
+// for it is refused and a surviving shell tmux session is not adopted; allowed,
+// it starts like any agent.
+func TestManagerShellCanBeTurnedOff(t *testing.T) {
 	h := newHarness(t, 3, nil)
 	h.connectMain()
 	h.start(&workerv1.SessionStart{RequestId: "treq_1", AgentType: "shell", Directory: h.dir("api")})
 	r := h.refusal()
-	if r.GetReason() != workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT || !strings.Contains(r.GetDetail(), "RO_SHELL=on") {
-		t.Fatalf("shell with RO_SHELL off: %v", r)
+	if r.GetReason() != workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT || !strings.Contains(r.GetDetail(), "RO_SHELL=off") {
+		t.Fatalf("shell with RO_SHELL=off: %v", r)
 	}
 
 	on := func(c *session.ManagerConfig) { c.Shell = true }
@@ -377,12 +377,12 @@ func TestManagerShellIsOptIn(t *testing.T) {
 	h = buildHarnessWith(t, 3, adopt, "main")
 	h.connectMain()
 	if len(h.backends["ro-abcd"]) != 0 {
-		t.Fatalf("a shell session was adopted with RO_SHELL off")
+		t.Fatalf("a shell session was adopted with RO_SHELL=off")
 	}
 	h = buildHarnessWith(t, 3, adopt, "main", on)
 	h.connectMain()
 	if len(h.backends["ro-abcd"]) != 1 {
-		t.Fatalf("a shell session was not adopted with RO_SHELL on: %v", h.backends)
+		t.Fatalf("a shell session was not adopted when allowed: %v", h.backends)
 	}
 }
 

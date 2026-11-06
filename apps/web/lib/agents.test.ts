@@ -47,8 +47,8 @@ describe("agentChoices", () => {
     ]);
   });
 
-  // D-073: the shell is offered only by a worker running with RO_SHELL=on,
-  // which then reports it in capabilities.agents.
+  // D-073: the shell is offered when the worker reports it in
+  // capabilities.agents (every current worker, unless RO_SHELL=off).
   it("offers the shell only when the worker reports it", () => {
     expect(agentChoices(["claude-code"]).map((a) => a.type)).not.toContain("shell");
     expect(agentChoices(["claude-code", "shell"]).at(-1)).toEqual({

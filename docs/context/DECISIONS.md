@@ -1840,7 +1840,7 @@ agents about the slot automatically; supervised runs seeing it (`ro-run` must
 never be pointed at the source folder, D-049); resuming an upload; folders and
 archives.
 
-## D-073 · 2026-11-06 · A plain shell terminal, off unless the worker's owner turns it on
+## D-073 · 2026-11-06 · A plain shell terminal, always available, with an off switch per machine
 
 **Decision:**
 - **`shell` is a terminal type like `claude-code` and `codex`.** It is a
@@ -1848,12 +1848,12 @@ archives.
   shell (`$SHELL -l`, else bash, else sh) of the user it runs as, in a folder
   chosen as for any agent. It uses the same tmux, PTY and WebSocket path and
   nothing new on the wire or in the data model.
-- **Opt-in per worker: `RO_SHELL=on`, default off.** Off, the worker neither
-  reports `shell` in `capabilities.agents` (so the dashboard shows no Shell
-  choice and the control plane refuses a start with `invalid_agent`), nor
-  accepts a start for it, nor adopts a surviving shell tmux session, and
-  `RO_AGENT=shell` fails the worker's config. The only switch is on the
-  machine, not in the dashboard: a stolen dashboard login cannot turn it on.
+- **The owner chooses in the dashboard, per terminal:** an agent, or a plain
+  shell. Every worker reports `shell` in `capabilities.agents` unless it is
+  started with `RO_SHELL=off`, which also makes it refuse a start, not adopt a
+  surviving shell tmux session, and fail `RO_AGENT=shell`. The switch is only
+  on the machine, for a machine where the dashboard should not give a shell
+  (a shared one, say). It is not a gate on the owner's own machines.
 - **Privilege is the machine's.** There is no root shell and no sudo helper.
   `sudo` runs in the terminal and asks its own password there, or does not
   ask where sudoers says so. Nothing stores, forwards or caches the password.
@@ -1864,12 +1864,15 @@ archives.
   and is not started in a run's clone.
 - **Audit stays as D-047/the hard rules say:** terminal input bytes are not
   persisted, only their count. For a shell this means no record of what was
-  typed. That is accepted for a single-owner tool and is the reason for the
-  opt-in. A command log, if wanted, is a separate decision.
+  typed. That is accepted for a single-owner tool. A command log, if wanted,
+  is a separate decision.
 
 **Why:** installing a tool, checking a path or fixing a machine meant leaving
-the dashboard for ssh, even though the worker already runs a PTY there.
+the dashboard for ssh, even though the worker already runs a PTY there. An
+agent such as Claude Code can already run commands on the machine, so a shell
+the owner drives directly adds control, not a new kind of reach. (Considered
+and dropped: an off-by-default `RO_SHELL=on` opt-in.)
 
 **Rules out (for now):** a root shell started by the control plane; stored
-sudo passwords or a "run this as root" button; enabling it from the dashboard;
-recording shell input; a shell inside a run's worktree.
+sudo passwords or a "run this as root" button; recording shell input; a shell
+inside a run's worktree.

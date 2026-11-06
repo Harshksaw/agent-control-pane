@@ -83,8 +83,8 @@ type Config struct {
 	// the worker builds the executor at start and lists managed_runs in
 	// its hello. Off, the default, it builds nothing and runs no probe.
 	ManagedRuns bool
-	// Shell allows plain-shell terminals (RO_SHELL=on, D-073): the dashboard
-	// is offered "shell" only on a worker that reports it.
+	// Shell allows plain-shell terminals (D-073): on unless RO_SHELL=off. The
+	// dashboard is offered "shell" on a worker that reports it.
 	Shell bool
 	// ExecutionsDir holds each execution's worktree and agent config
 	// directory (RO_EXECUTIONS_DIR; default $XDG_DATA_HOME, else
@@ -160,7 +160,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
 		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
 		ManagedRuns:     e.String("RO_MANAGED_RUNS", "off") == "on",
-		Shell:           e.String("RO_SHELL", "off") == "on",
+		Shell:           e.String("RO_SHELL", "on") != "off",
 		ExecutionsDir:   e.String("RO_EXECUTIONS_DIR", ""),
 	}
 	// Only supervised runs use it: a worker with them off starts whatever
@@ -183,7 +183,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 	}
 	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
 	if c.Session.Agent == agents.Shell && !c.Shell {
-		return c, errors.New("RO_AGENT=shell needs RO_SHELL=on")
+		return c, errors.New("RO_AGENT=shell conflicts with RO_SHELL=off")
 	}
 	if c.MaxTerminals < 1 || c.MaxTerminals > MaxTerminalsLimit {
 		return c, fmt.Errorf("RO_MAX_TERMINALS is %d; it must be between 1 and %d", c.MaxTerminals, MaxTerminalsLimit)
@@ -650,7 +650,7 @@ func projectsDir(dir, workspace string) string {
 }
 
 // reportedAgents is capabilities.agents: the adapters whose program is on
-// PATH, "shell" when RO_SHELL=on, and the running one even if it is not,
+// PATH, "shell" unless RO_SHELL=off, and the running one even if it is not,
 // since it runs.
 func reportedAgents(lookPath func(string) (string, error), running string, shell bool) []string {
 	list := agents.Installed(lookPath)

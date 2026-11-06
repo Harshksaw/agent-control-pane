@@ -61,9 +61,9 @@ type ManagerConfig struct {
 	Roots *projects.Roots
 	// LookPath finds an agent's program: exec.LookPath in production.
 	LookPath func(string) (string, error)
-	// Shell allows the plain-shell terminal type (RO_SHELL=on, D-073). Off,
-	// a start asking for it is refused and a surviving shell tmux session
-	// is not adopted.
+	// Shell allows the plain-shell terminal type (D-073; RO_SHELL=off turns
+	// it off). Off, a start asking for it is refused and a surviving shell
+	// tmux session is not adopted.
 	Shell bool
 	// NewBackend builds a slot's backend; nil means tmux, as New does. For
 	// tests.
@@ -352,7 +352,7 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 	}
 	if req.GetAgentType() == agents.Shell && !m.cfg.Shell {
 		m.refuse(req.GetRequestId(), workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT,
-			"plain shells are off on this machine (set RO_SHELL=on on the worker)")
+			"plain shells are turned off on this machine (RO_SHELL=off on the worker)")
 		return
 	}
 	prog, _ := adapter.AgentCommand()

@@ -50,7 +50,7 @@ func Installed(lookPath func(string) (string, error)) []string {
 	var out []string
 	for _, name := range Names() {
 		if name == Shell {
-			// Opt-in per worker (RO_SHELL=on), not found by looking.
+			// Reported by the worker unless RO_SHELL=off, not found by looking.
 			continue
 		}
 		prog, _ := registry[name].AgentCommand()

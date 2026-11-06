@@ -24,8 +24,9 @@ func TestInstalledListsOnlyProgramsFound(t *testing.T) {
 	}
 }
 
-// The shell is opt-in per worker (RO_SHELL=on, D-073): it is registered, so a
-// session can be started with it, but looking at PATH never lists it.
+// The shell is allowed per worker (on unless RO_SHELL=off, D-073): it is
+// registered, so a session can be started with it, but looking at PATH never
+// lists it.
 func TestShellIsRegisteredButNeverInstalled(t *testing.T) {
 	if _, err := agents.Get(agents.Shell); err != nil {
 		t.Fatal(err)

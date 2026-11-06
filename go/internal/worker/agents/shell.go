@@ -7,7 +7,8 @@ import (
 
 // Shell is the adapter name of a plain shell (D-073): a
 // terminal session that runs the machine user's login shell and no agent. It
-// is opt-in per worker (RO_SHELL=on), so it is never part of Installed.
+// is on unless the worker sets RO_SHELL=off, and is reported by the worker
+// itself, so it is never part of Installed.
 const Shell = "shell"
 
 // shell runs the login shell of the user the worker runs as. It is started
