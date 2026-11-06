@@ -12,7 +12,13 @@ Type=oneshot
 # 0600 root file.
 EnvironmentFile=/etc/remote-orchestrator/betterstack.env
 ExecStart=/usr/local/bin/ro-heartbeat check
-DynamicUser=yes
+# A fixed system user, not DynamicUser: the ro-ci and ro-release checks ask
+# systemd over the system D-Bus, and dbus-daemon drops a dynamic user it
+# cannot resolve (hosts whose nsswitch.conf has no "systemd" module, such as
+# production). install.sh creates the user; it owns nothing and cannot log in.
+User=ro-heartbeat
+Group=ro-heartbeat
+RemoveIPC=true
 TimeoutStartSec=50
 NoNewPrivileges=true
 CapabilityBoundingSet=
