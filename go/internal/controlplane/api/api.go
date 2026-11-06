@@ -16,6 +16,7 @@
 //	POST /api/v1/workers/{id}/revoke    revoke a worker's credential and disconnect it
 //	DELETE /api/v1/workers/{id}         remove an offline worker (join.go)
 //	/api/v1/runs/..., POST /api/v1/approvals/{id}   supervised runs (runs.Endpoints)
+//	POST, DELETE /api/v1/workers/{id}/context       a project's context slot (contextslot.Endpoints)
 //
 // Reserved (501 until implemented): projects, objectives, executions, and
 // approvals other than POST /api/v1/approvals/{id}. Versioning is by path prefix; a breaking change is /api/v2.
@@ -37,6 +38,7 @@ import (
 	"time"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/accounts"
+	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextslot"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/files"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/runs"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
@@ -67,6 +69,9 @@ type Deps struct {
 	Terminals *terminals.Endpoints
 	// Files serves the file browser's routes (D-047). Nil leaves them out.
 	Files *files.Endpoints
+	// ContextSlot serves the context slot's routes (D-069). Nil leaves them
+	// out.
+	ContextSlot *contextslot.Endpoints
 	// Updates serves update control's routes (D-056). Nil leaves them out.
 	Updates *updates.Endpoints
 	// Usage holds the workers' AI usage reports (D-053). Nil leaves usage
@@ -153,6 +158,11 @@ func Routes(mux *http.ServeMux, d Deps) {
 	if d.Files != nil {
 		a.Handle("GET /api/v1/workers/{id}/files", need(d.Files.ListDirectory))
 		a.Handle("GET /api/v1/workers/{id}/files/content", need(d.Files.ReadFile))
+	}
+	if d.ContextSlot != nil {
+		// Both checks run before the handler, so before any of a body is read.
+		a.Handle("POST /api/v1/workers/{id}/context", need(d.ContextSlot.Upload))
+		a.Handle("DELETE /api/v1/workers/{id}/context", need(d.ContextSlot.Remove))
 	}
 	for _, p := range []string{"projects", "objectives", "executions", "approvals"} {
 		a.Handle("/api/v1/"+p, need(notImplemented))
@@ -267,6 +277,8 @@ type workerJSON struct {
 	*terminals.WorkerTerminals
 	// Only on GET /api/v1/workers/{id}, when file browser routes are served.
 	*FileBrowserState
+	// Only on GET /api/v1/workers/{id}, when context slot routes are served.
+	*ContextSlotState
 	// Only on GET /api/v1/workers/{id}, when update control is served.
 	*UpdateState
 	// On the list and on GET /api/v1/workers/{id}, when usage is served.
@@ -297,6 +309,12 @@ type UpdateState struct {
 // browser (D-047): null while the worker is offline.
 type FileBrowserState struct {
 	FileBrowser *bool `json:"file_browser"`
+}
+
+// ContextSlotState says whether the worker's connection takes files for a
+// project's context slot (D-069): null while the worker is offline.
+type ContextSlotState struct {
+	ContextSlot *bool `json:"context_slot"`
 }
 
 type iconJSON struct {
@@ -387,6 +405,9 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Files != nil {
 		out.FileBrowserState = &FileBrowserState{FileBrowser: h.Files.Supported(v.Worker.ID)}
+	}
+	if h.ContextSlot != nil {
+		out.ContextSlotState = &ContextSlotState{ContextSlot: h.ContextSlot.Supported(v.Worker.ID)}
 	}
 	if h.Updates != nil {
 		out.UpdateState = &UpdateState{Update: h.Updates.Info(v.Worker.ID)}

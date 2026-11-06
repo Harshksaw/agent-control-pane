@@ -90,6 +90,15 @@ const (
 	WorkerRestartRequested    Type = "worker.restart_requested"
 	WorkerEndAllRequested     Type = "worker.end_all_requested"
 
+	// The context slot (D-069). subject: the worker. A file's name is never
+	// recorded, nor anything else about what it was: the rule for terminal
+	// input. file_added's payload is bytes and sha256 only, of the bytes the
+	// control plane sent: the worker confirmed it hashed the same bytes as it
+	// wrote them, but nothing read the file back, and an agent may change it
+	// the next moment. file_removed's payload is empty.
+	ContextFileAdded   Type = "context.file_added"
+	ContextFileRemoved Type = "context.file_removed"
+
 	// Supervised runs. The timeline of one execution, numbered by its
 	// worker (SubjectSeq), except CancelRequested, ApprovalDecisionRequested
 	// and Ended, which the control plane records unnumbered. Tool output
