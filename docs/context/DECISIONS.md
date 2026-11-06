@@ -1839,3 +1839,37 @@ or processing contents (OCR, extraction, embeddings, the context engine); tellin
 agents about the slot automatically; supervised runs seeing it (`ro-run` must
 never be pointed at the source folder, D-049); resuming an upload; folders and
 archives.
+
+## D-073 · 2026-11-06 · A plain shell terminal, off unless the worker's owner turns it on
+
+**Decision:**
+- **`shell` is a terminal type like `claude-code` and `codex`.** It is a
+  `TerminalSession` whose `agent_type` is `shell`; the worker runs the login
+  shell (`$SHELL -l`, else bash, else sh) of the user it runs as, in a folder
+  chosen as for any agent. It uses the same tmux, PTY and WebSocket path and
+  nothing new on the wire or in the data model.
+- **Opt-in per worker: `RO_SHELL=on`, default off.** Off, the worker neither
+  reports `shell` in `capabilities.agents` (so the dashboard shows no Shell
+  choice and the control plane refuses a start with `invalid_agent`), nor
+  accepts a start for it, nor adopts a surviving shell tmux session, and
+  `RO_AGENT=shell` fails the worker's config. The only switch is on the
+  machine, not in the dashboard: a stolen dashboard login cannot turn it on.
+- **Privilege is the machine's.** There is no root shell and no sudo helper.
+  `sudo` runs in the terminal and asks its own password there, or does not
+  ask where sudoers says so. Nothing stores, forwards or caches the password.
+  The dashboard never launches anything as root.
+- **Never a Home agent, never a supervised run.** `shell` implements neither
+  `HomeLauncher` nor `ACPAdapter`, so both refuse it. Supervised runs'
+  isolation (`ro-run`, D-049) is unaffected: a shell is the worker's user,
+  and is not started in a run's clone.
+- **Audit stays as D-047/the hard rules say:** terminal input bytes are not
+  persisted, only their count. For a shell this means no record of what was
+  typed. That is accepted for a single-owner tool and is the reason for the
+  opt-in. A command log, if wanted, is a separate decision.
+
+**Why:** installing a tool, checking a path or fixing a machine meant leaving
+the dashboard for ssh, even though the worker already runs a PTY there.
+
+**Rules out (for now):** a root shell started by the control plane; stored
+sudo passwords or a "run this as root" button; enabling it from the dashboard;
+recording shell input; a shell inside a run's worktree.

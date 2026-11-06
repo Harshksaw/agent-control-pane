@@ -70,7 +70,7 @@ enforced by a partial unique index, mirroring WorkerSession.
 The name is deliberately not agent-shaped: a TerminalSession may run Claude
 Code, Codex or a plain shell. Which one is recorded in `agent_type`, the
 adapter name the worker runs (the same value as `RO_AGENT`: `claude-code`,
-`codex`, `shell`), fixed when the row is created. Finding a live session
+`codex`, `shell`; `shell` only on a worker with `RO_SHELL=on`, D-073), fixed when the row is created. Finding a live session
 whose `agent_type` differs from the worker's configured agent is an error,
 never a silent reuse. Since D-035 a worker
 may hold several live sessions, one per tmux name: `ro-main`, and extra

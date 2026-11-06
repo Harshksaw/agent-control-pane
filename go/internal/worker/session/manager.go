@@ -61,6 +61,10 @@ type ManagerConfig struct {
 	Roots *projects.Roots
 	// LookPath finds an agent's program: exec.LookPath in production.
 	LookPath func(string) (string, error)
+	// Shell allows the plain-shell terminal type (RO_SHELL=on, D-073). Off,
+	// a start asking for it is refused and a surviving shell tmux session
+	// is not adopted.
+	Shell bool
 	// NewBackend builds a slot's backend; nil means tmux, as New does. For
 	// tests.
 	NewBackend func(Config) Backend
@@ -188,7 +192,7 @@ func (m *Manager) adopt(ctx context.Context) {
 			continue
 		}
 		agent, dir := in.Options[slots.OptionAgent], in.Options[slots.OptionDir]
-		if _, err := agents.Get(agent); err != nil || !utf8.ValidString(dir) || !isDir(dir) {
+		if _, err := agents.Get(agent); err != nil || !utf8.ValidString(dir) || !isDir(dir) || agent == agents.Shell && !m.cfg.Shell {
 			m.log.Warn("not adopting a tmux session that records no usable agent and folder",
 				slog.String("tmux_session", in.Name), slog.String("agent_type", agent), slog.String("workspace_dir", dir))
 			continue
@@ -344,6 +348,11 @@ func (m *Manager) start(req *workerv1.SessionStart) {
 	adapter, err := agents.Get(req.GetAgentType())
 	if err != nil {
 		m.refuse(req.GetRequestId(), workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT, err.Error())
+		return
+	}
+	if req.GetAgentType() == agents.Shell && !m.cfg.Shell {
+		m.refuse(req.GetRequestId(), workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT,
+			"plain shells are off on this machine (set RO_SHELL=on on the worker)")
 		return
 	}
 	prog, _ := adapter.AgentCommand()

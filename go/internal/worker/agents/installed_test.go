@@ -23,3 +23,19 @@ func TestInstalledListsOnlyProgramsFound(t *testing.T) {
 		t.Fatalf("Installed with nothing on PATH = %v, want none", got)
 	}
 }
+
+// The shell is opt-in per worker (RO_SHELL=on, D-073): it is registered, so a
+// session can be started with it, but looking at PATH never lists it.
+func TestShellIsRegisteredButNeverInstalled(t *testing.T) {
+	if _, err := agents.Get(agents.Shell); err != nil {
+		t.Fatal(err)
+	}
+	got := agents.Installed(func(prog string) (string, error) { return "/bin/" + prog, nil })
+	if slices.Contains(got, agents.Shell) {
+		t.Fatalf("Installed = %v lists the shell", got)
+	}
+	a, _ := agents.Get(agents.Shell)
+	if _, args := a.AgentCommand(); !slices.Equal(args, []string{"-l"}) {
+		t.Fatalf("the shell runs as a login shell, got args %v", args)
+	}
+}
