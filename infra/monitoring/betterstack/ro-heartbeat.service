@@ -1,0 +1,36 @@
+# Better Stack heartbeats for production (D-070). Installed by
+# infra/monitoring/betterstack/install.sh; run every minute by
+# ro-heartbeat.timer. It only reads localhost and service states.
+[Unit]
+Description=Remote Orchestrator heartbeats to Better Stack
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Read by systemd as root before the service starts: the tokens stay in a
+# 0600 root file.
+EnvironmentFile=/etc/remote-orchestrator/betterstack.env
+ExecStart=/usr/local/bin/ro-heartbeat check
+DynamicUser=yes
+TimeoutStartSec=50
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native

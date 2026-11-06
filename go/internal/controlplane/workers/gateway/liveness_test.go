@@ -53,6 +53,12 @@ func TestHeartbeatsAndGoneReachTheLivenessHook(t *testing.T) {
 	tg, reg := startGatewayWith(t, nil, live)
 	w := dialInstance(t, tg, ids.New(ids.Worker), "inst_a", workerws.FeatureManagedRuns)
 	plain := dialInstance(t, tg, ids.New(ids.Worker), "inst_b")
+	// The welcome goes out before the connection is registered.
+	eventually(t, "the connections to register", func() bool {
+		_, a := reg.Instance(w.id)
+		_, b := reg.Instance(plain.id)
+		return a && b
+	})
 	if c, ok := reg.ManagedRuns(w.id); !c || !ok {
 		t.Errorf("ManagedRuns(managed) = %v, %v; want connected and supported", c, ok)
 	}

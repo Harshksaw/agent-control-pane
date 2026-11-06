@@ -490,6 +490,94 @@ paths:
         "502": { $ref: "#/components/responses/FilesWorkerError" }
         "503": { $ref: "#/components/responses/FilesStuck" }
         "504": { $ref: "#/components/responses/FilesTimeout" }
+  /api/v1/workers/{id}/context:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      - name: directory
+        in: query
+        required: true
+        description: The project folder, absolute or starting with ~/. Checked as the file browser checks a path.
+        schema: { type: string, minLength: 1, maxLength: 4096 }
+      - name: name
+        in: query
+        required: true
+        description: |
+          For addContextFile, the file's name as the browser has it; the worker
+          cleans it and may number it, and the answer says what it became. For
+          removeContextFile, a name in the slot, as the list shows it.
+        schema: { type: string, minLength: 1, maxLength: 1024 }
+    post:
+      operationId: addContextFile
+      summary: Give a project a file from the browser, in its .ro-context/ folder on the worker (D-069).
+      description: |
+        The body is the raw file, not multipart, with its Content-Length. The
+        session, the origin, the owner and the feature are checked before any
+        of the body is read, and then the worker checks the folder, the name
+        and the room it has, so a refusal comes without the file being sent.
+        A refusal of a large body may therefore reach a browser as a closed
+        connection rather than a status.
+
+        The file is relayed and never stored, and its name is never logged or
+        recorded. The ledger records context.file_added with the bytes and the
+        sha256 only. A file is never overwritten: a second spec.pdf is
+        spec-2.pdf. At most 50 MiB a file, 200 MiB and 100 files a slot, and 1
+        GiB of the worker's disk left free, all first guesses. One upload per
+        worker, four per account and eight in all at once (409 busy). 30
+        seconds with no progress either way, or 10 minutes overall, ends an
+        upload (504).
+
+        A 504 may come after the worker was given the whole file, so the file
+        may be there: list the folder before adding it again, since a plain
+        retry would make a second copy. The slot is no security boundary: the
+        agent runs as the worker's user and can change or delete anything in
+        it.
+      parameters:
+        - name: allow_sensitive
+          in: query
+          required: false
+          description: 1 when the owner confirmed adding a file with a sensitive name.
+          schema: { type: string, enum: ["1"] }
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The worker has stored the file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContextFile" }
+        "400": { $ref: "#/components/responses/ContextIncomplete" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ContextForbidden" }
+        "404": { $ref: "#/components/responses/ContextNotFound" }
+        "409": { $ref: "#/components/responses/ContextConflict" }
+        "411": { $ref: "#/components/responses/ContextLengthRequired" }
+        "413": { $ref: "#/components/responses/ContextTooLarge" }
+        "422": { $ref: "#/components/responses/ContextUnprocessable" }
+        "502": { $ref: "#/components/responses/ContextWorkerError" }
+        "504": { $ref: "#/components/responses/ContextTimeout" }
+        "507": { $ref: "#/components/responses/ContextNoSpace" }
+    delete:
+      operationId: removeContextFile
+      summary: Remove a file from a project's .ro-context/ folder (D-069).
+      description: |
+        A name in the slot, not a path; never its .gitignore. To list the slot,
+        use listFiles on <directory>/.ro-context, where 404 means an empty slot.
+        The ledger records context.file_removed with an empty payload.
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ContextForbidden" }
+        "404": { $ref: "#/components/responses/ContextNotFound" }
+        "409": { $ref: "#/components/responses/ContextConflict" }
+        "422": { $ref: "#/components/responses/ContextUnprocessable" }
+        "502": { $ref: "#/components/responses/ContextWorkerError" }
+        "504": { $ref: "#/components/responses/ContextTimeout" }
   /api/v1/workers/{id}/update/check:
     post:
       operationId: checkWorkerUpdate
@@ -1169,6 +1257,11 @@ paths:
         clone, the run's summary holds only its base commit, and
         X-RO-Diff-Check is unrecorded.
 
+        The diff is whole or absent: no file is ever left out of it. A branch
+        too large for the worker's git to diff (one huge blob can be enough)
+        answers 502 worker_error, and the problem names the files over 64 MiB
+        that may be why. Treat a run without a diff as not reviewed.
+
         A diff longer than the cap (20 MiB) is cut so that no hunk is
         broken: before the last hunk reached of a file with a whole hunk
         before it, else before that file (an empty body when the first
@@ -1200,8 +1293,9 @@ paths:
               description: |
                 matches: these are the bytes the run recorded. changed: the
                 branch changed since the run ended (only with
-                allow_changed=true). unrecorded: the run recorded no sha256
-                to compare with.
+                allow_changed=true), including a run that recorded a head and
+                no sha256. unrecorded: the run recorded no sha256 to compare
+                with, and its head, if it recorded one, is unchanged.
               required: true
               schema: { type: string, enum: [matches, changed, unrecorded] }
             X-RO-Diff-Truncated:
@@ -1251,10 +1345,13 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "502":
-          description: code worker_error. The worker could not compute the diff, or sent one that did not match its own summary.
+          description: |
+            code worker_error. The worker could not compute the diff, or sent
+            one that did not match its own summary. Retrying will not help a
+            branch too large for the worker's git.
           content:
             application/problem+json:
-              schema: { $ref: "#/components/schemas/Problem" }
+              schema: { $ref: "#/components/schemas/RunDiffProblem" }
         "503":
           description: |
             code busy. As many diffs as allowed are in flight: from this
@@ -1508,6 +1605,59 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    ContextIncomplete:
+      description: The upload ended before all of the file arrived (code incomplete_body). Nothing was stored.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextForbidden:
+      description: The worker's user cannot write there (code permission_denied), or the Origin is not allowed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextNotFound:
+      description: No such worker, another account's, or no such folder or file (code not_found)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextConflict:
+      description: |
+        code is one of: worker_offline (no live connection, or the worker reconnected during the upload), not_supported (the worker predates the context slot; update it), busy (another upload to this worker, the limits on uploads at once, or a connection not keeping up), confirm_sensitive (a sensitive name without allow_sensitive=1), slot_full (past the slot's cap).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextLengthRequired:
+      description: No Content-Length (code length_required)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextTooLarge:
+      description: Over 50 MiB (code too_large)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextUnprocessable:
+      description: |
+        code is one of: invalid_path (not absolute and not starting with ~/, over 4 KiB, not UTF-8 or with a control character), invalid_name (empty, over 1 KiB, not UTF-8 or with a control character, or nothing left once the worker cleaned it), outside_root (outside the projects folder and the workspace, belonging to a run, or a symlinked slot), not_a_directory.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextWorkerError:
+      description: A hash mismatch, a malformed reply, or the worker could not store the file (code worker_error)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextTimeout:
+      description: |
+        No progress for 30 seconds, or 10 minutes overall, or the connection ended after the commit or after a removal was sent (code worker_timeout). The file may have been stored, or removed: list the folder before trying again.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextNoSpace:
+      description: The worker's disk is too full (code no_space)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     FilesStuck:
       description: |
         code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker.
@@ -1744,6 +1894,13 @@ components:
             Only on GET /api/v1/workers/{id}. Whether the worker's connection
             serves the file browser (D-047, listFiles and readFile): null while
             the worker is offline, false for a worker that predates it.
+        context_slot:
+          type: [boolean, "null"]
+          description: |
+            Only on GET /api/v1/workers/{id}. Whether the worker's connection
+            takes files for a project's context slot (D-069, addContextFile and
+            removeContextFile): null while the worker is offline, false for a
+            worker that predates it.
         usage:
           description: |
             On GET /api/v1/workers and GET /api/v1/workers/{id}, when usage is
@@ -2150,6 +2307,18 @@ components:
         text:
           type: [string, "null"]
           description: "The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary."
+    ContextFile:
+      type: object
+      required: [path, relative_path, name, size, sha256]
+      properties:
+        path: { type: string, description: "Where the worker stored it: absolute, resolved." }
+        relative_path: { type: string, description: "From the project folder: .ro-context/<name>." }
+        name: { type: string, description: "The name it was stored under: cleaned, and numbered if the name was taken." }
+        size: { type: integer, minimum: 0, description: "Its size in bytes." }
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: "The SHA-256, in lowercase hex, of the bytes the control plane sent. The worker hashed them as it wrote them and they matched; nothing read the file back, and an agent may change it at any time."
     WorkerRuns:
       type: object
       description: |
@@ -2405,20 +2574,27 @@ components:
         omitted:
           type: array
           description: |
-            Added or deleted files whose blob is over the worker's
-            omission threshold (64 MiB), which git never sends: the diff
-            marks each one binary, and this says which files those were
-            and how large, so a review of a run that added or deleted one
-            huge file still knows what it holds. At most 16 entries.
+            Changed files with a blob over the worker's omission threshold
+            (64 MiB): the diff marks each one binary, and this says which files
+            those were and how large. Set even when sha256 is empty because
+            git could not write the diff, which one of these may have caused.
+            At most 16 entries.
           items:
             $ref: '#/components/schemas/OmittedFile'
+        omitted_incomplete:
+          type: boolean
+          description: |
+            True when `omitted` may not be all of them: there were more than
+            it holds, or the worker could not finish listing them. Absent
+            otherwise.
     OmittedFile:
       type: object
       required: [path, bytes, added]
       properties:
         path: { type: string, description: "The file's path in the worker's repository." }
-        bytes: { type: integer, minimum: 0, description: "The blob's size: at the base for a deleted file, at the branch's head for a new one." }
-        added: { type: boolean, description: "true when the file is new; false when it was deleted." }
+        bytes: { type: integer, minimum: 0, description: "The blob's size: at the base for a deleted file, at the branch's head for a new one, the larger side's for a modified one." }
+        added: { type: boolean, description: "true when the file is new; false when it was deleted, unless modified." }
+        modified: { type: boolean, description: "true when the path is on both sides, with other contents or as another type: neither new nor deleted. Absent otherwise." }
     Reachability:
       type: object
       required: [last_heard_at, unreachable]
@@ -2565,6 +2741,19 @@ components:
             data: { account_id: acct_01jbx2z8x6v4t2r0p8n6m4k2j0 }
         next_cursor: evt_01jbx4b2d4f6h8k0n2q4s6v8x0
         has_more: false
+    RunDiffProblem:
+      description: A Problem, with what the worker could still say about a branch it could not diff.
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          properties:
+            omitted:
+              type: array
+              description: Files over the worker's omission threshold (64 MiB) on the run's branch, at most 16.
+              items: { $ref: "#/components/schemas/OmittedFile" }
+            omitted_incomplete:
+              type: boolean
+              description: True when `omitted` may not be all of them.
     Problem:
       type: object
       required: [type, title, status]

@@ -1141,6 +1141,8 @@ site, the database or the backup failed. Kuma is light, free, and has push
 monitors for jobs; Netdata was already there.
 **Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
 VPS); a hosted monitoring service; a public status page.
+**Amended by D-070 (5 Nov):** a hosted service, Better Stack, now watches from
+outside the VPS and takes an allowlist of errors, traffic, logs and metrics.
 
 ## D-049 · 2026-10-25 · Supervised agents run as a separate run user; same-user runs are for tests only
 
@@ -1791,6 +1793,20 @@ The challenge of #164 proved one 1.2 GiB file, or a swap of two 600 MiB files, l
 **Rules out:** an agent making its branch unviewable with one large commit; a list that is silently cut.
 **Left open:** `IdleRead` also measures the worker's queue, so a terminal flood can end a healthy diff at 15 s.
 
+## D-068.4 · 2026-11-04 · A diff fails closed: nothing is left out of a patch (A10 follow-up, #166; replaces D-068.3's exclusion)
+
+The owner's choice, 4 Nov, on the challenge of #166. That challenge proved that leaving a huge file out of the patch with an exclude pathspec can hide what lies beside it: a file `src` replacing `src/` removed the whole folder with `omitted_incomplete` false, and a huge file replaced by a symlink hid the symlink. No threshold makes git's memory safe either: a rename pair of deltas costs three blobs, and rename detection alone can run out with no file near any threshold.
+
+**The patch is always git's own bytes for the two commits.** Nothing filters it, so the same commits give the same bytes whatever the load, and no threshold reaches a recorded sha256.
+**A branch too large for its git has no diff.** `git.Diff` returns an error, no sha256 is claimed, and `GET /runs/{id}/diff` answers 502 `worker_error`.
+**The list outlives the patch.** It runs first and reads no blob, so the end report and the 502 (`RunDiffProblem`, additive) still name the files over 64 MiB. It is information: a cut listing says so and changes nothing else. It now covers every changed file with a blob over the threshold, symlink entries included, with `OmittedFile.modified` for a path on both sides (M or T); a change of mode alone reads no blob and is not listed.
+**The run UI must treat a run without a diff as not reviewed.** No gate exists today: approvals (A7) are for tool calls, and the completion review (roadmap §8 step 9) is not built. That review must offer no way to accept a run without a diff.
+**Rules out:** any filtered patch; a list that is silently wrong.
+**A recorded head still counts.** A run that recorded a head and no sha256 is `changed` if the branch has moved, and answers 409 `diff_changed` like any other; `unrecorded` now means the head is unchanged or none was recorded. A summary from before the listing ran says its list may be incomplete. (Both from the second challenge.)
+**Accepts:** an agent can make its own run unreviewable with one large commit. It gains nothing by it: the run shows no diff and says why. Also: a legitimate run holding a huge file cannot be reviewed through the dashboard, only with git on the worker.
+**Rules back in, later, only with real runs hitting this:** synthesized trees, with their own decision. Those would change recorded sha256s for runs that hit the threshold.
+**Left open:** `IdleRead` also measures the worker's queue (D-068.3).
+
 ## D-069 · 2026-11-03 · A context slot: the owner can give an agent a file from the workspace (amends D-047)
 
 Asked for by the owner on 3 Nov: a place to upload a PDF or any other file so an
@@ -1825,3 +1841,94 @@ or processing contents (OCR, extraction, embeddings, the context engine); tellin
 agents about the slot automatically; supervised runs seeing it (`ro-run` must
 never be pointed at the source folder, D-049); resuming an upload; folders and
 archives.
+
+## D-070 · 2026-11-05 · Better Stack watches production from outside; only an allowlist leaves the VPS (amends D-048)
+
+Asked for by the owner on 5 Nov: a free tool for "load, users and traffic",
+using as much of it as possible. They chose Better Stack alone over Sentry plus
+Better Stack, and over a self-hosted Prometheus and Grafana. Setup in
+`infra/monitoring/betterstack/README.md`.
+
+- **Outside the box:** uptime monitors (the site, `/downloads/LATEST`) and
+  heartbeats (the control plane with its database, the dashboard, `ro-ci`,
+  `ro-release`, the nightly backup). A failure is pushed at once with a reason
+  the machine wrote; a dead machine is noticed by the missed beat. This is what
+  D-048's tools on the VPS could not do.
+- **Error reports** from the control plane through the Sentry SDK
+  (`sentry-go`), to any Sentry-protocol DSN in `RO_ERROR_DSN`: panics in HTTP
+  handlers (answered 500, reported once with the stack and the route pattern)
+  and every `Error` log record. At most 30 a minute. Off when the variable is
+  empty.
+- **Traffic, the app log and host metrics** through Vector: nginx's own
+  `ro_traffic` log, the control plane's journal, and `host_metrics` by
+  Prometheus remote write.
+- **Only an allowlist leaves the machine.** Error reports: the message, the
+  `error` text, ids, `code`, `status`, the route pattern; no request, user,
+  breadcrumbs, source lines or other attributes; secrets masked as the log
+  redactor masks them (`observability.ReportedAttr`). Traffic: `$uri` (never a
+  query string, which carries names), each non-route path segment as `{id}`, a
+  /24 or /48 instead of the address, no cookie, referer or header. The app log:
+  the same fields as reports. A test keeps the two lists equal.
+- **Users are counted from traffic,** as events Vector derives (login, sign-up,
+  worker connected, terminal opened, run created) and distinct networks a day.
+  Nothing new is recorded by the control plane.
+- **Monitoring stays outside the product:** nothing waits on Better Stack, and
+  `observability.Setup` never fails a start. D-048's Uptime Kuma, Netdata and
+  CodeBurn stay as the local view.
+
+**Why:** nothing told the owner when production broke (Kuma had no alert
+channel), and there was no view of errors, traffic or use. Better Stack's free
+plan covers all of it in one place, takes the Sentry SDK as it is, and is the one
+tool that can see the VPS stop.
+
+**Rules out:** session replay (it would record the terminal); sending request
+data, file names, folder paths, prompts or terminal bytes to any third party;
+reports from workers (other people's machines); the default nginx access log
+leaving the machine (it holds query strings); a self-hosted Prometheus, Loki and
+Grafana on this VPS (D-048's reason stands).
+
+**Left for later:** the dashboard's own errors (`@sentry/nextjs`, UI side under
+D-017), exact product counts as a localhost `/metrics`, Postgres metrics.
+
+## D-071 · 2026-11-05 · Metrics for everything the service does, labelled by nothing personal (extends D-070)
+
+Asked for by the owner on 5 Nov ("integrate Better Stack deeply, all possible
+metrics"), with three choices made: this builds on #169; Claude Code adds the
+dashboard's error reporting this once (configuration only, no page or
+component changed, an exception to D-017); and `install.sh` creates the
+Postgres monitoring role. Alerts go to email.
+
+- **The control plane serves Prometheus `/metrics`** on `RO_METRICS_ADDR`, which
+  must be a loopback address (refused otherwise; empty serves none). Vector
+  scrapes it every 30 s. It has:
+  - **HTTP:** requests by route pattern, method and status; timings by route
+    (WebSocket upgrades counted, not timed); requests in flight.
+  - **Workers:** connected now; connections, reconnects, instance refusals, and
+    messages dropped on a full queue.
+  - **Product counts**, read at scrape time with a 3 s limit: accounts; accounts
+    active in 1, 7 and 30 days (by login sessions seen); live login sessions;
+    workers by OS and release; open worker sessions; open terminals by agent
+    type; runs by state; unended executions; pending approvals; approvals
+    decided in 24 h by outcome. `ro_db_counts_up` says whether they were read.
+  - **The pool, the Go runtime and the process,** and `ro_build_info{version}`.
+- **Labels are bounded and impersonal:** route pattern, method, status, agent
+  type, state, outcome, OS, release. Never an account, a worker, an email, a path
+  or a name. A grouped count stops at 20 series and sums the rest as "other".
+- **Postgres** through Vector's `postgresql_metrics` as `ro_monitor`: `pg_monitor`
+  and `CONNECT` on `ro_prod`, read-only, three connections at most, no table
+  grants. Its password is made once and kept root-only.
+- **The dashboard reports errors** with `@sentry/nextjs` (server: `RO_WEB_ERROR_DSN`
+  at start; browser: built in from the same value by `infra/deploy/install.sh`,
+  a public-by-design DSN). Only the error's type, message and stack leave, with
+  secrets masked and query strings cut; no request, user, breadcrumbs, tracing,
+  replay, source lines or variables. `@sentry/cli`'s postinstall stays denied:
+  no source maps are uploaded.
+
+**Why:** the owner wants the whole service visible: who uses it, how much, how
+fast, and what breaks. Counting from the database's own state is exact where
+D-070's traffic events are estimates, and a scrape-time read adds no table and
+no write.
+
+**Rules out:** per-account or per-worker series; a public `/metrics`; metrics
+from workers; tracing, Web Vitals and replay in the browser; uploading source
+maps.

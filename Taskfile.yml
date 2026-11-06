@@ -167,7 +167,7 @@ tasks:
   test:infra:
     desc: Tests of the deploy and CI scripts (stdlib unittest; no services needed)
     cmds:
-      - for: [infra/deploy/tests, infra/ci/tests]
+      - for: [infra/deploy/tests, infra/ci/tests, infra/monitoring/betterstack/tests]
         cmd: python3 -m unittest discover -s {{.ITEM}} -p 'test_*.py'
 
   # ---- lint ------------------------------------------------------------------

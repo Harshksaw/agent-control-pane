@@ -59,6 +59,9 @@ const (
 
 	// A run diff request to a worker (plan task A10). Held in memory only.
 	DiffRequest Prefix = "dreq"
+
+	// A context slot upload or removal on a worker (D-069). Held in memory only.
+	ContextRequest Prefix = "creq"
 )
 
 // Known returns every prefix above. Tests use it to check that hand-written
@@ -68,7 +71,7 @@ func Known() []Prefix {
 		Project, Objective, WorkUnit, AgentRun, Execution, Worker, WorkerSession,
 		TerminalSession, Lease, Checkpoint, Artifact, Event, Decision, Evidence,
 		Account, LoginSession, JoinCode, WorkerCredential, ApprovalRequest,
-		TerminalRequest, FilesRequest, UpdateRequest, DiffRequest,
+		TerminalRequest, FilesRequest, UpdateRequest, DiffRequest, ContextRequest,
 	}
 }
 

@@ -204,7 +204,7 @@ func New(owner OwnerCheck, conns Conns, timeout time.Duration, log *slog.Logger)
 // List returns a folder's entries. An empty path is the projects root.
 func (s *Service) List(ctx context.Context, accountID, workerID, path string) (Listing, error) {
 	if path != "" {
-		if err := checkPath(path); err != nil {
+		if err := CheckPath(path); err != nil {
 			return Listing{}, err
 		}
 	}
@@ -238,7 +238,7 @@ func (s *Service) List(ctx context.Context, accountID, workerID, path string) (L
 // Read returns the start of a file. allowSensitive says the owner confirmed
 // a name that often holds secrets.
 func (s *Service) Read(ctx context.Context, accountID, workerID, path string, allowSensitive bool) (Content, error) {
-	if err := checkPath(path); err != nil {
+	if err := CheckPath(path); err != nil {
 		return Content{}, err
 	}
 	parts, err := s.do(ctx, accountID, workerID, kindRead, &workerv1.FilesRequest{
@@ -459,13 +459,13 @@ func (s *Service) forget(id string) {
 	}
 }
 
-// checkPath accepts an absolute path or one starting with "~/", valid UTF-8,
+// CheckPath accepts an absolute path or one starting with "~/", valid UTF-8,
 // without a control character: Unicode Cc (unicode.IsControl: C0, DEL and
 // C1), the same test the worker uses. The worker resolves it and decides
 // whether it may be read. A path that is not UTF-8
 // (a raw %FF in the query) is refused here: the request's protobuf string
 // could not carry it, and the failed frame would end the worker's connection.
-func checkPath(p string) error {
+func CheckPath(p string) error {
 	if len(p) > maxPathBytes || !utf8.ValidString(p) || strings.ContainsFunc(p, unicode.IsControl) {
 		return ErrInvalidPath
 	}
@@ -501,12 +501,18 @@ func workerError(e *workerv1.FilesError) error {
 	default:
 		base = ErrWorkerFailed
 	}
-	detail := strings.Map(func(r rune) rune {
+	return WithDetail(base, e.GetDetail())
+}
+
+// WithDetail adds a worker's detail to base, shortened and without control
+// characters. A detail may name a file: it is relayed, never logged.
+func WithDetail(base error, detail string) error {
+	detail = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
 		}
 		return r
-	}, e.GetDetail())
+	}, detail)
 	if r := []rune(detail); len(r) > maxDetailRunes {
 		detail = string(r[:maxDetailRunes]) + "…"
 	}

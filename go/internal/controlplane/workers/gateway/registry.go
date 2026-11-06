@@ -65,6 +65,7 @@ type Outbound struct {
 	parallel     bool
 	maxTerminals uint32
 	files        bool // both sides listed file_browser (D-047)
+	contextSlot  bool // both sides listed context_slot (D-069)
 	updates      bool // both sides listed update_control (D-056)
 	// autoUpdateSetting: both sides listed update_control and
 	// auto_update_setting; restart: both listed worker_restart (D-057).
@@ -132,6 +133,8 @@ type Registry struct {
 	// worker IDs cannot grow it; workers sharing a stripe only wait for each
 	// other's admission, which is short.
 	admission [admissionStripes]sync.Mutex
+	// counters feed the metrics (D-070); they are never read for decisions.
+	counters registryCounters
 }
 
 const admissionStripes = 64
@@ -191,6 +194,7 @@ func (r *Registry) Admit(workerID string, o *Outbound, open func() error) (unreg
 		c.LastRefusedAt = time.Now()
 		r.conflicts[workerID] = c
 		r.mu.Unlock()
+		r.counters.refused.Add(1)
 		return nil, ErrAnotherInstance
 	}
 	r.mu.Unlock()
@@ -218,8 +222,10 @@ func (r *Registry) Register(workerID string, o *Outbound) (unregister func(gone 
 	r.mu.Unlock()
 	if old != nil && old != o {
 		close(old.retired)
+		r.counters.replaced.Add(1)
 	}
 	l.Unlock()
+	r.counters.connects.Add(1)
 
 	return func(gone func()) {
 		l.Lock()
@@ -311,6 +317,10 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.files {
 			return 0, ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_ContextRequest:
+		if !o.contextSlot {
+			return 0, ErrFeatureNotNegotiated
+		}
 	case *workerv1.ControlPlaneMessage_DiffRequest:
 		if !o.runDiffs {
 			return 0, ErrFeatureNotNegotiated
@@ -332,6 +342,7 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		}
 	}
 	if !o.enqueue(msg) {
+		r.counters.queueFull.Add(1)
 		return 0, ErrQueueFull
 	}
 	return o.id, nil
@@ -408,6 +419,18 @@ func (r *Registry) Files(workerID string) (connected, supported bool) {
 		return false, false
 	}
 	return true, o.files
+}
+
+// ContextSlot reports whether the worker is connected and negotiated the
+// context slot (D-069).
+func (r *Registry) ContextSlot(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.contextSlot
 }
 
 // Updates reports whether the worker is connected and negotiated update
