@@ -37,6 +37,18 @@ export type FileEntry = components["schemas"]["FileEntry"];
 /** The start of one file, as text (null when binary). */
 export type FileContent = components["schemas"]["FileContent"];
 /**
+ * A file the worker stored in a project's .ro-context/ folder (D-069). sha256
+ * is of the bytes sent: nothing read the file back.
+ */
+export type ContextFile = components["schemas"]["ContextFile"];
+/** Which file, in which project folder, for the context slot's routes (D-069). */
+export type ContextFileTarget = {
+  directory: string;
+  name: string;
+  /** The owner confirmed adding a file with a sensitive name. */
+  allowSensitive?: boolean;
+};
+/**
  * Where a worker stands on updating (D-056), as the worker reported it.
  * state is unknown for a worker that has not reported or predates update
  * control (supported false).
@@ -227,6 +239,28 @@ export interface ApiClient {
     init?: RequestInit,
   ): Promise<FileContent>;
   /**
+   * The URL to POST a file to, for a project's context slot (D-069). The caller
+   * sends it with XMLHttpRequest, since fetch reports no upload progress: the
+   * File itself as the body, and a 201 is a ContextFile. A problem's code is one
+   * of not_found, worker_offline, not_supported, busy, confirm_sensitive
+   * (allowSensitive, which the owner must confirm first), slot_full,
+   * length_required, too_large, invalid_path, outside_root, not_a_directory,
+   * invalid_name, permission_denied, incomplete_body, worker_error, no_space, or
+   * worker_timeout: the file may have been stored, so list the folder rather
+   * than offer a plain retry, which would make a second copy. A refused large
+   * upload may arrive as a closed connection rather than a status.
+   */
+  contextUploadUrl(workerId: string, target: ContextFileTarget): string;
+  /**
+   * Removes a file from a project's context slot. ApiError carries problem.code
+   * as contextUploadUrl says, for those that apply.
+   */
+  removeContextFile(
+    workerId: string,
+    target: Omit<ContextFileTarget, "allowSensitive">,
+    init?: RequestInit,
+  ): Promise<void>;
+  /**
    * Asks the worker to look for an update now and resolves with its own
    * answer (D-056). It installs only if its auto-update is on. ApiError
    * carries problem.code: not_found, worker_offline, not_supported (a worker
@@ -386,6 +420,12 @@ export function createApiClient({
     return (await (await send("POST", path, body, init)).json()) as T;
   }
 
+  function contextPath(workerId: string, target: ContextFileTarget): string {
+    const params = new URLSearchParams({ directory: target.directory, name: target.name });
+    if (target.allowSensitive) params.set("allow_sensitive", "1");
+    return `/api/v1/workers/${encodeURIComponent(workerId)}/context?${params.toString()}`;
+  }
+
   return {
     getSystemStatus: (init) => get<SystemStatus>("/api/v1/system/status", init),
     listWorkers: async (init) =>
@@ -473,6 +513,10 @@ export function createApiClient({
         `/api/v1/workers/${encodeURIComponent(workerId)}/files/content?${params.toString()}`,
         init,
       );
+    },
+    contextUploadUrl: (workerId, target) => `${base}${contextPath(workerId, target)}`,
+    removeContextFile: async (workerId, target, init) => {
+      await send("DELETE", contextPath(workerId, target), undefined, init);
     },
     checkWorkerUpdate: (workerId, init) =>
       post<UpdateInfo>(

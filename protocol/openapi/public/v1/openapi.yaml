@@ -490,6 +490,94 @@ paths:
         "502": { $ref: "#/components/responses/FilesWorkerError" }
         "503": { $ref: "#/components/responses/FilesStuck" }
         "504": { $ref: "#/components/responses/FilesTimeout" }
+  /api/v1/workers/{id}/context:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      - name: directory
+        in: query
+        required: true
+        description: The project folder, absolute or starting with ~/. Checked as the file browser checks a path.
+        schema: { type: string, minLength: 1, maxLength: 4096 }
+      - name: name
+        in: query
+        required: true
+        description: |
+          For addContextFile, the file's name as the browser has it; the worker
+          cleans it and may number it, and the answer says what it became. For
+          removeContextFile, a name in the slot, as the list shows it.
+        schema: { type: string, minLength: 1, maxLength: 1024 }
+    post:
+      operationId: addContextFile
+      summary: Give a project a file from the browser, in its .ro-context/ folder on the worker (D-069).
+      description: |
+        The body is the raw file, not multipart, with its Content-Length. The
+        session, the origin, the owner and the feature are checked before any
+        of the body is read, and then the worker checks the folder, the name
+        and the room it has, so a refusal comes without the file being sent.
+        A refusal of a large body may therefore reach a browser as a closed
+        connection rather than a status.
+
+        The file is relayed and never stored, and its name is never logged or
+        recorded. The ledger records context.file_added with the bytes and the
+        sha256 only. A file is never overwritten: a second spec.pdf is
+        spec-2.pdf. At most 50 MiB a file, 200 MiB and 100 files a slot, and 1
+        GiB of the worker's disk left free, all first guesses. One upload per
+        worker, four per account and eight in all at once (409 busy). 30
+        seconds with no progress either way, or 10 minutes overall, ends an
+        upload (504).
+
+        A 504 may come after the worker was given the whole file, so the file
+        may be there: list the folder before adding it again, since a plain
+        retry would make a second copy. The slot is no security boundary: the
+        agent runs as the worker's user and can change or delete anything in
+        it.
+      parameters:
+        - name: allow_sensitive
+          in: query
+          required: false
+          description: 1 when the owner confirmed adding a file with a sensitive name.
+          schema: { type: string, enum: ["1"] }
+      requestBody:
+        required: true
+        content:
+          "*/*":
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The worker has stored the file
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ContextFile" }
+        "400": { $ref: "#/components/responses/ContextIncomplete" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ContextForbidden" }
+        "404": { $ref: "#/components/responses/ContextNotFound" }
+        "409": { $ref: "#/components/responses/ContextConflict" }
+        "411": { $ref: "#/components/responses/ContextLengthRequired" }
+        "413": { $ref: "#/components/responses/ContextTooLarge" }
+        "422": { $ref: "#/components/responses/ContextUnprocessable" }
+        "502": { $ref: "#/components/responses/ContextWorkerError" }
+        "504": { $ref: "#/components/responses/ContextTimeout" }
+        "507": { $ref: "#/components/responses/ContextNoSpace" }
+    delete:
+      operationId: removeContextFile
+      summary: Remove a file from a project's .ro-context/ folder (D-069).
+      description: |
+        A name in the slot, not a path; never its .gitignore. To list the slot,
+        use listFiles on <directory>/.ro-context, where 404 means an empty slot.
+        The ledger records context.file_removed with an empty payload.
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ContextForbidden" }
+        "404": { $ref: "#/components/responses/ContextNotFound" }
+        "409": { $ref: "#/components/responses/ContextConflict" }
+        "422": { $ref: "#/components/responses/ContextUnprocessable" }
+        "502": { $ref: "#/components/responses/ContextWorkerError" }
+        "504": { $ref: "#/components/responses/ContextTimeout" }
   /api/v1/workers/{id}/update/check:
     post:
       operationId: checkWorkerUpdate
@@ -1517,6 +1605,59 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    ContextIncomplete:
+      description: The upload ended before all of the file arrived (code incomplete_body). Nothing was stored.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextForbidden:
+      description: The worker's user cannot write there (code permission_denied), or the Origin is not allowed
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextNotFound:
+      description: No such worker, another account's, or no such folder or file (code not_found)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextConflict:
+      description: |
+        code is one of: worker_offline (no live connection, or the worker reconnected during the upload), not_supported (the worker predates the context slot; update it), busy (another upload to this worker, the limits on uploads at once, or a connection not keeping up), confirm_sensitive (a sensitive name without allow_sensitive=1), slot_full (past the slot's cap).
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextLengthRequired:
+      description: No Content-Length (code length_required)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextTooLarge:
+      description: Over 50 MiB (code too_large)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextUnprocessable:
+      description: |
+        code is one of: invalid_path (not absolute and not starting with ~/, over 4 KiB, not UTF-8 or with a control character), invalid_name (empty, over 1 KiB, not UTF-8 or with a control character, or nothing left once the worker cleaned it), outside_root (outside the projects folder and the workspace, belonging to a run, or a symlinked slot), not_a_directory.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextWorkerError:
+      description: A hash mismatch, a malformed reply, or the worker could not store the file (code worker_error)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextTimeout:
+      description: |
+        No progress for 30 seconds, or 10 minutes overall, or the connection ended after the commit or after a removal was sent (code worker_timeout). The file may have been stored, or removed: list the folder before trying again.
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
+    ContextNoSpace:
+      description: The worker's disk is too full (code no_space)
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     FilesStuck:
       description: |
         code files_stuck: all of the worker's file slots are held by reads blocked in the file system (a hung network mount). Browsing returns when they end or the worker restarts; ask the owner to restart the worker.
@@ -1753,6 +1894,13 @@ components:
             Only on GET /api/v1/workers/{id}. Whether the worker's connection
             serves the file browser (D-047, listFiles and readFile): null while
             the worker is offline, false for a worker that predates it.
+        context_slot:
+          type: [boolean, "null"]
+          description: |
+            Only on GET /api/v1/workers/{id}. Whether the worker's connection
+            takes files for a project's context slot (D-069, addContextFile and
+            removeContextFile): null while the worker is offline, false for a
+            worker that predates it.
         usage:
           description: |
             On GET /api/v1/workers and GET /api/v1/workers/{id}, when usage is
@@ -2159,6 +2307,18 @@ components:
         text:
           type: [string, "null"]
           description: "The file's start as UTF-8, invalid sequences replaced by U+FFFD; null when binary."
+    ContextFile:
+      type: object
+      required: [path, relative_path, name, size, sha256]
+      properties:
+        path: { type: string, description: "Where the worker stored it: absolute, resolved." }
+        relative_path: { type: string, description: "From the project folder: .ro-context/<name>." }
+        name: { type: string, description: "The name it was stored under: cleaned, and numbered if the name was taken." }
+        size: { type: integer, minimum: 0, description: "Its size in bytes." }
+        sha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: "The SHA-256, in lowercase hex, of the bytes the control plane sent. The worker hashed them as it wrote them and they matched; nothing read the file back, and an agent may change it at any time."
     WorkerRuns:
       type: object
       description: |

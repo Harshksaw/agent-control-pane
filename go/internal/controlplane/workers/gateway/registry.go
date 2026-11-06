@@ -65,6 +65,7 @@ type Outbound struct {
 	parallel     bool
 	maxTerminals uint32
 	files        bool // both sides listed file_browser (D-047)
+	contextSlot  bool // both sides listed context_slot (D-069)
 	updates      bool // both sides listed update_control (D-056)
 	// autoUpdateSetting: both sides listed update_control and
 	// auto_update_setting; restart: both listed worker_restart (D-057).
@@ -316,6 +317,10 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.files {
 			return 0, ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_ContextRequest:
+		if !o.contextSlot {
+			return 0, ErrFeatureNotNegotiated
+		}
 	case *workerv1.ControlPlaneMessage_DiffRequest:
 		if !o.runDiffs {
 			return 0, ErrFeatureNotNegotiated
@@ -414,6 +419,18 @@ func (r *Registry) Files(workerID string) (connected, supported bool) {
 		return false, false
 	}
 	return true, o.files
+}
+
+// ContextSlot reports whether the worker is connected and negotiated the
+// context slot (D-069).
+func (r *Registry) ContextSlot(workerID string) (connected, supported bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	o, ok := r.conns[workerID]
+	if !ok {
+		return false, false
+	}
+	return true, o.contextSlot
 }
 
 // Updates reports whether the worker is connected and negotiated update
