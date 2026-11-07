@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -21,6 +22,8 @@ import (
 	"time"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
+	"github.com/coder/websocket"
+
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextslot"
 )
 
@@ -94,16 +97,19 @@ func (u *user) upload(workerID, directory, name string, size int64) (int, contex
 }
 
 // keystrokes types a numbered line every gap until stop, and records how long
-// each took to reach the agent.
+// each took to reach the agent. done closes when the typist has returned, so
+// two never read the terminal's input at once.
 type keystrokes struct {
 	mu        sync.Mutex
 	latencies []time.Duration
 	lost      []string
+	done      chan struct{}
 }
 
 func typeWhile(tb *tab, w *workerProc, gap time.Duration, stop <-chan struct{}) *keystrokes {
-	k := &keystrokes{}
+	k := &keystrokes{done: make(chan struct{})}
 	go func() {
+		defer close(k.done)
 		for i := 0; ; i++ {
 			select {
 			case <-stop:
@@ -112,7 +118,16 @@ func typeWhile(tb *tab, w *workerProc, gap time.Duration, stop <-chan struct{}) 
 			}
 			line := fmt.Sprintf("key %d\r", i)
 			sent := time.Now()
-			tb.send(append([]byte{0x01}, line...))
+			// Not tb.send, which fails the test from this goroutine.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			err := tb.conn.Write(ctx, websocket.MessageBinary, append([]byte{0x01}, line...))
+			cancel()
+			if err != nil {
+				k.mu.Lock()
+				k.lost = append(k.lost, fmt.Sprintf("%q not sent: %v", line, err))
+				k.mu.Unlock()
+				return
+			}
 			in, ok := w.backend.ReadInput(10 * time.Second)
 			k.mu.Lock()
 			if !ok || string(in) != line {
@@ -176,7 +191,9 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 	cp := startControlPlane(t)
 	owner := cp.setUp(t, ownerEmail)
 	proxy := startFrameProxy(t, cp)
-	var heartbeats, chunks atomic.Int64
+	// Heartbeats as the worker sends them, and their acks as the gateway
+	// answers them: both must keep crossing during the upload.
+	var heartbeats, acks, chunks atomic.Int64
 	proxy.onWorker(func(m *workerv1.WorkerMessage) verdict {
 		if m.GetHeartbeat() != nil {
 			heartbeats.Add(1)
@@ -186,6 +203,9 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 	proxy.onControlPlane(func(m *workerv1.ControlPlaneMessage) verdict {
 		if m.GetContextRequest().GetChunk() != nil {
 			chunks.Add(1)
+		}
+		if m.GetHeartbeatAck() != nil {
+			acks.Add(1)
 		}
 		return pass
 	})
@@ -203,7 +223,7 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 	base := typeWhile(tb, w, 100*time.Millisecond, stopBase)
 	time.Sleep(2 * time.Second)
 	close(stopBase)
-	time.Sleep(200 * time.Millisecond)
+	<-base.done
 	baseN, baseMedian, baseWorst, baseLost := base.summary()
 
 	type result struct {
@@ -214,7 +234,7 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 		took   time.Duration
 	}
 	done := make(chan result, 1)
-	hbAtStart := heartbeats.Load()
+	hbAtStart, acksAtStart := heartbeats.Load(), acks.Load()
 	go func() {
 		start := time.Now()
 		var r result
@@ -231,11 +251,11 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 		t.Fatal("the 50 MiB upload did not end in 4 minutes")
 	}
 	close(stopTyping)
-	time.Sleep(200 * time.Millisecond)
-	hbDuring := heartbeats.Load() - hbAtStart
+	<-during.done
+	hbDuring, acksDuring := heartbeats.Load()-hbAtStart, acks.Load()-acksAtStart
 	n, median, worst, lost := during.summary()
-	t.Logf("50 MiB in %v (%.1f MiB/s), %d chunks, %d heartbeats during it", r.took.Round(time.Millisecond),
-		float64(contextslot.MaxFileBytes)/(1<<20)/r.took.Seconds(), chunks.Load(), hbDuring)
+	t.Logf("50 MiB in %v (%.1f MiB/s), %d chunks, %d heartbeats and %d acks during it", r.took.Round(time.Millisecond),
+		float64(contextslot.MaxFileBytes)/(1<<20)/r.took.Seconds(), chunks.Load(), hbDuring, acksDuring)
 	t.Logf("keystrokes before: %d, median %v, worst %v; during: %d, median %v, worst %v",
 		baseN, baseMedian, baseWorst, n, median, worst)
 
@@ -266,8 +286,11 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 	if worst > time.Second {
 		t.Errorf("the slowest keystroke during the upload took %v", worst)
 	}
-	if hbDuring == 0 && r.took > 3*time.Second {
-		t.Errorf("no heartbeat crossed during a %v upload", r.took)
+	// The e2e heartbeat is every second: an upload of 3 s or more must carry
+	// some both ways. A shorter one is covered by the same connection
+	// surviving below.
+	if r.took > 3*time.Second && (hbDuring == 0 || acksDuring == 0) {
+		t.Errorf("%d heartbeats and %d acks crossed during a %v upload", hbDuring, acksDuring, r.took)
 	}
 	marker := fmt.Sprintf("<after %d>", time.Now().UnixNano())
 	if err := w.backend.Print([]byte(marker)); err != nil {
@@ -311,16 +334,26 @@ func TestADisconnectMidUploadLeavesNoPartFile(t *testing.T) {
 	owner := cp.setUp(t, ownerEmail)
 	proxy := startFrameProxy(t, cp)
 	var chunks atomic.Int64
+	var partSeen atomic.Bool
+	var slot string // set before the upload begins
 	proxy.onControlPlane(func(m *workerv1.ControlPlaneMessage) verdict {
 		if m.GetContextRequest().GetChunk() != nil && chunks.Add(1) == 64 {
-			// 2 MiB in: the part file holds most of it.
+			// 2 MiB in: the part file holds most of it. Seen here, before the
+			// cut, so the check below is of a file that existed.
+			if entries, err := os.ReadDir(slot); err == nil {
+				for _, e := range entries {
+					if strings.HasPrefix(e.Name(), ".upload-") && strings.HasSuffix(e.Name(), ".part") {
+						partSeen.Store(true)
+					}
+				}
+			}
 			return hangUpAfter
 		}
 		return pass
 	})
 	w, root := startFilesWorker(t, cp, owner, proxy.URL)
 	app := filepath.Join(root, "app")
-	slot := filepath.Join(app, ".ro-context")
+	slot = filepath.Join(app, ".ro-context")
 
 	status, _, code, err := owner.upload(w.ID, app, "cut.bin", 20<<20)
 	if err != nil {
@@ -329,9 +362,13 @@ func TestADisconnectMidUploadLeavesNoPartFile(t *testing.T) {
 	if status == http.StatusCreated {
 		t.Fatal("an upload cut off mid-way was stored")
 	}
-	t.Logf("the cut upload answered %d %s", status, code)
-	if !slices.Contains([]string{"worker_offline", "worker_timeout", "worker_error"}, code) {
-		t.Errorf("the cut upload answered %d %q; want worker_offline, worker_timeout or worker_error", status, code)
+	// The control plane sees the connection go and says so at once (spec
+	// §4.4), not after its 30 s stall as a timeout.
+	if status != http.StatusConflict || code != "worker_offline" {
+		t.Errorf("the cut upload answered %d %q; want 409 worker_offline", status, code)
+	}
+	if !partSeen.Load() {
+		t.Fatal("no part file was in the slot when the link was cut")
 	}
 	waitFor(t, 10*time.Second, "the part file to be deleted", func() bool { return len(partFiles(t, slot)) == 0 })
 	if _, err := os.Stat(filepath.Join(slot, "cut.bin")); !os.IsNotExist(err) {
@@ -351,11 +388,16 @@ func TestADisconnectMidUploadLeavesNoPartFile(t *testing.T) {
 	}
 }
 
-// slowProxy forwards the worker's connection to the control plane at rate
-// bytes a second each way, with each write delayed by latency: a shaped slow
-// link. The gateway closes a worker's whole connection when one frame cannot
-// be written in 5 s, and 32 KiB chunks had not been measured against it
-// (spec task C5).
+// slowProxy forwards the worker's connection to the control plane, each read
+// of up to 4 KiB delayed by latency plus its time at rate bytes a second, each
+// way: a shaped slow link (at 256 KiB/s and 20 ms, about 110 KiB/s).
+//
+// What it measures is what waits behind the upload's window: keystrokes, and
+// heartbeat acks against the worker's watchdog (3 intervals: 3 s in e2e, 30 s
+// in production). It cannot test the gateway's 5 s frame write timeout: on
+// loopback the kernel's buffers take the whole 128 KiB window, so a write
+// never blocks. That timeout is covered by the window: a write waits at most
+// about window / rate, and only where the buffers are smaller than the window.
 type slowProxy struct {
 	URL      string
 	accepted atomic.Int64
@@ -417,10 +459,10 @@ func startSlowProxy(t *testing.T, cp *controlPlane, rate int, latency time.Durat
 	return p
 }
 
-// D-069, task C5: one pass on a shaped slow link, 256 KiB/s each way with
-// 20 ms on every write. The upload is stored whole, keystrokes still cross,
-// and the worker keeps its one connection: no 32 KiB chunk met the gateway's
-// 5 s write timeout.
+// D-069, task C5: one pass on a shaped slow link (about 110 KiB/s, see
+// slowProxy). The upload is stored whole, keystrokes still cross, and the
+// worker keeps its one connection: its heartbeat acks, waiting behind the
+// window, stay inside its watchdog.
 func TestAnUploadOverASlowLinkKeepsTheConnection(t *testing.T) {
 	if testing.Short() {
 		t.Skip("a slow link takes a while")
@@ -452,10 +494,12 @@ func TestAnUploadOverASlowLinkKeepsTheConnection(t *testing.T) {
 	case <-time.After(3 * time.Minute):
 		t.Fatal("the upload over the slow link did not end in 3 minutes")
 	}
+	took := time.Since(start)
 	close(stop)
-	time.Sleep(300 * time.Millisecond)
+	<-keys.done
 	n, median, worst, lost := keys.summary()
-	t.Logf("3 MiB over 256 KiB/s in %v; keystrokes %d, median %v, worst %v", time.Since(start).Round(time.Millisecond), n, median, worst)
+	t.Logf("3 MiB over the shaped link in %v (%.0f KiB/s); keystrokes %d, median %v, worst %v",
+		took.Round(time.Millisecond), float64(size)/1024/took.Seconds(), n, median, worst)
 	if uerr != nil || status != http.StatusCreated || f.SHA256 != streamSum(t, size) {
 		t.Fatalf("upload = %d %s %v %+v", status, code, uerr, f)
 	}
