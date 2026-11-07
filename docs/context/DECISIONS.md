@@ -1943,9 +1943,17 @@ route.
 
 - **Production is unchanged in practice:** its nginx sends `/api/` straight to the
   control plane (`infra/deploy/nginx/ro.conf`), so Next never sees an upload.
-- **An install without that nginx site** holds up to 51 MiB per upload in the
-  dashboard's memory while it passes through. The control plane allows one upload
-  per worker and eight in all.
+- **An install without that nginx site** holds up to 51 MiB per request in the
+  dashboard's memory: Next reads the whole body as fast as the client sends it,
+  whatever the control plane's pace (C4's challenge: 51 MiB in 0.1 s against a
+  52 s upstream; four uploads added about 130 MB). This applies to every
+  `/api/v1` route through the rewrite, signed in or not, until the control plane
+  answers; the control plane takes one upload per worker and eight in all.
+- **Next logs the target URL** on a proxy error ("Failed to proxy …") and past
+  its body limit, and the upload's URL holds the folder and the file name. That
+  is Next's own logging and cannot be turned off here; it is one more reason
+  production keeps `/api/` off the rewrite. nginx's access log for the route
+  leaves the query out (`ro_no_query`).
 - **A refusal through the rewrite may arrive as a connection reset** (6 of 32 in
   C4's runs), not the control plane's answer. The browser (C6) checks size, slot
   total and sensitive names first, and treats a network error as "refused or cut

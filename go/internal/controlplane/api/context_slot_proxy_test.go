@@ -189,7 +189,7 @@ func TestUploadThroughNginx(t *testing.T) {
 	// by RO_WEB_ORIGINS here; in production the two are the same host name.
 	e := newEnv(t, envOptions{contextSlot: true, origins: []string{host}, listener: ln})
 	token := e.signIn(t)
-	base, client := startNginx(t, ln.Addr().String(), ports[0], ports[1])
+	base, client, dir := startNginx(t, ln.Addr().String(), ports[0], ports[1])
 
 	for _, proto := range []string{"HTTP/2", "HTTP/1.1"} {
 		t.Run(proto, func(t *testing.T) {
@@ -215,8 +215,31 @@ func TestUploadThroughNginx(t *testing.T) {
 
 			// The location is this route only: every other one keeps 1 MiB,
 			// including a path that merely starts like it.
+			// The server-level headers reach this location too: one of its
+			// own would drop them all (check.sh refuses that statically).
+			t.Run("the server's headers are kept", func(t *testing.T) {
+				w := e.startWorker(t, e.ownerID, goodWorker())
+				req, err := http.NewRequest("POST", base+contextPath(w.id, slotQuery()), strings.NewReader("hi"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				req.Header.Set("Origin", base)
+				req.AddCookie(&http.Cookie{Name: "ro_session", Value: token})
+				resp, err := p.client.Do(req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = resp.Body.Close()
+				if resp.StatusCode != http.StatusCreated || resp.Header.Get("Strict-Transport-Security") == "" ||
+					resp.Header.Get("Cache-Control") != "no-store" {
+					t.Fatalf("got %d, HSTS %q, Cache-Control %q", resp.StatusCode,
+						resp.Header.Get("Strict-Transport-Security"), resp.Header.Get("Cache-Control"))
+				}
+			})
+
 			for _, path := range []string{
 				"/api/v1/auth/login",
+				"/api/v1/workers/wrk_x/context/",
 				"/api/v1/workers/wrk_x/context/more",
 				"/api/v1/workers/wrk_x/files",
 			} {
@@ -232,6 +255,23 @@ func TestUploadThroughNginx(t *testing.T) {
 			}
 		})
 	}
+
+	// No log keeps a folder or a file name (D-069): the route's query is
+	// left out of its access log, which still records the request.
+	t.Run("the access log has no name", func(t *testing.T) {
+		logged, err := os.ReadFile(filepath.Join(dir, "access.log"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(logged), "/context") {
+			t.Fatalf("the uploads were not logged at all:\n%s", logged)
+		}
+		for _, secret := range []string{"DIRMARKER", "NAMEMARKER", "directory=", "name="} {
+			if strings.Contains(string(logged), secret) {
+				t.Fatalf("the access log holds %q:\n%.2000s", secret, logged)
+			}
+		}
+	})
 }
 
 // TestUploadThroughTheWebProxy is the same upload through the dashboard's
@@ -283,7 +323,7 @@ func freePorts(t *testing.T, n int) []string {
 // and the control plane's upstream pointed at upstream. The live nginx is not
 // touched. It skips without nginx. client gives an HTTPS client that trusts
 // the certificate, speaking HTTP/2 as a browser does, or HTTP/1.1.
-func startNginx(t *testing.T, upstream, tlsPort, plainPort string) (string, func(h2 bool) *http.Client) {
+func startNginx(t *testing.T, upstream, tlsPort, plainPort string) (string, func(h2 bool) *http.Client, string) {
 	t.Helper()
 	bin, err := exec.LookPath("nginx")
 	if err != nil {
@@ -308,6 +348,7 @@ func startNginx(t *testing.T, upstream, tlsPort, plainPort string) (string, func
 		{"listen 443 ssl http2;", "listen 127.0.0.1:" + tlsPort + " ssl http2;"},
 		{"listen [::]:443 ssl http2;", ""},
 		{"server 127.0.0.1:8180;", "server " + upstream + ";"},
+		{"access_log /var/log/nginx/access.log ro_no_query;", "access_log " + filepath.Join(dir, "access.log") + " ro_no_query;"},
 	} {
 		if !strings.Contains(conf, r[0]) {
 			t.Fatalf("ro.conf no longer has %q; update this test with it", r[0])
@@ -327,7 +368,7 @@ pid %[1]s/nginx.pid;
 error_log %[1]s/error.log;
 events {}
 http {
-  access_log off;
+  access_log %[1]s/default-access.log;
   client_body_temp_path %[2]s; proxy_temp_path %[2]s; fastcgi_temp_path %[2]s;
   uwsgi_temp_path %[2]s; scgi_temp_path %[2]s;
   include %[1]s/site.conf;
@@ -337,6 +378,8 @@ http {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(bin, "-p", dir, "-e", filepath.Join(dir, "error.log"), "-c", filepath.Join(dir, "nginx.conf"))
+	// A test binary that dies (a timeout, a panic) takes nginx with it.
+	cmd.SysProcAttr = nginxProcAttr()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +429,7 @@ http {
 		t.Cleanup(tr.CloseIdleConnections)
 		return &http.Client{Transport: tr, Timeout: 2 * time.Minute}
 	}
-	return "https://" + addr, client
+	return "https://" + addr, client, dir
 }
 
 // writeSelfSigned writes cert.pem and key.pem for 127.0.0.1 into dir and
