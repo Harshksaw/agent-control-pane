@@ -380,10 +380,12 @@ letters, digits, `.`, `_`, `-` (inside single quotes a shell expands nothing, no
 an interactive shell's `!`). The owner writes the rest of the prompt and sends it. It
 uses the same path as a paste, so only its byte count is recorded. After an upload the
 row is highlighted and Insert has focus, so the common case is two keys, **but only if
-the focus is nowhere in particular or in the Context section itself** (C6's
-challenge): taking it from the terminal mid-prompt would turn the owner's next Space or
-Enter into an Insert. It takes it once per file, and a key held on Insert presses it
-once.
+the focus is already in the Context section** (its +), as after picking a file with +.
+From anywhere else (the terminal, the page, a dialog or overlay that closed) it never
+moves: C6's three challenge rounds each found a way for a focus taken from elsewhere
+to turn the owner's next key, meant for their prompt or a dialog, into an Insert. A
+drop, or a browser that leaves the focus on the page after +, means Insert waits for a
+click. It takes the focus once per file, and a key held on Insert presses it once.
 
 The file browser's spec (§5) put inserting a path out of scope, saying "nothing
 types into an agent". This changes that for an explicit click only. Nothing is
@@ -425,9 +427,11 @@ time, kept while the owner looks at other tabs) and
 - Insert from the phone's drawer closes the drawer, then pastes. A control character
   in a name becomes `_` in what Insert types, so it can never act as Enter. After a
   paste the terminal drops the held key's auto-repeat until a fresh key.
-- The sensitive question shows one file after another in place; its buttons ignore
-  clicks for 400 ms after a new file shows, and held keys, so a double click answers
-  for one file.
+- The sensitive question shows one file after another in place; its buttons look
+  disabled and ignore clicks for 400 ms after a new file shows (`aria-disabled`, so the
+  focus stays on them), and held keys, so a double click answers for one file. It has
+  no X. It and Delete's dialog give the focus back to what held it when they opened;
+  back to the terminal, the closing key's auto-repeat is dropped.
 - The caps are counted as the worker's `checkRoom` counts them (every entry but
   `.gitignore` and `.upload-*.part`, and every file's bytes); only `.upload-*.part` is
   hidden. A 201 that cannot be read, a proxy's 502/503/504 and a timeout say the file

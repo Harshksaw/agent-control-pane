@@ -151,7 +151,8 @@ export function TerminalTab({
   const askSensitive = context.uploads.find((u) => u.state === "confirm") ?? null;
   // The dialog shows one file after another in place: a double click, or a
   // held key, must not answer for a file the owner has not seen yet.
-  // Its buttons are disabled for SETTLE_MS after each file shows.
+  // Its buttons look disabled and ignore clicks for SETTLE_MS after each file
+  // shows; aria-disabled, not disabled, so the focus stays on them.
   const askedId = askSensitive?.id ?? null;
   const [settledId, setSettledId] = useState<number | null>(null);
   useEffect(() => {
@@ -178,7 +179,10 @@ export function TerminalTab({
       returnFocus.current = null;
       if (el instanceof HTMLElement && el.isConnected && el !== document.body) {
         e.preventDefault();
-        el.focus();
+        // Back to the terminal, a key held to close the dialog (Enter,
+        // Escape) must not repeat into the agent.
+        if (el.closest(".xterm") && terminalInput.current) terminalInput.current.focus();
+        else el.focus();
       }
     },
   };
@@ -448,7 +452,7 @@ export function TerminalTab({
         open={askSensitive !== null}
         onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
       >
-        <DialogContent data-testid="context-sensitive-dialog" {...keepFocus}>
+        <DialogContent data-testid="context-sensitive-dialog" hideCloseButton {...keepFocus}>
           <DialogHeader>
             <DialogTitle>
               Add <bdi>{askSensitive?.file.name}</bdi>?
@@ -461,7 +465,8 @@ export function TerminalTab({
               variant="outline"
               data-testid="context-sensitive-cancel"
               onKeyDown={noRepeat}
-              disabled={!settled}
+              aria-disabled={!settled}
+              className={settled ? undefined : "opacity-50"}
               onClick={() => answerSensitive(false)}
             >
               Don&apos;t add
@@ -470,7 +475,8 @@ export function TerminalTab({
               type="button"
               data-testid="context-sensitive-confirm"
               onKeyDown={noRepeat}
-              disabled={!settled}
+              aria-disabled={!settled}
+              className={settled ? undefined : "opacity-50"}
               onClick={() => answerSensitive(true)}
             >
               Add anyway

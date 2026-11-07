@@ -241,6 +241,11 @@ export interface TerminalInput {
    * presses Enter (D-069).
    */
   paste: (text: string) => void;
+  /**
+   * Gives the terminal the focus from a dialog that closed on a key, dropping
+   * that key's auto-repeat, as after a paste.
+   */
+  focus: () => void;
 }
 
 export function TerminalView({
@@ -528,6 +533,10 @@ export function TerminalView({
         paste: (text) => {
           afterPaste = true;
           term.paste(text);
+          term.focus();
+        },
+        focus: () => {
+          afterPaste = true;
           term.focus();
         },
       };

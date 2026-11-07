@@ -178,6 +178,7 @@ SCRIPT = {
     "slow.bin": ["slow"],
     "hold.bin": ["hold"],
     "id_rsa_hold": ["hold"],
+    "hold2.bin": ["hold"],
 }
 
 
@@ -383,6 +384,8 @@ def check_desktop(browser):
     print("  ✓ notes.md (2 KiB) and locked.txt, over the tree; names isolated")
 
     print("  2. + picks a file: it is sent, listed, marked, and Insert has the focus")
+    # As after a click on +: the focus is on it (a hidden input takes the file).
+    page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "spec.pdf", b"%PDF-1.7 tiny")
     page.wait_for_selector("[data-testid=context-row][data-name='spec.pdf'][data-marked]")
     sent = posts("spec.pdf")
@@ -540,9 +543,10 @@ def check_desktop(browser):
     dt = drop(page, "[data-testid=agent-panel]", ["hidden.txt"])
     page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
     page.wait_for_selector("[data-testid=context-strip-stored]")
-    wait_until(lambda: page.evaluate("document.activeElement?.dataset.testid") == "context-strip-insert", "the strip's Insert took the focus")
+    # A drop leaves the focus where it was: Insert waits for a click.
+    assert page.evaluate("document.activeElement?.dataset.testid") != "context-strip-insert"
     before = typed(session)
-    page.keyboard.press("Enter")
+    page.click("[data-testid=context-strip-insert]")
     wait_until(lambda: typed(session) != before, "the strip's Insert typed")
     time.sleep(0.3)
     assert typed(session)[len(before):] == b".ro-context/hidden.txt"
@@ -667,6 +671,68 @@ def check_focus(browser):
     assert typed(session)[len(before):] == b"look at it please\r", typed(session)[len(before):]
     assert focused(page) == "xterm", focused(page)
     print("  ✓ the agent got exactly 'look at it please\\r'; the dialog gave the focus back to the terminal")
+
+    print("  26. Two sensitive files answered by keyboard while the first stores: keys stay in the dialog")
+    page.click(".xterm")
+    wait_until(lambda: focused(page) == "xterm", "the terminal has the focus")
+    before = typed(session)
+    page.keyboard.type("compare ")
+    dt = drop(page, "[data-testid=agent-panel]", ["id_rsa_k1", ".env.k2"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    assert page.locator("[data-testid=context-sensitive-dialog] [aria-label=Close]").count() == 0, "no X to press by accident"
+    time.sleep(0.5)
+    page.keyboard.press("Tab")
+    assert focused(page) == "context-sensitive-confirm", focused(page)
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[data-testid=context-row][data-name='id_rsa_k1']")
+    time.sleep(0.3)
+    assert page.is_visible("[data-testid=context-sensitive-dialog]") and ".env.k2" in page.inner_text("[data-testid=context-sensitive-dialog]")
+    assert focused(page) == "context-sensitive-confirm", focused(page)
+    time.sleep(0.3)
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    wait_until(lambda: focused(page) == "xterm", "the focus went back to the terminal")
+    page.keyboard.type("and fix")
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
+    assert typed(session)[len(before):] == b"compare and fix\r", typed(session)[len(before):]
+    assert posts(".env.k2") == []
+    print("  ✓ no X; the focus stayed on the dialog while id_rsa_k1 stored; Escape declined .env.k2; prompt intact")
+
+    print("  27. Enter held on the last Add anyway: no Enter reaches the agent")
+    page.click(".xterm")
+    before = typed(session)
+    page.keyboard.type("look at ")
+    dt = drop(page, "[data-testid=agent-panel]", ["id_rsa_h"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)
+    page.keyboard.press("Tab")
+    page.keyboard.down("Enter")
+    for _ in range(3):
+        page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    page.wait_for_selector("[data-testid=context-row][data-name='id_rsa_h']")
+    time.sleep(0.4)
+    assert typed(session)[len(before):] == b"look at ", typed(session)[len(before):]
+    print("  ✓ the agent has 'look at ' and no \\r")
+
+    print("  28. An overlay closed mid-upload (the preview, Esc) leaves the focus alone")
+    page.click(".xterm")
+    release.clear()
+    upload(page, "hold2.bin", b"x" * 50)
+    page.wait_for_selector("[data-testid=context-upload][data-name='hold2.bin'][data-state=uploading]")
+    page.locator("[data-testid=tree-item][data-name='README.md'] [data-testid=tree-item-name]").first.click()
+    page.wait_for_selector("[data-testid=file-preview]")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=file-preview]", state="detached")
+    release.set()
+    page.wait_for_selector("[data-testid=context-row][data-name='hold2.bin']")
+    time.sleep(0.5)
+    assert focused(page) != "context-insert", focused(page)
+    print("  ✓ hold2.bin stored; Insert did not take the focus")
     ctx.close()
 
 
