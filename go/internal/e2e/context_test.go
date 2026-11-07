@@ -394,10 +394,13 @@ func TestADisconnectMidUploadLeavesNoPartFile(t *testing.T) {
 // What it measures is what waits behind the upload's window: keystrokes, and
 // heartbeat acks against the worker's watchdog. The watchdog counts from the
 // last ack, so acks delayed by D leave one gap of an interval plus D: the
-// worker drops once D passes 2 intervals (2 s in e2e, 20 s in production). It cannot test the gateway's 5 s frame write timeout: on
-// loopback the kernel's buffers take the whole 128 KiB window, so a write
-// never blocks. That timeout is covered by the window: a write waits at most
-// about window / rate, and only where the buffers are smaller than the window.
+// worker drops once D passes 2 intervals (2 s in e2e, 20 s in production).
+//
+// It cannot test the gateway's 5 s frame write timeout: on loopback the
+// kernel's buffers take the whole 128 KiB window, so a write never blocks.
+// Where the buffers are smaller than the window a write waits up to about
+// window / rate, so such a path can drop the worker below about 25 KiB/s
+// (spec §4.7).
 type slowProxy struct {
 	URL      string
 	accepted atomic.Int64
