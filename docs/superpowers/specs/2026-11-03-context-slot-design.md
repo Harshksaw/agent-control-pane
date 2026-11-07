@@ -209,7 +209,8 @@ itself:
 
 - `Roots.ResolvePath(directory)` must resolve to a folder inside the projects
   root or the workspace, and not at or under `RO_RUNS_DIR` (a run's clone
-  belongs to the run; D-049).
+  belongs to the run; D-049), `RO_EXECUTIONS_DIR` or the worker's state
+  directory, nor inside `.git` or a slot.
 - The folder is opened with `os.OpenRoot`, and everything below goes through
   that handle, so nothing can walk out of the project.
 - `.ro-context` is created `0700` if missing. If it exists and `Lstat` says it is
@@ -220,7 +221,8 @@ itself:
 **Cleaning the name.** The browser's name is never trusted:
 
 - Keep the base name only, so `../../x` becomes `x`.
-- Keep Unicode letters and digits, plus `.`, `_`, `-` and space. Anything else
+- Keep Unicode letters, digits and their combining marks (Hindi needs them, and
+  they run no command), plus `.`, `_`, `-` and space. Anything else
   becomes `_`. So `$(rm -rf ~).pdf` and a right-to-left override both come out
   harmless, which matters because the name gets pasted into a terminal.
 - Trim leading dots and spaces, so a name cannot hide, or become `.gitignore`,
@@ -448,7 +450,7 @@ One PR each, in this order. Builder and challenger as D-037.
 
 - [x] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
       `buf breaking` clean; golden fixtures.
-- [ ] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
+- [x] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
       `$(...)` names, a planted symlink (slot and `.gitignore`), a folder under
       `RO_RUNS_DIR`, never overwriting, each cap, `ENOSPC`, hash mismatch, a chunk
       gap, past the window, past `size`, the 60 s stall, a closed connection, the

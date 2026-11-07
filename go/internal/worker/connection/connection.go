@@ -114,6 +114,10 @@ type Config struct {
 	// welcome lists both managed_runs and run_diffs. The hello should list
 	// run_diffs exactly when this is set, with managed_runs.
 	Diffs Hooks
+	// Context, if set, takes files for a project's context slot (D-069). It
+	// follows only the connections whose welcome lists context_slot. The
+	// hello should list context_slot exactly when this is set.
+	Context Hooks
 }
 
 // BulkHooks are Hooks that send bulk frames (run diff parts) and wait for
@@ -483,6 +487,16 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		diffs.Connected(welcome.GetFeatures(), send)
 		defer diffs.Disconnected()
 	}
+	// Context slot requests flow only when the control plane listed
+	// context_slot.
+	contextSlot := cfg.Context
+	if contextSlot != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureContextSlot) {
+		contextSlot = nil
+	}
+	if contextSlot != nil {
+		contextSlot.Connected(welcome.GetFeatures(), send)
+		defer contextSlot.Disconnected()
+	}
 	g.Go(func() error {
 		for {
 			var msg workerv1.ControlPlaneMessage
@@ -538,6 +552,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				if diffs != nil {
 					diffs.Handle(&msg)
 				}
+			case *workerv1.ControlPlaneMessage_ContextRequest:
+				// Not an ack either. Unanswered without the feature.
+				if contextSlot != nil {
+					contextSlot.Handle(&msg)
+				}
 			case *workerv1.ControlPlaneMessage_HomeCommandResult:
 				// Not an ack either. Dropped without the feature.
 				if home != nil {
@@ -561,13 +580,16 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 }
 
 // controlFrame reports whether msg goes on the control queue, which the
-// writer drains first: heartbeats, session announces and restart replies
-// (D-057, which the control plane waits 10 s for) only. Everything else
-// waits on the data queue, terminal output and file browser replies
-// included, so a 512 KiB preview cannot delay a heartbeat (D-047).
+// writer drains first: heartbeats, session announces, restart replies
+// (D-057, which the control plane waits 10 s for) and context slot replies
+// (D-069: few and small, and a lost one stalls an upload or reports a stored
+// file as failed) only. Everything else waits on the data queue, terminal
+// output and file browser replies included, so a 512 KiB preview cannot
+// delay a heartbeat (D-047).
 func controlFrame(msg *workerv1.WorkerMessage) bool {
 	switch msg.GetBody().(type) {
-	case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce, *workerv1.WorkerMessage_WorkerRestartReply:
+	case *workerv1.WorkerMessage_Heartbeat, *workerv1.WorkerMessage_SessionAnnounce, *workerv1.WorkerMessage_WorkerRestartReply,
+		*workerv1.WorkerMessage_ContextReply:
 		return true
 	}
 	return false
