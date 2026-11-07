@@ -32,6 +32,7 @@ import {
 import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
 import { EXPLORER_KEY, EXPLORER_PANEL_MIN_WIDTH_PX } from "@/lib/file-browser";
+import { useContextSlot } from "@/lib/hooks/use-context-slot";
 import { useFileTree } from "@/lib/hooks/use-file-tree";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
@@ -132,6 +133,8 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const wide = useMediaQuery(WIDE_QUERY);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const fileTree = useFileTree(workerId);
+  // The context slot (D-069): uploads go on while the owner looks at other tabs.
+  const contextSlot = useContextSlot(workerId);
   // The drawer belongs to narrow screens; widening the window ends it.
   if (wide && drawerOpen) setDrawerOpen(false);
 
@@ -580,6 +583,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
               onClose: () =>
                 explorerMode === "drawer" ? setDrawerOpen(false) : setExplorerOpen(false),
             }}
+            context={contextSlot}
             onSelect={selectTab}
             onStart={startAgent}
             onStartHome={startHome}

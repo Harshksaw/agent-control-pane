@@ -67,6 +67,8 @@ interface FileExplorerProps {
   onStartHere: (path: string) => void;
   /** Collapses the panel, or closes the drawer. */
   onClose: () => void;
+  /** The Context section (D-069), shown above the files. */
+  context?: ReactNode;
 }
 
 const iconButton =
@@ -97,6 +99,7 @@ export function FileExplorer({
   onOpenFile,
   onStartHere,
   onClose,
+  context,
 }: FileExplorerProps) {
   const top = tree.topFor(folder);
   const state: FolderState | undefined = tree.cache[top];
@@ -195,6 +198,7 @@ export function FileExplorer({
           : "h-full",
       )}
     >
+      {context}
       <div className="flex shrink-0 items-center gap-1 border-b border-zinc-200/80 px-2 py-1.5 dark:border-zinc-800">
         <h2 className="min-w-0 flex-1 px-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
           Files

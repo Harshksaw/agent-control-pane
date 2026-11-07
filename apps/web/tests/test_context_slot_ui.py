@@ -1,0 +1,637 @@
+"""The context slot in the workspace (D-069, spec 2026-11-03-context-slot-design.md §4.6, task C6).
+
+The control plane is the workspace test's mock, with the context routes added
+here: POST /api/v1/workers/{id}/context stores a file in the mock's listing of
+the slot, DELETE removes it, and some names answer a refusal instead. Terminal
+streams go to a local WebSocket server that records the frames the page sends,
+so the test can check what Insert typed.
+
+Build first (`pnpm build` in apps/web), then `python3 tests/test_context_slot_ui.py`.
+"""
+
+import asyncio
+import copy
+import hashlib
+import http.server
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+import urllib.request
+from urllib.parse import parse_qs, urlparse
+
+from playwright.sync_api import sync_playwright
+from websockets.asyncio.server import serve
+
+sys.path.insert(0, os.path.dirname(__file__))
+import test_full_width_ui as width  # noqa: E402
+import test_workspace_ui as mock  # noqa: E402
+
+MOCK_PORT = 8097
+WEB_PORT = 3098
+STREAM_PORT = 8096
+BASE = f"http://127.0.0.1:{WEB_PORT}"
+
+HOME = "/home/ro-agent"
+ROOT = f"{HOME}/projects"
+SHOP = f"{ROOT}/shop-api"
+FULL = f"{ROOT}/full-app"
+SLOT = ".ro-context"
+MiB = 1024 * 1024
+
+SENSITIVE_TEXT = "This file may hold passwords or keys, and every agent in this folder can read it. Add it anyway?"
+NOT_SUPPORTED_TEXT = "Update this worker to add files"
+SLOT_FULL_TEXT = (
+    "This project's context folder is full: at most 100 files and 200 MiB. Delete a file first."
+)
+PROXY_TOO_LARGE_TEXT = "A proxy in front of Run Control refused this size: see the install guide."
+TIMEOUT_TEXT = "The worker did not answer in time. The file may have been stored, so the list was refreshed."
+DROPPED_TEXT = "The upload was refused or the connection dropped. Try again."
+BUSY_TEXT = "The worker is taking another file. Try again in a moment."
+
+lock = threading.Lock()
+uploads = []  # each POST: worker, directory, name, allow, size, started, ended, answer
+removals = []  # each DELETE: worker, directory, name
+cancelled = threading.Event()
+
+
+# ---- the mock's data ----------------------------------------------------------------
+
+
+def entry(name, folder, kind="file", size=120, **over):
+    e = {
+        "name": name,
+        "path": f"{folder}/{name}",
+        "kind": kind,
+        "size": size if kind == "file" else None,
+        "modified_at": "2026-11-06T10:00:00Z",
+        "git": None,
+        "ignored": False,
+        "sensitive": False,
+        "outside_root": False,
+        "changed_inside": False,
+        "invalid_name": False,
+    }
+    e.update(over)
+    return e
+
+
+def listing(path, entries, parent=None):
+    return {"path": path, "root": ROOT, "parent": parent, "git": None, "entries": entries, "truncated": False}
+
+
+def slot_entries(wid, folder):
+    key = (wid, f"{folder}/{SLOT}")
+    current = mock.files_listings.get(key)
+    if current is None:
+        current = listing(f"{folder}/{SLOT}", [entry(".gitignore", f"{folder}/{SLOT}", size=2, ignored=True)], parent=folder)
+        mock.files_listings[key] = current
+    return current["entries"]
+
+
+def store(wid, folder, name, size):
+    """Stores a file as the worker does: never over another, so spec.pdf then spec-2.pdf."""
+    entries = slot_entries(wid, folder)
+    names = {e["name"] for e in entries}
+    stem, dot, ext = name.rpartition(".")
+    if not dot:
+        stem, ext = name, ""
+    final, n = name, 2
+    while final in names:
+        final = f"{stem}-{n}{dot}{ext}"
+        n += 1
+    entries.append(entry(final, f"{folder}/{SLOT}", size=size, ignored=True))
+    return {
+        "path": f"{folder}/{SLOT}/{final}",
+        "relative_path": f"{SLOT}/{final}",
+        "name": final,
+        "size": size,
+        "sha256": hashlib.sha256(b"x" * size).hexdigest(),
+    }
+
+
+def seed():
+    base = copy.deepcopy(mock.workers_db[0])
+    base.update(
+        id="wrk_ctx",
+        display_name="ctx-box",
+        host_name="ctx-box",
+        name=None,
+        worker_version="v0.7.0",
+        file_browser=True,
+        context_slot=True,
+        max_terminal_sessions=3,
+        projects={"root": ROOT, "truncated": False, "items": [{"path": SHOP, "git": True}]},
+    )
+    base["capabilities"] = dict(
+        base["capabilities"],
+        agents=["claude-code", "codex"],
+        features=["pty", "tmux", "parallel_terminals", "file_browser", "context_slot"],
+    )
+    old = copy.deepcopy(base)
+    old.update(id="wrk_ctxold", display_name="old-box", host_name="old-box", context_slot=False)
+    full = copy.deepcopy(base)
+    full.update(id="wrk_ctxfull", display_name="full-box", host_name="full-box")
+    mock.workers_db.extend([base, old, full])
+
+    def main_session(wid, folder):
+        return [{
+            "id": f"tsess_{wid}",
+            "tmux_name": "ro-main",
+            "slot": "main",
+            "agent_type": "claude-code",
+            "workspace_dir": folder,
+            "status": "running",
+            "started_at": "2026-11-06T08:00:05Z",
+            "ended_at": None,
+        }]
+
+    mock.sessions_db["wrk_ctx"] = main_session("wrk_ctx", SHOP)
+    mock.sessions_db["wrk_ctxold"] = main_session("wrk_ctxold", SHOP)
+    mock.sessions_db["wrk_ctxfull"] = main_session("wrk_ctxfull", FULL)
+
+    L = mock.files_listings
+    for wid, folder in (("wrk_ctx", SHOP), ("wrk_ctxold", SHOP), ("wrk_ctxfull", FULL)):
+        L[(wid, folder)] = listing(folder, [entry("README.md", folder), entry(SLOT, folder, "directory", ignored=True)], parent=ROOT)
+    slot_entries("wrk_ctx", SHOP).extend([
+        entry(".upload-1a2b.part", f"{SHOP}/{SLOT}", size=999, ignored=True),
+        entry("notes.md", f"{SHOP}/{SLOT}", size=2048, ignored=True),
+        entry("locked.txt", f"{SHOP}/{SLOT}", size=10, ignored=True),
+    ])
+    # 200 MiB less 10 bytes: anything more is over the slot's cap.
+    slot_entries("wrk_ctxfull", FULL).append(entry("huge.bin", f"{FULL}/{SLOT}", size=200 * MiB - 10, ignored=True))
+
+
+# Answers by name; a list is used one per request with the last kept.
+SCRIPT = {
+    "busy-once.txt": [(409, "busy"), "store"],
+    "busy-always.txt": [(409, "busy")],
+    "timeout.bin": ["timeout"],
+    "toolarge.bin": [(413, "too_large")],
+    "proxy413.bin": ["proxy413"],
+    "noperm.bin": [(403, "permission_denied", "open .ro-context: permission denied")],
+    "server-sensitive.txt": ["sensitive-check"],
+    "slow.bin": ["slow"],
+}
+
+
+class Handler(mock.MockControlPlaneHandler):
+    def _problem(self, status, code, detail=None):
+        self.send_response(status)
+        self.send_header("Content-Type", "application/problem+json")
+        self.end_headers()
+        body = {"type": "about:blank", "title": code, "status": status, "code": code}
+        if detail:
+            body["detail"] = detail
+        self.wfile.write(json.dumps(body).encode())
+
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        if not (parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/context")):
+            return super().do_POST()
+        wid = parsed.path.split("/")[4]
+        q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        started = time.time()
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        name, folder, allow = q.get("name", ""), q.get("directory", ""), q.get("allow_sensitive") == "1"
+        record = {"worker": wid, "directory": folder, "name": name, "allow": allow, "size": len(body),
+                  "started": started, "ended": None, "answer": None}
+        with lock:
+            uploads.append(record)
+        steps = SCRIPT.get(name)
+        step = "store"
+        if steps:
+            step = steps.pop(0) if len(steps) > 1 else steps[0]
+        if name.startswith(".env") and not allow:
+            step = (409, "confirm_sensitive", "a sensitive name")
+        if step == "sensitive-check":
+            step = "store" if allow else (409, "confirm_sensitive", "a sensitive name")
+        try:
+            if step == "slow":
+                # Held until the page cancels; then the answer goes nowhere.
+                cancelled.wait(15)
+                time.sleep(0.2)
+                step = "store"
+            if step == "store":
+                with lock:
+                    stored = store(wid, folder, name, len(body))
+                self.send_response(201)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(stored).encode())
+                record["answer"] = 201
+            elif step == "timeout":
+                with lock:
+                    store(wid, folder, name, len(body))
+                self._problem(504, "worker_timeout", "the worker did not answer in time")
+                record["answer"] = 504
+            elif step == "proxy413":
+                self.send_response(413)
+                self.send_header("Content-Type", "text/html")
+                self.end_headers()
+                self.wfile.write(b"<html><body>413 Request Entity Too Large</body></html>")
+                record["answer"] = 413
+            else:
+                self._problem(*step)
+                record["answer"] = step[0]
+        except (BrokenPipeError, ConnectionResetError):
+            record["answer"] = "gone"
+        record["ended"] = time.time()
+
+    def do_DELETE(self):
+        parsed = urlparse(self.path)
+        if not (parsed.path.startswith("/api/v1/workers/") and parsed.path.endswith("/context")):
+            self.send_response(404)
+            self.end_headers()
+            return
+        wid = parsed.path.split("/")[4]
+        q = {k: v[0] for k, v in parse_qs(parsed.query).items()}
+        name, folder = q.get("name", ""), q.get("directory", "")
+        with lock:
+            removals.append({"worker": wid, "directory": folder, "name": name})
+        if name == "locked.txt":
+            return self._problem(403, "permission_denied", "remove: permission denied")
+        with lock:
+            entries = slot_entries(wid, folder)
+            entries[:] = [e for e in entries if e["name"] != name]
+        self.send_response(204)
+        self.end_headers()
+
+
+# ---- terminal streams ----------------------------------------------------------------
+
+frames = []  # (stream path, bytes) the page sent
+stream_up = threading.Event()
+
+
+def run_stream_server():
+    async def hold(conn):
+        try:
+            async for msg in conn:
+                if isinstance(msg, bytes):
+                    with lock:
+                        frames.append((conn.request.path, msg))
+        except Exception:
+            pass
+
+    async def forever():
+        async with serve(hold, "127.0.0.1", STREAM_PORT):
+            stream_up.set()
+            await asyncio.Future()
+
+    asyncio.run(forever())
+
+
+REDIRECT_STREAM = """(() => {
+  const Real = window.WebSocket;
+  window.WebSocket = class extends Real {
+    constructor(url, protocols) {
+      super(String(url).replace(/^wss?:\\/\\/[^/]+\\/api\\/v1\\/sessions\\//,
+        "ws://127.0.0.1:%d/api/v1/sessions/"), protocols);
+    }
+  };
+})()""" % STREAM_PORT
+
+
+def typed(session_id):
+    """What the page typed into a session: its input frames (tag 0x01), joined."""
+    with lock:
+        return b"".join(m[1:] for (p, m) in frames if session_id in p and m[:1] == b"\x01")
+
+
+# ---- helpers ---------------------------------------------------------------------------
+
+
+def new_page(browser, w, h=800):
+    ctx = browser.new_context(viewport={"width": w, "height": h}, extra_http_headers={"Cookie": "ro_session=valid_session"})
+    ctx.add_init_script(REDIRECT_STREAM)
+    return ctx, ctx.new_page()
+
+
+def ctx_row(page, name):
+    return page.locator(f"[data-testid=context-row][data-name='{name}']")
+
+
+def upload(page, name, data=b"hello", scope="[data-testid=file-explorer]"):
+    page.locator(f"{scope} [data-testid=context-file-input]").set_input_files(
+        files=[{"name": name, "mimeType": "application/octet-stream", "buffer": data}]
+    )
+
+
+def posts(name):
+    with lock:
+        return [u for u in uploads if u["name"] == name]
+
+
+def wait_until(check, what, timeout=10):
+    deadline = time.time() + timeout
+    while not check():
+        assert time.time() < deadline, what
+        time.sleep(0.05)
+
+
+def no_sideways_scroll(page, what):
+    overflow = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert overflow <= 0, f"{what}: {overflow}px of horizontal scroll"
+
+
+def drop(page, selector, names):
+    dt = page.evaluate_handle(
+        """(names) => { const dt = new DataTransfer();
+             for (const n of names) dt.items.add(new File(['dropped ' + n], n, {type: 'text/plain'}));
+             return dt; }""",
+        names,
+    )
+    page.dispatch_event(selector, "dragenter", {"dataTransfer": dt})
+    page.dispatch_event(selector, "dragover", {"dataTransfer": dt})
+    return dt
+
+
+def upload_text(page, name):
+    return page.inner_text(f"[data-testid=context-upload][data-name='{name}'] [data-testid=context-upload-text]")
+
+
+# ---- the checks ------------------------------------------------------------------------
+
+
+def check_desktop(browser):
+    ctx, page = new_page(browser, 1280)
+    ctx.grant_permissions(["clipboard-read", "clipboard-write"], origin=BASE)
+    page.goto(f"{BASE}/workers/wrk_ctx")
+    page.wait_for_selector(".xterm")
+    session = "tsess_wrk_ctx"
+    wait_until(lambda: any(session in p for (p, _) in frames), "the terminal opened its stream")
+
+    print("  1. The section: the tab's folder's files, above the tree; .gitignore and part files hidden")
+    page.wait_for_selector("[data-testid=context-row][data-name='notes.md']")
+    names = page.locator("[data-testid=context-row-name]").all_inner_texts()
+    assert names == ["notes.md", "locked.txt"], names
+    assert ctx_row(page, "notes.md").locator("[data-testid=context-row-size]").inner_text() == "2 KiB"
+    section = page.locator("[data-testid=context-section]").bounding_box()
+    tree = page.locator("[data-testid=file-tree]").bounding_box()
+    assert section["y"] + section["height"] <= tree["y"] + 1, "the section is above the files"
+    assert page.locator("[data-testid=context-row-name]").evaluate_all("els => els.every(e => e.tagName === 'BDI')")
+    print("  ✓ notes.md (2 KiB) and locked.txt, over the tree; names isolated")
+
+    print("  2. + picks a file: it is sent, listed, marked, and Insert has the focus")
+    upload(page, "spec.pdf", b"%PDF-1.7 tiny")
+    page.wait_for_selector("[data-testid=context-row][data-name='spec.pdf'][data-marked]")
+    sent = posts("spec.pdf")
+    assert len(sent) == 1 and sent[0]["directory"] == SHOP and sent[0]["size"] == 13 and not sent[0]["allow"], sent
+    wait_until(lambda: page.evaluate("document.activeElement?.dataset.testid") == "context-insert", "Insert took the focus")
+    assert page.evaluate("document.activeElement.closest('[data-testid=context-row]').dataset.name") == "spec.pdf"
+    print("  ✓ POST with the folder and 13 bytes; the row is marked and Insert focused")
+
+    print("  3. Insert, by key: the path goes to the terminal as a paste, and no Enter")
+    before = typed(session)
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session) != before, "Insert typed something")
+    time.sleep(0.3)
+    got = typed(session)[len(before):]
+    assert got == b".ro-context/spec.pdf", got
+    assert page.evaluate("document.activeElement?.classList.contains('xterm-helper-textarea')"), "the terminal has the focus"
+    print("  ✓ the terminal got exactly .ro-context/spec.pdf, no \\r; focus moved to it")
+
+    print("  4. The same name again is stored beside it, never over it")
+    upload(page, "spec.pdf", b"second")
+    page.wait_for_selector("[data-testid=context-row][data-name='spec-2.pdf']")
+    assert ctx_row(page, "spec.pdf").count() == 1
+    print("  ✓ spec.pdf, then spec-2.pdf")
+
+    print("  5. Copy path gives the full path")
+    ctx_row(page, "notes.md").hover()
+    ctx_row(page, "notes.md").locator("[data-testid=context-copy-path]").click()
+    assert page.evaluate("navigator.clipboard.readText()") == f"{SHOP}/{SLOT}/notes.md"
+    print("  ✓ the absolute path is on the clipboard")
+
+    print("  6. Several files go one after another")
+    page.locator("[data-testid=file-explorer] [data-testid=context-file-input]").set_input_files(
+        files=[{"name": n, "mimeType": "text/plain", "buffer": n.encode() * 50} for n in ("a.txt", "b.txt", "c.txt")]
+    )
+    for n in ("a.txt", "b.txt", "c.txt"):
+        page.wait_for_selector(f"[data-testid=context-row][data-name='{n}']")
+    a, b, c = posts("a.txt")[0], posts("b.txt")[0], posts("c.txt")[0]
+    assert a["ended"] <= b["started"] and b["ended"] <= c["started"], (a, b, c)
+    print("  ✓ a.txt, b.txt and c.txt, each sent after the one before was answered")
+
+    print("  7. Delete asks first, then removes it")
+    ctx_row(page, "notes.md").hover()
+    ctx_row(page, "notes.md").locator("[data-testid=context-delete]").click()
+    page.wait_for_selector("[data-testid=context-delete-dialog]")
+    assert "notes.md" in page.inner_text("[data-testid=context-delete-dialog]")
+    assert not any(r["name"] == "notes.md" for r in removals), "nothing removed before the confirmation"
+    page.click("[data-testid=context-delete-confirm]")
+    page.wait_for_selector("[data-testid=context-row][data-name='notes.md']", state="detached")
+    assert removals[-1] == {"worker": "wrk_ctx", "directory": SHOP, "name": "notes.md"}, removals
+    ctx_row(page, "locked.txt").hover()
+    ctx_row(page, "locked.txt").locator("[data-testid=context-delete]").click()
+    page.click("[data-testid=context-delete-confirm]")
+    page.wait_for_selector("[data-testid=context-delete-error]")
+    assert page.inner_text("[data-testid=context-delete-error]") == (
+        "The worker's user is not allowed to write in this folder."
+    )
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=context-delete-dialog]", state="detached")
+    assert ctx_row(page, "locked.txt").count() == 1
+    print("  ✓ a confirmation, then DELETE and the row goes; a refusal is said in the dialog")
+
+    print("  8. A sensitive name asks before anything is sent")
+    upload(page, ".env.prod", b"SECRET=1")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    assert SENSITIVE_TEXT in page.inner_text("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.3)
+    assert posts(".env.prod") == [], "nothing sent before the answer"
+    page.click("[data-testid=context-sensitive-cancel]")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    time.sleep(0.3)
+    assert posts(".env.prod") == []
+    upload(page, ".env.prod", b"SECRET=1")
+    page.click("[data-testid=context-sensitive-confirm]")
+    page.wait_for_selector("[data-testid=context-row][data-name='.env.prod']")
+    assert [p["allow"] for p in posts(".env.prod")] == [True]
+    # A name the worker calls sensitive where this page's list did not: asked then.
+    upload(page, "server-sensitive.txt")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    page.click("[data-testid=context-sensitive-confirm]")
+    page.wait_for_selector("[data-testid=context-row][data-name='server-sensitive.txt']")
+    assert [p["allow"] for p in posts("server-sensitive.txt")] == [False, True]
+    print("  ✓ Don't add sends nothing; Add anyway sends allow_sensitive=1; the worker's own question too")
+
+    print("  9. Busy: tried once more after a second, then said")
+    upload(page, "busy-once.txt")
+    page.wait_for_selector("[data-testid=context-row][data-name='busy-once.txt']")
+    once = posts("busy-once.txt")
+    assert len(once) == 2 and once[1]["started"] - once[0]["ended"] >= 0.9, once
+    upload(page, "busy-always.txt")
+    page.wait_for_selector("[data-testid=context-upload][data-name='busy-always.txt'][data-state=failed]")
+    assert len(posts("busy-always.txt")) == 2
+    assert upload_text(page, "busy-always.txt") == BUSY_TEXT
+    print("  ✓ busy once: stored on the second try; busy twice: two tries, then the sentence")
+
+    print("  10. Each refusal in its own words")
+    upload(page, "toolarge.bin")
+    page.wait_for_selector("[data-testid=context-upload][data-name='toolarge.bin'][data-state=failed]")
+    assert upload_text(page, "toolarge.bin") == "The limit is 50 MiB a file."
+    assert page.locator("[data-testid=context-upload][data-name='toolarge.bin'] [data-testid=context-upload-retry]").count() == 0
+    upload(page, "proxy413.bin")
+    page.wait_for_selector("[data-testid=context-upload][data-name='proxy413.bin'][data-state=failed]")
+    assert upload_text(page, "proxy413.bin") == PROXY_TOO_LARGE_TEXT
+    upload(page, "noperm.bin")
+    page.wait_for_selector("[data-testid=context-upload][data-name='noperm.bin'][data-state=failed]")
+    assert page.inner_text("[data-testid=context-upload][data-name='noperm.bin'] [data-testid=context-upload-detail]") == (
+        "open .ro-context: permission denied"
+    )
+    print("  ✓ too large (no retry), a proxy's 413, permission denied with the worker's words")
+
+    print("  11. A timeout lists again and offers no retry, since the file may be there")
+    upload(page, "timeout.bin")
+    page.wait_for_selector("[data-testid=context-upload][data-name='timeout.bin'][data-state=failed]")
+    assert upload_text(page, "timeout.bin") == TIMEOUT_TEXT
+    page.wait_for_selector("[data-testid=context-row][data-name='timeout.bin']")
+    assert page.locator("[data-testid=context-upload][data-name='timeout.bin'] [data-testid=context-upload-retry]").count() == 0
+    print("  ✓ the file shows in the list; no Try again")
+
+    print("  12. A dropped connection: the worker is asked about, then refused-or-dropped, with Retry")
+    page.route("**/api/v1/workers/wrk_ctx/context?*name=drop.bin*", lambda route: route.abort())
+    upload(page, "drop.bin")
+    page.wait_for_selector("[data-testid=context-upload][data-name='drop.bin'][data-state=failed]")
+    assert upload_text(page, "drop.bin") == DROPPED_TEXT
+    page.unroute("**/api/v1/workers/wrk_ctx/context?*name=drop.bin*")
+    page.click("[data-testid=context-upload][data-name='drop.bin'] [data-testid=context-upload-retry]")
+    page.wait_for_selector("[data-testid=context-row][data-name='drop.bin']")
+    print("  ✓ the sentence for both cases; Try again sends it")
+
+    print("  13. Cancel ends an upload in progress")
+    cancelled.clear()
+    upload(page, "slow.bin", b"z" * 4096)
+    page.wait_for_selector("[data-testid=context-upload][data-name='slow.bin'][data-state=uploading]")
+    page.click("[data-testid=context-upload][data-name='slow.bin'] [data-testid=context-upload-cancel]")
+    page.wait_for_selector("[data-testid=context-upload][data-name='slow.bin'][data-state=cancelled]")
+    cancelled.set()
+    print("  ✓ Cancel: the row says Cancelled")
+
+    print("  14. Drag a file onto the terminal: the overlay names the folder, the drop sends it")
+    drop(page, "[data-testid=agent-panel]", ["dropped.txt"])
+    page.wait_for_selector("[data-testid=context-drop-overlay]")
+    assert page.inner_text("[data-testid=context-drop-overlay]") == "Add to shop-api's context"
+    dt = drop(page, "[data-testid=agent-panel]", ["dropped.txt"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-drop-overlay]", state="detached")
+    page.wait_for_selector("[data-testid=context-row][data-name='dropped.txt']")
+    assert posts("dropped.txt")[0]["size"] == len(b"dropped dropped.txt")
+    print("  ✓ Add to shop-api's context; dropped.txt stored")
+
+    print("  15. With the Explorer hidden, a drop shows its progress and Insert over the terminal")
+    page.click("[data-testid=explorer-close]")
+    page.wait_for_selector("[data-testid=explorer-panel]", state="detached")
+    dt = drop(page, "[data-testid=agent-panel]", ["hidden.txt"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-strip-stored]")
+    wait_until(lambda: page.evaluate("document.activeElement?.dataset.testid") == "context-strip-insert", "the strip's Insert took the focus")
+    before = typed(session)
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session) != before, "the strip's Insert typed")
+    time.sleep(0.3)
+    assert typed(session)[len(before):] == b".ro-context/hidden.txt"
+    page.wait_for_selector("[data-testid=context-strip]", state="detached")
+    print("  ✓ the strip says it was added; Insert typed .ro-context/hidden.txt")
+    ctx.close()
+
+
+def check_states(browser):
+    ctx, page = new_page(browser, 1280)
+    print("  16. An older worker: the section says to update it, and a drop says so too")
+    page.goto(f"{BASE}/workers/wrk_ctxold")
+    page.wait_for_selector("[data-testid=context-blocked]")
+    assert page.inner_text("[data-testid=context-blocked]") == NOT_SUPPORTED_TEXT
+    assert page.is_disabled("[data-testid=context-add-button]")
+    drop(page, "[data-testid=agent-panel]", ["x.txt"])
+    page.wait_for_selector("[data-testid=context-drop-overlay]")
+    assert page.inner_text("[data-testid=context-drop-overlay]") == NOT_SUPPORTED_TEXT
+    dt = drop(page, "[data-testid=agent-panel]", ["x.txt"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    time.sleep(0.4)
+    assert [u for u in uploads if u["worker"] == "wrk_ctxold"] == []
+    print("  ✓ Update this worker to add files; + disabled; a drop sends nothing")
+
+    print("  17. A full slot is said before anything is sent")
+    page.goto(f"{BASE}/workers/wrk_ctxfull")
+    page.wait_for_selector("[data-testid=context-row][data-name='huge.bin']")
+    upload(page, "more.txt", b"x" * 100)
+    page.wait_for_selector("[data-testid=context-upload][data-name='more.txt'][data-state=failed]")
+    assert upload_text(page, "more.txt") == SLOT_FULL_TEXT
+    assert [u for u in uploads if u["worker"] == "wrk_ctxfull"] == []
+    print("  ✓ the slot's cap from its list; no request")
+    ctx.close()
+
+
+def check_narrow(browser):
+    print("  18. 390 px: the section is in the Files drawer; Insert closes it and types")
+    ctx, page = new_page(browser, 390, 844)
+    page.goto(f"{BASE}/workers/wrk_ctx")
+    page.wait_for_selector(".xterm")
+    no_sideways_scroll(page, "390px closed")
+    page.click("[data-testid=files-button]")
+    page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-section]")
+    no_sideways_scroll(page, "390px drawer")
+    upload(page, "phone.png", b"\x89PNG tiny", scope="[data-testid=explorer-drawer]")
+    page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-row][data-name='phone.png']")
+    insert = page.locator("[data-testid=explorer-drawer] [data-testid=context-row][data-name='phone.png'] [data-testid=context-insert]")
+    # Touch screens show the actions without a hover; here they are focusable all the same.
+    assert insert.is_visible()
+    box = insert.bounding_box()
+    assert box["x"] + box["width"] <= 390, box
+    before = typed("tsess_wrk_ctx")
+    insert.click()
+    page.wait_for_selector("[data-testid=explorer-drawer]", state="detached")
+    wait_until(lambda: typed("tsess_wrk_ctx") != before, "Insert from the drawer typed")
+    time.sleep(0.3)
+    assert typed("tsess_wrk_ctx")[len(before):] == b".ro-context/phone.png"
+    no_sideways_scroll(page, "390px after")
+    print("  ✓ the drawer holds the section; Insert closed it and typed .ro-context/phone.png")
+    ctx.close()
+
+
+def main():
+    seed()
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", MOCK_PORT), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    threading.Thread(target=run_stream_server, daemon=True).start()
+    if not stream_up.wait(10):
+        sys.exit(f"The stream server could not listen on 127.0.0.1:{STREAM_PORT}")
+    web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    # Proxies the build's /api/v1 to this test's mock, and puts it back on exit.
+    width.MOCK_PORT = MOCK_PORT
+    width.point_build_at_mock(web_dir)
+    env = dict(os.environ, RO_CONTROL_PLANE_URL=f"http://127.0.0.1:{MOCK_PORT}")
+    web = subprocess.Popen(["pnpm", "start", "--port", str(WEB_PORT)], cwd=web_dir, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        for _ in range(60):
+            try:
+                urllib.request.urlopen(f"{BASE}/login", timeout=1)
+                break
+            except Exception:
+                time.sleep(0.5)
+        else:
+            sys.exit("Next.js did not start within 30 seconds")
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            check_desktop(browser)
+            check_states(browser)
+            check_narrow(browser)
+            browser.close()
+        print("ALL CONTEXT SLOT CHECKS PASSED")
+    finally:
+        try:
+            os.killpg(web.pid, signal.SIGTERM)
+            web.wait(timeout=5)
+        except Exception:
+            os.killpg(web.pid, signal.SIGKILL)
+
+
+if __name__ == "__main__":
+    main()

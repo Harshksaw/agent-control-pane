@@ -1,0 +1,183 @@
+import type { DirectoryListing, FileEntry } from "@ro/api-client";
+import { describe, expect, it } from "vitest";
+
+import {
+  MAX_FILE_BYTES,
+  NOT_SUPPORTED_TEXT,
+  OFFLINE_TEXT,
+  PROXY_TOO_LARGE_TEXT,
+  SLOT_MAX_BYTES,
+  SLOT_MAX_FILES,
+  TIMEOUT_TEXT,
+  canRetry,
+  insertText,
+  isSensitiveName,
+  preflight,
+  progressText,
+  readUploadAnswer,
+  slotBlock,
+  slotFiles,
+  slotFolder,
+  slotPath,
+  slotUsage,
+  uploadProblemText,
+} from "./context-slot";
+
+const SHOP = "/home/me/projects/shop-api";
+
+function file(name: string, size = 10, kind: FileEntry["kind"] = "file"): FileEntry {
+  return {
+    name,
+    path: `${SHOP}/.ro-context/${name}`,
+    kind,
+    size,
+    modified_at: "2026-11-06T10:00:00Z",
+    git: null,
+    ignored: true,
+    sensitive: false,
+    outside_root: false,
+    changed_inside: false,
+    invalid_name: false,
+  } as FileEntry;
+}
+
+describe("slotPath and slotFolder", () => {
+  it("puts the slot in the project", () => {
+    expect(slotPath(SHOP)).toBe(`${SHOP}/.ro-context`);
+    expect(slotPath(`${SHOP}/`)).toBe(`${SHOP}/.ro-context`);
+  });
+
+  it("follows the selected tab, never the Home tab or no folder", () => {
+    const session = { workspace_dir: SHOP };
+    expect(slotFolder({ slot: "main", directory: "", session })).toBe(SHOP);
+    expect(slotFolder({ slot: "agent-2", directory: "/x/new", session: null })).toBe("/x/new");
+    expect(slotFolder({ slot: "home", directory: "/home/me/projects", session: { workspace_dir: "/home/me/projects" } })).toBeNull();
+    expect(slotFolder({ slot: "main", directory: "", session: null })).toBeNull();
+    expect(slotFolder(null)).toBeNull();
+  });
+});
+
+describe("slotFiles", () => {
+  it("hides the worker's .gitignore, part files and anything not a file", () => {
+    const listing = {
+      path: `${SHOP}/.ro-context`,
+      root: "/home/me/projects",
+      parent: SHOP,
+      git: null,
+      truncated: false,
+      entries: [
+        file(".gitignore"),
+        file(".upload-a1b2.part"),
+        file("spec.pdf", 2048),
+        file("sub", 0, "directory"),
+        file("link", 0, "symlink"),
+        { ...file("bad"), path: null },
+        file("shot.png", 300),
+      ],
+    } as DirectoryListing;
+    expect(slotFiles(listing).map((f) => f.name)).toEqual(["spec.pdf", "shot.png"]);
+    expect(slotFiles(undefined)).toEqual([]);
+  });
+
+  it("counts files and bytes", () => {
+    expect(slotUsage([file("a", 5), file("b", 7)])).toEqual({ count: 2, bytes: 12 });
+  });
+});
+
+describe("isSensitiveName", () => {
+  it("matches the worker's list, ignoring case and any folder", () => {
+    for (const name of [".env", ".env.local", "server.PEM", "tls.key", "id_rsa", "id_ed25519.pub", ".netrc", "credentials", "Credentials.json", "hosts.yml", "C:\\keys\\a.p12", "../x/.git-credentials"]) {
+      expect(isSensitiveName(name), name).toBe(true);
+    }
+    for (const name of ["spec.pdf", "env", "my.env", "keyboard.png", "rsa.txt", "credentials.txt", "pem"]) {
+      expect(isSensitiveName(name), name).toBe(false);
+    }
+  });
+});
+
+describe("preflight", () => {
+  it("refuses what the worker would, before sending", () => {
+    expect(preflight({ name: "a", size: MAX_FILE_BYTES }, [])).toBeNull();
+    expect(preflight({ name: "a", size: MAX_FILE_BYTES + 1 }, [])).toBe("too_large");
+    expect(preflight({ name: "a", size: 1 }, [file("big", SLOT_MAX_BYTES)])).toBe("slot_full");
+    expect(preflight({ name: "a", size: 1 }, [file("big", SLOT_MAX_BYTES - 1)])).toBeNull();
+    const many = Array.from({ length: SLOT_MAX_FILES }, (_, i) => file(`f${i}`, 1));
+    expect(preflight({ name: "a", size: 1 }, many)).toBe("slot_full");
+    expect(preflight({ name: "a", size: 1 }, many.slice(1))).toBeNull();
+  });
+});
+
+describe("slotBlock", () => {
+  it("says why nothing can be added", () => {
+    expect(slotBlock({ status: "offline", context_slot: null, file_browser: true })).toEqual({ code: "worker_offline", text: OFFLINE_TEXT });
+    expect(slotBlock({ status: "online", context_slot: false, file_browser: true })).toEqual({ code: "not_supported", text: NOT_SUPPORTED_TEXT });
+    // No file browser, so nothing to list the slot with: asked nothing.
+    expect(slotBlock({ status: "online", context_slot: null, file_browser: false })).toEqual({ code: "not_supported", text: NOT_SUPPORTED_TEXT });
+    expect(slotBlock({ status: "online", context_slot: true, file_browser: true })).toBeNull();
+    // Unknown: the control plane answers not_supported if it must.
+    expect(slotBlock({ status: "online", context_slot: null, file_browser: true })).toBeNull();
+  });
+});
+
+describe("insertText", () => {
+  it("is the path from the tab's folder, quoted only when it must be, and never ends a line", () => {
+    expect(insertText("spec.pdf")).toBe(".ro-context/spec.pdf");
+    expect(insertText("spec-2.pdf")).toBe(".ro-context/spec-2.pdf");
+    expect(insertText("café notes.md")).toBe('".ro-context/café notes.md"');
+    expect(insertText('a"$`\\b')).toBe('".ro-context/a\\"\\$\\`\\\\b"');
+    for (const name of ["x\r", "y\n", "a\u001b[2Jb", "c\u009bd"]) {
+      expect(insertText(name), JSON.stringify(name)).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/u);
+    }
+    expect(insertText("x\r")).toBe(".ro-context/x_");
+  });
+});
+
+describe("readUploadAnswer", () => {
+  const stored = { path: `${SHOP}/.ro-context/spec.pdf`, relative_path: ".ro-context/spec.pdf", name: "spec.pdf", size: 3, sha256: "ab" };
+
+  it("reads a 201, a problem, a proxy's 413 and a dropped connection", () => {
+    expect(readUploadAnswer(201, "application/json", JSON.stringify(stored))).toEqual({ kind: "stored", file: stored });
+    expect(
+      readUploadAnswer(409, "application/problem+json", JSON.stringify({ code: "slot_full", detail: "full" })),
+    ).toEqual({ kind: "problem", status: 409, code: "slot_full", detail: "full" });
+    expect(readUploadAnswer(413, "text/html", "<html>413</html>")).toEqual({ kind: "problem", status: 413, code: "proxy_too_large" });
+    expect(readUploadAnswer(413, "application/problem+json", JSON.stringify({ code: "too_large" }))).toMatchObject({ code: "too_large" });
+    expect(readUploadAnswer(500, "text/plain", "oops")).toEqual({ kind: "problem", status: 500, code: "http" });
+    expect(readUploadAnswer(0, null, "")).toEqual({ kind: "network" });
+    // A 201 that is not a file is not taken for one.
+    expect(readUploadAnswer(201, "application/json", "{}")).toMatchObject({ kind: "problem" });
+  });
+});
+
+describe("uploadProblemText and canRetry", () => {
+  it("has words for every code the API names", () => {
+    for (const code of [
+      "not_found", "worker_offline", "not_supported", "busy", "slot_full", "length_required", "too_large",
+      "invalid_path", "outside_root", "not_a_directory", "invalid_name", "permission_denied", "incomplete_body",
+      "worker_error", "no_space", "worker_timeout", "proxy_too_large", "network",
+    ]) {
+      expect(uploadProblemText(code, 400).text, code).not.toMatch(/HTTP/);
+    }
+    expect(uploadProblemText("proxy_too_large", 413).text).toBe(PROXY_TOO_LARGE_TEXT);
+    expect(uploadProblemText("weird", 418).text).toBe("The file was not stored (HTTP 418).");
+    expect(uploadProblemText("worker_error", 502, "disk said no").detail).toBe("disk said no");
+    expect(uploadProblemText("busy", 409, "who").detail).toBeUndefined();
+  });
+
+  it("offers no plain retry after a timeout, which could make a second copy", () => {
+    expect(uploadProblemText("worker_timeout", 504).text).toBe(TIMEOUT_TEXT);
+    expect(canRetry("worker_timeout")).toBe(false);
+    expect(canRetry("slot_full")).toBe(false);
+    expect(canRetry("network")).toBe(true);
+    expect(canRetry("busy")).toBe(true);
+  });
+});
+
+describe("progressText", () => {
+  it("rounds down and stops at 100%", () => {
+    expect(progressText(0, 10)).toBe("0%");
+    expect(progressText(999, 1000)).toBe("99%");
+    expect(progressText(20, 10)).toBe("100%");
+    expect(progressText(5, 0)).toBe("");
+  });
+});
