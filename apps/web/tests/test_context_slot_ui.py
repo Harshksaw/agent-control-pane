@@ -153,6 +153,12 @@ def seed():
     mock.sessions_db["wrk_ctx"] = main_session("wrk_ctx", SHOP)
     mock.sessions_db["wrk_ctxold"] = main_session("wrk_ctxold", SHOP)
     mock.sessions_db["wrk_ctxfull"] = main_session("wrk_ctxfull", FULL)
+    home = copy.deepcopy(base)
+    home.update(id="wrk_ctxhome", display_name="home-box", host_name="home-box")
+    mock.workers_db.append(home)
+    home_session = main_session("wrk_ctxhome", ROOT)[0]
+    home_session.update(slot="home", role="home", tmux_name="ro-home")
+    mock.sessions_db["wrk_ctxhome"] = [home_session]
 
     L = mock.files_listings
     for wid, folder in (("wrk_ctx", SHOP), ("wrk_ctxold", SHOP), ("wrk_ctxfull", FULL)):
@@ -523,6 +529,13 @@ def check_desktop(browser):
     cancelled.clear()
     upload(page, "slow.bin", b"z" * 4096)
     page.wait_for_selector("[data-testid=context-upload][data-name='slow.bin'][data-state=uploading]")
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['x'], 'during-upload.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    page.wait_for_selector("[data-testid=context-paste-unavailable]", timeout=3000)
+    assert "upload" in page.inner_text("[data-testid=context-paste-unavailable]").lower()
+    assert not posts("during-upload.txt")
     page.click("[data-testid=context-upload][data-name='slow.bin'] [data-testid=context-upload-cancel]")
     page.wait_for_selector("[data-testid=context-upload][data-name='slow.bin'][data-state=cancelled]")
     cancelled.set()
@@ -554,6 +567,56 @@ def check_desktop(browser):
     assert typed(session)[len(before):] == b".ro-context/hidden.txt"
     page.wait_for_selector("[data-testid=context-strip]", state="detached")
     print("  ✓ the strip says it was added; Insert typed .ro-context/hidden.txt")
+
+    print("  15b. A file pasted in the terminal is uploaded; text paste remains terminal input")
+    before = typed(session)
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer();
+      data.items.add(new File(['clipboard file'], 'clipboard.txt', {type:'text/plain'}));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    wait_until(lambda: bool(posts("clipboard.txt")), "clipboard file uploaded")
+    assert posts("clipboard.txt")[0]["directory"] == SHOP
+    assert posts("clipboard.txt")[0]["size"] == len(b"clipboard file")
+    wait_until(lambda: bool(posts("clipboard.txt")) and posts("clipboard.txt")[0]["ended"] is not None, "clipboard upload finished")
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement?.classList.contains('xterm-helper-textarea')"), "pasted upload stole terminal focus"
+    assert typed(session) == before, "pasting a file must not type into the terminal"
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.setData('text/plain', 'ordinary clipboard text');
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    wait_until(lambda: typed(session)[len(before):] == b"ordinary clipboard text", "text paste reaches terminal")
+    before_uploads = len(uploads)
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer();
+      data.items.add(new File(['image'], 'image.png', {type:'image/png'}));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    wait_until(lambda: len(uploads) > before_uploads, "clipboard screenshot uploaded")
+    with lock:
+        screenshot = uploads[-1]
+    assert screenshot["name"].startswith("pasted-") and screenshot["name"].endswith(".png"), screenshot
+    assert screenshot["size"] == len(b"image") and screenshot["directory"] == SHOP
+    wait_until(lambda: screenshot["ended"] is not None, "screenshot transfer finished")
+    page.wait_for_timeout(300)
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      for (const name of ['rapid-a.txt', 'rapid-b.txt']) {
+        const data = new DataTransfer(); data.items.add(new File([name], name));
+        el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+      }
+    }""")
+    page.wait_for_selector("[data-testid=context-paste-unavailable]")
+    assert "Paste again" in page.inner_text("[data-testid=context-paste-unavailable]")
+    wait_until(lambda: bool(posts("rapid-a.txt")) and posts("rapid-a.txt")[0]["ended"] is not None, "first rapid paste uploaded")
+    page.wait_for_timeout(300)
+    assert not posts("rapid-b.txt")
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['b'], 'rapid-b.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    wait_until(lambda: bool(posts("rapid-b.txt")), "second rapid paste retried")
+    print("  ✓ clipboard file and screenshot uploaded; text paste is unchanged")
     ctx.close()
 
 
@@ -840,7 +903,14 @@ def check_states(browser):
     page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
     time.sleep(0.4)
     assert [u for u in uploads if u["worker"] == "wrk_ctxold"] == []
-    print("  ✓ Update this worker to add files; + disabled; a drop sends nothing")
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['x'], 'old.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    page.wait_for_selector("[data-testid=context-paste-unavailable]")
+    assert NOT_SUPPORTED_TEXT in page.inner_text("[data-testid=context-paste-unavailable]")
+    assert not posts("old.txt")
+    print("  ✓ Update this worker to add files; + disabled; drop and paste send nothing")
 
     print("  17. A full slot is said before anything is sent")
     page.goto(f"{BASE}/workers/wrk_ctxfull")
@@ -850,6 +920,36 @@ def check_states(browser):
     assert upload_text(page, "more.txt") == SLOT_FULL_TEXT
     assert [u for u in uploads if u["worker"] == "wrk_ctxfull"] == []
     print("  ✓ the slot's cap from its list; no request")
+    ctx.close()
+
+
+def check_home_paste(browser):
+    ctx, page = new_page(browser, 1280)
+    page.goto(f"{BASE}/workers/wrk_ctxhome")
+    page.wait_for_selector(".xterm")
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['x'], 'home.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    page.wait_for_selector("[data-testid=context-paste-unavailable]")
+    assert "Home does not have a context folder" in page.inner_text("[data-testid=context-paste-unavailable]")
+    assert not posts("home.txt")
+    ctx.close()
+
+
+def check_hidden_full_slot(browser):
+    ctx, page = new_page(browser, 1280)
+    ctx.add_init_script("localStorage.setItem('ro.workspace.explorer', '0')")
+    page.goto(f"{BASE}/workers/wrk_ctxfull")
+    page.wait_for_selector(".xterm")
+    assert page.locator("[data-testid=context-section]").count() == 0
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['a'.repeat(100)], 'paste-full.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    page.wait_for_selector("[data-testid=context-upload][data-name='paste-full.txt'][data-state=failed]")
+    assert upload_text(page, "paste-full.txt") == SLOT_FULL_TEXT
+    assert not posts("paste-full.txt")
     ctx.close()
 
 
@@ -891,7 +991,17 @@ def check_narrow(browser):
     page.dispatch_event("[data-testid=explorer-drawer] [data-testid=file-explorer]", "drop", {"dataTransfer": dt})
     page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-row][data-name='drawer.txt']")
     print("  ✓ a drop on the drawer names the folder and sends the file")
-    print("  ✓ the drawer holds the section; Insert closed it and typed .ro-context/phone.png")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("[data-testid=explorer-drawer]", state="detached")
+    before = typed("tsess_wrk_ctx")
+    page.locator(".xterm-helper-textarea").evaluate("""el => {
+      const data = new DataTransfer(); data.items.add(new File(['phone paste'], 'phone-paste.txt'));
+      el.dispatchEvent(new ClipboardEvent('paste', {bubbles:true, cancelable:true, clipboardData:data}));
+    }""")
+    wait_until(lambda: bool(posts("phone-paste.txt")), "phone clipboard file uploaded")
+    assert posts("phone-paste.txt")[0]["directory"] == SHOP
+    assert typed("tsess_wrk_ctx") == before
+    print("  ✓ the drawer holds the section; Insert closes it; phone paste uploads without typing")
     ctx.close()
 
 
@@ -923,6 +1033,8 @@ def main():
             check_desktop(browser)
             check_focus(browser)
             check_states(browser)
+            check_hidden_full_slot(browser)
+            check_home_paste(browser)
             check_narrow(browser)
             browser.close()
         print("ALL CONTEXT SLOT CHECKS PASSED")

@@ -82,14 +82,17 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
   return (
     <div
       data-testid="context-section"
-      className="shrink-0 border-b border-zinc-200/80 dark:border-zinc-800"
+      className="shrink-0 border-b border-zinc-200/80 bg-blue-50/40 dark:border-zinc-800 dark:bg-blue-950/10"
       aria-label="Context"
       role="region"
     >
-      <div className="flex items-center gap-1 px-2 py-1.5">
-        <h2 className="min-w-0 flex-1 px-1 font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
-          Context
-        </h2>
+      <div className="flex items-center gap-2 px-3 pb-2 pt-3">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">Context files</h2>
+          <p className="mt-0.5 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">
+            Files for agents in this folder
+          </p>
+        </div>
         <button
           type="button"
           data-testid="context-add-button"
@@ -98,9 +101,10 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
           disabled={block !== null}
           onKeyDown={noRepeat}
           onClick={() => input.current?.click()}
-          className={cn(iconButton, "h-7 w-7")}
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-blue-600 px-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-blue-500 dark:hover:bg-blue-400"
         >
-          <Plus aria-hidden="true" className="h-4 w-4" />
+          <Plus aria-hidden="true" className="h-3.5 w-3.5" />
+          Add
         </button>
         <input
           ref={input}
@@ -163,10 +167,13 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
             list?.status !== "loading" &&
             uploads.length === 0 &&
             list?.status !== "error" && (
-              <p data-testid="context-empty" className="px-3 pb-1 text-xs text-zinc-400">
-                Add a file, or drop one here or on the terminal, for the agents in this folder to
-                read.
-              </p>
+              <div
+                data-testid="context-empty"
+                className="mx-3 mb-2 rounded-lg border border-dashed border-blue-200 bg-white/70 px-3 py-3 text-xs leading-5 text-zinc-600 dark:border-blue-900 dark:bg-zinc-900/60 dark:text-zinc-400"
+              >
+                Add a file, or drop one here or on the terminal. You can also paste a file or
+                screenshot into the terminal.
+              </div>
             )
           )}
           {list?.status === "loading" && files.length === 0 && uploads.length === 0 && (
@@ -229,7 +236,7 @@ function FileRow({
       data-name={file.name}
       data-marked={markedSeq !== null || undefined}
       className={cn(
-        "group mx-1 flex min-w-0 items-center gap-1 rounded-md py-[3px] pl-2 pr-1 text-[13px]",
+        "group mx-2 flex min-w-0 items-center gap-1 rounded-md py-1.5 pl-2 pr-1 text-[13px]",
         markedSeq !== null
           ? "bg-blue-50 dark:bg-blue-950/40"
           : "hover:bg-zinc-100 focus-within:bg-zinc-100 dark:hover:bg-zinc-800/70 dark:focus-within:bg-zinc-800/70",
