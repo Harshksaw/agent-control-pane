@@ -1964,3 +1964,28 @@ installs, with an error that names the worker, not the proxy.
 
 **Rules out:** a second upload route that bypasses Next; streaming through a
 custom Next route handler; lowering the file cap to 10 MB.
+
+## D-073 · 2026-11-06 · Insert never takes the focus by itself (amends the context slot spec §4.6)
+
+The spec said that after an upload "Insert has focus, so the common case is two
+keys". C6's challenge (#175) found, in each of five rounds, a way for that focus
+move to turn the owner's next key into an Insert: a path typed into the middle
+of their prompt, often followed by their own Enter sending it. Narrowing the rule
+each round (only when nothing held the focus; only from the section; only from
++; only from the + that chose the file) moved the hole, not closed it: the
+drawer focuses + by itself, Tab returns to +, a second pick, a cancelled picker.
+
+- **Nothing moves the focus to Insert.** A stored file's row is marked for 6 s;
+  Insert is a click, or Tab to it and press it. A mouse press never focuses
+  Insert either, so a double click or a press dragged off leaves the focus
+  where it was (round 6).
+- Kept: the sensitive question moves the focus to Don't add (the safe answer)
+  for each file, and dialogs give the focus back where it was.
+
+**Why:** typing into an agent is the one thing the browser must never do
+unasked (D-069: Insert puts the path in the terminal on an explicit click, and
+never presses Enter after it). A saved
+key is worth less than a prompt sent with a path in it.
+
+**Rules out:** any automatic focus move onto Insert or the strip's Insert.
+
