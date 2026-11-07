@@ -286,10 +286,9 @@ func TestA50MiBUploadCrossesWhileTheTerminalKeepsUp(t *testing.T) {
 	if worst > time.Second {
 		t.Errorf("the slowest keystroke during the upload took %v", worst)
 	}
-	// The e2e heartbeat is every second: an upload of 3 s or more must carry
-	// some both ways. A shorter one is covered by the same connection
-	// surviving below.
-	if r.took > 3*time.Second && (hbDuring == 0 || acksDuring == 0) {
+	// The e2e heartbeat is every second: an upload of 2 s or more always
+	// spans one, both ways.
+	if r.took >= 2*time.Second && (hbDuring == 0 || acksDuring == 0) {
 		t.Errorf("%d heartbeats and %d acks crossed during a %v upload", hbDuring, acksDuring, r.took)
 	}
 	marker := fmt.Sprintf("<after %d>", time.Now().UnixNano())
@@ -393,8 +392,9 @@ func TestADisconnectMidUploadLeavesNoPartFile(t *testing.T) {
 // way: a shaped slow link (at 256 KiB/s and 20 ms, about 110 KiB/s).
 //
 // What it measures is what waits behind the upload's window: keystrokes, and
-// heartbeat acks against the worker's watchdog (3 intervals: 3 s in e2e, 30 s
-// in production). It cannot test the gateway's 5 s frame write timeout: on
+// heartbeat acks against the worker's watchdog. The watchdog counts from the
+// last ack, so acks delayed by D leave one gap of an interval plus D: the
+// worker drops once D passes 2 intervals (2 s in e2e, 20 s in production). It cannot test the gateway's 5 s frame write timeout: on
 // loopback the kernel's buffers take the whole 128 KiB window, so a write
 // never blocks. That timeout is covered by the window: a write waits at most
 // about window / rate, and only where the buffers are smaller than the window.
