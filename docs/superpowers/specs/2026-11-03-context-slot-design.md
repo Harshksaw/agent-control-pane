@@ -381,14 +381,9 @@ Enter**: `.ro-context/spec.pdf`, in single quotes if the name holds anything but
 letters, digits, `.`, `_`, `-` (inside single quotes a shell expands nothing, not even
 an interactive shell's `!`). The owner writes the rest of the prompt and sends it. It
 uses the same path as a paste, so only its byte count is recorded. After an upload the
-row is highlighted, and Insert takes the focus, so the common case is two keys, **only
-for a file chosen with + and only while the focus is still on that + button**. Anywhere
-else it never moves: C6's four challenge rounds each found a way for a focus taken from
-somewhere else (the terminal, the page, a dialog or overlay that closed, another button
-in the section, the drawer focusing + by itself) to turn the owner's next key, meant for
-their prompt or a dialog, into an Insert. After a drop, Insert waits for a click. It
-takes the focus once per file, for the first of several, and a key held on Insert, or a
-double click, presses it once.
+row is highlighted for a few seconds. **Nothing moves the focus to Insert** (D-073): the
+owner presses it on purpose, with a click or by Tab. A key held on Insert, or a double
+click, presses it once.
 
 The file browser's spec (§5) put inserting a path out of scope, saying "nothing
 types into an agent". This changes that for an explicit click only. Nothing is

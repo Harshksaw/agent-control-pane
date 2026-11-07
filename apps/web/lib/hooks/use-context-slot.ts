@@ -53,8 +53,6 @@ export interface Upload {
   text?: string | undefined;
   detail?: string | undefined;
   retry: boolean;
-  /** Chosen with +: only such an upload may move the focus to its Insert. */
-  fromPicker: boolean;
   stored?: ContextFile | undefined;
 }
 
@@ -64,15 +62,9 @@ export interface ContextSlot {
   /** Every upload of this visit, oldest first; one is sent at a time. */
   uploads: readonly Upload[];
   /** The file stored last, so its row can be marked; at is Date.now() then. */
-  justStored: { folder: string; name: string; seq: number; at: number; fromPicker: boolean } | null;
-  /**
-   * Whether this upload may still move the focus to its Insert: true once
-   * per stored file, so a remount long after does not take it again.
-   */
-  claimFocus: (seq: number) => boolean;
+  justStored: { folder: string; name: string; seq: number; at: number } | null;
   refresh: (folder: string) => Promise<void>;
-  /** Adds files; fromPicker when they came from the + button's picker. */
-  add: (folder: string, files: File[], opts?: { fromPicker?: boolean }) => void;
+  add: (folder: string, files: File[]) => void;
   /** The owner's answer to a sensitive name. */
   confirm: (id: number, yes: boolean) => void;
   cancel: (id: number) => void;
@@ -240,7 +232,6 @@ export function useContextSlot(workerId: string): ContextSlot {
             name: result.file.name,
             seq: storedSeq.current,
             at: Date.now(),
-            fromPicker: u.fromPicker,
           });
           await refresh(u.folder);
           return;
@@ -286,7 +277,7 @@ export function useContextSlot(workerId: string): ContextSlot {
     return () => clearTimeout(kick);
   }, [uploads, send]);
 
-  const add = useCallback((folder: string, files: File[], opts?: { fromPicker?: boolean }) => {
+  const add = useCallback((folder: string, files: File[]) => {
     if (files.length === 0) return;
     // What the slot holds plus what is on its way there.
     const known = latest.current.lists[folder]?.usage ?? EMPTY;
@@ -319,7 +310,6 @@ export function useContextSlot(workerId: string): ContextSlot {
         allowSensitive: false,
         busyRetried: false,
         retry: false,
-        fromPicker: opts?.fromPicker === true,
       };
       const refused = preflight(file, usage);
       if (refused) {
@@ -411,18 +401,10 @@ export function useContextSlot(workerId: string): ContextSlot {
     return () => controllers.forEach((c) => c.abort());
   }, []);
 
-  const claimed = useRef(new Set<number>());
-  const claimFocus = useCallback((n: number) => {
-    if (claimed.current.has(n)) return false;
-    claimed.current.add(n);
-    return true;
-  }, []);
-
   return {
     lists,
     uploads,
     justStored,
-    claimFocus,
     refresh,
     add,
     confirm,

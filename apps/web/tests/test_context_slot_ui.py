@@ -383,18 +383,20 @@ def check_desktop(browser):
     assert page.locator("[data-testid=context-row-name]").evaluate_all("els => els.every(e => e.tagName === 'BDI')")
     print("  ✓ notes.md (2 KiB) and locked.txt, over the tree; names isolated")
 
-    print("  2. + picks a file: it is sent, listed, marked, and Insert has the focus")
+    print("  2. + picks a file: it is sent, listed and marked; the focus stays on + (D-073)")
     # As after a click on +: the focus is on it (a hidden input takes the file).
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "spec.pdf", b"%PDF-1.7 tiny")
     page.wait_for_selector("[data-testid=context-row][data-name='spec.pdf'][data-marked]")
     sent = posts("spec.pdf")
     assert len(sent) == 1 and sent[0]["directory"] == SHOP and sent[0]["size"] == 13 and not sent[0]["allow"], sent
-    wait_until(lambda: page.evaluate("document.activeElement?.dataset.testid") == "context-insert", "Insert took the focus")
-    assert page.evaluate("document.activeElement.closest('[data-testid=context-row]').dataset.name") == "spec.pdf"
-    print("  ✓ POST with the folder and 13 bytes; the row is marked and Insert focused")
+    time.sleep(0.5)
+    assert focused(page) == "context-add-button", focused(page)
+    print("  ✓ POST with the folder and 13 bytes; the row is marked; nothing moved the focus")
 
     print("  3. Insert, by key: the path goes to the terminal as a paste, and no Enter")
+    # The owner moves to it on purpose (Tab, or here directly).
+    ctx_row(page, "spec.pdf").locator("[data-testid=context-insert]").focus()
     before = typed(session)
     page.keyboard.press("Enter")
     wait_until(lambda: typed(session) != before, "Insert typed something")
@@ -593,7 +595,8 @@ def check_focus(browser):
     # As the owner who uses +: the focus is on it, not in the terminal.
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "held.txt")
-    wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
+    page.wait_for_selector("[data-testid=context-row][data-name='held.txt']")
+    ctx_row(page, "held.txt").locator("[data-testid=context-insert]").focus()
     before = typed(session)
     page.keyboard.down("Enter")
     for _ in range(3):
@@ -607,7 +610,7 @@ def check_focus(browser):
     # As the owner who uses +: the focus is on it, not in the terminal.
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "later.txt")
-    wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
+    page.wait_for_selector("[data-testid=context-row][data-name='later.txt'][data-marked]")
     # As the owner who uses +: the focus is on it, not in the terminal.
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     time.sleep(6.5)
@@ -746,15 +749,15 @@ def check_focus(browser):
     assert focused(page) != "context-insert", focused(page)
     print("  ✓ only a file chosen with + moves the focus, and only from +")
 
-    print("  30. Two files chosen with +: the focus goes to the first's Insert and stays")
+    print("  30. Two files chosen with +: no Insert takes the focus")
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     page.locator("[data-testid=file-explorer] [data-testid=context-file-input]").set_input_files(
         files=[{"name": n, "mimeType": "text/plain", "buffer": b"p" * 10} for n in ("p1.txt", "p2.txt")]
     )
     page.wait_for_selector("[data-testid=context-row][data-name='p2.txt']")
     time.sleep(0.5)
-    assert page.evaluate("document.activeElement.closest('[data-testid=context-row]')?.dataset.name") == "p1.txt"
-    print("  ✓ p1.txt's Insert has the focus; p2.txt's store did not move it")
+    assert focused(page) == "context-add-button", focused(page)
+    print("  ✓ the focus stayed on +")
 
     print("  31. A second sensitive file is asked with the focus on Don't add; Escape waits out the settle")
     page.click(".xterm")

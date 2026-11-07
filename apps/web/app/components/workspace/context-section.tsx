@@ -22,18 +22,6 @@ import type { ContextSlot, Upload } from "@/lib/hooks/use-context-slot";
 /** How long a newly stored file stays marked. */
 const MARK_MS = 6_000;
 
-/**
- * Whether a stored file's Insert may take the focus: only for an upload the
- * owner chose with +, and only while the focus is still on that + button.
- * Four challenge rounds found ways for a focus taken from anywhere else (the
- * terminal, the page, a dialog, another button in the section, the drawer
- * focusing + by itself) to turn the owner's next key, meant for their prompt,
- * into an Insert. Anywhere else, Insert waits for a click.
- */
-function plusHasFocus(fromPicker: boolean): boolean {
-  return fromPicker && document.activeElement?.getAttribute("data-testid") === "context-add-button";
-}
-
 /** The time left of a mark made at `at`, in ms; 0 once it is over. */
 function markLeft(at: number): number {
   return Math.max(0, MARK_MS - (Date.now() - at));
@@ -124,7 +112,7 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
             const chosen = Array.from(e.target.files ?? []);
             // The same file chosen twice must still fire a change.
             e.target.value = "";
-            slot.add(folder, chosen, { fromPicker: true });
+            slot.add(folder, chosen);
           }}
         />
       </div>
@@ -166,7 +154,6 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
                   key={f.path ?? f.name}
                   file={f}
                   mark={marked?.name === f.name ? marked : null}
-                  claimFocus={slot.claimFocus}
                   onInsert={onInsert}
                   onDelete={() => onDelete(f.name)}
                 />
@@ -197,45 +184,36 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
 function FileRow({
   file,
   mark,
-  claimFocus,
   onInsert,
   onDelete,
 }: {
   file: FileEntry;
   /** Set while this row is the file stored last: it is marked, and Insert may take the focus. */
-  mark: { seq: number; at: number; fromPicker: boolean } | null;
-  claimFocus: (seq: number) => boolean;
+  mark: { seq: number; at: number } | null;
   onInsert: ((text: string) => void) | null;
   onDelete: () => void;
 }) {
-  const insertRef = useRef<HTMLButtonElement>(null);
-  const copyRef = useRef<HTMLButtonElement>(null);
   const lastInsert = useRef(0);
   const [copied, setCopied] = useState(false);
   const [markedSeq, setMarkedSeq] = useState<number | null>(null);
   const canInsert = onInsert !== null;
 
-  // A newly stored file: mark it for a few seconds, and put the focus on
-  // Insert once, if nothing else holds it, so the common case is two keys
-  // (spec §4.6). A row shown again later is neither marked nor focused.
+  // A newly stored file is marked for a few seconds. Nothing moves the focus
+  // to its Insert (D-073): five challenge rounds each found a way for a focus
+  // moved by itself to turn the owner's next key, meant for their prompt or a
+  // dialog, into an Insert. Insert is pressed on purpose: a click, or Tab.
   const markSeq = mark?.seq ?? null;
   const markAt = mark?.at ?? 0;
-  const markFromPicker = mark?.fromPicker ?? false;
   useEffect(() => {
     if (markSeq === null) return;
     const left = markLeft(markAt);
     if (left === 0) return;
-    const show = setTimeout(() => {
-      setMarkedSeq(markSeq);
-      if (claimFocus(markSeq) && plusHasFocus(markFromPicker))
-        (canInsert ? insertRef.current : copyRef.current)?.focus();
-    }, 0);
+    const show = setTimeout(() => setMarkedSeq(markSeq), 0);
     const hide = setTimeout(() => setMarkedSeq((s) => (s === markSeq ? null : s)), left);
     return () => {
       clearTimeout(show);
       clearTimeout(hide);
     };
-    // Only a new upload moves the focus, not Insert becoming possible.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [markSeq]);
 
@@ -274,7 +252,6 @@ function FileRow({
         )}
       >
         <button
-          ref={insertRef}
           type="button"
           data-testid="context-insert"
           onKeyDown={noRepeat}
@@ -297,7 +274,6 @@ function FileRow({
           <TextCursorInput aria-hidden="true" className="h-3.5 w-3.5" />
         </button>
         <button
-          ref={copyRef}
           type="button"
           data-testid="context-copy-path"
           aria-label={copied ? "Path copied" : `Copy the full path of ${file.name}`}
@@ -342,7 +318,6 @@ export function ContextStrip({
   slot: ContextSlot;
   onInsert: ((text: string) => void) | null;
 }) {
-  const insertRef = useRef<HTMLButtonElement>(null);
   const stored = folder !== null && slot.justStored?.folder === folder ? slot.justStored : null;
   const [shownSeq, setShownSeq] = useState<number | null>(null);
   const storedSeq = stored?.seq ?? null;
@@ -363,7 +338,7 @@ export function ContextStrip({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedSeq]);
   // The strip shows only while the Explorer, and so +, is hidden: its Insert
-  // never takes the focus (see plusHasFocus). It waits for a click.
+  // never takes the focus either (D-073). It waits for a click.
 
   if (folder === null) return null;
   // What is on its way, and the latest upload if it failed: older failures
@@ -393,7 +368,6 @@ export function ContextStrip({
             Added <bdi className="font-medium">{stored.name}</bdi> to the context
           </span>
           <button
-            ref={insertRef}
             type="button"
             data-testid="context-strip-insert"
             onKeyDown={noRepeat}
