@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
@@ -50,6 +51,19 @@ import type { TerminalInput } from "../../session-terminal";
 
 /** How long a question's buttons ignore clicks after it shows a new file. */
 const SETTLE_MS = 400;
+
+/** Give unnamed clipboard screenshots distinct, recognizable names. */
+function namePastedFiles(files: File[]): File[] {
+  const now = Date.now();
+  return files.map((file, index) =>
+    file.type === "image/png" && (!file.name || file.name === "image.png")
+      ? new File([file], `pasted-${now}${index ? `-${index + 1}` : ""}.png`, {
+          type: file.type,
+          lastModified: file.lastModified,
+        })
+      : file,
+  );
+}
 
 /** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
 export interface ExplorerView {
@@ -202,6 +216,20 @@ export function TerminalTab({
   // since entering a child leaves its parent.
   const dragDepth = useRef(0);
   const [dragging, setDragging] = useState(false);
+  const [pasteNotice, setPasteNotice] = useState<string | null>(null);
+  const pastePreparing = useRef(false);
+  const pasteAwaiting = useRef<number | null>(null);
+  const activeUploads = useRef(context.uploads);
+  useEffect(() => {
+    activeUploads.current = context.uploads;
+    if (
+      pasteAwaiting.current !== null &&
+      context.uploads.some((upload) => upload.id === pasteAwaiting.current)
+    ) {
+      pasteAwaiting.current = null;
+      pastePreparing.current = false;
+    }
+  }, [context.uploads]);
   const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
   const dropHandlers =
     contextFolder === null
@@ -233,6 +261,52 @@ export function TerminalTab({
             context.add(contextFolder, Array.from(e.dataTransfer.files));
           },
         };
+  // File clipboard items belong to the context slot; ordinary text is left
+  // to xterm.js so its normal and bracketed-paste behavior stays unchanged.
+  const onTerminalPaste = (event: ClipboardEvent<HTMLDivElement>) => {
+    if (!(event.target as Element).closest(".xterm")) return;
+    const files = Array.from(event.clipboardData.files);
+    if (!files.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (contextFolder === null || dropBlock) {
+      setPasteNotice(dropBlock?.text ?? "Home does not have a context folder.");
+      return;
+    }
+    if (pastePreparing.current) {
+      setPasteNotice("A pasted file is being prepared. Paste again in a moment.");
+      return;
+    }
+    const hasPending = (uploads: typeof context.uploads) =>
+      uploads.some((u) => u.state === "queued" || u.state === "uploading" || u.state === "confirm");
+    if (hasPending(context.uploads)) {
+      setPasteNotice("Wait for the current upload to finish, then paste again.");
+      return;
+    }
+    setPasteNotice(null);
+    pastePreparing.current = true;
+    const folder = contextFolder;
+    const named = namePastedFiles(files);
+    void context
+      .refresh(folder)
+      .then((known) => {
+        if (known === null) {
+          setPasteNotice("Could not check the context folder. Try pasting again.");
+          pastePreparing.current = false;
+        } else if (hasPending(activeUploads.current)) {
+          setPasteNotice("Wait for the current upload to finish, then paste again.");
+          pastePreparing.current = false;
+        } else {
+          const id = context.add(folder, named, known);
+          if (id === undefined) pastePreparing.current = false;
+          else pasteAwaiting.current = id;
+        }
+      })
+      .catch(() => {
+        setPasteNotice("Could not check the context folder. Try pasting again.");
+        pastePreparing.current = false;
+      });
+  };
   const openFile = (entry: FileEntry, inFolder: string) => {
     if (!entry.path) return;
     setPreview({ entry: { ...entry, path: entry.path }, folder: inFolder });
@@ -335,7 +409,20 @@ export function TerminalTab({
       <div
         className={cn("relative flex min-h-0 flex-1 gap-4", !inFocus && "min-h-[360px]")}
         {...dropHandlers}
+        onPasteCapture={onTerminalPaste}
       >
+        {pasteNotice && (
+          <div
+            data-testid="context-paste-unavailable"
+            role="alert"
+            className="absolute right-3 top-3 z-30 rounded-lg bg-amber-100 px-3 py-2 text-xs text-amber-900"
+          >
+            {pasteNotice}{" "}
+            <button type="button" aria-label="Dismiss" onClick={() => setPasteNotice(null)}>
+              ×
+            </button>
+          </div>
+        )}
         {dragging && contextFolder !== null && (
           <DropOverlay folder={contextFolder} block={dropBlock} />
         )}
