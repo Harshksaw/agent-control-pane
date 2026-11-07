@@ -428,7 +428,9 @@ time, kept while the owner looks at other tabs) and
 - The sensitive question shows one file after another in place; its buttons look
   disabled and ignore clicks for 400 ms after a new file shows (`aria-disabled`, so the
   focus stays on them), and held keys, Escape and outside clicks, so a double click
-  answers for one file. Each new file moves the focus to Don't add and is announced
+  answers for one file. A key pressed before then starts the 400 ms again, and Tab
+  is held, so keys typed for the terminal as the worker asks cannot reach Add anyway.
+  Each new file moves the focus to Don't add and is announced
   (`aria-live`). It has no X. It and Delete's dialog give the focus back to what held it when they opened;
   back to the terminal, the closing key's auto-repeat is dropped.
 - The caps are counted as the worker's `checkRoom` counts them (every entry but
