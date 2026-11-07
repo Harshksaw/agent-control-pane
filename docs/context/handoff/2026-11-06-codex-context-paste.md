@@ -1,0 +1,7 @@
+# Context clipboard paste handoff
+
+Codex implemented C7 on top of PR #175 at `3cb23666ab5092c53347602a700eda1fb53386c8` in the detached worktree `/tmp/ro-context-paste-latest`. The staged patch is also saved as `backups/2026-11-06-c7-clipboard.patch`. The earlier `/tmp/ro-context-slot` work duplicates C6 and is not intended to merge; it is preserved.
+
+The patch sends clipboard files and screenshots to the active project's context slot after a fresh usage check, leaves text paste to xterm, reports when Home or an old/offline worker cannot receive files, and avoids overlapping paste preparation and active-upload quota double counting. It ticks C7 and records a backend follow-up: file listings hide `.git`, so their usage cannot always equal the worker's quota. No PR was opened because #175 is still open and repository instructions require branching from main.
+
+Verification on the C6 head: the web production build and TypeScript tests passed; the context browser suite passed on independent ports, including clipboard file/screenshot, unchanged text, hidden full slot, older worker, Home, rapid pastes, and a concurrent upload. An existing terminal insertion assertion failed once and passed on rerun. Re-run the checks after applying the patch to main once #175 is merged, then open the C7 PR. Production still needs C2 #165, C4 #174 and nginx application, C5, and a worker release; check their current status before proceeding.
