@@ -1,6 +1,6 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { MutableRefObject, ReactNode } from "react";
 import type { TerminalRequest, Worker } from "@ro/api-client";
 import { Button, LoaderCircle, Play, TriangleAlert, X, cn } from "@ro/ui";
 
@@ -10,7 +10,7 @@ import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { formatEndReason, formatTimeAgo } from "@/lib/status";
 import { NO_ANSWER_TEXT, describeRequest, refusalText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
-import { TerminalView } from "../../session-terminal";
+import { type TerminalInput, TerminalView } from "../../session-terminal";
 
 /** An agent that ended this soon after starting may need signing in (§4.10). */
 const QUICK_EXIT_MS = 15_000;
@@ -35,6 +35,8 @@ interface AgentPanelProps {
   onDismiss: (requestId: string) => void;
   onClose: () => void;
   onDismissError: () => void;
+  /** Set while the selected tab's terminal is open, for Insert (D-069). */
+  terminalInput?: MutableRefObject<TerminalInput | null> | undefined;
 }
 
 const card =
@@ -120,6 +122,7 @@ export function AgentPanel({
   onDismiss,
   onClose,
   onDismissError,
+  terminalInput,
 }: AgentPanelProps) {
   const session = tab?.session ?? null;
   const live = tab?.state === "live" && session !== null;
@@ -156,6 +159,7 @@ export function AgentPanel({
         key={session.id}
         sessionId={session.id}
         onStatusChange={(status) => onStatus(session.id, status)}
+        inputRef={terminalInput}
         className={
           inFocus ? "flex-1" : "flex-1 rounded-xl border border-zinc-200 dark:border-zinc-800"
         }
