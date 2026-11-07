@@ -34,17 +34,18 @@ flowchart LR
         ops["VPS CI ro-ci, signed releases<br/>v0.4.0–v0.5.0, main deploys itself<br/>(D-036, D-040, D-041, #110, #123)"]
         wc["Worker panel: check + update now<br/>(D-056, #118), AI usage (D-053, #120),<br/>controls W-8a–W-8g (D-057, #121, #122, #132)"]
         nur["Native usage reader N0–N6: agents' own<br/>files, price table, Codex plan windows,<br/>RO_USAGE_READER (D-058, #124–#134)"]
+        cslot["Context slot C1–C8: upload,<br/>clipboard paste, caps, docs<br/>(D-069, PR #165–#178)"]
         sr["Supervised-run backend A2–A6:<br/>runs tables, ACP executor, cgroups,<br/>stop + recovery, approvals (D-021–D-028)"]
         f1 --> p1 --> au --> dep --> ag --> fl
-        dep --> par --> fbd
+        dep --> par --> fbd --> cslot
         dep --> ops --> wc --> nur
         p1 --> sr
     end
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#134 merged 28–30 Oct"]
-        ci["Next release tag, so workers<br/>get W-8 + the native reader;<br/>production's own<br/>Postgres (D-054); CI token"]
+        prs["#105–#178 merged"]
+        ci["Next release tag (v0.7.0), so workers<br/>get C2 context slot + W-8;<br/>production's own<br/>Postgres (D-054); CI token"]
         prs --> ci
     end
 
@@ -67,7 +68,7 @@ flowchart LR
     classDef pr fill:#fbf0d6,stroke:#9a6a07,color:#17212b
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class f1,p1,au,dep,ag,fl,par,fbd,sr,ops,wc,nur,n7,home,env,a4 done
+    class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,ops,wc,nur,n7,home,env,a4 done
     class prs,ci pr
     class ui,a8 next
     class rui,em later
@@ -302,6 +303,7 @@ Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/conte
 | 4b′ | Worker control from the dashboard: ✅ Check for update and Update now (D-056, #118); ✅ AI usage per worker (D-053, #120); worker controls (D-057): ✅ W-8a–W-8e (#121) and its follow-ups (#122), ✅ W-8f panel and W-8g docs (#132); next a release so workers get them | Claude Code (D-056, D-057) |
 | 4b″ | Native usage reader in `ro-worker` (D-058, amends D-053): ✅ spec (#124, #128), N0 formats and fixtures (#125), N1 Claude Code (#126), N2 Codex and its plan windows (#127), N3 OpenCode (#129), N4 scanner (#130), N5 fields, prices and wiring (#131, #133), N6 e2e, installer and docs (#134); a release so workers get it. CodeBurn stays optional, for Claude Code's plan windows only. N7, its UI: Gemini or Codex | Claude Code; N7 Gemini or Codex |
 | 4c | Home agent v1: the owner's agent in the projects root with Run Control tools (D-046): ✅ H0 spike (#136), H1 protocol (#137), H2 worker: the Home slot (#139) and its tools (#140), H3 control plane (#141), H4 API (#142), H5 browser (#143), H6 end-to-end (#144), H7 docs (#145); next a release so workers get it. Linux only for now | Claude Code (H5 under D-037) |
+| 4d | Context slot (D-069, spec `2026-11-03-context-slot-design.md`): ✅ C1 protocol, ✅ C2 worker (#165), ✅ C3 control plane and API, ✅ C4 nginx (#174), ✅ C5 e2e (#176, #177), ✅ C6 browser Context section (#175), ✅ C7 clipboard paste and terminal drag-and-drop (#178), ✅ C8 docs and real PDF trials; next v0.7.0 release so workers get it | Claude Code |
 | 5 | ✅ Agent environment (A5-4, #96); then the credential boundary (#41-2, F-01; D-049, CB1–CB7) before real-agent runs: CB1 spike done but for its real-`ro-run` repeat; CB2 the run user merged in #146; CB3 the executor merged in #147; CB4 the protocol merged in #148; CB5 merged in #149; the run user's backstop fix merged in #150; CB6 (production services under their own users) merged in #152, applied by the owner 3 Nov; CB7 (docs) on `main` | Claude Code |
 | 6 | ✅ Reconnect and backoff (A4, F-22): A4a refused hellos retried (#153), A4b the execution bridge (#154), merged 2 Nov | Claude Code |
 | 7 | Supervised-run service and routes (A7/A8) | Claude Code |

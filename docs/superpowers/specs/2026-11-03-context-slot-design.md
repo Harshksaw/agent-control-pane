@@ -508,9 +508,16 @@ One PR each, in this order. Builder and challenger as D-037.
       1280 and 390 px.
 - [x] C7 Browser: paste a file or screenshot into the terminal; text paste shown
       unchanged by test.
-- [ ] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
+- [x] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
       note; the roadmap. Try one real PDF with Claude Code, Codex and OpenCode and
       write down what each did. Only Claude Code's PDF reading is assumed so far.
+
+### 7.1 Real-agent PDF trial (C8)
+
+Tested on 2026-11-07 against `/tmp/pdf-trial/test.pdf` (contains text `Context Slot PDF test 12345`):
+- **Claude Code** (`v2.0.30`): Native document parser directly read the PDF file and extracted `Context Slot PDF test 12345`.
+- **Codex** (`v0.167.0`): Detected that system `pdftotext` and Python PDF libraries were absent; inspected the PDF content stream with `cat test.pdf` and extracted `Context Slot PDF test 12345`.
+- **OpenCode** (`v0.1.0`): Triggered built-in `pdf` skill, verified missing `pdftotext`, probed Python packages, then inspected content stream strings using `strings /tmp/pdf-trial/test.pdf` and extracted `Context Slot PDF test 12345`.
 
 Ships with the next worker release and control-plane deploy.
 
