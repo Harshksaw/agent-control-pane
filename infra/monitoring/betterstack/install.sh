@@ -76,6 +76,11 @@ check_values() {
 
 install_heartbeats() {
   say "heartbeats: ro-heartbeat, its timer, the backup drop-in"
+  # The timer's own user (see ro-heartbeat.service): no home, no shell, no groups.
+  if ! id ro-heartbeat >/dev/null 2>&1; then
+    useradd --system --user-group --no-create-home --home-dir /nonexistent \
+      --shell /usr/sbin/nologin --comment "Remote Orchestrator heartbeats" ro-heartbeat
+  fi
   install -m 0755 "$here/ro-heartbeat" /usr/local/bin/ro-heartbeat
   install -m 0644 "$here/ro-heartbeat.service" /etc/systemd/system/ro-heartbeat.service
   install -m 0644 "$here/ro-heartbeat.timer" /etc/systemd/system/ro-heartbeat.timer
@@ -203,6 +208,7 @@ do_uninstall() {
   systemctl disable --now ro-heartbeat.timer 2>/dev/null || true
   rm -f /etc/systemd/system/ro-heartbeat.service /etc/systemd/system/ro-heartbeat.timer \
     /usr/local/bin/ro-heartbeat "$dropin_dir/betterstack.conf"
+  if id ro-heartbeat >/dev/null 2>&1; then userdel ro-heartbeat 2>/dev/null || true; fi
   rmdir "$dropin_dir" 2>/dev/null || true
   systemctl daemon-reload
   if [ -f "$nginx_conf" ]; then

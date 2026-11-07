@@ -237,6 +237,19 @@ class WhatLeaves(unittest.TestCase):
         )
         self.assertIn("EnvironmentFile=-", text)
 
+    def test_the_timer_runs_as_a_fixed_user_that_can_ask_systemd(self):
+        # dbus-daemon drops a DynamicUser it cannot resolve, and the ro-ci and
+        # ro-release checks then report "unknown" (seen on production, 6 Nov).
+        unit = (HERE / "ro-heartbeat.service").read_text()
+        self.assertNotRegex(unit, r"(?m)^DynamicUser=")
+        self.assertIn("\nUser=ro-heartbeat\n", unit)
+        script = (HERE / "install.sh").read_text()
+        install = script[script.index("install_heartbeats() {") :]
+        install = install[: install.index("\n}\n")]
+        self.assertIn("useradd --system", install)
+        self.assertIn("--shell /usr/sbin/nologin", install)
+        self.assertIn("userdel ro-heartbeat", script)
+
 
 if __name__ == "__main__":
     unittest.main()
