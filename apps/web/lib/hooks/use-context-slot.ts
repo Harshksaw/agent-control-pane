@@ -63,8 +63,8 @@ export interface ContextSlot {
   uploads: readonly Upload[];
   /** The file stored last, so its row can be marked; at is Date.now() then. */
   justStored: { folder: string; name: string; seq: number; at: number } | null;
-  refresh: (folder: string) => Promise<void>;
-  add: (folder: string, files: File[]) => void;
+  refresh: (folder: string) => Promise<SlotUsage | null>;
+  add: (folder: string, files: File[], knownUsage?: SlotUsage) => number | undefined;
   /** The owner's answer to a sensitive name. */
   confirm: (id: number, yes: boolean) => void;
   cancel: (id: number) => void;
@@ -111,22 +111,24 @@ export function useContextSlot(workerId: string): ContextSlot {
       }));
       try {
         const listing = await api.listFiles(workerId, slotPath(folder));
-        if (seq.current.get(folder) !== n) return;
+        if (seq.current.get(folder) !== n) return null;
+        const usage = slotUsage(listing.entries);
         setLists((l) => ({
           ...l,
           [folder]: {
             status: "loaded",
             files: slotFiles(listing),
-            usage: slotUsage(listing.entries),
+            usage,
           },
         }));
+        return usage;
       } catch (err) {
-        if (seq.current.get(folder) !== n) return;
+        if (seq.current.get(folder) !== n) return null;
         const problem = filesProblem(err);
         // No slot yet: nothing has been added to this project.
         if (problem.code === "not_found") {
           setLists((l) => ({ ...l, [folder]: { status: "loaded", files: [], usage: EMPTY } }));
-          return;
+          return EMPTY;
         }
         setLists((l) => ({
           ...l,
@@ -137,6 +139,7 @@ export function useContextSlot(workerId: string): ContextSlot {
             problem: { code: problem.code, text: problem.text },
           },
         }));
+        return null;
       }
     },
     [workerId],
@@ -277,10 +280,10 @@ export function useContextSlot(workerId: string): ContextSlot {
     return () => clearTimeout(kick);
   }, [uploads, send]);
 
-  const add = useCallback((folder: string, files: File[]) => {
+  const add = useCallback((folder: string, files: File[], knownUsage?: SlotUsage) => {
     if (files.length === 0) return;
     // What the slot holds plus what is on its way there.
-    const known = latest.current.lists[folder]?.usage ?? EMPTY;
+    const known = knownUsage ?? latest.current.lists[folder]?.usage ?? EMPTY;
     const pending = latest.current.uploads.filter(
       (u) =>
         u.folder === folder &&
@@ -325,6 +328,7 @@ export function useContextSlot(workerId: string): ContextSlot {
       ...us.filter((u) => u.state !== "stored" && u.state !== "cancelled"),
       ...added,
     ]);
+    return added.at(-1)?.id;
   }, []);
 
   const confirm = useCallback((id: number, yes: boolean) => {

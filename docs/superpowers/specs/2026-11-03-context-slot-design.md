@@ -504,7 +504,7 @@ One PR each, in this order. Builder and challenger as D-037.
 - [x] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
       Insert, Copy path, Delete, every state in §4.6. Playwright with a mocked API at
       1280 and 390 px.
-- [ ] C7 Browser: paste a file or screenshot into the terminal; text paste shown
+- [x] C7 Browser: paste a file or screenshot into the terminal; text paste shown
       unchanged by test.
 - [ ] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
       note; the roadmap. Try one real PDF with Claude Code, Codex and OpenCode and
