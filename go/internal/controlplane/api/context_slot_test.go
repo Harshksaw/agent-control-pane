@@ -1048,8 +1048,10 @@ func TestNoProgressEndsTheUpload(t *testing.T) {
 	t.Run("progress keeps it going past the stall", func(t *testing.T) {
 		// A longer window of its own, with a third of it per pause: a loaded
 		// machine (CI beside other tests) adds tens of milliseconds to each,
-		// which 2/3 of 150 ms did not leave room for. Four pauses still add
-		// up to more than one window, so only progress can explain a 201.
+		// which 2/3 of 150 ms did not leave room for. A pause on every chunk
+		// keeps the last wait (for the window's acks) at four pauses, more
+		// than one window: without the stall's reset on progress it ends in
+		// 504, so only that reset can explain a 201.
 		const stall = time.Second
 		e, token := newContextEnv(t, contextslot.Config{Stall: stall})
 		var next uint32
@@ -1057,9 +1059,7 @@ func TestNoProgressEndsTheUpload(t *testing.T) {
 		w := e.startWorker(t, e.ownerID, func(w *slotWorker, req *workerv1.ContextRequest) {
 			if req.GetChunk() != nil {
 				next++
-				if next%2 == 0 {
-					time.Sleep(stall / 3)
-				}
+				time.Sleep(stall / 3)
 			}
 			good(w, req)
 		})
