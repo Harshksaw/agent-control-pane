@@ -151,14 +151,36 @@ export function TerminalTab({
   const askSensitive = context.uploads.find((u) => u.state === "confirm") ?? null;
   // The dialog shows one file after another in place: a double click, or a
   // held key, must not answer for a file the owner has not seen yet.
-  const askedAt = useRef(0);
+  // Its buttons are disabled for SETTLE_MS after each file shows.
   const askedId = askSensitive?.id ?? null;
+  const [settledId, setSettledId] = useState<number | null>(null);
   useEffect(() => {
-    if (askedId !== null) askedAt.current = performance.now();
+    if (askedId === null) return;
+    const t = setTimeout(() => setSettledId(askedId), SETTLE_MS);
+    return () => clearTimeout(t);
   }, [askedId]);
+  const settled = askedId !== null && settledId === askedId;
   const answerSensitive = (yes: boolean) => {
-    if (!askSensitive || performance.now() - askedAt.current < SETTLE_MS) return;
+    if (!askSensitive || !settled) return;
     context.confirm(askSensitive.id, yes);
+  };
+  // These dialogs open with no trigger, so on closing the focus would land on
+  // the page, which Insert takes for free: a file dropped from the terminal
+  // mid-prompt would then insert on the owner's next key. They give the
+  // focus back to whatever held it when they opened, the terminal included.
+  const returnFocus = useRef<Element | null>(null);
+  const keepFocus = {
+    onOpenAutoFocus: () => {
+      returnFocus.current ??= document.activeElement;
+    },
+    onCloseAutoFocus: (e: Event) => {
+      const el = returnFocus.current;
+      returnFocus.current = null;
+      if (el instanceof HTMLElement && el.isConnected && el !== document.body) {
+        e.preventDefault();
+        el.focus();
+      }
+    },
   };
   const noRepeat = (e: KeyboardEvent) => {
     if (e.repeat) e.preventDefault();
@@ -303,26 +325,7 @@ export function TerminalTab({
         {...dropHandlers}
       >
         {dragging && contextFolder !== null && (
-          <div
-            data-testid="context-drop-overlay"
-            className={cn(
-              "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed",
-              dropBlock
-                ? "border-zinc-400 bg-zinc-100/85 dark:bg-zinc-900/85"
-                : "border-blue-500 bg-blue-50/85 dark:bg-blue-950/70",
-            )}
-          >
-            <p className="flex items-center gap-2 px-4 text-center text-sm font-semibold text-zinc-800 dark:text-zinc-100">
-              <Paperclip aria-hidden="true" className="h-4 w-4 shrink-0" />
-              {dropBlock ? (
-                dropBlock.text
-              ) : (
-                <span>
-                  Add to <bdi>{folderName(contextFolder) || contextFolder}</bdi>&apos;s context
-                </span>
-              )}
-            </p>
-          </div>
+          <DropOverlay folder={contextFolder} block={dropBlock} />
         )}
         {/* The Explorer (spec §4.6): the selected agent's folder, on the left. */}
         {explorer.mode === "panel" && !inFocus && (
@@ -417,7 +420,13 @@ export function TerminalTab({
           }}
         >
           <DialogTitle className="sr-only">Files</DialogTitle>
-          {explorerPanel("drawer")}
+          {/* The drawer takes drops as the panel does (spec §4.6). */}
+          <div className="relative h-full" {...dropHandlers}>
+            {dragging && contextFolder !== null && (
+              <DropOverlay folder={contextFolder} block={dropBlock} />
+            )}
+            {explorerPanel("drawer")}
+          </div>
         </DrawerContent>
       </Dialog>
 
@@ -439,7 +448,7 @@ export function TerminalTab({
         open={askSensitive !== null}
         onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
       >
-        <DialogContent data-testid="context-sensitive-dialog">
+        <DialogContent data-testid="context-sensitive-dialog" {...keepFocus}>
           <DialogHeader>
             <DialogTitle>
               Add <bdi>{askSensitive?.file.name}</bdi>?
@@ -452,6 +461,7 @@ export function TerminalTab({
               variant="outline"
               data-testid="context-sensitive-cancel"
               onKeyDown={noRepeat}
+              disabled={!settled}
               onClick={() => answerSensitive(false)}
             >
               Don&apos;t add
@@ -460,6 +470,7 @@ export function TerminalTab({
               type="button"
               data-testid="context-sensitive-confirm"
               onKeyDown={noRepeat}
+              disabled={!settled}
               onClick={() => answerSensitive(true)}
             >
               Add anyway
@@ -472,7 +483,7 @@ export function TerminalTab({
         open={deleting !== null}
         onOpenChange={(open) => !open && !removing && setDeleting(null)}
       >
-        <DialogContent data-testid="context-delete-dialog">
+        <DialogContent data-testid="context-delete-dialog" {...keepFocus}>
           <DialogHeader>
             <DialogTitle>
               Delete <bdi>{deleting?.name}</bdi>?
@@ -531,5 +542,31 @@ export function TerminalTab({
         onConfirm={confirm}
       />
     </>
+  );
+}
+
+/** Over a drop target while a file is dragged: where it goes, or why it cannot. */
+function DropOverlay({ folder, block }: { folder: string; block: { text: string } | null }) {
+  return (
+    <div
+      data-testid="context-drop-overlay"
+      className={cn(
+        "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed",
+        block
+          ? "border-zinc-400 bg-zinc-100/85 dark:bg-zinc-900/85"
+          : "border-blue-500 bg-blue-50/85 dark:bg-blue-950/70",
+      )}
+    >
+      <p className="flex items-center gap-2 px-4 text-center text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+        <Paperclip aria-hidden="true" className="h-4 w-4 shrink-0" />
+        {block ? (
+          block.text
+        ) : (
+          <span>
+            Add to <bdi>{folderName(folder) || folder}</bdi>&apos;s context
+          </span>
+        )}
+      </p>
+    </div>
   );
 }

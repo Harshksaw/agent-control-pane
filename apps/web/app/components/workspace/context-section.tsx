@@ -30,8 +30,34 @@ const MARK_MS = 6_000;
  */
 function focusIsFree(): boolean {
   const a = document.activeElement;
-  if (!a || a === document.body) return true;
+  if (!a || a === document.body) {
+    // Nothing holds it now, but the owner may have been typing a moment ago
+    // and lost it to something that closed (a dialog, a menu).
+    const last = lastFocused;
+    return !(last && last.isConnected && typingIn(last));
+  }
   return a.closest("[data-testid=context-section], [data-testid=context-strip]") !== null;
+}
+
+/** Whether an element takes typing: the terminal, or a field. */
+function typingIn(el: Element): boolean {
+  if (el.closest(".xterm")) return true;
+  if (el instanceof HTMLTextAreaElement) return true;
+  if (el instanceof HTMLInputElement)
+    return !["button", "checkbox", "radio", "submit", "file"].includes(el.type);
+  return el instanceof HTMLElement && el.isContentEditable;
+}
+
+// The element that last took the focus, for focusIsFree.
+let lastFocused: Element | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      lastFocused = e.target instanceof Element ? e.target : null;
+    },
+    true,
+  );
 }
 
 /** The time left of a mark made at `at`, in ms; 0 once it is over. */

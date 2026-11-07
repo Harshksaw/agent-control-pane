@@ -177,6 +177,7 @@ SCRIPT = {
     "server-sensitive.txt": ["sensitive-check"],
     "slow.bin": ["slow"],
     "hold.bin": ["hold"],
+    "id_rsa_hold": ["hold"],
 }
 
 
@@ -585,7 +586,8 @@ def check_focus(browser):
     print("  ✓ the agent got exactly 'explain this\\r'; the row is marked, the focus stayed in the terminal")
 
     print("  20. Enter held on Insert sends the path once, and no Enter")
-    page.evaluate("document.activeElement.blur()")
+    # As the owner who uses +: the focus is on it, not in the terminal.
+    page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "held.txt")
     wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
     before = typed(session)
@@ -598,10 +600,12 @@ def check_focus(browser):
     print("  ✓ .ro-context/held.txt and nothing after it")
 
     print("  21. The mark ends, and a row or strip shown again later takes no focus")
-    page.evaluate("document.activeElement.blur()")
+    # As the owner who uses +: the focus is on it, not in the terminal.
+    page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     upload(page, "later.txt")
     wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
-    page.evaluate("document.activeElement.blur()")
+    # As the owner who uses +: the focus is on it, not in the terminal.
+    page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
     time.sleep(6.5)
     assert ctx_row(page, "later.txt").get_attribute("data-marked") is None
     page.click("[data-testid=explorer-close]")
@@ -638,6 +642,31 @@ def check_focus(browser):
     page.wait_for_selector("[data-testid=context-row][data-name='movie.part']")
     assert ctx_row(page, ".upload-1a2b.part").count() == 0
     print("  ✓ movie.part shown; the worker's .upload-*.part still hidden")
+
+    print("  24. A sensitive file dropped from the terminal mid-prompt: the dialog gives the focus back")
+    page.click(".xterm")
+    wait_until(lambda: focused(page) == "xterm", "the terminal has the focus")
+    before = typed(session)
+    page.keyboard.type("look at ")
+    release.clear()
+    dt = drop(page, "[data-testid=agent-panel]", ["id_rsa_hold"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    assert page.is_disabled("[data-testid=context-sensitive-confirm]"), "disabled while it settles"
+    time.sleep(0.5)
+    page.click("[data-testid=context-sensitive-confirm]")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    wait_until(lambda: focused(page) == "xterm", "the focus went back to the terminal")
+    page.keyboard.type("it")
+    release.set()
+    page.wait_for_selector("[data-testid=context-row][data-name='id_rsa_hold']")
+    time.sleep(0.3)
+    page.keyboard.type(" please")
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
+    assert typed(session)[len(before):] == b"look at it please\r", typed(session)[len(before):]
+    assert focused(page) == "xterm", focused(page)
+    print("  ✓ the agent got exactly 'look at it please\\r'; the dialog gave the focus back to the terminal")
     ctx.close()
 
 
@@ -697,6 +726,15 @@ def check_narrow(browser):
     time.sleep(0.3)
     assert typed("tsess_wrk_ctx")[len(before):] == b".ro-context/phone.png"
     no_sideways_scroll(page, "390px after")
+
+    print("  25. The drawer takes drops too")
+    page.click("[data-testid=files-button]")
+    page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-section]")
+    dt = drop(page, "[data-testid=explorer-drawer] [data-testid=file-explorer]", ["drawer.txt"])
+    page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-drop-overlay]")
+    page.dispatch_event("[data-testid=explorer-drawer] [data-testid=file-explorer]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-row][data-name='drawer.txt']")
+    print("  ✓ a drop on the drawer names the folder and sends the file")
     print("  ✓ the drawer holds the section; Insert closed it and typed .ro-context/phone.png")
     ctx.close()
 

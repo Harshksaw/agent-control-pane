@@ -80,7 +80,7 @@ export interface ContextSlot {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
-const EMPTY: SlotUsage = { count: 0, bytes: 0 };
+const EMPTY: SlotUsage = { count: 0, bytes: 0, partBytes: 0 };
 
 /**
  * The context slot's state for the workspace page (D-069, spec §4.6): each
@@ -291,9 +291,16 @@ export function useContextSlot(workerId: string): ContextSlot {
         u.folder === folder &&
         (u.state === "queued" || u.state === "uploading" || u.state === "confirm"),
     );
+    // A part file listed while its upload is in flight is counted in full as
+    // pending already.
+    const inFlight = pending.some((u) => u.state === "uploading");
     const usage: SlotUsage = {
       count: known.count + pending.length,
-      bytes: known.bytes + pending.reduce((sum, u) => sum + u.size, 0),
+      bytes:
+        known.bytes -
+        (inFlight ? known.partBytes : 0) +
+        pending.reduce((sum, u) => sum + u.size, 0),
+      partBytes: 0,
     };
     const added: Upload[] = [];
     for (const file of files) {

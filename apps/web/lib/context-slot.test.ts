@@ -93,17 +93,35 @@ describe("slotFiles", () => {
   });
 
   it("counts as the worker's checkRoom: every entry but .gitignore and part files, and every file's bytes", () => {
-    expect(slotUsage([file("a", 5), file("b", 7)])).toEqual({ count: 2, bytes: 12 });
+    expect(slotUsage([file("a", 5), file("b", 7)])).toEqual({ count: 2, bytes: 12, partBytes: 0 });
     expect(
-      slotUsage([
-        file(".gitignore", 2),
-        file(".upload-1.part", 1000),
-        file("sub", 0, "directory"),
-        file("link", 0, "symlink"),
-        { ...file("bad", 3), path: null },
-        file("a", 5),
-      ]),
-    ).toEqual({ count: 4, bytes: 1008 });
+      slotUsage(
+        [
+          file(".gitignore", 2),
+          file(".upload-1.part", 1000),
+          file("sub", 0, "directory"),
+          file("link", 0, "symlink"),
+          { ...file("bad", 3), path: null },
+          file("a", 5),
+        ],
+        Date.parse("2026-11-06T10:30:00Z"),
+      ),
+    ).toEqual({ count: 4, bytes: 1008, partBytes: 1000 });
+  });
+
+  it("leaves out part files the worker sweeps before it counts", () => {
+    const now = Date.parse("2026-11-06T12:00:00Z");
+    const old = {
+      ...file(".upload-old.part", 190 * 1024 * 1024),
+      modified_at: "2026-11-06T10:00:00Z",
+    };
+    const fresh = { ...file(".upload-new.part", 5), modified_at: "2026-11-06T11:30:00Z" };
+    expect(slotUsage([old, fresh, file("a", 1)], now)).toEqual({
+      count: 1,
+      bytes: 6,
+      partBytes: 5,
+    });
+    expect(preflight({ name: "b", size: 20 * 1024 * 1024 }, slotUsage([old], now))).toBeNull();
   });
 });
 
@@ -129,6 +147,10 @@ describe("isSensitiveName", () => {
     for (const name of [".env ", ".env.", "  id_rsa", "credentials..", "a\u0007.pem"]) {
       expect(isSensitiveName(name), JSON.stringify(name)).toBe(true);
     }
+    // Mapped as the worker maps: a superscript digit is not Nd, an invisible letter is "_".
+    expect(isSensitiveName("id\u00b2rsa")).toBe(true);
+    expect(isSensitiveName("id\u034frsa")).toBe(true);
+    expect(isSensitiveName("id1rsa")).toBe(false);
     // The worker stores " .env" as "env", which it does not ask about either.
     expect(isSensitiveName(" .env")).toBe(false);
     for (const name of [
@@ -299,6 +321,9 @@ describe("removeProblemText", () => {
     expect(removeProblemText("worker_timeout", 504)).toBe("The file was not deleted (HTTP 504).");
     expect(removeProblemText("http", 401)).toMatch(/signed out/);
     expect(removeProblemText("network", 0)).toMatch(/control plane/);
+    expect(removeProblemText("worker_offline", 409)).toBe(
+      "This machine is offline. Delete the file when it reconnects.",
+    );
   });
 });
 

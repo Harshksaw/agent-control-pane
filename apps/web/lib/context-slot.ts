@@ -78,7 +78,12 @@ export function slotFiles(listing: DirectoryListing | null | undefined): FileEnt
 export interface SlotUsage {
   count: number;
   bytes: number;
+  /** Of those bytes, the part files': an upload in flight is one of them. */
+  partBytes: number;
 }
+
+/** The worker deletes part files this old when an upload begins. */
+export const PART_MAX_AGE_MS = 60 * 60 * 1000;
 
 /**
  * What the slot's caps count, as the worker's checkRoom does: every entry but
@@ -86,17 +91,26 @@ export interface SlotUsage {
  * the bytes of every regular file, part files included.
  */
 export function slotUsage(
-  entries: readonly Pick<FileEntry, "name" | "kind" | "size">[],
+  entries: readonly Pick<FileEntry, "name" | "kind" | "size" | "modified_at">[],
+  nowMs: number = Date.now(),
 ): SlotUsage {
   let count = 0;
   let bytes = 0;
+  let partBytes = 0;
   for (const e of entries) {
     if (e.name === ".gitignore") continue;
     const part = isPartFile(e.name) && e.kind === "file";
-    if (!part) count++;
+    if (part) {
+      // Swept before the worker counts, so not counted here either.
+      const modified = e.modified_at ? Date.parse(e.modified_at) : NaN;
+      if (Number.isFinite(modified) && nowMs - modified > PART_MAX_AGE_MS) continue;
+      partBytes += e.size ?? 0;
+    } else {
+      count++;
+    }
     if (e.kind === "file") bytes += e.size ?? 0;
   }
-  return { count, bytes };
+  return { count, bytes, partBytes };
 }
 
 // The worker's sensitive names (go/internal/worker/files/sensitive.go), as
@@ -139,15 +153,20 @@ function matchesSensitive(name: string): boolean {
 const trimRight = (s: string) => s.replace(/[. ]+$/u, "");
 const trimLeft = (s: string) => s.replace(/^[. ]+/u, "");
 
+// The worker's invisible(): letters and marks that show nothing.
+const INVISIBLE =
+  /[\u034F\u115F\u1160\u17B4\u17B5\u3164\uFFA0\u180B-\u180F\uFE00-\uFE0F\u{E0100}-\u{E01EF}]/gu;
+
 /**
  * Whether the worker would ask before storing a file with this name. As the
  * worker's cleanName judges it: the base name as sent, without trailing dots
- * and spaces, as cleaned, and with leading dots and spaces trimmed, so
- * ".env " and " .env" ask too.
+ * and spaces, as cleaned (Go's IsDigit is \p{Nd}; invisible letters become
+ * "_"), and with leading dots and spaces trimmed. So ".env " asks; " .env"
+ * does not, on either side: it is stored as "env".
  */
 export function isSensitiveName(name: string): boolean {
   const base = name.split(/[\\/]/).pop() ?? name;
-  const mapped = base.replace(/[^\p{L}\p{N}\p{M}._ -]/gu, "_");
+  const mapped = base.replace(INVISIBLE, "_").replace(/[^\p{L}\p{Nd}\p{M}._ -]/gu, "_");
   const trimmed = trimLeft(mapped);
   return [base, trimRight(base), mapped, trimmed, trimRight(trimmed)].some(matchesSensitive);
 }
@@ -155,7 +174,7 @@ export function isSensitiveName(name: string): boolean {
 /** Why a file cannot be sent, from what the page knows, or null to send it. */
 export function preflight(
   file: { name: string; size: number },
-  usage: SlotUsage,
+  usage: Pick<SlotUsage, "count" | "bytes">,
 ): "too_large" | "slot_full" | null {
   if (file.size > MAX_FILE_BYTES) return "too_large";
   if (usage.count + 1 > SLOT_MAX_FILES || usage.bytes + file.size > SLOT_MAX_BYTES)
@@ -308,6 +327,9 @@ export function removeProblemText(code: string, status: number): string {
   if (code === "signed_out" || status === 401)
     return "You were signed out. Sign in again, then delete the file.";
   if (code === "busy") return "The worker is busy. Try again in a moment.";
+  if (code === "worker_offline")
+    return "This machine is offline. Delete the file when it reconnects.";
+  if (code === "not_supported") return "Update this worker to delete files.";
   if (code === "invalid_name") return "This is not a file the context folder can delete.";
   const text = TEXTS[code];
   if (text && !["worker_timeout", "unknown_outcome", "worker_error", "busy"].includes(code))
