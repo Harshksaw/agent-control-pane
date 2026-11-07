@@ -50,8 +50,9 @@ const (
 	// lost reply stalls the upload, or reports a stored file as failed.
 	deliverFor = 10 * time.Second
 	deliverTry = 20 * time.Millisecond
-	// maxRemoving bounds removals at once.
-	maxRemoving = 2
+	// maxRemoving bounds removals at once: the control plane's MaxRemovals,
+	// so a removal it lets through is not refused here as busy.
+	maxRemoving = 4
 	// maxRequestID bounds the request id echoed back.
 	maxRequestID = 128
 )

@@ -416,7 +416,7 @@ the `File` directly, so a 50 MiB file isn't read into page memory first.
 |---|---|
 | The connection drops mid-upload | Upload fails, the part file is deleted, the browser offers Retry from the start. No resume in v1 |
 | The worker is killed mid-upload | The part file stays, hidden from the list; swept on a later upload |
-| A keystroke during a 50 MiB upload | Waits behind at most 128 KiB (C5 measures this) |
+| A keystroke during a 50 MiB upload | Waits behind at most 128 KiB. C5 measured, on loopback under `-race` with the agent printing: median 4 ms, worst 55 ms (0.6 / 38 ms before the upload); on a shaped link of about 110 KiB/s, about 1 s, the 128 KiB window's time on that link |
 | Same name twice | `spec.pdf`, then `spec-2.pdf`; nothing overwritten |
 | The agent replaces `.ro-context` with a symlink | `CODE_OUTSIDE_ROOT`; nothing written through it |
 | `git clean -fdx` in the project | The slot is deleted, as any ignored file would be. Said in the docs |
@@ -467,7 +467,7 @@ One PR each, in this order. Builder and challenger as D-037.
       through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream,
       and a refused 50 MiB upload through nginx and through the rewrite (§4.6).
       The owner applies nginx at deploy, before C6 ships.
-- [ ] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
+- [x] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
       checked by hash, with keystrokes and heartbeats flowing, an agent printing
       heavily, and keystroke latency recorded; a disconnect mid-upload leaves no part
       file; remove. One pass on a shaped slow link: the gateway's 5 s frame write
