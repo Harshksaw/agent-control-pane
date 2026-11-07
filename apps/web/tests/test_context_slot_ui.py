@@ -688,7 +688,8 @@ def check_focus(browser):
     page.wait_for_selector("[data-testid=context-row][data-name='id_rsa_k1']")
     time.sleep(0.3)
     assert page.is_visible("[data-testid=context-sensitive-dialog]") and ".env.k2" in page.inner_text("[data-testid=context-sensitive-dialog]")
-    assert focused(page) == "context-sensitive-confirm", focused(page)
+    # The next file is asked with the focus on the safe answer.
+    assert focused(page) == "context-sensitive-cancel", focused(page)
     time.sleep(0.3)
     page.keyboard.press("Escape")
     page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
@@ -698,7 +699,7 @@ def check_focus(browser):
     wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
     assert typed(session)[len(before):] == b"compare and fix\r", typed(session)[len(before):]
     assert posts(".env.k2") == []
-    print("  ✓ no X; the focus stayed on the dialog while id_rsa_k1 stored; Escape declined .env.k2; prompt intact")
+    print("  ✓ no X; the focus stayed in the dialog (on Don't add) while id_rsa_k1 stored; Escape declined .env.k2; prompt intact")
 
     print("  27. Enter held on the last Add anyway: no Enter reaches the agent")
     page.click(".xterm")
@@ -733,6 +734,49 @@ def check_focus(browser):
     time.sleep(0.5)
     assert focused(page) != "context-insert", focused(page)
     print("  ✓ hold2.bin stored; Insert did not take the focus")
+
+    print("  29. A click on Copy path, then a drop from it: Insert waits for a click")
+    page.locator("[data-testid=context-row]").first.hover()
+    page.locator("[data-testid=context-row] [data-testid=context-copy-path]").first.click()
+    assert focused(page) == "context-copy-path", focused(page)
+    dt = drop(page, "[data-testid=agent-panel]", ["c29.txt"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-row][data-name='c29.txt']")
+    time.sleep(0.5)
+    assert focused(page) != "context-insert", focused(page)
+    print("  ✓ only a file chosen with + moves the focus, and only from +")
+
+    print("  30. Two files chosen with +: the focus goes to the first's Insert and stays")
+    page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
+    page.locator("[data-testid=file-explorer] [data-testid=context-file-input]").set_input_files(
+        files=[{"name": n, "mimeType": "text/plain", "buffer": b"p" * 10} for n in ("p1.txt", "p2.txt")]
+    )
+    page.wait_for_selector("[data-testid=context-row][data-name='p2.txt']")
+    time.sleep(0.5)
+    assert page.evaluate("document.activeElement.closest('[data-testid=context-row]')?.dataset.name") == "p1.txt"
+    print("  ✓ p1.txt's Insert has the focus; p2.txt's store did not move it")
+
+    print("  31. A second sensitive file is asked with the focus on Don't add; Escape waits out the settle")
+    page.click(".xterm")
+    dt = drop(page, "[data-testid=agent-panel]", ["id_rsa_s1", "id_rsa_s2"])
+    page.dispatch_event("[data-testid=agent-panel]", "drop", {"dataTransfer": dt})
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    page.keyboard.press("Escape")
+    time.sleep(0.2)
+    assert page.is_visible("[data-testid=context-sensitive-dialog]"), "Escape during the settle is ignored"
+    time.sleep(0.4)
+    assert focused(page) == "context-sensitive-cancel", focused(page)
+    page.keyboard.press("Tab")
+    page.keyboard.press("Enter")
+    wait_until(lambda: "id_rsa_s2" in page.inner_text("[data-testid=context-sensitive-dialog]"), "the second file is asked")
+    wait_until(lambda: focused(page) == "context-sensitive-cancel", "the focus moved to Don't add")
+    assert "id_rsa_s2" in page.inner_text("[data-testid=context-sensitive-live]")
+    time.sleep(0.5)
+    page.keyboard.press("Enter")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    time.sleep(0.3)
+    assert [p["allow"] for p in posts("id_rsa_s1")] == [True] and posts("id_rsa_s2") == []
+    print("  ✓ Escape held off; s1 added; s2 asked with Don't add focused and announced; Enter declined it")
     ctx.close()
 
 

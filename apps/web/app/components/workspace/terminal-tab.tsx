@@ -161,6 +161,14 @@ export function TerminalTab({
     return () => clearTimeout(t);
   }, [askedId]);
   const settled = askedId !== null && settledId === askedId;
+  // Each new file is asked with the focus on Don't add, the safe answer, so a
+  // key pressed for the last file cannot add this one.
+  const declineRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (askedId === null) return;
+    const t = setTimeout(() => declineRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [askedId]);
   const answerSensitive = (yes: boolean) => {
     if (!askSensitive || !settled) return;
     context.confirm(askSensitive.id, yes);
@@ -452,7 +460,22 @@ export function TerminalTab({
         open={askSensitive !== null}
         onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
       >
-        <DialogContent data-testid="context-sensitive-dialog" hideCloseButton {...keepFocus}>
+        <DialogContent
+          data-testid="context-sensitive-dialog"
+          hideCloseButton
+          {...keepFocus}
+          // Escape and a click outside wait out the settle too.
+          onEscapeKeyDown={(e) => {
+            if (!settled) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (!settled) e.preventDefault();
+          }}
+        >
+          {/* A new file shown in place is said, not only seen. */}
+          <p data-testid="context-sensitive-live" aria-live="assertive" className="sr-only">
+            {askSensitive ? `Add ${askSensitive.file.name}?` : ""}
+          </p>
           <DialogHeader>
             <DialogTitle>
               Add <bdi>{askSensitive?.file.name}</bdi>?
@@ -461,6 +484,7 @@ export function TerminalTab({
           </DialogHeader>
           <DialogFooter className="mt-4 gap-2">
             <Button
+              ref={declineRef}
               type="button"
               variant="outline"
               data-testid="context-sensitive-cancel"
