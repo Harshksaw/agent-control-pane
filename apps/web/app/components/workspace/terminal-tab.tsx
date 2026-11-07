@@ -1,8 +1,28 @@
 "use client";
 
-import { type ReactNode, useCallback, useId, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { FileEntry, TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
-import { Dialog, DialogTitle, DrawerContent, cn } from "@ro/ui";
+import {
+  Button,
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DrawerContent,
+  Paperclip,
+  cn,
+} from "@ro/ui";
 
 import {
   type AgentTab,
@@ -11,17 +31,25 @@ import {
   startAgainBlock,
   startHomeOffer,
 } from "@/lib/agent-tabs";
+import { folderName } from "@/lib/agent-folders";
+import { SENSITIVE_TEXT, slotBlock, slotFolder } from "@/lib/context-slot";
+import type { ContextSlot } from "@/lib/hooks/use-context-slot";
 import type { FileTree } from "@/lib/hooks/use-file-tree";
 import { commandErrorText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import { AgentTabMenu } from "./agent-menu";
 import { AgentPanel } from "./agent-panel";
 import { AgentTabStrip } from "./agent-tab-strip";
+import { ContextSection, ContextStrip } from "./context-section";
 import { type AgentChange, ConfirmAgentDialog } from "./confirm-agent-dialog";
 import { FileExplorer } from "./file-explorer";
 import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
 import { HOME_HINT, StartHomeDialog } from "./start-home-dialog";
+import type { TerminalInput } from "../../session-terminal";
+
+/** How long a question's buttons ignore clicks after it shows a new file. */
+const SETTLE_MS = 400;
 
 /** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
 export interface ExplorerView {
@@ -46,6 +74,8 @@ interface TerminalTabProps {
   /** The right rail, when it is open. */
   rail: ReactNode;
   explorer: ExplorerView;
+  /** The context slot of each project folder (D-069). */
+  context: ContextSlot;
   onSelect: (key: string) => void;
   onStart: (agentType: string, directory: string) => Promise<void>;
   /** Starts the worker's Home tab (D-046) with this agent. */
@@ -72,6 +102,7 @@ export function TerminalTab({
   inFocus,
   rail,
   explorer,
+  context,
   onSelect,
   onStart,
   onStartHome,
@@ -100,6 +131,108 @@ export function TerminalTab({
   }, [reload, previewFolder]);
 
   const folder = selected ? selected.session?.workspace_dir || selected.directory || "" : "";
+
+  // The context slot (D-069): the selected tab's project, never the Home tab's root.
+  const contextFolder = slotFolder(selected);
+  const terminalInput = useRef<TerminalInput | null>(null);
+  const live =
+    worker.status === "online" && selected?.state === "live" && selected.session !== null;
+  // Insert reaches the terminal on screen; from the drawer, it closes first.
+  const onInsert = live
+    ? (text: string) => {
+        if (explorer.mode === "drawer") explorer.onClose();
+        // The drawer gives the focus back as it closes; the paste takes it after.
+        setTimeout(() => terminalInput.current?.paste(text), 0);
+      }
+    : null;
+  const [deleting, setDeleting] = useState<{ folder: string; name: string } | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [removing, setRemoving] = useState(false);
+  const askSensitive = context.uploads.find((u) => u.state === "confirm") ?? null;
+  // The dialog shows one file after another in place: a double click, or a
+  // held key, must not answer for a file the owner has not seen yet.
+  // Its buttons look disabled and ignore clicks for SETTLE_MS after each file
+  // shows; aria-disabled, not disabled, so the focus stays on them.
+  const askedId = askSensitive?.id ?? null;
+  const [settledId, setSettledId] = useState<number | null>(null);
+  useEffect(() => {
+    if (askedId === null) return;
+    const t = setTimeout(() => setSettledId(askedId), SETTLE_MS);
+    return () => clearTimeout(t);
+  }, [askedId]);
+  const settled = askedId !== null && settledId === askedId;
+  // Each new file is asked with the focus on Don't add, the safe answer, so a
+  // key pressed for the last file cannot add this one.
+  const declineRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (askedId === null) return;
+    const t = setTimeout(() => declineRef.current?.focus(), 0);
+    return () => clearTimeout(t);
+  }, [askedId]);
+  const answerSensitive = (yes: boolean) => {
+    if (!askSensitive || !settled) return;
+    context.confirm(askSensitive.id, yes);
+  };
+  // These dialogs open with no trigger, so on closing the focus would land on
+  // the page, which Insert takes for free: a file dropped from the terminal
+  // mid-prompt would then insert on the owner's next key. They give the
+  // focus back to whatever held it when they opened, the terminal included.
+  const returnFocus = useRef<Element | null>(null);
+  const keepFocus = {
+    onOpenAutoFocus: () => {
+      returnFocus.current ??= document.activeElement;
+    },
+    onCloseAutoFocus: (e: Event) => {
+      const el = returnFocus.current;
+      returnFocus.current = null;
+      if (el instanceof HTMLElement && el.isConnected && el !== document.body) {
+        e.preventDefault();
+        // Back to the terminal, a key held to close the dialog (Enter,
+        // Escape) must not repeat into the agent.
+        if (el.closest(".xterm") && terminalInput.current) terminalInput.current.focus();
+        else el.focus();
+      }
+    },
+  };
+  const noRepeat = (e: KeyboardEvent) => {
+    if (e.repeat) e.preventDefault();
+  };
+  const dropBlock = contextFolder === null ? null : slotBlock(worker);
+  // Drag and drop onto the terminal or the Explorer (spec §4.6). A counter,
+  // since entering a child leaves its parent.
+  const dragDepth = useRef(0);
+  const [dragging, setDragging] = useState(false);
+  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer.types).includes("Files");
+  const dropHandlers =
+    contextFolder === null
+      ? {}
+      : {
+          onDragEnter: (e: DragEvent) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth.current += 1;
+            setDragging(true);
+          },
+          onDragOver: (e: DragEvent) => {
+            if (!hasFiles(e)) return;
+            // Without this the browser opens the file in place of the page.
+            e.preventDefault();
+            e.dataTransfer.dropEffect = dropBlock ? "none" : "copy";
+          },
+          onDragLeave: (e: DragEvent) => {
+            if (!hasFiles(e)) return;
+            dragDepth.current = Math.max(0, dragDepth.current - 1);
+            if (dragDepth.current === 0) setDragging(false);
+          },
+          onDrop: (e: DragEvent) => {
+            if (!hasFiles(e)) return;
+            e.preventDefault();
+            dragDepth.current = 0;
+            setDragging(false);
+            if (dropBlock) return;
+            context.add(contextFolder, Array.from(e.dataTransfer.files));
+          },
+        };
   const openFile = (entry: FileEntry, inFolder: string) => {
     if (!entry.path) return;
     setPreview({ entry: { ...entry, path: entry.path }, folder: inFolder });
@@ -122,6 +255,19 @@ export function TerminalTab({
       onOpenFile={openFile}
       onStartHere={startHere}
       onClose={explorer.onClose}
+      context={
+        <ContextSection
+          worker={worker}
+          folder={contextFolder}
+          slot={context}
+          onInsert={onInsert}
+          onDelete={(name) => {
+            if (contextFolder === null) return;
+            setDeleteError(null);
+            setDeleting({ folder: contextFolder, name });
+          }}
+        />
+      }
     />
   );
 
@@ -186,7 +332,13 @@ export function TerminalTab({
 
   return (
     <>
-      <div className={cn("flex min-h-0 flex-1 gap-4", !inFocus && "min-h-[360px]")}>
+      <div
+        className={cn("relative flex min-h-0 flex-1 gap-4", !inFocus && "min-h-[360px]")}
+        {...dropHandlers}
+      >
+        {dragging && contextFolder !== null && (
+          <DropOverlay folder={contextFolder} block={dropBlock} />
+        )}
         {/* The Explorer (spec §4.6): the selected agent's folder, on the left. */}
         {explorer.mode === "panel" && !inFocus && (
           <div
@@ -248,7 +400,11 @@ export function TerminalTab({
               onDismiss={onDismiss}
               onClose={() => selected && onClose(selected)}
               onDismissError={() => setActionError(null)}
+              terminalInput={terminalInput}
             />
+            {(explorer.mode === null || inFocus) && (
+              <ContextStrip folder={contextFolder} slot={context} onInsert={onInsert} />
+            )}
             {preview && !inFocus && (
               <FilePreview
                 key={preview.entry.path}
@@ -276,7 +432,13 @@ export function TerminalTab({
           }}
         >
           <DialogTitle className="sr-only">Files</DialogTitle>
-          {explorerPanel("drawer")}
+          {/* The drawer takes drops as the panel does (spec §4.6). */}
+          <div className="relative h-full" {...dropHandlers}>
+            {dragging && contextFolder !== null && (
+              <DropOverlay folder={contextFolder} block={dropBlock} />
+            )}
+            {explorerPanel("drawer")}
+          </div>
         </DrawerContent>
       </Dialog>
 
@@ -294,6 +456,115 @@ export function TerminalTab({
         worker={worker}
         onSubmit={onStartHome}
       />
+      <Dialog
+        open={askSensitive !== null}
+        onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
+      >
+        <DialogContent
+          data-testid="context-sensitive-dialog"
+          hideCloseButton
+          {...keepFocus}
+          // Escape and a click outside wait out the settle too.
+          onEscapeKeyDown={(e) => {
+            if (!settled) e.preventDefault();
+          }}
+          onPointerDownOutside={(e) => {
+            if (!settled) e.preventDefault();
+          }}
+        >
+          {/* A new file shown in place is said, not only seen. */}
+          <p data-testid="context-sensitive-live" aria-live="assertive" className="sr-only">
+            {askSensitive ? `Add ${askSensitive.file.name}?` : ""}
+          </p>
+          <DialogHeader>
+            <DialogTitle>
+              Add <bdi>{askSensitive?.file.name}</bdi>?
+            </DialogTitle>
+            <DialogDescription>{SENSITIVE_TEXT}</DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="mt-4 gap-2">
+            <Button
+              ref={declineRef}
+              type="button"
+              variant="outline"
+              data-testid="context-sensitive-cancel"
+              onKeyDown={noRepeat}
+              aria-disabled={!settled}
+              className={settled ? undefined : "opacity-50"}
+              onClick={() => answerSensitive(false)}
+            >
+              Don&apos;t add
+            </Button>
+            <Button
+              type="button"
+              data-testid="context-sensitive-confirm"
+              onKeyDown={noRepeat}
+              aria-disabled={!settled}
+              className={settled ? undefined : "opacity-50"}
+              onClick={() => answerSensitive(true)}
+            >
+              Add anyway
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && !removing && setDeleting(null)}
+      >
+        <DialogContent data-testid="context-delete-dialog" {...keepFocus}>
+          <DialogHeader>
+            <DialogTitle>
+              Delete <bdi>{deleting?.name}</bdi>?
+            </DialogTitle>
+            <DialogDescription>
+              It is removed from this folder&apos;s context on the machine, and agents here can no
+              longer read it. This cannot be undone.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteError && (
+            <p
+              data-testid="context-delete-error"
+              role="alert"
+              className="text-sm text-rose-600 dark:text-rose-400"
+            >
+              {deleteError}
+            </p>
+          )}
+          <DialogFooter className="mt-4 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={removing}
+              onClick={() => setDeleting(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="context-delete-confirm"
+              disabled={removing}
+              onClick={() => {
+                if (!deleting) return;
+                setRemoving(true);
+                setDeleteError(null);
+                context
+                  .remove(deleting.folder, deleting.name)
+                  .then(() => setDeleting(null))
+                  .catch((err: unknown) =>
+                    setDeleteError(err instanceof Error ? err.message : String(err)),
+                  )
+                  .finally(() => setRemoving(false));
+              }}
+            >
+              {removing ? "Deleting…" : "Delete"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <ConfirmAgentDialog
         change={change}
         max={worker.max_terminal_sessions}
@@ -301,5 +572,31 @@ export function TerminalTab({
         onConfirm={confirm}
       />
     </>
+  );
+}
+
+/** Over a drop target while a file is dragged: where it goes, or why it cannot. */
+function DropOverlay({ folder, block }: { folder: string; block: { text: string } | null }) {
+  return (
+    <div
+      data-testid="context-drop-overlay"
+      className={cn(
+        "pointer-events-none absolute inset-0 z-20 flex items-center justify-center rounded-xl border-2 border-dashed",
+        block
+          ? "border-zinc-400 bg-zinc-100/85 dark:bg-zinc-900/85"
+          : "border-blue-500 bg-blue-50/85 dark:bg-blue-950/70",
+      )}
+    >
+      <p className="flex items-center gap-2 px-4 text-center text-sm font-semibold text-zinc-800 dark:text-zinc-100">
+        <Paperclip aria-hidden="true" className="h-4 w-4 shrink-0" />
+        {block ? (
+          block.text
+        ) : (
+          <span>
+            Add to <bdi>{folderName(folder) || folder}</bdi>&apos;s context
+          </span>
+        )}
+      </p>
+    </div>
   );
 }

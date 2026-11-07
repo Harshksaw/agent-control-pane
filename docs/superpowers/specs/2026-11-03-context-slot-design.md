@@ -377,10 +377,13 @@ folder. On a phone the same section is in the Files drawer.
   them `pasted-<time>.png`. Its own task, C7, since it touches the terminal.
 
 **Insert** puts the path in the terminal through `term.paste()`, **with no
-Enter**: `.ro-context/spec.pdf`, in double quotes if the name has a space. The
-owner writes the rest of the prompt and sends it. It uses the same path as a
-paste, so only its byte count is recorded. After an upload the row is highlighted
-and Insert has focus, so the common case is two keys.
+Enter**: `.ro-context/spec.pdf`, in single quotes if the name holds anything but
+letters, digits, `.`, `_`, `-` (inside single quotes a shell expands nothing, not even
+an interactive shell's `!`). The owner writes the rest of the prompt and sends it. It
+uses the same path as a paste, so only its byte count is recorded. After an upload the
+row is highlighted for a few seconds. **Nothing moves the focus to Insert** (D-073): the
+owner presses it on purpose, with a click or by Tab. A key held on Insert, or a double
+click, presses it once.
 
 The file browser's spec (§5) put inserting a path out of scope, saying "nothing
 types into an agent". This changes that for an explicit click only. Nothing is
@@ -409,6 +412,31 @@ project.
 
 The upload uses `XMLHttpRequest`, since `fetch` reports no upload progress. It sends
 the `File` directly, so a 50 MiB file isn't read into page memory first.
+
+**As built (C6, 6 Nov).** `apps/web/lib/context-slot.ts` (the checks and words),
+`lib/hooks/use-context-slot.ts` (the page's state: lists by folder, one upload at a
+time, kept while the owner looks at other tabs) and
+`app/components/workspace/context-section.tsx`. Where it goes beyond the sketch:
+- The sensitive question and Delete's confirmation are dialogs, so a file dropped on
+  the terminal with the Explorer hidden is asked about too. The browser checks the
+  worker's sensitive list itself before sending; the worker's own answer still asks.
+- With the Explorer hidden, a strip over the terminal shows the upload in progress,
+  a failure, and "Added … to the context" with its Insert (a click; nothing focuses it).
+- Insert from the phone's drawer closes the drawer, then pastes. A control character
+  in a name becomes `_` in what Insert types, so it can never act as Enter. After a
+  paste the terminal drops the held key's auto-repeat until a fresh key.
+- The sensitive question shows one file after another in place; its buttons look
+  disabled and ignore clicks for 400 ms after a new file shows (`aria-disabled`, so the
+  focus stays on them), and held keys, Escape and outside clicks, so a double click
+  answers for one file. Each new file moves the focus to Don't add and is announced
+  (`aria-live`). It has no X. It and Delete's dialog give the focus back to what held it when they opened;
+  back to the terminal, the closing key's auto-repeat is dropped.
+- The caps are counted as the worker's `checkRoom` counts them (every entry but
+  `.gitignore` and `.upload-*.part`, and every file's bytes); only `.upload-*.part` is
+  hidden. A 201 that cannot be read, a proxy's 502/503/504 and a timeout say the file
+  may be there and offer no retry. A file dropped where nothing takes it is refused
+  rather than opened in place of the page.
+- Sizes are said in MiB, as the rest of the file browser says them.
 
 ### 4.7 Failure cases
 
@@ -473,7 +501,7 @@ One PR each, in this order. Builder and challenger as D-037.
       file; remove. One pass on a shaped slow link: the gateway's 5 s frame write
       timeout closes the whole connection on an error, and 32 KiB frames have not
       been measured against it.
-- [ ] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
+- [x] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
       Insert, Copy path, Delete, every state in §4.6. Playwright with a mocked API at
       1280 and 390 px.
 - [ ] C7 Browser: paste a file or screenshot into the terminal; text paste shown
