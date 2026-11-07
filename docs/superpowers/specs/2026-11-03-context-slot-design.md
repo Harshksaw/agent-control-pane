@@ -333,6 +333,22 @@ browser must say something useful when it does. Installs that don't use this
 nginx file go through Next's rewrite instead; task C4 tests a large upload through
 it, since that hasn't been checked.
 
+**What C4 found (6 Nov).** Through this nginx site (`TestUploadThroughNginx`,
+which runs `ro.conf` itself), over HTTP/2 and HTTP/1.1: a 50 MiB file arrives with
+its hash; a refusal of a 50 MiB body sent before any of it is read (`slot_full`,
+`too_large`) arrives as the control plane's answer, 44 of 44; past 51 MiB nginx
+answers its own 413; every other route still answers 2 MiB with 413. **Next's
+rewrite needed a fix:** Next copies each proxied request body and passes on only
+the first 10 MB (`experimental.proxyClientMaxBodySize`), so a larger upload
+reached the control plane short and ended in its 30 s `worker_timeout`.
+`next.config.ts` now sets it to `51mb`. Next holds that copy in memory, so an
+install without this nginx site holds up to 51 MiB per upload in the dashboard;
+production never routes `/api/` through Next. With it (`TestUploadThroughTheWebProxy`,
+under `next start` and `next dev`), a 50 MiB file arrives with its hash, 16 of 16.
+**A refusal through Next's rewrite sometimes arrives as a connection reset**: 6 of
+32, under both 409 and 413, because Next closes the socket while the body is still
+coming. The browser sees a network error, as §4.6 feared.
+
 ### 4.6 Browser
 
 **A Context section** at the top of the Explorer panel, for the active tab's
@@ -385,6 +401,11 @@ A refusal sent before a large body is read (`slot_full`, `busy`) may reach
 `XMLHttpRequest` as a network error rather than a status, depending on the Go
 server, nginx and Next's rewrite. So the browser checks the size and the slot's total
 from its list first, and C4 tests a refused 50 MiB upload through each path.
+**C4's answer:** nginx passes the refusal on; Next's rewrite sometimes resets the
+connection (§4.5). So C6 also checks the sensitive-name list before sending, and
+treats a network error during an upload as "refused or cut off": it refreshes the
+worker and the slot's list, says what it can tell from them (offline, not
+supported, slot full), and otherwise that the connection dropped, with Retry.
 
 The Home tab shows no section in v1: its folder is the projects root, not a
 project.
@@ -467,7 +488,7 @@ One PR each, in this order. Builder and challenger as D-037.
       refused, each row of §4.4, feature gating as `updates_test.go` does, a `ConnID`
       change failing the upload, a timeout after commit, and no name in any log or
       event.
-- [ ] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
+- [x] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
       through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream,
       and a refused 50 MiB upload through nginx and through the rewrite (§4.6).
       The owner applies nginx at deploy, before C6 ships.
