@@ -1932,3 +1932,35 @@ no write.
 **Rules out:** per-account or per-worker series; a public `/metrics`; metrics
 from workers; tracing, Web Vitals and replay in the browser; uploading source
 maps.
+
+## D-072 · 2026-11-06 · The dashboard's rewrite carries a 51 MiB body (C4, D-069)
+
+Found by C4: Next.js copies every request body its `/api/v1` rewrite proxies and
+passes on only the first 10 MB, so the context slot's 50 MiB upload reached the
+control plane short and timed out. `apps/web/next.config.ts` sets
+`experimental.proxyClientMaxBodySize: "51mb"`, the same as nginx's limit on that
+route.
+
+- **Production is unchanged in practice:** its nginx sends `/api/` straight to the
+  control plane (`infra/deploy/nginx/ro.conf`), so Next never sees an upload.
+- **An install without that nginx site** holds up to 51 MiB per request in the
+  dashboard's memory: Next reads the whole body as fast as the client sends it,
+  whatever the control plane's pace (C4's challenge: 51 MiB in 0.1 s against a
+  52 s upstream; four uploads added about 130 MB). This applies to every
+  `/api/v1` route through the rewrite, signed in or not, until the control plane
+  answers; the control plane takes one upload per worker and eight in all.
+- **Next logs the target URL** on a proxy error ("Failed to proxy …") and past
+  its body limit, and the upload's URL holds the folder and the file name. That
+  is Next's own logging and cannot be turned off here; it is one more reason
+  production keeps `/api/` off the rewrite. nginx's access log for the route
+  leaves the query out (`ro_no_query`).
+- **A refusal through the rewrite may arrive as a connection reset** (6 of 32 in
+  C4's runs), not the control plane's answer. The browser (C6) checks size, slot
+  total and sensitive names first, and treats a network error as "refused or cut
+  off": it refreshes the worker and the list before saying which.
+
+**Why:** without it, every upload over 10 MB fails after 30 s on dev and LAN
+installs, with an error that names the worker, not the proxy.
+
+**Rules out:** a second upload route that bypasses Next; streaming through a
+custom Next route handler; lowering the file cap to 10 MB.

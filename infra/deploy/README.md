@@ -37,6 +37,18 @@ ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0
   the replacement and pass a forged address through. `check.sh` refuses that.
 - **`/api/` goes straight to the control plane**, not through Next's rewrite,
   which passes a client's `X-Forwarded-For` on unchanged.
+- **A body is 1 MiB at most, except the context slot's upload** (D-069):
+  `POST /api/v1/workers/{id}/context` may carry 51 MiB, streamed to the
+  control plane unbuffered, which caps a file at 50 MiB and refuses before
+  reading any of it. That one regex location sets no header of its own.
+  `TestUploadThroughNginx` (`go/internal/controlplane/api`) runs this file in a
+  throwaway nginx, as `check.sh` does, and checks it: a 50 MiB file arrives
+  unchanged over HTTP/2 and HTTP/1.1, a refusal arrives as the control plane's
+  answer, every other route still answers 2 MiB with nginx's 413, and the
+  access log keeps no folder or file name. The route's query carries both, so
+  its location logs `ro_no_query` (`$uri`, not the request line) instead of
+  nginx's default format; Better Stack's traffic log does not see uploads,
+  which the control plane's metrics count (D-071).
 - **Each service has its own user** (CB6, D-061): `ro-control-plane`,
   `ro-web` and `ro-backup`, system users with no login and no home, in none
   of `sudo`, `docker` or `adm`. The units sandbox them (`ProtectSystem=strict`,
@@ -86,6 +98,22 @@ If nginx rejects the new site, `tls` restores the previous configuration
 and stops before changing firewall rules. Worker startup and restart
 failures also fail their stage; an inactive worker stays stopped during
 an update.
+
+**A deploy never changes nginx.** When `nginx/ro.conf` changes, the owner
+applies it by running `tls` again, **after the commit is deployed**: `tls`
+installs the copy under `/opt/remote-orchestrator/deploy/`, which only a
+deploy refreshes, so run before one it reinstalls the old site. It skips a
+certificate that exists, checks DNS again, keeps a copy of the live site,
+installs the new one, puts the copy back if `nginx -t` fails, and reloads
+nginx gracefully. The context slot's location must be live before its
+browser section ships (C6); until then an upload over 1 MiB gets nginx's 413.
+
+```sh
+cat /opt/remote-orchestrator/DEPLOYED          # the merged commit, or a release that holds it
+sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh tls
+head -c 2097152 /dev/zero | curl -s -o /dev/null -w '%{http_code}\n' -X POST --data-binary @- \
+  https://cockpit.harshsaw.ca/api/v1/workers/x/context   # 401 or 403: past nginx; 413 means the old site
+```
 
 The build stamps its version: the release tag when `RO_DEPLOY_REF` is one
 (`RO_DEPLOY_REF=v1.2.3`), otherwise `0.0.0-dev+<commit>`. It also stamps

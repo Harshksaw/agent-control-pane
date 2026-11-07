@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -60,6 +61,9 @@ type envOptions struct {
 	secureCookie bool
 	recheck      time.Duration // how often an open stream re-checks its session
 	openSignup   bool          // RO_SIGNUP=open
+	// listener serves the API on an address the test chose, for a proxy in
+	// front that was configured with it; a loopback port of its own without.
+	listener net.Listener
 }
 
 type env struct {
@@ -156,7 +160,12 @@ func newEnv(t *testing.T, o envOptions) *env {
 	}
 	mux := http.NewServeMux()
 	api.Routes(mux, d)
-	srv := httptest.NewServer(mux)
+	srv := httptest.NewUnstartedServer(mux)
+	if o.listener != nil {
+		_ = srv.Listener.Close()
+		srv.Listener = o.listener
+	}
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return &env{srv: srv, st: st, workers: svc, terms: terms, files: fileBrowser, context: contextSlots, updates: updateControl, usage: usageStore,
 		runs: runsSvc, runConn: rc, reg: reg, conns: conns, accts: accts}
