@@ -996,7 +996,9 @@ func TestABodyShorterThanDeclaredIsAnError(t *testing.T) {
 	var p map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&p)
 	wantProblem(t, resp.StatusCode, p, http.StatusBadRequest, "incomplete_body")
-	if !w.saw("abort") || w.saw("commit") {
+	// The abort goes to the worker beside the answer, not before it.
+	eventuallyTrue(t, "the abort", func() bool { return w.saw("abort") })
+	if w.saw("commit") {
 		t.Errorf("the worker was sent %v", w.kinds())
 	}
 }
@@ -1044,15 +1046,18 @@ func TestNoProgressEndsTheUpload(t *testing.T) {
 		eventuallyTrue(t, "the abort", func() bool { return w.saw("abort") })
 	})
 	t.Run("progress keeps it going past the stall", func(t *testing.T) {
-		e, token := newContextEnv(t, cfg)
-		var next uint32
+		// A longer window of its own, with a third of it per pause: a loaded
+		// machine (CI beside other tests) adds tens of milliseconds to each,
+		// which 2/3 of 150 ms did not leave room for. A pause on every chunk
+		// keeps the last wait (for the window's acks) at four pauses, more
+		// than one window: without the stall's reset on progress it ends in
+		// 504, so only that reset can explain a 201.
+		const stall = time.Second
+		e, token := newContextEnv(t, contextslot.Config{Stall: stall})
 		good := goodWorker()
 		w := e.startWorker(t, e.ownerID, func(w *slotWorker, req *workerv1.ContextRequest) {
 			if req.GetChunk() != nil {
-				next++
-				if next%2 == 0 {
-					time.Sleep(stall * 2 / 3)
-				}
+				time.Sleep(stall / 3)
 			}
 			good(w, req)
 		})
