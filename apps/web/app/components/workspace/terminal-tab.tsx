@@ -1,6 +1,15 @@
 "use client";
 
-import { type DragEvent, type ReactNode, useCallback, useId, useRef, useState } from "react";
+import {
+  type DragEvent,
+  type KeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import type { FileEntry, TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 import {
   Button,
@@ -38,6 +47,9 @@ import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
 import { HOME_HINT, StartHomeDialog } from "./start-home-dialog";
 import type { TerminalInput } from "../../session-terminal";
+
+/** How long a question's buttons ignore clicks after it shows a new file. */
+const SETTLE_MS = 400;
 
 /** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
 export interface ExplorerView {
@@ -123,7 +135,8 @@ export function TerminalTab({
   // The context slot (D-069): the selected tab's project, never the Home tab's root.
   const contextFolder = slotFolder(selected);
   const terminalInput = useRef<TerminalInput | null>(null);
-  const live = worker.status === "online" && selected?.state === "live" && selected.session !== null;
+  const live =
+    worker.status === "online" && selected?.state === "live" && selected.session !== null;
   // Insert reaches the terminal on screen; from the drawer, it closes first.
   const onInsert = live
     ? (text: string) => {
@@ -136,6 +149,20 @@ export function TerminalTab({
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [removing, setRemoving] = useState(false);
   const askSensitive = context.uploads.find((u) => u.state === "confirm") ?? null;
+  // The dialog shows one file after another in place: a double click, or a
+  // held key, must not answer for a file the owner has not seen yet.
+  const askedAt = useRef(0);
+  const askedId = askSensitive?.id ?? null;
+  useEffect(() => {
+    if (askedId !== null) askedAt.current = performance.now();
+  }, [askedId]);
+  const answerSensitive = (yes: boolean) => {
+    if (!askSensitive || performance.now() - askedAt.current < SETTLE_MS) return;
+    context.confirm(askSensitive.id, yes);
+  };
+  const noRepeat = (e: KeyboardEvent) => {
+    if (e.repeat) e.preventDefault();
+  };
   const dropBlock = contextFolder === null ? null : slotBlock(worker);
   // Drag and drop onto the terminal or the Explorer (spec §4.6). A counter,
   // since entering a child leaves its parent.
@@ -408,7 +435,10 @@ export function TerminalTab({
         worker={worker}
         onSubmit={onStartHome}
       />
-      <Dialog open={askSensitive !== null} onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}>
+      <Dialog
+        open={askSensitive !== null}
+        onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
+      >
         <DialogContent data-testid="context-sensitive-dialog">
           <DialogHeader>
             <DialogTitle>
@@ -421,14 +451,16 @@ export function TerminalTab({
               type="button"
               variant="outline"
               data-testid="context-sensitive-cancel"
-              onClick={() => askSensitive && context.confirm(askSensitive.id, false)}
+              onKeyDown={noRepeat}
+              onClick={() => answerSensitive(false)}
             >
               Don&apos;t add
             </Button>
             <Button
               type="button"
               data-testid="context-sensitive-confirm"
-              onClick={() => askSensitive && context.confirm(askSensitive.id, true)}
+              onKeyDown={noRepeat}
+              onClick={() => answerSensitive(true)}
             >
               Add anyway
             </Button>
@@ -436,7 +468,10 @@ export function TerminalTab({
         </DialogContent>
       </Dialog>
 
-      <Dialog open={deleting !== null} onOpenChange={(open) => !open && !removing && setDeleting(null)}>
+      <Dialog
+        open={deleting !== null}
+        onOpenChange={(open) => !open && !removing && setDeleting(null)}
+      >
         <DialogContent data-testid="context-delete-dialog">
           <DialogHeader>
             <DialogTitle>
@@ -448,12 +483,21 @@ export function TerminalTab({
             </DialogDescription>
           </DialogHeader>
           {deleteError && (
-            <p data-testid="context-delete-error" role="alert" className="text-sm text-rose-600 dark:text-rose-400">
+            <p
+              data-testid="context-delete-error"
+              role="alert"
+              className="text-sm text-rose-600 dark:text-rose-400"
+            >
               {deleteError}
             </p>
           )}
           <DialogFooter className="mt-4 gap-2">
-            <Button type="button" variant="outline" disabled={removing} onClick={() => setDeleting(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={removing}
+              onClick={() => setDeleting(null)}
+            >
               Cancel
             </Button>
             <Button
@@ -468,7 +512,9 @@ export function TerminalTab({
                 context
                   .remove(deleting.folder, deleting.name)
                   .then(() => setDeleting(null))
-                  .catch((err: unknown) => setDeleteError(err instanceof Error ? err.message : String(err)))
+                  .catch((err: unknown) =>
+                    setDeleteError(err instanceof Error ? err.message : String(err)),
+                  )
                   .finally(() => setRemoving(false));
               }}
             >

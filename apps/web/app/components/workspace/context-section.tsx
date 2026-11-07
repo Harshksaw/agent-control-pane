@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import type { FileEntry, Worker } from "@ro/api-client";
 import {
   Copy,
@@ -21,6 +21,31 @@ import type { ContextSlot, Upload } from "@/lib/hooks/use-context-slot";
 
 /** How long a newly stored file stays marked. */
 const MARK_MS = 6_000;
+
+/**
+ * Whether Insert may take the focus: only from nowhere in particular or from
+ * the section itself (its +), never from the terminal or a field the owner
+ * is typing in. Otherwise an upload that ends mid-prompt would turn their
+ * next Space or Enter into an Insert.
+ */
+function focusIsFree(): boolean {
+  const a = document.activeElement;
+  if (!a || a === document.body) return true;
+  return a.closest("[data-testid=context-section], [data-testid=context-strip]") !== null;
+}
+
+/** The time left of a mark made at `at`, in ms; 0 once it is over. */
+function markLeft(at: number): number {
+  return Math.max(0, MARK_MS - (Date.now() - at));
+}
+
+/** A held key's auto-repeat must not press Insert again and again. */
+const noRepeat = (e: KeyboardEvent) => {
+  if (e.repeat) e.preventDefault();
+};
+
+/** A name in a tooltip, isolated, as <bdi> isolates it on screen. */
+const isolate = (s: string) => `\u2068${s}\u2069`;
 
 const iconButton =
   "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 disabled:pointer-events-none disabled:opacity-40 dark:text-zinc-400 dark:hover:bg-zinc-700/70 dark:hover:text-zinc-100";
@@ -139,7 +164,8 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
                 <FileRow
                   key={f.path ?? f.name}
                   file={f}
-                  markSeq={marked?.name === f.name ? marked.seq : null}
+                  mark={marked?.name === f.name ? marked : null}
+                  claimFocus={slot.claimFocus}
                   onInsert={onInsert}
                   onDelete={() => onDelete(f.name)}
                 />
@@ -169,13 +195,15 @@ export function ContextSection({ worker, folder, slot, onInsert, onDelete }: Con
 
 function FileRow({
   file,
-  markSeq,
+  mark,
+  claimFocus,
   onInsert,
   onDelete,
 }: {
   file: FileEntry;
-  /** Set while this row is the file stored last: it is marked and Insert takes focus. */
-  markSeq: number | null;
+  /** Set while this row is the file stored last: it is marked, and Insert may take the focus. */
+  mark: { seq: number; at: number } | null;
+  claimFocus: (seq: number) => boolean;
   onInsert: ((text: string) => void) | null;
   onDelete: () => void;
 }) {
@@ -185,15 +213,21 @@ function FileRow({
   const [markedSeq, setMarkedSeq] = useState<number | null>(null);
   const canInsert = onInsert !== null;
 
-  // A newly stored file: mark it, and put the focus on Insert, so the
-  // common case is two keys (spec §4.6).
+  // A newly stored file: mark it for a few seconds, and put the focus on
+  // Insert once, if nothing else holds it, so the common case is two keys
+  // (spec §4.6). A row shown again later is neither marked nor focused.
+  const markSeq = mark?.seq ?? null;
+  const markAt = mark?.at ?? 0;
   useEffect(() => {
     if (markSeq === null) return;
+    const left = markLeft(markAt);
+    if (left === 0) return;
     const show = setTimeout(() => {
       setMarkedSeq(markSeq);
-      (canInsert ? insertRef.current : copyRef.current)?.focus();
+      if (claimFocus(markSeq) && focusIsFree())
+        (canInsert ? insertRef.current : copyRef.current)?.focus();
     }, 0);
-    const hide = setTimeout(() => setMarkedSeq((s) => (s === markSeq ? null : s)), MARK_MS);
+    const hide = setTimeout(() => setMarkedSeq((s) => (s === markSeq ? null : s)), left);
     return () => {
       clearTimeout(show);
       clearTimeout(hide);
@@ -220,7 +254,10 @@ function FileRow({
           : "hover:bg-zinc-100 focus-within:bg-zinc-100 dark:hover:bg-zinc-800/70 dark:focus-within:bg-zinc-800/70",
       )}
     >
-      <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200" title={file.path ?? file.name}>
+      <span
+        className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200"
+        title={isolate(file.path ?? file.name)}
+      >
         <bdi data-testid="context-row-name">{file.name}</bdi>
       </span>
       <span data-testid="context-row-size" className="shrink-0 font-mono text-[11px] text-zinc-400">
@@ -237,8 +274,13 @@ function FileRow({
           ref={insertRef}
           type="button"
           data-testid="context-insert"
+          onKeyDown={noRepeat}
           aria-label={`Insert the path of ${file.name} in the terminal`}
-          title={canInsert ? "Insert its path in the terminal (no Enter)" : "No agent is running in this tab"}
+          title={
+            canInsert
+              ? "Insert its path in the terminal (no Enter)"
+              : "No agent is running in this tab"
+          }
           disabled={!canInsert}
           onClick={() => onInsert?.(insertText(file.name))}
           className={iconButton}
@@ -295,20 +337,29 @@ export function ContextStrip({
   const stored = folder !== null && slot.justStored?.folder === folder ? slot.justStored : null;
   const [shownSeq, setShownSeq] = useState<number | null>(null);
   const storedSeq = stored?.seq ?? null;
+  const storedAt = stored?.at ?? 0;
   const canInsert = onInsert !== null;
+  const { claimFocus } = slot;
+  // Shown for what is left of the mark: hiding the Explorer later brings back
+  // no old notice.
   useEffect(() => {
     if (storedSeq === null) return;
+    const left = markLeft(storedAt);
+    if (left === 0) return;
     const show = setTimeout(() => setShownSeq(storedSeq), 0);
-    const hide = setTimeout(() => setShownSeq((s) => (s === storedSeq ? null : s)), MARK_MS);
+    const hide = setTimeout(() => setShownSeq((s) => (s === storedSeq ? null : s)), left);
     return () => {
       clearTimeout(show);
       clearTimeout(hide);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storedSeq]);
-  // Insert takes the focus once its notice is on screen, so the common case
-  // is two keys (spec §4.6).
+  // Insert takes the focus once its notice is on screen, once per file, and
+  // only if nothing else holds it (see focusIsFree).
   useEffect(() => {
-    if (shownSeq !== null) insertRef.current?.focus();
+    if (shownSeq !== null && canInsert && claimFocus(shownSeq) && focusIsFree())
+      insertRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shownSeq]);
 
   if (folder === null) return null;
@@ -331,7 +382,10 @@ export function ContextStrip({
         <UploadRow key={u.id} upload={u} slot={slot} compact />
       ))}
       {showStored && stored && (
-        <div data-testid="context-strip-stored" className="flex min-w-0 items-center gap-1.5 text-xs">
+        <div
+          data-testid="context-strip-stored"
+          className="flex min-w-0 items-center gap-1.5 text-xs"
+        >
           <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">
             Added <bdi className="font-medium">{stored.name}</bdi> to the context
           </span>
@@ -339,8 +393,13 @@ export function ContextStrip({
             ref={insertRef}
             type="button"
             data-testid="context-strip-insert"
+            onKeyDown={noRepeat}
             disabled={!canInsert}
-            title={canInsert ? "Insert its path in the terminal (no Enter)" : "No agent is running in this tab"}
+            title={
+              canInsert
+                ? "Insert its path in the terminal (no Enter)"
+                : "No agent is running in this tab"
+            }
             onClick={() => {
               onInsert?.(insertText(stored.name));
               setShownSeq(null);
@@ -364,7 +423,15 @@ export function ContextStrip({
 }
 
 /** A file on its way, or one that did not arrive. */
-export function UploadRow({ upload: u, slot, compact = false }: { upload: Upload; slot: ContextSlot; compact?: boolean }) {
+export function UploadRow({
+  upload: u,
+  slot,
+  compact = false,
+}: {
+  upload: Upload;
+  slot: ContextSlot;
+  compact?: boolean;
+}) {
   const percent = u.size > 0 ? Math.floor((Math.min(u.loaded, u.size) / u.size) * 100) : 100;
   const active = u.state === "uploading" || u.state === "queued";
   return (
@@ -373,23 +440,40 @@ export function UploadRow({ upload: u, slot, compact = false }: { upload: Upload
       data-state={u.state}
       data-name={u.file.name}
       data-code={u.code}
-      className={cn("min-w-0 text-xs", compact ? "" : "mx-2 mb-1 rounded-md px-2 py-1.5", !compact && (u.state === "failed" ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" : "bg-zinc-50 dark:bg-zinc-800/50"))}
+      className={cn(
+        "min-w-0 text-xs",
+        compact ? "" : "mx-2 mb-1 rounded-md px-2 py-1.5",
+        !compact &&
+          (u.state === "failed"
+            ? "bg-amber-50 text-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+            : "bg-zinc-50 dark:bg-zinc-800/50"),
+      )}
     >
       <div className="flex min-w-0 items-center gap-1.5">
         {u.state === "failed" ? (
           <TriangleAlert aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         ) : (
-          active && <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+          active && (
+            <LoaderCircle
+              aria-hidden="true"
+              className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500"
+            />
+          )
         )}
         <span className="min-w-0 flex-1 truncate font-medium">
           <bdi>{u.file.name}</bdi>
         </span>
         {u.state === "uploading" && (
-          <span data-testid="context-upload-percent" className="shrink-0 font-mono text-[11px] text-zinc-500">
+          <span
+            data-testid="context-upload-percent"
+            className="shrink-0 font-mono text-[11px] text-zinc-500"
+          >
             {progressText(u.loaded, u.size)}
           </span>
         )}
-        {u.state === "queued" && <span className="shrink-0 text-[11px] text-zinc-500">waiting</span>}
+        {u.state === "queued" && (
+          <span className="shrink-0 text-[11px] text-zinc-500">waiting</span>
+        )}
         {active && (
           <button
             type="button"

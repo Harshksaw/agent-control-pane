@@ -29,8 +29,7 @@ export const PROXY_TOO_LARGE_TEXT =
   "A proxy in front of Run Control refused this size: see the install guide.";
 export const TIMEOUT_TEXT =
   "The worker did not answer in time. The file may have been stored, so the list was refreshed.";
-export const DROPPED_TEXT =
-  "The upload was refused or the connection dropped. Try again.";
+export const DROPPED_TEXT = "The upload was refused or the connection dropped. Try again.";
 
 /** The slot of a project folder: where its files are listed. */
 export function slotPath(folder: string): string {
@@ -42,10 +41,26 @@ export function slotPath(folder: string): string {
  * null for none. The Home tab's folder is the projects root, not a project,
  * so it has no slot in v1.
  */
-export function slotFolder(tab: { slot: string; directory?: string | null; session: { workspace_dir: string } | null } | null): string | null {
+export function slotFolder(
+  tab: {
+    slot: string;
+    directory?: string | null;
+    session: { workspace_dir: string } | null;
+  } | null,
+): string | null {
   if (!tab || tab.slot === "home") return null;
   const folder = tab.session?.workspace_dir || tab.directory || "";
   return folder === "" ? null : folder;
+}
+
+/**
+ * An upload's part file, as the worker names it (.upload-<random>.part, in
+ * any case). Only those are the worker's own; a "movie.part" the owner added
+ * is a file like any other.
+ */
+export function isPartFile(name: string): boolean {
+  const lower = name.toLowerCase();
+  return lower.startsWith(".upload-") && lower.endsWith(".part");
 }
 
 /**
@@ -56,45 +71,95 @@ export function slotFolder(tab: { slot: string; directory?: string | null; sessi
 export function slotFiles(listing: DirectoryListing | null | undefined): FileEntry[] {
   if (!listing) return [];
   return listing.entries.filter(
-    (e) => e.kind === "file" && e.name !== ".gitignore" && !e.name.endsWith(".part") && e.path,
+    (e) => e.kind === "file" && e.name !== ".gitignore" && !isPartFile(e.name) && e.path,
   );
 }
 
-/** The slot's files and bytes, as its cap counts them. */
-export function slotUsage(files: FileEntry[]): { count: number; bytes: number } {
-  return { count: files.length, bytes: files.reduce((sum, f) => sum + (f.size ?? 0), 0) };
+export interface SlotUsage {
+  count: number;
+  bytes: number;
+}
+
+/**
+ * What the slot's caps count, as the worker's checkRoom does: every entry but
+ * .gitignore and part files, folders and links an agent made included, and
+ * the bytes of every regular file, part files included.
+ */
+export function slotUsage(
+  entries: readonly Pick<FileEntry, "name" | "kind" | "size">[],
+): SlotUsage {
+  let count = 0;
+  let bytes = 0;
+  for (const e of entries) {
+    if (e.name === ".gitignore") continue;
+    const part = isPartFile(e.name) && e.kind === "file";
+    if (!part) count++;
+    if (e.kind === "file") bytes += e.size ?? 0;
+  }
+  return { count, bytes };
 }
 
 // The worker's sensitive names (go/internal/worker/files/sensitive.go), as
 // path.Match patterns in lower case. The worker decides; asking here first
 // keeps a refusal from arriving as a dropped connection.
 const SENSITIVE_PATTERNS = [
-  ".env", ".env.*",
-  "*.pem", "*.key", "*.p12", "*.pfx",
-  "id_rsa*", "id_ecdsa*", "id_ed25519*",
-  ".netrc", ".npmrc", ".pypirc", ".git-credentials",
-  "credentials", "credentials.json", "hosts.yml",
+  ".env",
+  ".env.*",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "*.pfx",
+  "id_rsa*",
+  "id_ecdsa*",
+  "id_ed25519*",
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  ".git-credentials",
+  "credentials",
+  "credentials.json",
+  "hosts.yml",
 ];
 
 const SENSITIVE_RES = SENSITIVE_PATTERNS.map(
-  (p) => new RegExp(`^${p.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*").replace(/\?/g, "[^/]")}$`),
+  (p) =>
+    new RegExp(
+      `^${p
+        .replace(/[.+^${}()|[\]\\]/g, "\\$&")
+        .replace(/\*/g, "[^/]*")
+        .replace(/\?/g, "[^/]")}$`,
+    ),
 );
 
-/** Whether the worker would ask before storing a file with this name. */
+function matchesSensitive(name: string): boolean {
+  const lower = name.toLowerCase();
+  return SENSITIVE_RES.some((re) => re.test(lower));
+}
+
+const trimRight = (s: string) => s.replace(/[. ]+$/u, "");
+const trimLeft = (s: string) => s.replace(/^[. ]+/u, "");
+
+/**
+ * Whether the worker would ask before storing a file with this name. As the
+ * worker's cleanName judges it: the base name as sent, without trailing dots
+ * and spaces, as cleaned, and with leading dots and spaces trimmed, so
+ * ".env " and " .env" ask too.
+ */
 export function isSensitiveName(name: string): boolean {
   const base = name.split(/[\\/]/).pop() ?? name;
-  const lower = base.toLowerCase();
-  return SENSITIVE_RES.some((re) => re.test(lower));
+  const mapped = base.replace(/[^\p{L}\p{N}\p{M}._ -]/gu, "_");
+  const trimmed = trimLeft(mapped);
+  return [base, trimRight(base), mapped, trimmed, trimRight(trimmed)].some(matchesSensitive);
 }
 
 /** Why a file cannot be sent, from what the page knows, or null to send it. */
 export function preflight(
   file: { name: string; size: number },
-  files: FileEntry[],
+  usage: SlotUsage,
 ): "too_large" | "slot_full" | null {
   if (file.size > MAX_FILE_BYTES) return "too_large";
-  const { count, bytes } = slotUsage(files);
-  if (count + 1 > SLOT_MAX_FILES || bytes + file.size > SLOT_MAX_BYTES) return "slot_full";
+  if (usage.count + 1 > SLOT_MAX_FILES || usage.bytes + file.size > SLOT_MAX_BYTES)
+    return "slot_full";
   return null;
 }
 
@@ -116,15 +181,16 @@ export function slotBlock(worker: Pick<Worker, "status" | "context_slot" | "file
 
 /**
  * What Insert puts in the terminal: the path from the tab's folder, in
- * double quotes if it has a space. Never an Enter (D-069). The worker keeps
- * only letters, digits, ".", "_", "-" and spaces in a name, so nothing else
- * needs quoting; anything else is quoted all the same.
+ * single quotes if it holds anything but letters, digits, ".", "_", "-" and
+ * "/". Never an Enter (D-069). Single quotes, not double: inside them a shell
+ * expands nothing, not "$", "`" or an interactive shell's "!". The worker
+ * cleans the names it stores; an agent may write others into the slot.
  */
 export function insertText(name: string): string {
   // A control character would act in the terminal: a carriage return is Enter.
   const path = `${SLOT_DIR}/${name.replace(/[\u0000-\u001f\u007f-\u009f]/g, "_")}`;
   if (/^[\p{L}\p{N}._/-]+$/u.test(path)) return path;
-  return `"${path.replace(/["\\$`]/g, "\\$&")}"`;
+  return `'${path.replace(/'/g, "'\\''")}'`;
 }
 
 /** The outcome of one upload, as the page shows it. */
@@ -138,7 +204,11 @@ export type UploadResult =
  * Reads an XMLHttpRequest's answer. A problem has a code; a 413 without one
  * came from a proxy in front of the control plane, not from it.
  */
-export function readUploadAnswer(status: number, contentType: string | null, body: string): UploadResult {
+export function readUploadAnswer(
+  status: number,
+  contentType: string | null,
+  body: string,
+): UploadResult {
   if (status === 0) return { kind: "network" };
   let parsed: unknown = null;
   try {
@@ -146,13 +216,27 @@ export function readUploadAnswer(status: number, contentType: string | null, bod
   } catch {
     parsed = null;
   }
-  if (status === 201 && isContextFile(parsed)) return { kind: "stored", file: parsed };
+  if (status === 201) {
+    // Stored, by the status: an answer that cannot be read must not invite a
+    // retry, which would store it twice.
+    return isContextFile(parsed)
+      ? { kind: "stored", file: parsed }
+      : { kind: "problem", status, code: "unknown_outcome" };
+  }
   const problem =
-    contentType?.includes("json") && parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null;
+    contentType?.includes("json") && parsed && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : null;
   const code = typeof problem?.code === "string" ? problem.code : null;
   const detail = typeof problem?.detail === "string" && problem.detail ? problem.detail : undefined;
   if (code) return { kind: "problem", status, code, detail };
+  // The control plane's 401 has no code: the session ended.
+  if (status === 401) return { kind: "problem", status, code: "signed_out" };
   if (status === 413) return { kind: "problem", status, code: "proxy_too_large" };
+  // A proxy's own 502, 503 or 504: the control plane may have stored the file
+  // before it went away.
+  if (status === 502 || status === 503 || status === 504)
+    return { kind: "problem", status, code: "unknown_outcome" };
   return { kind: "problem", status, code: "http" };
 }
 
@@ -174,9 +258,13 @@ const TEXTS: Record<string, string> = {
   permission_denied: "The worker's user is not allowed to write in this folder.",
   invalid_name: "Nothing is left of this name once it is made safe. Rename the file and try again.",
   invalid_path: "This folder's path cannot be used.",
-  outside_root: "This folder is outside the projects folder, or its context folder is a link, so nothing was stored.",
+  outside_root:
+    "This folder is outside the projects folder, or its context folder is a link, so nothing was stored.",
   not_a_directory: "This is not a folder.",
-  not_found: "This folder is no longer there.",
+  not_found: "This folder, or its worker, is no longer there.",
+  signed_out: "You were signed out. Sign in again, then add the file.",
+  unknown_outcome:
+    "The answer could not be read. The file may have been stored, so the list was refreshed.",
   incomplete_body: "The upload was cut off before it ended. Try again.",
   worker_timeout: TIMEOUT_TEXT,
   worker_error: "The worker could not store this file.",
@@ -184,15 +272,47 @@ const TEXTS: Record<string, string> = {
 };
 
 /** A failed upload or removal in words. The worker's detail is kept only where it says more. */
-export function uploadProblemText(code: string, status: number, detail?: string): { text: string; detail?: string | undefined } {
+export function uploadProblemText(
+  code: string,
+  status: number,
+  detail?: string,
+): { text: string; detail?: string | undefined } {
   const text = TEXTS[code];
-  if (text) return { text, detail: code === "worker_error" || code === "permission_denied" ? detail : undefined };
+  if (text)
+    return {
+      text,
+      detail: code === "worker_error" || code === "permission_denied" ? detail : undefined,
+    };
   return { text: `The file was not stored (HTTP ${status}).`, detail };
 }
 
 /** Whether Retry helps. After a timeout the file may be there: retrying would make a second copy. */
 export function canRetry(code: string): boolean {
-  return !["worker_timeout", "not_supported", "too_large", "slot_full", "invalid_name", "outside_root", "not_a_directory", "proxy_too_large"].includes(code);
+  return ![
+    "worker_timeout",
+    "unknown_outcome",
+    "signed_out",
+    "not_supported",
+    "too_large",
+    "slot_full",
+    "invalid_name",
+    "outside_root",
+    "not_a_directory",
+    "proxy_too_large",
+  ].includes(code);
+}
+
+/** A failed Delete in words. */
+export function removeProblemText(code: string, status: number): string {
+  if (code === "network") return "Could not reach the control plane. Try again.";
+  if (code === "signed_out" || status === 401)
+    return "You were signed out. Sign in again, then delete the file.";
+  if (code === "busy") return "The worker is busy. Try again in a moment.";
+  if (code === "invalid_name") return "This is not a file the context folder can delete.";
+  const text = TEXTS[code];
+  if (text && !["worker_timeout", "unknown_outcome", "worker_error", "busy"].includes(code))
+    return text;
+  return `The file was not deleted (HTTP ${status}).`;
 }
 
 /** How much of the file was sent, as a percentage; "" without a size. */

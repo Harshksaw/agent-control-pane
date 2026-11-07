@@ -183,6 +183,28 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   const pollSeq = useRef(0);
   const appliedSeq = useRef(0);
 
+  // A file dropped where nothing takes it would open in place of this page,
+  // ending its uploads and terminals. The Context section's targets take
+  // their own drops first (D-069).
+  useEffect(() => {
+    const guard = (e: DragEvent) => {
+      if (
+        e.defaultPrevented ||
+        !e.dataTransfer ||
+        !Array.from(e.dataTransfer.types).includes("Files")
+      )
+        return;
+      e.preventDefault();
+      if (e.type === "dragover") e.dataTransfer.dropEffect = "none";
+    };
+    window.addEventListener("dragover", guard);
+    window.addEventListener("drop", guard);
+    return () => {
+      window.removeEventListener("dragover", guard);
+      window.removeEventListener("drop", guard);
+    };
+  }, []);
+
   // Load worker & sessions
   const loadWorkerData = useCallback(async () => {
     if (document.visibilityState === "hidden") return;

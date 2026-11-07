@@ -56,6 +56,7 @@ lock = threading.Lock()
 uploads = []  # each POST: worker, directory, name, allow, size, started, ended, answer
 removals = []  # each DELETE: worker, directory, name
 cancelled = threading.Event()
+release = threading.Event()  # lets hold.bin's answer go
 
 
 # ---- the mock's data ----------------------------------------------------------------
@@ -175,6 +176,7 @@ SCRIPT = {
     "noperm.bin": [(403, "permission_denied", "open .ro-context: permission denied")],
     "server-sensitive.txt": ["sensitive-check"],
     "slow.bin": ["slow"],
+    "hold.bin": ["hold"],
 }
 
 
@@ -210,6 +212,9 @@ class Handler(mock.MockControlPlaneHandler):
         if step == "sensitive-check":
             step = "store" if allow else (409, "confirm_sensitive", "a sensitive name")
         try:
+            if step == "hold":
+                release.wait(15)
+                step = "store"
             if step == "slow":
                 # Held until the page cancels; then the answer goes nowhere.
                 cancelled.wait(15)
@@ -441,6 +446,7 @@ def check_desktop(browser):
     print("  8. A sensitive name asks before anything is sent")
     upload(page, ".env.prod", b"SECRET=1")
     page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)  # the buttons ignore clicks for 400 ms after a new file shows
     assert SENSITIVE_TEXT in page.inner_text("[data-testid=context-sensitive-dialog]")
     time.sleep(0.3)
     assert posts(".env.prod") == [], "nothing sent before the answer"
@@ -449,12 +455,15 @@ def check_desktop(browser):
     time.sleep(0.3)
     assert posts(".env.prod") == []
     upload(page, ".env.prod", b"SECRET=1")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)
     page.click("[data-testid=context-sensitive-confirm]")
     page.wait_for_selector("[data-testid=context-row][data-name='.env.prod']")
     assert [p["allow"] for p in posts(".env.prod")] == [True]
     # A name the worker calls sensitive where this page's list did not: asked then.
     upload(page, "server-sensitive.txt")
     page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)  # the buttons ignore clicks for 400 ms after a new file shows
     page.click("[data-testid=context-sensitive-confirm]")
     page.wait_for_selector("[data-testid=context-row][data-name='server-sensitive.txt']")
     assert [p["allow"] for p in posts("server-sensitive.txt")] == [False, True]
@@ -541,6 +550,97 @@ def check_desktop(browser):
     ctx.close()
 
 
+def focused(page):
+    return page.evaluate(
+        "(() => { const a = document.activeElement; return a?.dataset?.testid || (a?.classList.contains('xterm-helper-textarea') ? 'xterm' : a?.tagName); })()"
+    )
+
+
+def check_focus(browser):
+    """The challenge's findings: the focus, the mark, held keys, a double click."""
+    ctx, page = new_page(browser, 1280)
+    page.goto(f"{BASE}/workers/wrk_ctx")
+    page.wait_for_selector(".xterm")
+    session = "tsess_wrk_ctx"
+    wait_until(lambda: any(session in p for (p, _) in frames), "the terminal opened its stream")
+    page.wait_for_selector("[data-testid=context-row]")
+
+    print("  19. Typing in the terminal while an upload ends: the focus stays, nothing is inserted")
+    page.click(".xterm")
+    wait_until(lambda: focused(page) == "xterm", "the terminal has the focus")
+    release.clear()
+    upload(page, "hold.bin", b"h" * 100)
+    page.wait_for_selector("[data-testid=context-upload][data-name='hold.bin'][data-state=uploading]")
+    assert focused(page) == "xterm", focused(page)
+    before = typed(session)
+    page.keyboard.type("explain")
+    release.set()
+    page.wait_for_selector("[data-testid=context-row][data-name='hold.bin'][data-marked]")
+    time.sleep(0.3)
+    page.keyboard.type(" this")
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
+    assert typed(session)[len(before):] == b"explain this\r", typed(session)[len(before):]
+    assert focused(page) == "xterm", focused(page)
+    print("  ✓ the agent got exactly 'explain this\\r'; the row is marked, the focus stayed in the terminal")
+
+    print("  20. Enter held on Insert sends the path once, and no Enter")
+    page.evaluate("document.activeElement.blur()")
+    upload(page, "held.txt")
+    wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
+    before = typed(session)
+    page.keyboard.down("Enter")
+    for _ in range(3):
+        page.keyboard.down("Enter")  # auto-repeat
+    page.keyboard.up("Enter")
+    time.sleep(0.4)
+    assert typed(session)[len(before):] == b".ro-context/held.txt", typed(session)[len(before):]
+    print("  ✓ .ro-context/held.txt and nothing after it")
+
+    print("  21. The mark ends, and a row or strip shown again later takes no focus")
+    page.evaluate("document.activeElement.blur()")
+    upload(page, "later.txt")
+    wait_until(lambda: focused(page) == "context-insert", "Insert took the focus")
+    page.evaluate("document.activeElement.blur()")
+    time.sleep(6.5)
+    assert ctx_row(page, "later.txt").get_attribute("data-marked") is None
+    page.click("[data-testid=explorer-close]")
+    page.wait_for_selector("[data-testid=explorer-panel]", state="detached")
+    time.sleep(0.5)
+    assert page.locator("[data-testid=context-strip]").count() == 0, "no old notice over the terminal"
+    page.click("[data-testid=explorer-toggle]")
+    page.wait_for_selector("[data-testid=context-row][data-name='later.txt']")
+    time.sleep(0.5)
+    assert ctx_row(page, "later.txt").get_attribute("data-marked") is None
+    assert focused(page) != "context-insert", focused(page)
+    print("  ✓ unmarked after 6 s; hiding and showing the Explorer brings back no notice and moves no focus")
+
+    print("  22. A double click on Add anyway answers for one file only")
+    page.locator("[data-testid=file-explorer] [data-testid=context-file-input]").set_input_files(
+        files=[{"name": n, "mimeType": "text/plain", "buffer": b"k"} for n in (".env.a", "id_rsa")]
+    )
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)
+    assert ".env.a" in page.inner_text("[data-testid=context-sensitive-dialog]")
+    page.dblclick("[data-testid=context-sensitive-confirm]")
+    page.wait_for_selector("[data-testid=context-row][data-name='.env.a']")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+    assert "id_rsa" in page.inner_text("[data-testid=context-sensitive-dialog]")
+    time.sleep(0.5)
+    page.click("[data-testid=context-sensitive-cancel]")
+    page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+    time.sleep(0.3)
+    assert posts("id_rsa") == [], posts("id_rsa")
+    print("  ✓ .env.a sent; id_rsa still asked about, then not sent")
+
+    print("  23. A file of the owner's named .part is listed like any other")
+    upload(page, "movie.part", b"m" * 10)
+    page.wait_for_selector("[data-testid=context-row][data-name='movie.part']")
+    assert ctx_row(page, ".upload-1a2b.part").count() == 0
+    print("  ✓ movie.part shown; the worker's .upload-*.part still hidden")
+    ctx.close()
+
+
 def check_states(browser):
     ctx, page = new_page(browser, 1280)
     print("  16. An older worker: the section says to update it, and a drop says so too")
@@ -570,7 +670,12 @@ def check_states(browser):
 
 def check_narrow(browser):
     print("  18. 390 px: the section is in the Files drawer; Insert closes it and types")
-    ctx, page = new_page(browser, 390, 844)
+    ctx = browser.new_context(
+        viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True,
+        extra_http_headers={"Cookie": "ro_session=valid_session"},
+    )
+    ctx.add_init_script(REDIRECT_STREAM)
+    page = ctx.new_page()
     page.goto(f"{BASE}/workers/wrk_ctx")
     page.wait_for_selector(".xterm")
     no_sideways_scroll(page, "390px closed")
@@ -580,8 +685,9 @@ def check_narrow(browser):
     upload(page, "phone.png", b"\x89PNG tiny", scope="[data-testid=explorer-drawer]")
     page.wait_for_selector("[data-testid=explorer-drawer] [data-testid=context-row][data-name='phone.png']")
     insert = page.locator("[data-testid=explorer-drawer] [data-testid=context-row][data-name='phone.png'] [data-testid=context-insert]")
-    # Touch screens show the actions without a hover; here they are focusable all the same.
-    assert insert.is_visible()
+    # Touch screens show the actions without a hover (Playwright counts opacity 0 as visible).
+    actions = insert.locator("xpath=..")
+    assert actions.evaluate("e => getComputedStyle(e).opacity") == "1", actions.evaluate("e => getComputedStyle(e).opacity")
     box = insert.bounding_box()
     assert box["x"] + box["width"] <= 390, box
     before = typed("tsess_wrk_ctx")
@@ -621,6 +727,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             check_desktop(browser)
+            check_focus(browser)
             check_states(browser)
             check_narrow(browser)
             browser.close()

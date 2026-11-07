@@ -11,10 +11,12 @@ import {
   TIMEOUT_TEXT,
   canRetry,
   insertText,
+  isPartFile,
   isSensitiveName,
   preflight,
   progressText,
   readUploadAnswer,
+  removeProblemText,
   slotBlock,
   slotFiles,
   slotFolder,
@@ -51,7 +53,13 @@ describe("slotPath and slotFolder", () => {
     const session = { workspace_dir: SHOP };
     expect(slotFolder({ slot: "main", directory: "", session })).toBe(SHOP);
     expect(slotFolder({ slot: "agent-2", directory: "/x/new", session: null })).toBe("/x/new");
-    expect(slotFolder({ slot: "home", directory: "/home/me/projects", session: { workspace_dir: "/home/me/projects" } })).toBeNull();
+    expect(
+      slotFolder({
+        slot: "home",
+        directory: "/home/me/projects",
+        session: { workspace_dir: "/home/me/projects" },
+      }),
+    ).toBeNull();
     expect(slotFolder({ slot: "main", directory: "", session: null })).toBeNull();
     expect(slotFolder(null)).toBeNull();
   });
@@ -68,6 +76,8 @@ describe("slotFiles", () => {
       entries: [
         file(".gitignore"),
         file(".upload-a1b2.part"),
+        file(".UPLOAD-c3d4.PART"),
+        file("movie.part", 50),
         file("spec.pdf", 2048),
         file("sub", 0, "directory"),
         file("link", 0, "symlink"),
@@ -75,21 +85,61 @@ describe("slotFiles", () => {
         file("shot.png", 300),
       ],
     } as DirectoryListing;
-    expect(slotFiles(listing).map((f) => f.name)).toEqual(["spec.pdf", "shot.png"]);
+    // Only the worker's own part files are hidden: movie.part is the owner's.
+    expect(slotFiles(listing).map((f) => f.name)).toEqual(["movie.part", "spec.pdf", "shot.png"]);
+    expect(isPartFile(".upload-x.part")).toBe(true);
+    expect(isPartFile("movie.part")).toBe(false);
     expect(slotFiles(undefined)).toEqual([]);
   });
 
-  it("counts files and bytes", () => {
+  it("counts as the worker's checkRoom: every entry but .gitignore and part files, and every file's bytes", () => {
     expect(slotUsage([file("a", 5), file("b", 7)])).toEqual({ count: 2, bytes: 12 });
+    expect(
+      slotUsage([
+        file(".gitignore", 2),
+        file(".upload-1.part", 1000),
+        file("sub", 0, "directory"),
+        file("link", 0, "symlink"),
+        { ...file("bad", 3), path: null },
+        file("a", 5),
+      ]),
+    ).toEqual({ count: 4, bytes: 1008 });
   });
 });
 
 describe("isSensitiveName", () => {
   it("matches the worker's list, ignoring case and any folder", () => {
-    for (const name of [".env", ".env.local", "server.PEM", "tls.key", "id_rsa", "id_ed25519.pub", ".netrc", "credentials", "Credentials.json", "hosts.yml", "C:\\keys\\a.p12", "../x/.git-credentials"]) {
+    for (const name of [
+      ".env",
+      ".env.local",
+      "server.PEM",
+      "tls.key",
+      "id_rsa",
+      "id_ed25519.pub",
+      ".netrc",
+      "credentials",
+      "Credentials.json",
+      "hosts.yml",
+      "C:\\keys\\a.p12",
+      "../x/.git-credentials",
+    ]) {
       expect(isSensitiveName(name), name).toBe(true);
     }
-    for (const name of ["spec.pdf", "env", "my.env", "keyboard.png", "rsa.txt", "credentials.txt", "pem"]) {
+    // As the worker's cleanName judges them: trailing and leading dots and spaces, and the cleaned name.
+    for (const name of [".env ", ".env.", "  id_rsa", "credentials..", "a\u0007.pem"]) {
+      expect(isSensitiveName(name), JSON.stringify(name)).toBe(true);
+    }
+    // The worker stores " .env" as "env", which it does not ask about either.
+    expect(isSensitiveName(" .env")).toBe(false);
+    for (const name of [
+      "spec.pdf",
+      "env",
+      "my.env",
+      "keyboard.png",
+      "rsa.txt",
+      "credentials.txt",
+      "pem",
+    ]) {
       expect(isSensitiveName(name), name).toBe(false);
     }
   });
@@ -97,22 +147,35 @@ describe("isSensitiveName", () => {
 
 describe("preflight", () => {
   it("refuses what the worker would, before sending", () => {
-    expect(preflight({ name: "a", size: MAX_FILE_BYTES }, [])).toBeNull();
-    expect(preflight({ name: "a", size: MAX_FILE_BYTES + 1 }, [])).toBe("too_large");
-    expect(preflight({ name: "a", size: 1 }, [file("big", SLOT_MAX_BYTES)])).toBe("slot_full");
-    expect(preflight({ name: "a", size: 1 }, [file("big", SLOT_MAX_BYTES - 1)])).toBeNull();
-    const many = Array.from({ length: SLOT_MAX_FILES }, (_, i) => file(`f${i}`, 1));
-    expect(preflight({ name: "a", size: 1 }, many)).toBe("slot_full");
-    expect(preflight({ name: "a", size: 1 }, many.slice(1))).toBeNull();
+    const none = { count: 0, bytes: 0 };
+    expect(preflight({ name: "a", size: MAX_FILE_BYTES }, none)).toBeNull();
+    expect(preflight({ name: "a", size: MAX_FILE_BYTES + 1 }, none)).toBe("too_large");
+    expect(preflight({ name: "a", size: 1 }, { count: 1, bytes: SLOT_MAX_BYTES })).toBe(
+      "slot_full",
+    );
+    expect(preflight({ name: "a", size: 1 }, { count: 1, bytes: SLOT_MAX_BYTES - 1 })).toBeNull();
+    expect(preflight({ name: "a", size: 1 }, { count: SLOT_MAX_FILES, bytes: 0 })).toBe(
+      "slot_full",
+    );
+    expect(preflight({ name: "a", size: 1 }, { count: SLOT_MAX_FILES - 1, bytes: 0 })).toBeNull();
   });
 });
 
 describe("slotBlock", () => {
   it("says why nothing can be added", () => {
-    expect(slotBlock({ status: "offline", context_slot: null, file_browser: true })).toEqual({ code: "worker_offline", text: OFFLINE_TEXT });
-    expect(slotBlock({ status: "online", context_slot: false, file_browser: true })).toEqual({ code: "not_supported", text: NOT_SUPPORTED_TEXT });
+    expect(slotBlock({ status: "offline", context_slot: null, file_browser: true })).toEqual({
+      code: "worker_offline",
+      text: OFFLINE_TEXT,
+    });
+    expect(slotBlock({ status: "online", context_slot: false, file_browser: true })).toEqual({
+      code: "not_supported",
+      text: NOT_SUPPORTED_TEXT,
+    });
     // No file browser, so nothing to list the slot with: asked nothing.
-    expect(slotBlock({ status: "online", context_slot: null, file_browser: false })).toEqual({ code: "not_supported", text: NOT_SUPPORTED_TEXT });
+    expect(slotBlock({ status: "online", context_slot: null, file_browser: false })).toEqual({
+      code: "not_supported",
+      text: NOT_SUPPORTED_TEXT,
+    });
     expect(slotBlock({ status: "online", context_slot: true, file_browser: true })).toBeNull();
     // Unknown: the control plane answers not_supported if it must.
     expect(slotBlock({ status: "online", context_slot: null, file_browser: true })).toBeNull();
@@ -123,8 +186,10 @@ describe("insertText", () => {
   it("is the path from the tab's folder, quoted only when it must be, and never ends a line", () => {
     expect(insertText("spec.pdf")).toBe(".ro-context/spec.pdf");
     expect(insertText("spec-2.pdf")).toBe(".ro-context/spec-2.pdf");
-    expect(insertText("café notes.md")).toBe('".ro-context/café notes.md"');
-    expect(insertText('a"$`\\b')).toBe('".ro-context/a\\"\\$\\`\\\\b"');
+    // Single quotes: a shell expands nothing inside them, not $, ` or an interactive shell's !.
+    expect(insertText("café notes.md")).toBe("'.ro-context/café notes.md'");
+    expect(insertText('a"$`\\b!')).toBe("'.ro-context/a\"$`\\b!'");
+    expect(insertText("it's")).toBe("'.ro-context/it'\\''s'");
     for (const name of ["x\r", "y\n", "a\u001b[2Jb", "c\u009bd"]) {
       expect(insertText(name), JSON.stringify(name)).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/u);
     }
@@ -133,28 +198,78 @@ describe("insertText", () => {
 });
 
 describe("readUploadAnswer", () => {
-  const stored = { path: `${SHOP}/.ro-context/spec.pdf`, relative_path: ".ro-context/spec.pdf", name: "spec.pdf", size: 3, sha256: "ab" };
+  const stored = {
+    path: `${SHOP}/.ro-context/spec.pdf`,
+    relative_path: ".ro-context/spec.pdf",
+    name: "spec.pdf",
+    size: 3,
+    sha256: "ab",
+  };
 
   it("reads a 201, a problem, a proxy's 413 and a dropped connection", () => {
-    expect(readUploadAnswer(201, "application/json", JSON.stringify(stored))).toEqual({ kind: "stored", file: stored });
+    expect(readUploadAnswer(201, "application/json", JSON.stringify(stored))).toEqual({
+      kind: "stored",
+      file: stored,
+    });
     expect(
-      readUploadAnswer(409, "application/problem+json", JSON.stringify({ code: "slot_full", detail: "full" })),
+      readUploadAnswer(
+        409,
+        "application/problem+json",
+        JSON.stringify({ code: "slot_full", detail: "full" }),
+      ),
     ).toEqual({ kind: "problem", status: 409, code: "slot_full", detail: "full" });
-    expect(readUploadAnswer(413, "text/html", "<html>413</html>")).toEqual({ kind: "problem", status: 413, code: "proxy_too_large" });
-    expect(readUploadAnswer(413, "application/problem+json", JSON.stringify({ code: "too_large" }))).toMatchObject({ code: "too_large" });
-    expect(readUploadAnswer(500, "text/plain", "oops")).toEqual({ kind: "problem", status: 500, code: "http" });
+    expect(readUploadAnswer(413, "text/html", "<html>413</html>")).toEqual({
+      kind: "problem",
+      status: 413,
+      code: "proxy_too_large",
+    });
+    expect(
+      readUploadAnswer(413, "application/problem+json", JSON.stringify({ code: "too_large" })),
+    ).toMatchObject({ code: "too_large" });
+    expect(readUploadAnswer(500, "text/plain", "oops")).toEqual({
+      kind: "problem",
+      status: 500,
+      code: "http",
+    });
     expect(readUploadAnswer(0, null, "")).toEqual({ kind: "network" });
-    // A 201 that is not a file is not taken for one.
-    expect(readUploadAnswer(201, "application/json", "{}")).toMatchObject({ kind: "problem" });
+    // A 201 that is not a file: stored, by the status, so no retry is offered.
+    expect(readUploadAnswer(201, "application/json", "{}")).toEqual({
+      kind: "problem",
+      status: 201,
+      code: "unknown_outcome",
+    });
+    expect(readUploadAnswer(504, "text/html", "<html>gateway</html>")).toMatchObject({
+      code: "unknown_outcome",
+    });
+    expect(readUploadAnswer(502, "text/html", "")).toMatchObject({ code: "unknown_outcome" });
+    // The control plane's 401 has no code.
+    expect(
+      readUploadAnswer(401, "application/problem+json", JSON.stringify({ status: 401 })),
+    ).toMatchObject({ code: "signed_out" });
   });
 });
 
 describe("uploadProblemText and canRetry", () => {
   it("has words for every code the API names", () => {
     for (const code of [
-      "not_found", "worker_offline", "not_supported", "busy", "slot_full", "length_required", "too_large",
-      "invalid_path", "outside_root", "not_a_directory", "invalid_name", "permission_denied", "incomplete_body",
-      "worker_error", "no_space", "worker_timeout", "proxy_too_large", "network",
+      "not_found",
+      "worker_offline",
+      "not_supported",
+      "busy",
+      "slot_full",
+      "length_required",
+      "too_large",
+      "invalid_path",
+      "outside_root",
+      "not_a_directory",
+      "invalid_name",
+      "permission_denied",
+      "incomplete_body",
+      "worker_error",
+      "no_space",
+      "worker_timeout",
+      "proxy_too_large",
+      "network",
     ]) {
       expect(uploadProblemText(code, 400).text, code).not.toMatch(/HTTP/);
     }
@@ -167,9 +282,23 @@ describe("uploadProblemText and canRetry", () => {
   it("offers no plain retry after a timeout, which could make a second copy", () => {
     expect(uploadProblemText("worker_timeout", 504).text).toBe(TIMEOUT_TEXT);
     expect(canRetry("worker_timeout")).toBe(false);
+    expect(canRetry("unknown_outcome")).toBe(false);
+    expect(canRetry("signed_out")).toBe(false);
     expect(canRetry("slot_full")).toBe(false);
     expect(canRetry("network")).toBe(true);
     expect(canRetry("busy")).toBe(true);
+  });
+});
+
+describe("removeProblemText", () => {
+  it("speaks of deleting, not storing", () => {
+    expect(removeProblemText("permission_denied", 403)).toBe(
+      "The worker's user is not allowed to write in this folder.",
+    );
+    expect(removeProblemText("weird", 418)).toBe("The file was not deleted (HTTP 418).");
+    expect(removeProblemText("worker_timeout", 504)).toBe("The file was not deleted (HTTP 504).");
+    expect(removeProblemText("http", 401)).toMatch(/signed out/);
+    expect(removeProblemText("network", 0)).toMatch(/control plane/);
   });
 });
 

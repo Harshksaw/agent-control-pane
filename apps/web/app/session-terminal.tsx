@@ -351,7 +351,15 @@ export function TerminalView({
       // Without this, Ctrl+C and Ctrl+V reach the agent as ^C and ^V.
       // Returning false hands paste back to the browser, whose paste event
       // xterm.js already handles.
+      // After a paste from the page (Insert), the key that pressed the button
+      // may still be held: its auto-repeat must not reach the agent as more
+      // Enters. Repeats are dropped until the key goes up or another is pressed.
+      let afterPaste = false;
       term.attachCustomKeyEventHandler((ev) => {
+        if (afterPaste) {
+          if (ev.repeat) return false;
+          afterPaste = false;
+        }
         const action = clipboardKey(ev, term.hasSelection(), isMac);
         if (action === null) return true;
         if (action === "copy") {
@@ -518,6 +526,7 @@ export function TerminalView({
 
       const input: TerminalInput = {
         paste: (text) => {
+          afterPaste = true;
           term.paste(text);
           term.focus();
         },

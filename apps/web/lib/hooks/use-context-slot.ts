@@ -9,12 +9,15 @@ import {
   DROPPED_TEXT,
   NOT_SUPPORTED_TEXT,
   OFFLINE_TEXT,
+  type SlotUsage,
   type UploadResult,
   canRetry,
   isSensitiveName,
   preflight,
+  removeProblemText,
   slotFiles,
   slotPath,
+  slotUsage,
   uploadProblemText,
 } from "../context-slot";
 import { uploadContextFile } from "../context-upload";
@@ -25,6 +28,8 @@ export interface SlotList {
   status: "loading" | "loaded" | "error";
   /** The slot's files; empty until listed, and for a slot that does not exist yet. */
   files: FileEntry[];
+  /** What its caps count: more than the files shown, as the worker counts. */
+  usage: SlotUsage;
   problem?: { code: string; text: string } | undefined;
 }
 
@@ -56,8 +61,13 @@ export interface ContextSlot {
   lists: Readonly<Record<string, SlotList>>;
   /** Every upload of this visit, oldest first; one is sent at a time. */
   uploads: readonly Upload[];
-  /** The file stored last, so its row can be marked and Insert focused. */
-  justStored: { folder: string; name: string; seq: number } | null;
+  /** The file stored last, so its row can be marked; at is Date.now() then. */
+  justStored: { folder: string; name: string; seq: number; at: number } | null;
+  /**
+   * Whether this upload may still move the focus to its Insert: true once
+   * per stored file, so a remount long after does not take it again.
+   */
+  claimFocus: (seq: number) => boolean;
   refresh: (folder: string) => Promise<void>;
   add: (folder: string, files: File[]) => void;
   /** The owner's answer to a sensitive name. */
@@ -70,6 +80,7 @@ export interface ContextSlot {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const EMPTY: SlotUsage = { count: 0, bytes: 0 };
 
 /**
  * The context slot's state for the workspace page (D-069, spec §4.6): each
@@ -95,22 +106,41 @@ export function useContextSlot(workerId: string): ContextSlot {
     async (folder: string) => {
       const n = (seq.current.get(folder) ?? 0) + 1;
       seq.current.set(folder, n);
-      setLists((l) => ({ ...l, [folder]: { status: "loading", files: l[folder]?.files ?? [] } }));
+      setLists((l) => ({
+        ...l,
+        [folder]: {
+          status: "loading",
+          files: l[folder]?.files ?? [],
+          usage: l[folder]?.usage ?? EMPTY,
+        },
+      }));
       try {
         const listing = await api.listFiles(workerId, slotPath(folder));
         if (seq.current.get(folder) !== n) return;
-        setLists((l) => ({ ...l, [folder]: { status: "loaded", files: slotFiles(listing) } }));
+        setLists((l) => ({
+          ...l,
+          [folder]: {
+            status: "loaded",
+            files: slotFiles(listing),
+            usage: slotUsage(listing.entries),
+          },
+        }));
       } catch (err) {
         if (seq.current.get(folder) !== n) return;
         const problem = filesProblem(err);
         // No slot yet: nothing has been added to this project.
         if (problem.code === "not_found") {
-          setLists((l) => ({ ...l, [folder]: { status: "loaded", files: [] } }));
+          setLists((l) => ({ ...l, [folder]: { status: "loaded", files: [], usage: EMPTY } }));
           return;
         }
         setLists((l) => ({
           ...l,
-          [folder]: { status: "error", files: l[folder]?.files ?? [], problem: { code: problem.code, text: problem.text } },
+          [folder]: {
+            status: "error",
+            files: l[folder]?.files ?? [],
+            usage: l[folder]?.usage ?? EMPTY,
+            problem: { code: problem.code, text: problem.text },
+          },
         }));
       }
     },
@@ -124,7 +154,13 @@ export function useContextSlot(workerId: string): ContextSlot {
   const failWith = useCallback(
     (id: number, code: string, status: number, detail?: string) => {
       const words = uploadProblemText(code, status, detail);
-      patch(id, { state: "failed", code, text: words.text, detail: words.detail, retry: canRetry(code) });
+      patch(id, {
+        state: "failed",
+        code,
+        text: words.text,
+        detail: words.detail,
+        retry: canRetry(code),
+      });
     },
     [patch],
   );
@@ -132,12 +168,12 @@ export function useContextSlot(workerId: string): ContextSlot {
   // A dropped connection: refused or cut off. The worker's state says which
   // it may have been; otherwise say both.
   const explainDropped = useCallback(
-    async (id: number, folder: string) => {
+    async (id: number, folder: string, signal: AbortSignal) => {
       void refresh(folder);
       let text = DROPPED_TEXT;
       let code = "network";
       try {
-        const w = await api.getWorker(workerId);
+        const w = await api.getWorker(workerId, { signal });
         if (w.status !== "online") {
           text = OFFLINE_TEXT;
           code = "worker_offline";
@@ -148,6 +184,11 @@ export function useContextSlot(workerId: string): ContextSlot {
       } catch {
         // The control plane is unreachable too: the dropped sentence stands.
       }
+      // Cancelled while the worker was asked about: the owner's word wins.
+      if (signal.aborted) {
+        patch(id, { state: "cancelled" });
+        return;
+      }
       patch(id, { state: "failed", code, text, detail: undefined, retry: canRetry(code) });
     },
     [patch, refresh, workerId],
@@ -157,7 +198,13 @@ export function useContextSlot(workerId: string): ContextSlot {
     async (u: Upload) => {
       const controller = new AbortController();
       aborts.current.set(u.id, controller);
-      patch(u.id, { state: "uploading", loaded: 0, code: undefined, text: undefined, detail: undefined });
+      patch(u.id, {
+        state: "uploading",
+        loaded: 0,
+        code: undefined,
+        text: undefined,
+        detail: undefined,
+      });
       const url = api.contextUploadUrl(workerId, {
         directory: u.folder,
         name: u.file.name,
@@ -180,27 +227,37 @@ export function useContextSlot(workerId: string): ContextSlot {
           result = { kind: "aborted" };
         }
       }
-      aborts.current.delete(u.id);
       switch (result.kind) {
         case "stored":
+          aborts.current.delete(u.id);
           patch(u.id, { state: "stored", loaded: u.size, stored: result.file });
           storedSeq.current += 1;
-          setJustStored({ folder: u.folder, name: result.file.name, seq: storedSeq.current });
+          setJustStored({
+            folder: u.folder,
+            name: result.file.name,
+            seq: storedSeq.current,
+            at: Date.now(),
+          });
           await refresh(u.folder);
           return;
         case "aborted":
+          aborts.current.delete(u.id);
           patch(u.id, { state: "cancelled" });
           return;
         case "network":
-          await explainDropped(u.id, u.folder);
+          // Cancel still works, and the queue waits, while the worker is asked about.
+          await explainDropped(u.id, u.folder, controller.signal);
+          aborts.current.delete(u.id);
           return;
         case "problem":
+          aborts.current.delete(u.id);
           if (result.code === "confirm_sensitive" && !u.allowSensitive) {
             // The worker's list said so where this page's did not: ask now.
             patch(u.id, { state: "confirm", loaded: 0 });
             return;
           }
-          if (result.code === "worker_timeout") void refresh(u.folder);
+          if (result.code === "worker_timeout" || result.code === "unknown_outcome")
+            void refresh(u.folder);
           failWith(u.id, result.code, result.status, result.detail);
           return;
       }
@@ -225,45 +282,48 @@ export function useContextSlot(workerId: string): ContextSlot {
     return () => clearTimeout(kick);
   }, [uploads, send]);
 
-  const add = useCallback(
-    (folder: string, files: File[]) => {
-      if (files.length === 0) return;
-      // What the slot holds plus what is on its way there.
-      const known = [...(latest.current.lists[folder]?.files ?? [])];
-      const pending = latest.current.uploads.filter(
-        (u) => u.folder === folder && (u.state === "queued" || u.state === "uploading" || u.state === "confirm"),
-      );
-      const counted: FileEntry[] = [
-        ...known,
-        ...pending.map((u) => ({ name: u.file.name, size: u.size }) as FileEntry),
-      ];
-      const added: Upload[] = [];
-      for (const file of files) {
-        const id = nextId.current++;
-        const base: Upload = {
-          id,
-          folder,
-          file,
-          size: file.size,
-          loaded: 0,
-          state: "queued",
-          allowSensitive: false,
-          busyRetried: false,
-          retry: false,
-        };
-        const refused = preflight(file, counted);
-        if (refused) {
-          const words = uploadProblemText(refused, 0);
-          added.push({ ...base, state: "failed", code: refused, text: words.text, retry: false });
-          continue;
-        }
-        counted.push({ name: file.name, size: file.size } as FileEntry);
-        added.push(isSensitiveName(file.name) ? { ...base, state: "confirm" } : base);
+  const add = useCallback((folder: string, files: File[]) => {
+    if (files.length === 0) return;
+    // What the slot holds plus what is on its way there.
+    const known = latest.current.lists[folder]?.usage ?? EMPTY;
+    const pending = latest.current.uploads.filter(
+      (u) =>
+        u.folder === folder &&
+        (u.state === "queued" || u.state === "uploading" || u.state === "confirm"),
+    );
+    const usage: SlotUsage = {
+      count: known.count + pending.length,
+      bytes: known.bytes + pending.reduce((sum, u) => sum + u.size, 0),
+    };
+    const added: Upload[] = [];
+    for (const file of files) {
+      const id = nextId.current++;
+      const base: Upload = {
+        id,
+        folder,
+        file,
+        size: file.size,
+        loaded: 0,
+        state: "queued",
+        allowSensitive: false,
+        busyRetried: false,
+        retry: false,
+      };
+      const refused = preflight(file, usage);
+      if (refused) {
+        const words = uploadProblemText(refused, 0);
+        added.push({ ...base, state: "failed", code: refused, text: words.text, retry: false });
+        continue;
       }
-      setUploads((us) => [...us.filter((u) => u.state !== "stored" && u.state !== "cancelled"), ...added]);
-    },
-    [],
-  );
+      usage.count += 1;
+      usage.bytes += file.size;
+      added.push(isSensitiveName(file.name) ? { ...base, state: "confirm" } : base);
+    }
+    setUploads((us) => [
+      ...us.filter((u) => u.state !== "stored" && u.state !== "cancelled"),
+      ...added,
+    ]);
+  }, []);
 
   const confirm = useCallback((id: number, yes: boolean) => {
     setUploads((us) =>
@@ -284,7 +344,11 @@ export function useContextSlot(workerId: string): ContextSlot {
       return;
     }
     setUploads((us) =>
-      us.map((u) => (u.id === id && (u.state === "queued" || u.state === "confirm") ? { ...u, state: "cancelled" } : u)),
+      us.map((u) =>
+        u.id === id && (u.state === "queued" || u.state === "confirm")
+          ? { ...u, state: "cancelled" }
+          : u,
+      ),
     );
   }, []);
 
@@ -292,7 +356,15 @@ export function useContextSlot(workerId: string): ContextSlot {
     setUploads((us) =>
       us.map((u) =>
         u.id === id && u.state === "failed" && u.retry
-          ? { ...u, state: "queued", loaded: 0, busyRetried: false, code: undefined, text: undefined, detail: undefined }
+          ? {
+              ...u,
+              state: "queued",
+              loaded: 0,
+              busyRetried: false,
+              code: undefined,
+              text: undefined,
+              detail: undefined,
+            }
           : u,
       ),
     );
@@ -313,9 +385,7 @@ export function useContextSlot(workerId: string): ContextSlot {
           const code = err instanceof ApiError ? (err.problem?.code ?? "http") : "network";
           const status = err instanceof ApiError ? err.status : 0;
           void refresh(folder);
-          throw new Error(
-            code === "network" ? "Could not reach the control plane. Try again." : uploadProblemText(code, status).text,
-          );
+          throw new Error(removeProblemText(code, status));
         }
       }
       await refresh(folder);
@@ -329,5 +399,24 @@ export function useContextSlot(workerId: string): ContextSlot {
     return () => controllers.forEach((c) => c.abort());
   }, []);
 
-  return { lists, uploads, justStored, refresh, add, confirm, cancel, retry, dismiss, remove };
+  const claimed = useRef(new Set<number>());
+  const claimFocus = useCallback((n: number) => {
+    if (claimed.current.has(n)) return false;
+    claimed.current.add(n);
+    return true;
+  }, []);
+
+  return {
+    lists,
+    uploads,
+    justStored,
+    claimFocus,
+    refresh,
+    add,
+    confirm,
+    cancel,
+    retry,
+    dismiss,
+    remove,
+  };
 }
