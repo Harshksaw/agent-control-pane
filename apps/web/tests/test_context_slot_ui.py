@@ -747,7 +747,7 @@ def check_focus(browser):
     page.wait_for_selector("[data-testid=context-row][data-name='c29.txt']")
     time.sleep(0.5)
     assert focused(page) != "context-insert", focused(page)
-    print("  ✓ only a file chosen with + moves the focus, and only from +")
+    print("  ✓ the drop moved no focus to Insert")
 
     print("  30. Two files chosen with +: no Insert takes the focus")
     page.focus("[data-testid=file-explorer] [data-testid=context-add-button]")
@@ -780,6 +780,49 @@ def check_focus(browser):
     time.sleep(0.3)
     assert [p["allow"] for p in posts("id_rsa_s1")] == [True] and posts("id_rsa_s2") == []
     print("  ✓ Escape held off; s1 added; s2 asked with Don't add focused and announced; Enter declined it")
+
+    print("  32. A human double click on Insert (120 ms apart) inserts once and leaves the focus in the terminal")
+    page.click(".xterm")
+    before = typed(session)
+    page.keyboard.type("explain ")
+    row_insert = page.locator("[data-testid=context-row]").first.locator("[data-testid=context-insert]")
+    name = page.locator("[data-testid=context-row]").first.get_attribute("data-name")
+    page.locator("[data-testid=context-row]").first.hover()
+    box = row_insert.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.up()
+    time.sleep(0.12)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+    time.sleep(0.8)
+    assert focused(page) == "xterm", focused(page)
+    page.keyboard.type(" this file")
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
+    want = b"explain .ro-context/" + name.encode() + b" this file\r"
+    assert typed(session)[len(before):] == want, typed(session)[len(before):]
+    print("  ✓ the agent got exactly one path and the owner's words")
+
+    print("  33. A press on Insert dragged off inserts nothing and leaves the focus alone")
+    page.click(".xterm")
+    before = typed(session)
+    page.keyboard.type("look ")
+    page.locator("[data-testid=context-row]").first.hover()
+    box = row_insert.bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down()
+    page.mouse.move(box["x"] + 200, box["y"] + 300)
+    page.mouse.up()
+    time.sleep(0.3)
+    assert focused(page) != "context-insert", focused(page)
+    page.click(".xterm")
+    page.keyboard.type("here")
+    page.keyboard.press("Enter")
+    wait_until(lambda: typed(session)[len(before):].endswith(b"\r"), "the prompt was sent")
+    assert typed(session)[len(before):] == b"look here\r", typed(session)[len(before):]
+    print("  ✓ nothing inserted; Insert never had the focus")
     ctx.close()
 
 

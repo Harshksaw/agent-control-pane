@@ -188,7 +188,7 @@ function FileRow({
   onDelete,
 }: {
   file: FileEntry;
-  /** Set while this row is the file stored last: it is marked, and Insert may take the focus. */
+  /** Set while this row is the file stored last: it is marked for a few seconds. */
   mark: { seq: number; at: number } | null;
   onInsert: ((text: string) => void) | null;
   onDelete: () => void;
@@ -254,6 +254,10 @@ function FileRow({
         <button
           type="button"
           data-testid="context-insert"
+          // A mouse press never focuses Insert, so a double click or a press
+          // dragged off leaves no focus on it for a later key to press: the
+          // focus stays in the terminal. Tab still reaches it.
+          onMouseDown={(e) => e.preventDefault()}
           onKeyDown={noRepeat}
           aria-label={`Insert the path of ${file.name} in the terminal`}
           title={
@@ -370,6 +374,7 @@ export function ContextStrip({
           <button
             type="button"
             data-testid="context-strip-insert"
+            onMouseDown={(e) => e.preventDefault()}
             onKeyDown={noRepeat}
             disabled={!canInsert}
             title={

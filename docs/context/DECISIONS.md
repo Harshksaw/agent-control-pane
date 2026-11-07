@@ -1976,12 +1976,15 @@ each round (only when nothing held the focus; only from the section; only from
 drawer focuses + by itself, Tab returns to +, a second pick, a cancelled picker.
 
 - **Nothing moves the focus to Insert.** A stored file's row is marked for 6 s;
-  Insert is a click, or Tab and Enter.
+  Insert is a click, or Tab to it and press it. A mouse press never focuses
+  Insert either, so a double click or a press dragged off leaves the focus
+  where it was (round 6).
 - Kept: the sensitive question moves the focus to Don't add (the safe answer)
   for each file, and dialogs give the focus back where it was.
 
 **Why:** typing into an agent is the one thing the browser must never do
-unasked (D-069: "Insert ... on an explicit click, never with Enter"). A saved
+unasked (D-069: Insert puts the path in the terminal on an explicit click, and
+never presses Enter after it). A saved
 key is worth less than a prompt sent with a path in it.
 
 **Rules out:** any automatic focus move onto Insert or the strip's Insert.

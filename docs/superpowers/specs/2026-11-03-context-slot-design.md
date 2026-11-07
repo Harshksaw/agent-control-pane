@@ -421,7 +421,7 @@ time, kept while the owner looks at other tabs) and
   the terminal with the Explorer hidden is asked about too. The browser checks the
   worker's sensitive list itself before sending; the worker's own answer still asks.
 - With the Explorer hidden, a strip over the terminal shows the upload in progress,
-  a failure, and "Added … to the context" with Insert focused.
+  a failure, and "Added … to the context" with its Insert (a click; nothing focuses it).
 - Insert from the phone's drawer closes the drawer, then pastes. A control character
   in a name becomes `_` in what Insert types, so it can never act as Enter. After a
   paste the terminal drops the held key's auto-repeat until a fresh key.
