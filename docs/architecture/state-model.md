@@ -57,6 +57,14 @@ versioned fact about a subject (`subject_kind`, `subject_id`) with a JSON
 payload. Events sit alongside the normal tables as history and audit; they are
 not the source of truth for current state.
 
+### Context files
+
+Context files live in the worker's project folder under `.ro-context/`; they
+are not a control-plane entity and have no database table (D-069). The event
+ledger records `context.file_added` and `context.file_removed` without file
+names, paths, or contents. File bytes pass through the control plane to the
+worker and are not persisted there.
+
 ### TerminalSession
 
 One long-lived interactive agent session on a worker, `tsess_...`. It is named
