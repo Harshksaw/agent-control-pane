@@ -21,9 +21,9 @@ import (
 	"testing"
 	"time"
 
-	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/coder/websocket"
 
+	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/contextslot"
 )
 
