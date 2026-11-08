@@ -354,7 +354,7 @@ func TestManagerRefusesUnknownAndMissingAgentsAndEnforcesTheLimit(t *testing.T) 
 	}
 }
 
-// A worker can turn the plain shell off (RO_SHELL=off, D-073): then a start
+// A worker can turn the plain shell off (RO_SHELL=off, D-075): then a start
 // for it is refused and a surviving shell tmux session is not adopted; allowed,
 // it starts like any agent.
 func TestManagerShellCanBeTurnedOff(t *testing.T) {
@@ -380,9 +380,15 @@ func TestManagerShellCanBeTurnedOff(t *testing.T) {
 		t.Fatalf("a shell session was adopted with RO_SHELL=off")
 	}
 	h = buildHarnessWith(t, 3, adopt, "main", on)
-	h.connectMain()
-	if len(h.backends["ro-abcd"]) != 1 {
-		t.Fatalf("a shell session was not adopted when allowed: %v", h.backends)
+	h.connect(parallel)
+	// The main slot and the adopted shell are announced in no set order.
+	var names []string
+	for range 2 {
+		names = append(names, h.announce().GetTmuxName())
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"ro-abcd", "ro-main"}) || len(h.backends["ro-abcd"]) != 1 {
+		t.Fatalf("a shell session was not adopted when allowed: announced %v, backends %v", names, h.backends)
 	}
 }
 
