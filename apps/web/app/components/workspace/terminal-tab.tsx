@@ -189,24 +189,30 @@ export function TerminalTab({
   // arrive before the dialog settles were meant for the prompt: each starts
   // the settle again, so it counts from the last key, and Tab cannot carry
   // the focus to Add anyway, where a later Space would answer yes. Heard on
-  // the document, not the dialog: a click outside moves the focus to the
-  // page, and the key then puts it back on Don't add.
-  const sensitiveRef = useRef<HTMLDivElement>(null);
-  const unsettled = askedId !== null && !settled;
+  // the document, for as long as the dialog is open: a click outside, or on
+  // the dialog's text, takes the focus off its answers, and the next key,
+  // settled or not, is held, puts the focus back on Don't add and starts
+  // the settle again.
+  const confirmRef = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!unsettled) return;
+    if (askedId === null) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
+      const a = document.activeElement;
+      const onAnswer = a !== null && (a === declineRef.current || a === confirmRef.current);
+      if (onAnswer && settled) return;
       setSettleRound((r) => r + 1);
-      const inside = sensitiveRef.current?.contains(document.activeElement) ?? false;
-      if (!inside || e.key === "Tab") {
+      if (!onAnswer || e.key === "Tab") {
         e.preventDefault();
         e.stopPropagation();
       }
-      if (!inside) declineRef.current?.focus();
+      if (!onAnswer) {
+        setSettledId(null);
+        declineRef.current?.focus();
+      }
     };
     document.addEventListener("keydown", onKey, true);
     return () => document.removeEventListener("keydown", onKey, true);
-  }, [unsettled]);
+  }, [askedId, settled]);
   const answerSensitive = (yes: boolean) => {
     if (!askSensitive || !settled) return;
     context.confirm(askSensitive.id, yes);
@@ -572,7 +578,6 @@ export function TerminalTab({
         onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
       >
         <DialogContent
-          ref={sensitiveRef}
           data-testid="context-sensitive-dialog"
           hideCloseButton
           {...keepFocus}
@@ -608,6 +613,7 @@ export function TerminalTab({
               Don&apos;t add
             </Button>
             <Button
+              ref={confirmRef}
               type="button"
               data-testid="context-sensitive-confirm"
               onKeyDown={noRepeat}

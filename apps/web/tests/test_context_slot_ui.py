@@ -185,6 +185,8 @@ SCRIPT = {
     "server-sensitive-mid.txt": ["sensitive-check"],
     "server-sensitive-long.txt": ["sensitive-check"],
     "server-sensitive-click.txt": ["sensitive-check"],
+    "server-sensitive-pause.txt": ["sensitive-check"],
+    "server-sensitive-text.txt": ["sensitive-check"],
     "slow.bin": ["slow"],
     "hold.bin": ["hold"],
     "id_rsa_hold": ["hold"],
@@ -916,7 +918,8 @@ def check_focus(browser):
     upload(page, "server-sensitive-long.txt")
     page.keyboard.type("cat fo", delay=30)
     page.wait_for_selector("[data-testid=context-sensitive-dialog]")
-    page.keyboard.type("o bar baz qux", delay=70)  # about 900 ms
+    # About 700 ms of keys 30 ms apart, none of them Space or Enter.
+    page.keyboard.type("obarbazquxquuxcorgegrault", delay=30)
     page.keyboard.press("Tab")
     time.sleep(0.6)
     assert focused(page) == "context-sensitive-cancel", focused(page)
@@ -947,6 +950,36 @@ def check_focus(browser):
     assert True not in [p["allow"] for p in posts("server-sensitive-click.txt")], posts("server-sensitive-click.txt")
     page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
     print("  ✓ the keys put the focus back on Don't add; nothing was added")
+
+    def held_back(name, click, what):
+        page.click(".xterm")
+        wait_until(lambda: focused(page) == "xterm", "the terminal has the focus")
+        upload(page, name)
+        page.keyboard.type("cat fo", delay=30)
+        page.wait_for_selector("[data-testid=context-sensitive-dialog]")
+        time.sleep(0.15)
+        click()
+        time.sleep(0.7)  # settled by now
+        assert focused(page) != "context-sensitive-cancel", focused(page)
+        for key in ("o", "Tab", "Tab"):
+            page.keyboard.press(key)
+            time.sleep(0.12)
+        page.keyboard.type(" bar", delay=60)
+        page.keyboard.press("Enter")
+        time.sleep(0.6)
+        assert True not in [p["allow"] for p in posts(name)], posts(name)
+        assert page.is_visible("[data-testid=context-sensitive-dialog]"), "the dialog waits"
+        assert focused(page) == "context-sensitive-cancel", focused(page)
+        page.keyboard.press("Escape")
+        page.wait_for_selector("[data-testid=context-sensitive-dialog]", state="detached")
+        assert [p["allow"] for p in posts(name)] == [False], posts(name)
+        print(f"  ✓ {what}: the first key put the focus back on Don't add and the settle began again")
+
+    print("  34d. A click outside, a pause past the settle, then o, Tab, Tab, ' bar', Enter: not added")
+    held_back("server-sensitive-pause.txt", lambda: page.mouse.click(300, 600), "outside")
+    print("  34e. A click on the dialog's own text, a pause, then the same keys: not added")
+    held_back("server-sensitive-text.txt",
+              lambda: page.click("[data-testid=context-sensitive-dialog] h2"), "on its text")
 
     print("  35. A dropped connection while an agent filled the slot says the slot is full, with no Retry")
     dumped = []
@@ -1022,18 +1055,45 @@ def check_focus(browser):
     with lock:
         ents = slot_entries("wrk_ctx", SHOP)
         ents[:] = [e for e in ents if e["name"] != ".upload-cut.part"]
-    page.reload()  # the part file is gone; the page lists the slot afresh
-    page.wait_for_selector("[data-testid=context-row][data-name='near-full.bin']")
+    # No new listing: the page still holds the part file, which add() leaves out.
     page.route("**/api/v1/workers/wrk_ctx/context**", store_then_drop)
     upload(page, "lost.bin", b"l" * size)
     page.wait_for_selector("[data-testid=context-upload][data-name='lost.bin'][data-state=failed]")
     page.wait_for_selector("[data-testid=context-row][data-name='lost.bin']")
     assert upload_text(page, "lost.bin") == DROPPED_TEXT, upload_text(page, "lost.bin")
     page.unroute("**/api/v1/workers/wrk_ctx/context**")
+    print("  ✓ the file is listed; the row says Try again, not full")
+
+    print("  37b. The same for a name the worker cleans: 'Report (1).bin' stored as 'Report _1_.bin'")
     with lock:
         ents = slot_entries("wrk_ctx", SHOP)
-        ents[:] = [e for e in ents if e["name"] not in ("near-full.bin", "lost.bin", "cut.bin")]
-    print("  ✓ the file is listed; the row says Try again, not full")
+        ents[:] = [e for e in ents if e["name"] != "lost.bin"]
+        used = sum(e.get("size") or 0 for e in ents if e["kind"] == "file")
+        for e in ents:
+            if e["name"] == "near-full.bin":
+                e["size"] += 200 * MiB - used - size - 100
+    page.reload()
+    page.wait_for_selector("[data-testid=context-row][data-name='near-full.bin']")
+
+    def cleaned_then_drop(route):
+        req = route.request
+        if req.method == "POST" and "name=Report" in req.url:
+            with lock:
+                slot_entries("wrk_ctx", SHOP).append(entry("Report _1_.bin", f"{SHOP}/{SLOT}", size=size, ignored=True))
+            route.abort("connectionreset")
+        else:
+            route.continue_()
+
+    page.route("**/api/v1/workers/wrk_ctx/context**", cleaned_then_drop)
+    upload(page, "Report (1).bin", b"r" * size)
+    page.wait_for_selector("[data-testid=context-upload][data-name='Report (1).bin'][data-state=failed]")
+    page.wait_for_selector("[data-testid=context-row][data-name='Report _1_.bin']")
+    assert upload_text(page, "Report (1).bin") == DROPPED_TEXT, upload_text(page, "Report (1).bin")
+    page.unroute("**/api/v1/workers/wrk_ctx/context**")
+    with lock:
+        ents = slot_entries("wrk_ctx", SHOP)
+        ents[:] = [e for e in ents if e["name"] not in ("near-full.bin", "lost.bin", "cut.bin", "Report _1_.bin")]
+    print("  ✓ the cleaned name is listed; Try again, not full")
     ctx.close()
 
 

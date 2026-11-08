@@ -166,9 +166,56 @@ const INVISIBLE =
  */
 export function isSensitiveName(name: string): boolean {
   const base = name.split(/[\\/]/).pop() ?? name;
-  const mapped = base.replace(INVISIBLE, "_").replace(/[^\p{L}\p{Nd}\p{M}._ -]/gu, "_");
+  const mapped = mapName(base);
   const trimmed = trimLeft(mapped);
   return [base, trimRight(base), mapped, trimmed, trimRight(trimmed)].some(matchesSensitive);
+}
+
+// The worker's mapping: anything but a letter, digit (\p{Nd}), mark, ".", "_",
+// "-" or space, and the invisible letters, become "_".
+const mapName = (base: string) =>
+  base.replace(INVISIBLE, "_").replace(/[^\p{L}\p{Nd}\p{M}._ -]/gu, "_");
+
+// Go's path.Ext on a base name: from its last dot, or "".
+const extOf = (name: string) => {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot) : "";
+};
+
+// The worker's capName: at most 200 bytes, keeping an extension of up to 32
+// and cutting the stem back to whole characters.
+function capName(name: string): string {
+  const enc = new TextEncoder();
+  const bytes = enc.encode(name);
+  if (bytes.length <= 200) return name;
+  let ext = extOf(name);
+  if (enc.encode(ext).length > 32) ext = "";
+  const dec = new TextDecoder("utf-8", { fatal: true });
+  for (let end = 200 - enc.encode(ext).length; end > 0; end--) {
+    try {
+      return dec.decode(bytes.slice(0, end)) + ext;
+    } catch {
+      // Cut inside a character: one byte less.
+    }
+  }
+  return ext;
+}
+
+/**
+ * Whether a listed slot file can be the one stored for a file sent with this
+ * name: as the worker's cleanName stores it (the base name mapped, leading
+ * dots and spaces trimmed, capped at 200 bytes), or numbered ("notes-2.md")
+ * when that name was taken.
+ */
+export function storedAs(listed: string, sent: string): boolean {
+  const trimmed = trimLeft(mapName(sent.split(/[\\/]/).pop() ?? sent));
+  if (trimmed.trim() === "") return false;
+  const cleaned = capName(trimmed);
+  if (listed === cleaned) return true;
+  const ext = extOf(cleaned);
+  const stem = cleaned.slice(0, cleaned.length - ext.length);
+  if (!listed.startsWith(stem + "-") || !listed.endsWith(ext)) return false;
+  return /^[0-9]+$/.test(listed.slice(stem.length + 1, listed.length - ext.length));
 }
 
 /** Why a file cannot be sent, from what the page knows, or null to send it. */

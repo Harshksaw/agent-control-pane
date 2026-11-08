@@ -22,6 +22,7 @@ import {
   slotFolder,
   slotPath,
   slotUsage,
+  storedAs,
   uploadProblemText,
 } from "./context-slot";
 
@@ -164,6 +165,36 @@ describe("isSensitiveName", () => {
     ]) {
       expect(isSensitiveName(name), name).toBe(false);
     }
+  });
+});
+
+describe("storedAs", () => {
+  it("matches the name the worker stores, or its numbered form", () => {
+    expect(storedAs("notes.md", "notes.md")).toBe(true);
+    expect(storedAs("notes-2.md", "notes.md")).toBe(true);
+    expect(storedAs("notes-12.md", "notes.md")).toBe(true);
+    expect(storedAs("notes-x.md", "notes.md")).toBe(false);
+    expect(storedAs("notes-2.txt", "notes.md")).toBe(false);
+    expect(storedAs("other.md", "notes.md")).toBe(false);
+  });
+
+  it("cleans the name as the worker's cleanName does", () => {
+    expect(storedAs("Report _1_.pdf", "Report (1).pdf")).toBe(true);
+    expect(storedAs("Report (1).pdf", "Report (1).pdf")).toBe(false);
+    expect(storedAs("a_b.txt", "a+b.txt")).toBe(true);
+    expect(storedAs("notes_ v2.md", "notes, v2.md")).toBe(true);
+    // macOS screenshots put U+202F before PM.
+    expect(storedAs("Shot at 3.04.05_PM.png", "Shot at 3.04.05\u202fPM.png")).toBe(true);
+    expect(storedAs("env", " .env")).toBe(true);
+    expect(storedAs("file.txt", "dir/file.txt")).toBe(true);
+    expect(storedAs("x", "...")).toBe(false);
+  });
+
+  it("caps long names at 200 bytes, keeping the extension and whole characters", () => {
+    expect(storedAs(`${"a".repeat(196)}.txt`, `${"a".repeat(250)}.txt`)).toBe(true);
+    expect(storedAs(`${"a".repeat(196)}-2.txt`, `${"a".repeat(250)}.txt`)).toBe(true);
+    // "é" is two bytes: 197 would cut one in half.
+    expect(storedAs(`${"é".repeat(98)}.md`, `${"é".repeat(150)}.md`)).toBe(true);
   });
 });
 
