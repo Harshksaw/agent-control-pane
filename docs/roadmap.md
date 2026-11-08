@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-10-30** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases, `v0.4.0` and `v0.5.0` out; the file browser (F1–F6), the worker control panel (D-056), AI usage per worker (D-053) and the worker controls (D-057, W-8a–W-8g: #121, #122, #132) merged; the native usage reader (D-058) built, N0–N6 (#124–#131, #133, #134), with its UI (N7) for Gemini or Codex; supervised-run backend mostly built; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
+Snapshot: **2026-11-08** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases, `v0.7.0` out on 8 Nov; the file browser (F1–F6), the worker control panel (D-056), AI usage per worker (D-053) and the worker controls (D-057, W-8a–W-8g: #121, #122, #132) merged; the native usage reader (D-058) built, N0–N6 (#124–#131, #133, #134), with its UI (N7) for Gemini or Codex; supervised-run backend mostly built; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -44,8 +44,8 @@ flowchart LR
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#178 merged"]
-        ci["Next release tag (v0.7.0), so workers<br/>get C2 context slot + W-8;<br/>production's own<br/>Postgres (D-054); CI token"]
+        prs["#105–#183 merged; no open PRs"]
+        ci["v0.7.0 out (8 Nov): workers get C2,<br/>W-8 and the plain shell; update<br/>workers; production's own<br/>Postgres (D-054); CI token"]
         prs --> ci
     end
 
@@ -300,10 +300,10 @@ Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/conte
 | 2–4 | ✅ VPS CI with its signing key (#110), branch protection on `ro-ci`, automatic deploys of `main`, releases v0.4.0 (29 Oct) and v0.5.0 (30 Oct) | Owner, then Claude Code |
 | 4a | ✅ P8: agent tabs and the project picker (#101, 27 Oct); D-051 `start_request_id` (#106, 29 Oct) | Claude Code (D-037) |
 | 4b | ✅ File browser, read-only (D-047, spec `2026-10-24-file-browser-design.md`): F1–F4 (#98, #100, #102, #105), F5 Explorer (#109), F6 docs (#119) | Claude Code |
-| 4b′ | Worker control from the dashboard: ✅ Check for update and Update now (D-056, #118); ✅ AI usage per worker (D-053, #120); worker controls (D-057): ✅ W-8a–W-8e (#121) and its follow-ups (#122), ✅ W-8f panel and W-8g docs (#132); next a release so workers get them | Claude Code (D-056, D-057) |
-| 4b″ | Native usage reader in `ro-worker` (D-058, amends D-053): ✅ spec (#124, #128), N0 formats and fixtures (#125), N1 Claude Code (#126), N2 Codex and its plan windows (#127), N3 OpenCode (#129), N4 scanner (#130), N5 fields, prices and wiring (#131, #133), N6 e2e, installer and docs (#134); a release so workers get it. CodeBurn stays optional, for Claude Code's plan windows only. N7, its UI: Gemini or Codex | Claude Code; N7 Gemini or Codex |
-| 4c | Home agent v1: the owner's agent in the projects root with Run Control tools (D-046): ✅ H0 spike (#136), H1 protocol (#137), H2 worker: the Home slot (#139) and its tools (#140), H3 control plane (#141), H4 API (#142), H5 browser (#143), H6 end-to-end (#144), H7 docs (#145); next a release so workers get it. Linux only for now | Claude Code (H5 under D-037) |
-| 4d | Context slot (D-069, spec `2026-11-03-context-slot-design.md`): ✅ C1 protocol, ✅ C2 worker (#165), ✅ C3 control plane and API, ✅ C4 nginx (#174), ✅ C5 e2e (#176, #177), ✅ C6 browser Context section (#175), ✅ C7 clipboard paste and terminal drag-and-drop (#178), ✅ C8 docs and real PDF trials, follow-ups #180–#182; next v0.7.0 release so workers get it | Claude Code |
+| 4b′ | Worker control from the dashboard: ✅ Check for update and Update now (D-056, #118); ✅ AI usage per worker (D-053, #120); worker controls (D-057): ✅ W-8a–W-8e (#121) and its follow-ups (#122), ✅ W-8f panel and W-8g docs (#132); v0.7.0 out (8 Nov), so update workers | Claude Code (D-056, D-057) |
+| 4b″ | Native usage reader in `ro-worker` (D-058, amends D-053): ✅ spec (#124, #128), N0 formats and fixtures (#125), N1 Claude Code (#126), N2 Codex and its plan windows (#127), N3 OpenCode (#129), N4 scanner (#130), N5 fields, prices and wiring (#131, #133), N6 e2e, installer and docs (#134); v0.7.0 out (8 Nov), so update workers. CodeBurn stays optional, for Claude Code's plan windows only. N7, its UI: Gemini or Codex | Claude Code; N7 Gemini or Codex |
+| 4c | Home agent v1: the owner's agent in the projects root with Run Control tools (D-046): ✅ H0 spike (#136), H1 protocol (#137), H2 worker: the Home slot (#139) and its tools (#140), H3 control plane (#141), H4 API (#142), H5 browser (#143), H6 end-to-end (#144), H7 docs (#145); v0.7.0 out (8 Nov), so update workers. Linux only for now | Claude Code (H5 under D-037) |
+| 4d | Context slot (D-069, spec `2026-11-03-context-slot-design.md`): ✅ C1 protocol, ✅ C2 worker (#165), ✅ C3 control plane and API, ✅ C4 nginx (#174), ✅ C5 e2e (#176, #177), ✅ C6 browser Context section (#175), ✅ C7 clipboard paste and terminal drag-and-drop (#178), ✅ C8 docs and real PDF trials, follow-ups #180–#182; v0.7.0 out (8 Nov), so update workers | Claude Code |
 | 4e | ✅ Workspace, 8 Nov: Zustand for the agent-tab state (D-074, #183); a plain shell terminal beside the agents, `RO_SHELL=off` to turn it off (D-075, #172); Markdown preview and files in a pane beside the terminal (D-076, #171); the shell reaches workers with v0.7.0 | Claude Code (D-037) |
 | 5 | ✅ Agent environment (A5-4, #96); then the credential boundary (#41-2, F-01; D-049, CB1–CB7) before real-agent runs: CB1 spike done but for its real-`ro-run` repeat; CB2 the run user merged in #146; CB3 the executor merged in #147; CB4 the protocol merged in #148; CB5 merged in #149; the run user's backstop fix merged in #150; CB6 (production services under their own users) merged in #152, applied by the owner 3 Nov; CB7 (docs) on `main` | Claude Code |
 | 6 | ✅ Reconnect and backoff (A4, F-22): A4a refused hellos retried (#153), A4b the execution bridge (#154), merged 2 Nov | Claude Code |
