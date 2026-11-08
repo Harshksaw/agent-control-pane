@@ -84,6 +84,9 @@ type Config struct {
 	// the worker builds the executor at start and lists managed_runs in
 	// its hello. Off, the default, it builds nothing and runs no probe.
 	ManagedRuns bool
+	// Shell allows plain-shell terminals (D-075): on unless RO_SHELL=off. The
+	// dashboard is offered "shell" on a worker that reports it.
+	Shell bool
 	// ExecutionsDir holds each execution's worktree and agent config
 	// directory (RO_EXECUTIONS_DIR; default $XDG_DATA_HOME, else
 	// ~/.local/share, /remote-orchestrator/executions). It must not overlap
@@ -158,6 +161,7 @@ func LoadConfig(e *config.Env) (Config, error) {
 		RunsDir:         e.String("RO_RUNS_DIR", files.DefaultRunsDir),
 		MaxTerminals:    e.Int("RO_MAX_TERMINALS", 4),
 		ManagedRuns:     e.String("RO_MANAGED_RUNS", "off") == "on",
+		Shell:           e.String("RO_SHELL", "on") != "off",
 		ExecutionsDir:   e.String("RO_EXECUTIONS_DIR", ""),
 	}
 	// Only supervised runs use it: a worker with them off starts whatever
@@ -179,6 +183,9 @@ func LoadConfig(e *config.Env) (Config, error) {
 		HistoryLimit: e.Int("RO_TMUX_HISTORY_LIMIT", 50000),
 	}
 	c.Session.SnapshotLines = e.Int("RO_SNAPSHOT_LINES", c.Session.HistoryLimit)
+	if c.Session.Agent == agents.Shell && !c.Shell {
+		return c, errors.New("RO_AGENT=shell conflicts with RO_SHELL=off")
+	}
 	if c.MaxTerminals < 1 || c.MaxTerminals > MaxTerminalsLimit {
 		return c, fmt.Errorf("RO_MAX_TERMINALS is %d; it must be between 1 and %d", c.MaxTerminals, MaxTerminalsLimit)
 	}
@@ -256,7 +263,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	env := slots.Slot{Agent: cfg.Session.Agent, Dir: cfg.Session.WorkspaceDir}
 	mcfg := session.ManagerConfig{
 		Main: cfg.Session, EnvMain: env, StateDir: cfg.StateDir,
-		Max: cfg.MaxTerminals, LookPath: cfg.lookPath(),
+		Max: cfg.MaxTerminals, LookPath: cfg.lookPath(), Shell: cfg.Shell,
 	}
 	if newBackend == nil {
 		if cfg.Session.WorkspaceDir != "" {
@@ -363,7 +370,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 		DisplayName:               cfg.DisplayName,
 		InstanceId:                instanceID,
 		Capabilities: &workerv1.WorkerCapabilities{
-			Agents: reportedAgents(cfg.lookPath(), mcfg.Main.Agent),
+			Agents: reportedAgents(cfg.lookPath(), mcfg.Main.Agent, cfg.Shell),
 			Features: helloFeatures(can{
 				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
@@ -429,7 +436,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	connCfg.Usage = usage.NewHook(usage.NewReader(usage.Config{
 		Mode:     mode,
 		Version:  cfg.Version,
-		Agents:   func() []string { return reportedAgents(cfg.lookPath(), mcfg.Main.Agent) },
+		Agents:   func() []string { return reportedAgents(cfg.lookPath(), mcfg.Main.Agent, cfg.Shell) },
 		Off:      cfg.UsageOff,
 		QuotaOff: cfg.UsageQuotaOff,
 		Log:      log,
@@ -615,7 +622,10 @@ func decideMain(ctx context.Context, cfg Config, roots *projects.Roots, log *slo
 	if roots != nil {
 		resolve = roots.Resolve
 	}
-	known := func(agent string) bool { _, err := agents.Get(agent); return err == nil }
+	known := func(agent string) bool {
+		_, err := agents.Get(agent)
+		return err == nil && (agent != agents.Shell || cfg.Shell)
+	}
 	d := slots.DecideMain(ctx, pty.Tmux{Session: sc.TmuxSession}, cfg.StateDir,
 		slots.Slot{Agent: sc.Agent, Dir: sc.WorkspaceDir}, known, resolve)
 	attrs := []any{slog.String("source", string(d.Source)), slog.String("agent_type", d.Agent), slog.String("workspace_dir", d.Dir)}
@@ -662,9 +672,13 @@ func projectsDir(dir, workspace string) string {
 }
 
 // reportedAgents is capabilities.agents: the adapters whose program is on
-// PATH, and the running one even if it is not, since it runs.
-func reportedAgents(lookPath func(string) (string, error), running string) []string {
+// PATH, "shell" unless RO_SHELL=off, and the running one even if it is not,
+// since it runs.
+func reportedAgents(lookPath func(string) (string, error), running string, shell bool) []string {
 	list := agents.Installed(lookPath)
+	if shell {
+		list = append(list, agents.Shell)
+	}
 	if !slices.Contains(list, running) {
 		list = append(list, running)
 		slices.Sort(list)
