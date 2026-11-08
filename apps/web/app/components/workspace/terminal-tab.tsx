@@ -169,11 +169,13 @@ export function TerminalTab({
   // shows; aria-disabled, not disabled, so the focus stays on them.
   const askedId = askSensitive?.id ?? null;
   const [settledId, setSettledId] = useState<number | null>(null);
+  // A key pressed before it settles starts the settle again (below).
+  const [settleRound, setSettleRound] = useState(0);
   useEffect(() => {
     if (askedId === null) return;
     const t = setTimeout(() => setSettledId(askedId), SETTLE_MS);
     return () => clearTimeout(t);
-  }, [askedId]);
+  }, [askedId, settleRound]);
   const settled = askedId !== null && settledId === askedId;
   // Each new file is asked with the focus on Don't add, the safe answer, so a
   // key pressed for the last file cannot add this one.
@@ -183,6 +185,28 @@ export function TerminalTab({
     const t = setTimeout(() => declineRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [askedId]);
+  // The worker can ask while the owner types in the terminal. Keys that
+  // arrive before the dialog settles were meant for the prompt: each starts
+  // the settle again, so it counts from the last key, and Tab cannot carry
+  // the focus to Add anyway, where a later Space would answer yes. Heard on
+  // the document, not the dialog: a click outside moves the focus to the
+  // page, and the key then puts it back on Don't add.
+  const sensitiveRef = useRef<HTMLDivElement>(null);
+  const unsettled = askedId !== null && !settled;
+  useEffect(() => {
+    if (!unsettled) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      setSettleRound((r) => r + 1);
+      const inside = sensitiveRef.current?.contains(document.activeElement) ?? false;
+      if (!inside || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (!inside) declineRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [unsettled]);
   const answerSensitive = (yes: boolean) => {
     if (!askSensitive || !settled) return;
     context.confirm(askSensitive.id, yes);
@@ -548,6 +572,7 @@ export function TerminalTab({
         onOpenChange={(open) => !open && askSensitive && context.confirm(askSensitive.id, false)}
       >
         <DialogContent
+          ref={sensitiveRef}
           data-testid="context-sensitive-dialog"
           hideCloseButton
           {...keepFocus}

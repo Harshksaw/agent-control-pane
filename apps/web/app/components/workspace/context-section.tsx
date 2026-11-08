@@ -400,6 +400,9 @@ export function ContextStrip({
           <button
             type="button"
             aria-label="Dismiss"
+            // It goes away when pressed; focused, it would leave the focus on
+            // the page rather than where it was.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => setShownSeq(null)}
             className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
           >
@@ -467,6 +470,8 @@ export function UploadRow({
           <button
             type="button"
             data-testid="context-upload-cancel"
+            // Like Dismiss: it goes away when pressed, so a press keeps the focus.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => slot.cancel(u.id)}
             className="shrink-0 font-semibold text-zinc-600 underline hover:no-underline dark:text-zinc-300"
           >
@@ -478,6 +483,7 @@ export function UploadRow({
             type="button"
             data-testid="context-upload-dismiss"
             aria-label="Dismiss"
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => slot.dismiss(u.id)}
             className="shrink-0 rounded p-0.5 opacity-70 hover:opacity-100"
           >
