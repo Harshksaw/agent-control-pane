@@ -19,6 +19,13 @@ func TestEveryAdapterCanRunAsTheHomeAgent(t *testing.T) {
 	for _, name := range Names() {
 		a, _ := Get(name)
 		l, ok := a.(HomeLauncher)
+		if name == Shell {
+			// A plain shell has no tools to give Run Control's Home agent.
+			if ok {
+				t.Fatal("shell must not run as the Home agent")
+			}
+			continue
+		}
 		if !ok {
 			t.Fatalf("%s has no Home command (H0 confirmed all three)", name)
 		}

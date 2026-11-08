@@ -63,7 +63,7 @@ func buildHarness(t *testing.T, max int, adopt []pty.SessionInfo, mainDir string
 
 // buildHarnessWith is buildHarness with the sessions to adopt made from the
 // harness, so they can name its folders. Nil adopts none.
-func buildHarnessWith(t *testing.T, max int, adopt func(*harness) []pty.SessionInfo, mainDir string) *harness {
+func buildHarnessWith(t *testing.T, max int, adopt func(*harness) []pty.SessionInfo, mainDir string, tweak ...func(*session.ManagerConfig)) *harness {
 	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -115,6 +115,9 @@ func buildHarnessWith(t *testing.T, max int, adopt func(*harness) []pty.SessionI
 	if adopt != nil {
 		list := adopt(h)
 		cfg.List = func(context.Context) ([]pty.SessionInfo, error) { return list, nil }
+	}
+	for _, f := range tweak {
+		f(&cfg)
 	}
 	h.m = session.NewManager(cfg, quietLog())
 	if err := h.m.Start(context.Background()); err != nil {
@@ -348,6 +351,44 @@ func TestManagerRefusesUnknownAndMissingAgentsAndEnforcesTheLimit(t *testing.T) 
 	h.start(&workerv1.SessionStart{RequestId: "treq_4", AgentType: "codex", Directory: h.dir("web")})
 	if r := h.refusal(); r.GetReason() != workerv1.SessionCommandRefused_REASON_LIMIT {
 		t.Fatalf("third agent with a limit of two: %v", r)
+	}
+}
+
+// A worker can turn the plain shell off (RO_SHELL=off, D-075): then a start
+// for it is refused and a surviving shell tmux session is not adopted; allowed,
+// it starts like any agent.
+func TestManagerShellCanBeTurnedOff(t *testing.T) {
+	h := newHarness(t, 3, nil)
+	h.connectMain()
+	h.start(&workerv1.SessionStart{RequestId: "treq_1", AgentType: "shell", Directory: h.dir("api")})
+	r := h.refusal()
+	if r.GetReason() != workerv1.SessionCommandRefused_REASON_UNKNOWN_AGENT || !strings.Contains(r.GetDetail(), "RO_SHELL=off") {
+		t.Fatalf("shell with RO_SHELL=off: %v", r)
+	}
+
+	on := func(c *session.ManagerConfig) { c.Shell = true }
+	h = buildHarnessWith(t, 3, nil, "main", on)
+	h.connectMain()
+	h.startExtra("treq_2", "shell", h.dir("api"), "tsess_sh")
+
+	adopt := func(h *harness) []pty.SessionInfo {
+		return []pty.SessionInfo{{Name: "ro-abcd", Options: map[string]string{slots.OptionAgent: "shell", slots.OptionDir: h.dir("api")}}}
+	}
+	h = buildHarnessWith(t, 3, adopt, "main")
+	h.connectMain()
+	if len(h.backends["ro-abcd"]) != 0 {
+		t.Fatalf("a shell session was adopted with RO_SHELL=off")
+	}
+	h = buildHarnessWith(t, 3, adopt, "main", on)
+	h.connect(parallel)
+	// The main slot and the adopted shell are announced in no set order.
+	var names []string
+	for range 2 {
+		names = append(names, h.announce().GetTmuxName())
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, []string{"ro-abcd", "ro-main"}) || len(h.backends["ro-abcd"]) != 1 {
+		t.Fatalf("a shell session was not adopted when allowed: announced %v, backends %v", names, h.backends)
 	}
 }
 

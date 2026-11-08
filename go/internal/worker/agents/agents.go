@@ -26,6 +26,7 @@ var registry = map[string]Adapter{
 	claudeCode{}.Name(): claudeCode{},
 	codex{}.Name():      codex{},
 	openCode{}.Name():   openCode{},
+	Shell:               shell{},
 }
 
 // Get returns the adapter registered under name.
@@ -37,7 +38,7 @@ func Get(name string) (Adapter, error) {
 	return a, nil
 }
 
-// Names lists every registered adapter, sorted, for worker capabilities.
+// Names lists every registered adapter, sorted.
 func Names() []string {
 	return slices.Sorted(maps.Keys(registry))
 }
@@ -48,6 +49,10 @@ func Names() []string {
 func Installed(lookPath func(string) (string, error)) []string {
 	var out []string
 	for _, name := range Names() {
+		if name == Shell {
+			// Reported by the worker unless RO_SHELL=off, not found by looking.
+			continue
+		}
 		prog, _ := registry[name].AgentCommand()
 		if _, err := lookPath(prog); err == nil {
 			out = append(out, name)

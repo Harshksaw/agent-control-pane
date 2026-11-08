@@ -168,6 +168,14 @@ function StartForm({
                   />
                   <span className="min-w-0">
                     <span className="block text-sm font-medium">{a.label}</span>
+                    {a.type === "shell" && (
+                      <span
+                        data-testid="agent-option-shell-note"
+                        className="block text-[11px] leading-snug text-zinc-500 dark:text-zinc-400"
+                      >
+                        A plain terminal as this machine&apos;s user, for installs and quick fixes.
+                      </span>
+                    )}
                     {!a.installed && (
                       <span className="block text-[11px] leading-snug">
                         Not installed on this machine.{" "}

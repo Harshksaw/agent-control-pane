@@ -2023,6 +2023,43 @@ or risking live upload/terminal resources.
 justification, and migrating terminal/upload/live-resource handles for
 consistency.
 
+## D-075 · 2026-11-06 · A plain shell terminal, always available, with an off switch per machine
+
+**Decision:**
+- **`shell` is a terminal type like `claude-code` and `codex`.** It is a
+  `TerminalSession` whose `agent_type` is `shell`; the worker runs the login
+  shell (`$SHELL -l`, else bash, else sh) of the user it runs as, in a folder
+  chosen as for any agent. It uses the same tmux, PTY and WebSocket path and
+  nothing new on the wire or in the data model.
+- **The owner chooses in the dashboard, per terminal:** an agent, or a plain
+  shell. Every worker reports `shell` in `capabilities.agents` unless it is
+  started with `RO_SHELL=off`, which also makes it refuse a start, not adopt a
+  surviving shell tmux session, and fail `RO_AGENT=shell`. The switch is only
+  on the machine, for a machine where the dashboard should not give a shell
+  (a shared one, say). It is not a gate on the owner's own machines.
+- **Privilege is the machine's.** There is no root shell and no sudo helper.
+  `sudo` runs in the terminal and asks its own password there, or does not
+  ask where sudoers says so. Nothing stores, forwards or caches the password.
+  The dashboard never launches anything as root.
+- **Never a Home agent, never a supervised run.** `shell` implements neither
+  `HomeLauncher` nor `ACPAdapter`, so both refuse it. Supervised runs'
+  isolation (`ro-run`, D-049) is unaffected: a shell is the worker's user,
+  and is not started in a run's clone.
+- **Audit stays as D-047/the hard rules say:** terminal input bytes are not
+  persisted, only their count. For a shell this means no record of what was
+  typed. That is accepted for a single-owner tool. A command log, if wanted,
+  is a separate decision.
+
+**Why:** installing a tool, checking a path or fixing a machine meant leaving
+the dashboard for ssh, even though the worker already runs a PTY there. An
+agent such as Claude Code can already run commands on the machine, so a shell
+the owner drives directly adds control, not a new kind of reach. (Considered
+and dropped: an off-by-default `RO_SHELL=on` opt-in.)
+
+**Rules out (for now):** a root shell started by the control plane; stored
+sudo passwords or a "run this as root" button; recording shell input; a shell
+inside a run's worktree.
+
 ## D-076 · 2026-11-05 · Markdown files render, and files open in a pane beside the terminal (amends D-047)
 
 **Decision:**

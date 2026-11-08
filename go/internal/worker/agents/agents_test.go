@@ -52,8 +52,8 @@ func TestOpenCodeIsTerminalOnly(t *testing.T) {
 
 // Worker capabilities list every adapter, sorted.
 func TestNamesListsEveryAgent(t *testing.T) {
-	if got := agents.Names(); !slices.Equal(got, []string{"claude-code", "codex", "opencode"}) {
-		t.Fatalf("Names() = %v, want [claude-code codex opencode]", got)
+	if got := agents.Names(); !slices.Equal(got, []string{"claude-code", "codex", "opencode", "shell"}) {
+		t.Fatalf("Names() = %v, want [claude-code codex opencode shell]", got)
 	}
 }
 
