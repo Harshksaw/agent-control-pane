@@ -19,6 +19,7 @@ import {
   slotFiles,
   slotPath,
   slotUsage,
+  storedAs,
   uploadProblemText,
 } from "../context-slot";
 import { uploadContextFile } from "../context-upload";
@@ -185,7 +186,7 @@ export function useContextSlot(workerId: string): ContextSlot {
         // The control plane is unreachable too: the dropped sentence stands.
       }
       const slot = await listed;
-      if (code === "network" && slot && !slot.files.some((f) => f.name === u.file.name)) {
+      if (code === "network" && slot && !slot.files.some((f) => storedAs(f.name, u.file.name))) {
         // A fresh part file is this upload's own (the worker takes one at a
         // time), so its bytes are not counted twice; and a file already listed
         // may be this one, stored with its answer lost. Otherwise, a file
@@ -303,15 +304,13 @@ export function useContextSlot(workerId: string): ContextSlot {
         u.folder === folder &&
         (u.state === "queued" || u.state === "uploading" || u.state === "confirm"),
     );
-    // A part file listed while its upload is in flight is counted in full as
-    // pending already.
-    const inFlight = pending.some((u) => u.state === "uploading");
+    // A fresh part file is an upload in flight, counted in full as pending
+    // already, or one cut short that the worker is about to delete: the
+    // listing may be from before it went. Either way it is not counted here;
+    // the worker counts its own and refuses cleanly.
     const usage: SlotUsage = {
       count: known.count + pending.length,
-      bytes:
-        known.bytes -
-        (inFlight ? known.partBytes : 0) +
-        pending.reduce((sum, u) => sum + u.size, 0),
+      bytes: known.bytes - known.partBytes + pending.reduce((sum, u) => sum + u.size, 0),
       partBytes: 0,
     };
     const added: Upload[] = [];
