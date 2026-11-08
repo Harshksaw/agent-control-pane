@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { use, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TerminalRequest, TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import {
   Button,
@@ -18,16 +18,10 @@ import { api } from "@/lib/api";
 import { agentActivity } from "@/lib/agent-activity";
 import {
   type AgentTab,
-  agentTabsReducer,
   buildAgentTabs,
-  byHomeKey,
-  dismissedKey,
   homeEndRequests,
-  initialAgentTabs,
-  readDismissed,
   requestsForActivity,
   requestsInView,
-  writeDismissed,
 } from "@/lib/agent-tabs";
 import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import { type Account, getMe } from "@/lib/auth";
@@ -47,6 +41,10 @@ import {
 import { AppShell } from "../../components/app-shell";
 import { RenameWorkerDialog } from "../../components/rename-worker-dialog";
 import { ActivityTab } from "../../components/workspace/activity-tab";
+import {
+  AgentTabsStoreProvider,
+  useAgentTabsStore,
+} from "../../components/workspace/agent-tabs-store-provider";
 import { tabLabel } from "../../components/workspace/agent-tab-strip";
 import { DetailsTab } from "../../components/workspace/details-tab";
 import { FocusBar } from "../../components/workspace/focus-bar";
@@ -64,15 +62,6 @@ const railDefault = () => railOpenByDefault(window.innerWidth);
 const explorerDefault = () => true;
 const WIDE_QUERY = `(min-width: ${EXPLORER_PANEL_MIN_WIDTH_PX}px)`;
 
-/** localStorage, or null on the server and where the browser blocks it. */
-function localStore(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
 /** After a command, look again sooner than the 5 s poll: a start takes about a second. */
 const FOLLOW_UP_MS = [800, 2500];
 
@@ -84,9 +73,17 @@ function focusTerminal() {
 }
 
 export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: string }> }) {
+  const { id: workerId } = use(params);
+  return (
+    <AgentTabsStoreProvider workerId={workerId}>
+      <WorkerWorkspace workerId={workerId} />
+    </AgentTabsStoreProvider>
+  );
+}
+
+function WorkerWorkspace({ workerId }: { workerId: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { id: workerId } = use(params);
 
   const [account, setAccount] = useState<Account | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
@@ -98,17 +95,8 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
   // The agent tabs (D-035): which is selected and what each waits for. A
   // refusal dismissed here stays dismissed in this browser after a reload,
   // and so does what the Home agent opened (D-046), for its "by Home".
-  const [tabsState, dispatch] = useReducer(agentTabsReducer, workerId, (id) => ({
-    ...initialAgentTabs,
-    dismissed: readDismissed(localStore(), dismissedKey(id)),
-    byHome: readDismissed(localStore(), byHomeKey(id)),
-  }));
-  useEffect(() => {
-    writeDismissed(localStore(), dismissedKey(workerId), tabsState.dismissed);
-  }, [workerId, tabsState.dismissed]);
-  useEffect(() => {
-    writeDismissed(localStore(), byHomeKey(workerId), tabsState.byHome);
-  }, [workerId, tabsState.byHome]);
+  const tabsState = useAgentTabsStore((state) => state.tabs);
+  const dispatch = useAgentTabsStore((state) => state.dispatch);
   // The Home agent's end requests answered here, hidden before the next poll drops them.
   const [answered, setAnswered] = useState<string[]>([]);
   // The last status frame of each session the terminal has shown, by id, so
@@ -245,7 +233,7 @@ export default function WorkerWorkspacePage({ params }: { params: Promise<{ id: 
     } finally {
       setLoading(false);
     }
-  }, [workerId]);
+  }, [dispatch, workerId]);
 
   // 5 s visible polling (§5.1)
   useEffect(() => {

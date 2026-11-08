@@ -890,8 +890,69 @@ def check_desktop(browser):
     return third
 
 
+def check_worker_navigation(browser):
+    print("  12. Client-side navigation resets the agent-tab scope...")
+    ctx = browser.new_context(
+        viewport={"width": 1280, "height": 800},
+        extra_http_headers={"Cookie": "ro_session=valid_session"},
+    )
+    page = ctx.new_page()
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on(
+        "console",
+        lambda message: errors.append(message.text)
+        if message.type == "error" and "hydration" in message.text.lower()
+        else None,
+    )
+    page.goto(f"{BASE}/workers/worker_tabs")
+    page.wait_for_selector("[data-testid=agent-panel][data-state=live] .xterm", timeout=POLL)
+    tab(page, "blog").wait_for()
+    expected_tabs = page.locator("[data-testid=agent-tab]").count()
+    page.evaluate("window.__zustandNavigationMarker = 'same-document'")
+    tab(page, "blog").click()
+    assert selected_key(page) != "ro-main"
+
+    page.click("[data-testid=worker-switcher-button]")
+    page.locator("a[href='/workers/worker_old']").click()
+    page.wait_for_url(f"{BASE}/workers/worker_old")
+    page.wait_for_function("document.querySelectorAll('[data-testid=agent-tab]').length === 1", timeout=POLL)
+    assert selected_key(page) == "ro-main"
+    assert page.evaluate("window.__zustandNavigationMarker") == "same-document"
+
+    page.click("[data-testid=worker-switcher-button]")
+    page.locator("a[href='/workers/worker_tabs']").click()
+    page.wait_for_url(f"{BASE}/workers/worker_tabs")
+    page.wait_for_function(
+        f"document.querySelectorAll('[data-testid=agent-tab]').length === {expected_tabs}", timeout=POLL
+    )
+    assert selected_key(page) == "ro-main", "the other worker's selection did not survive the scope reset"
+    assert page.evaluate("window.__zustandNavigationMarker") == "same-document"
+
+    # Leaving the workspace unmounts its provider. Returning through client
+    # navigation must not resurrect the previous in-memory selection.
+    tab(page, "blog").click()
+    assert selected_key(page) != "ro-main"
+    page.click("[data-testid=worker-switcher-button]")
+    page.get_by_role("link", name="Fleet Overview").click()
+    page.wait_for_url(f"{BASE}/")
+    page.click("[data-testid=worker-switcher-button]")
+    # The fleet grid's card also links here; the switcher's entry is the one
+    # whose accessible name is the worker and its platform.
+    page.get_by_role("link", name="build-box linux/arm64").click()
+    page.wait_for_url(f"{BASE}/workers/worker_tabs")
+    page.wait_for_function(
+        f"document.querySelectorAll('[data-testid=agent-tab]').length === {expected_tabs}", timeout=POLL
+    )
+    assert selected_key(page) == "ro-main", "unmount did not reset the workspace's in-memory scope"
+    assert page.evaluate("window.__zustandNavigationMarker") == "same-document"
+    assert not errors, errors
+    print("  ✓ Worker links and unmount stay client-side; selection and hydration stay isolated")
+    ctx.close()
+
+
 def check_not_supported(browser):
-    print("  12. A worker without parallel_terminals...")
+    print("  13. A worker without parallel_terminals...")
     ctx = browser.new_context(
         viewport={"width": 1280, "height": 800},
         extra_http_headers={"Cookie": "ro_session=valid_session"},
@@ -907,7 +968,7 @@ def check_not_supported(browser):
 
 
 def check_narrow(browser):
-    print("  13. Three tabs at 390 px, with no horizontal scroll...")
+    print("  14. Three tabs at 390 px, with no horizontal scroll...")
     ctx = browser.new_context(
         viewport={"width": 390, "height": 844},
         extra_http_headers={"Cookie": "ro_session=valid_session"},
@@ -987,6 +1048,7 @@ def main():
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             check_desktop(browser)
+            check_worker_navigation(browser)
             check_not_supported(browser)
             check_narrow(browser)
             browser.close()
