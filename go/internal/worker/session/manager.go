@@ -61,7 +61,7 @@ type ManagerConfig struct {
 	Roots *projects.Roots
 	// LookPath finds an agent's program: exec.LookPath in production.
 	LookPath func(string) (string, error)
-	// Shell allows the plain-shell terminal type (D-073; RO_SHELL=off turns
+	// Shell allows the plain-shell terminal type (D-075; RO_SHELL=off turns
 	// it off). Off, a start asking for it is refused and a surviving shell
 	// tmux session is not adopted.
 	Shell bool

@@ -24,7 +24,7 @@ func TestInstalledListsOnlyProgramsFound(t *testing.T) {
 	}
 }
 
-// The shell is allowed per worker (on unless RO_SHELL=off, D-073): it is
+// The shell is allowed per worker (on unless RO_SHELL=off, D-075): it is
 // registered, so a session can be started with it, but looking at PATH never
 // lists it.
 func TestShellIsRegisteredButNeverInstalled(t *testing.T) {

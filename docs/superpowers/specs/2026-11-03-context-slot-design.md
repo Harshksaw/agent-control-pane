@@ -209,7 +209,8 @@ itself:
 
 - `Roots.ResolvePath(directory)` must resolve to a folder inside the projects
   root or the workspace, and not at or under `RO_RUNS_DIR` (a run's clone
-  belongs to the run; D-049).
+  belongs to the run; D-049), `RO_EXECUTIONS_DIR` or the worker's state
+  directory, nor inside `.git` or a slot.
 - The folder is opened with `os.OpenRoot`, and everything below goes through
   that handle, so nothing can walk out of the project.
 - `.ro-context` is created `0700` if missing. If it exists and `Lstat` says it is
@@ -220,7 +221,8 @@ itself:
 **Cleaning the name.** The browser's name is never trusted:
 
 - Keep the base name only, so `../../x` becomes `x`.
-- Keep Unicode letters and digits, plus `.`, `_`, `-` and space. Anything else
+- Keep Unicode letters, digits and their combining marks (Hindi needs them, and
+  they run no command), plus `.`, `_`, `-` and space. Anything else
   becomes `_`. So `$(rm -rf ~).pdf` and a right-to-left override both come out
   harmless, which matters because the name gets pasted into a terminal.
 - Trim leading dots and spaces, so a name cannot hide, or become `.gitignore`,
@@ -333,6 +335,22 @@ browser must say something useful when it does. Installs that don't use this
 nginx file go through Next's rewrite instead; task C4 tests a large upload through
 it, since that hasn't been checked.
 
+**What C4 found (6 Nov).** Through this nginx site (`TestUploadThroughNginx`,
+which runs `ro.conf` itself), over HTTP/2 and HTTP/1.1: a 50 MiB file arrives with
+its hash; a refusal of a 50 MiB body sent before any of it is read (`slot_full`,
+`too_large`) arrives as the control plane's answer, 44 of 44; past 51 MiB nginx
+answers its own 413; every other route still answers 2 MiB with 413. **Next's
+rewrite needed a fix:** Next copies each proxied request body and passes on only
+the first 10 MB (`experimental.proxyClientMaxBodySize`), so a larger upload
+reached the control plane short and ended in its 30 s `worker_timeout`.
+`next.config.ts` now sets it to `51mb`. Next holds that copy in memory, so an
+install without this nginx site holds up to 51 MiB per upload in the dashboard;
+production never routes `/api/` through Next. With it (`TestUploadThroughTheWebProxy`,
+under `next start` and `next dev`), a 50 MiB file arrives with its hash, 16 of 16.
+**A refusal through Next's rewrite sometimes arrives as a connection reset**: 6 of
+32, under both 409 and 413, because Next closes the socket while the body is still
+coming. The browser sees a network error, as §4.6 feared.
+
 ### 4.6 Browser
 
 **A Context section** at the top of the Explorer panel, for the active tab's
@@ -359,10 +377,13 @@ folder. On a phone the same section is in the Files drawer.
   them `pasted-<time>.png`. Its own task, C7, since it touches the terminal.
 
 **Insert** puts the path in the terminal through `term.paste()`, **with no
-Enter**: `.ro-context/spec.pdf`, in double quotes if the name has a space. The
-owner writes the rest of the prompt and sends it. It uses the same path as a
-paste, so only its byte count is recorded. After an upload the row is highlighted
-and Insert has focus, so the common case is two keys.
+Enter**: `.ro-context/spec.pdf`, in single quotes if the name holds anything but
+letters, digits, `.`, `_`, `-` (inside single quotes a shell expands nothing, not even
+an interactive shell's `!`). The owner writes the rest of the prompt and sends it. It
+uses the same path as a paste, so only its byte count is recorded. After an upload the
+row is highlighted for a few seconds. **Nothing moves the focus to Insert** (D-073): the
+owner presses it on purpose, with a click or by Tab. A key held on Insert, or a double
+click, presses it once.
 
 The file browser's spec (§5) put inserting a path out of scope, saying "nothing
 types into an agent". This changes that for an explicit click only. Nothing is
@@ -380,6 +401,11 @@ A refusal sent before a large body is read (`slot_full`, `busy`) may reach
 `XMLHttpRequest` as a network error rather than a status, depending on the Go
 server, nginx and Next's rewrite. So the browser checks the size and the slot's total
 from its list first, and C4 tests a refused 50 MiB upload through each path.
+**C4's answer:** nginx passes the refusal on; Next's rewrite sometimes resets the
+connection (§4.5). So C6 also checks the sensitive-name list before sending, and
+treats a network error during an upload as "refused or cut off": it refreshes the
+worker and the slot's list, says what it can tell from them (offline, not
+supported, slot full), and otherwise that the connection dropped, with Retry.
 
 The Home tab shows no section in v1: its folder is the projects root, not a
 project.
@@ -387,13 +413,40 @@ project.
 The upload uses `XMLHttpRequest`, since `fetch` reports no upload progress. It sends
 the `File` directly, so a 50 MiB file isn't read into page memory first.
 
+**As built (C6, 6 Nov).** `apps/web/lib/context-slot.ts` (the checks and words),
+`lib/hooks/use-context-slot.ts` (the page's state: lists by folder, one upload at a
+time, kept while the owner looks at other tabs) and
+`app/components/workspace/context-section.tsx`. Where it goes beyond the sketch:
+- The sensitive question and Delete's confirmation are dialogs, so a file dropped on
+  the terminal with the Explorer hidden is asked about too. The browser checks the
+  worker's sensitive list itself before sending; the worker's own answer still asks.
+- With the Explorer hidden, a strip over the terminal shows the upload in progress,
+  a failure, and "Added … to the context" with its Insert (a click; nothing focuses it).
+- Insert from the phone's drawer closes the drawer, then pastes. A control character
+  in a name becomes `_` in what Insert types, so it can never act as Enter. After a
+  paste the terminal drops the held key's auto-repeat until a fresh key.
+- The sensitive question shows one file after another in place; its buttons look
+  disabled and ignore clicks for 400 ms after a new file shows (`aria-disabled`, so the
+  focus stays on them), and held keys, Escape and outside clicks, so a double click
+  answers for one file. A key pressed before then starts the 400 ms again, and Tab
+  is held, so keys typed for the terminal as the worker asks cannot reach Add anyway.
+  Each new file moves the focus to Don't add and is announced
+  (`aria-live`). It has no X. It and Delete's dialog give the focus back to what held it when they opened;
+  back to the terminal, the closing key's auto-repeat is dropped.
+- The caps are counted as the worker's `checkRoom` counts them (every entry but
+  `.gitignore` and `.upload-*.part`, and every file's bytes); only `.upload-*.part` is
+  hidden. A 201 that cannot be read, a proxy's 502/503/504 and a timeout say the file
+  may be there and offer no retry. A file dropped where nothing takes it is refused
+  rather than opened in place of the page.
+- Sizes are said in MiB, as the rest of the file browser says them.
+
 ### 4.7 Failure cases
 
 | Case | Result |
 |---|---|
 | The connection drops mid-upload | Upload fails, the part file is deleted, the browser offers Retry from the start. No resume in v1 |
 | The worker is killed mid-upload | The part file stays, hidden from the list; swept on a later upload |
-| A keystroke during a 50 MiB upload | Waits behind at most 128 KiB (C5 measures this) |
+| A keystroke during a 50 MiB upload | Waits behind at most 128 KiB. C5 measured, on loopback under `-race` with the agent printing: median 4 to 12 ms, worst tens of ms (up to 439 ms on a loaded VPS); on a shaped link of about 110 KiB/s, about 1 s, the window's time on that link. Heartbeat acks wait the same. The worker's watchdog counts from the last ack, so delayed acks leave one gap of an interval plus the delay, and the worker drops once the delay passes 2 intervals (20 s in production): a link under about 6 KiB/s drops it during an upload (C5's challenge measured the e2e equivalent near 55 KiB/s with a 1 s interval). The gateway's 5 s frame write timeout is not reached on loopback (the kernel takes the whole window); where the buffers are smaller than the window a write waits up to about window / rate, so such a path can drop the worker below about 25 KiB/s, earlier than the watchdog |
 | Same name twice | `spec.pdf`, then `spec-2.pdf`; nothing overwritten |
 | The agent replaces `.ro-context` with a symlink | `CODE_OUTSIDE_ROOT`; nothing written through it |
 | `git clean -fdx` in the project | The slot is deleted, as any ignored file would be. Said in the docs |
@@ -427,7 +480,7 @@ One PR each, in this order. Builder and challenger as D-037.
 
 - [x] C1 Protocol: the messages in §4.2, the `context_slot` feature; `task generate`;
       `buf breaking` clean; golden fixtures.
-- [ ] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
+- [x] C2 Worker: `internal/worker/contextslot`. Tests under race: `../` and
       `$(...)` names, a planted symlink (slot and `.gitignore`), a folder under
       `RO_RUNS_DIR`, never overwriting, each cap, `ENOSPC`, hash mismatch, a chunk
       gap, past the window, past `size`, the 60 s stall, a closed connection, the
@@ -440,24 +493,31 @@ One PR each, in this order. Builder and challenger as D-037.
       refused, each row of §4.4, feature gating as `updates_test.go` does, a `ConnID`
       change failing the upload, a timeout after commit, and no name in any log or
       event.
-- [ ] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
+- [x] C4 nginx: the location in §4.5 and `infra/deploy` notes. Test a large upload
       through Next's rewrite, as `TestStreamThroughTheWebProxy` does for the stream,
       and a refused 50 MiB upload through nginx and through the rewrite (§4.6).
       The owner applies nginx at deploy, before C6 ships.
-- [ ] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
+- [x] C5 End-to-end (`go/internal/e2e`): a 50 MiB upload through a real worker,
       checked by hash, with keystrokes and heartbeats flowing, an agent printing
       heavily, and keystroke latency recorded; a disconnect mid-upload leaves no part
       file; remove. One pass on a shaped slow link: the gateway's 5 s frame write
       timeout closes the whole connection on an error, and 32 KiB frames have not
       been measured against it.
-- [ ] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
+- [x] C6 Browser: the Context section, the picker, drag and drop, progress, Cancel,
       Insert, Copy path, Delete, every state in §4.6. Playwright with a mocked API at
       1280 and 390 px.
-- [ ] C7 Browser: paste a file or screenshot into the terminal; text paste shown
+- [x] C7 Browser: paste a file or screenshot into the terminal; text paste shown
       unchanged by test.
-- [ ] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
+- [x] C8 Docs: `docs/install.md` "Giving an agent a file" with §6; `state-model.md`'s
       note; the roadmap. Try one real PDF with Claude Code, Codex and OpenCode and
       write down what each did. Only Claude Code's PDF reading is assumed so far.
+
+### 7.1 Real-agent PDF trial (C8)
+
+Tested on 2026-11-07 against `/tmp/pdf-trial/test.pdf` (contains text `Context Slot PDF test 12345`):
+- **Claude Code** (`v2.0.30`): Native document parser directly read the PDF file and extracted `Context Slot PDF test 12345`.
+- **Codex** (`v0.167.0`): Detected that system `pdftotext` and Python PDF libraries were absent; inspected the PDF content stream with `cat test.pdf` and extracted `Context Slot PDF test 12345`.
+- **OpenCode** (`v0.1.0`): Triggered built-in `pdf` skill, verified missing `pdftotext`, probed Python packages, then inspected content stream strings using `strings /tmp/pdf-trial/test.pdf` and extracted `Context Slot PDF test 12345`.
 
 Ships with the next worker release and control-plane deploy.
 

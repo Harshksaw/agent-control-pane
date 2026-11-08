@@ -1,0 +1,42 @@
+# Better Stack heartbeats for production (D-070). Installed by
+# infra/monitoring/betterstack/install.sh; run every minute by
+# ro-heartbeat.timer. It only reads localhost and service states.
+[Unit]
+Description=Remote Orchestrator heartbeats to Better Stack
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Read by systemd as root before the service starts: the tokens stay in a
+# 0600 root file.
+EnvironmentFile=/etc/remote-orchestrator/betterstack.env
+ExecStart=/usr/local/bin/ro-heartbeat check
+# A fixed system user, not DynamicUser: the ro-ci and ro-release checks ask
+# systemd over the system D-Bus, and dbus-daemon drops a dynamic user it
+# cannot resolve (hosts whose nsswitch.conf has no "systemd" module, such as
+# production). install.sh creates the user; it owns nothing and cannot log in.
+User=ro-heartbeat
+Group=ro-heartbeat
+RemoveIPC=true
+TimeoutStartSec=50
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native

@@ -57,6 +57,14 @@ versioned fact about a subject (`subject_kind`, `subject_id`) with a JSON
 payload. Events sit alongside the normal tables as history and audit; they are
 not the source of truth for current state.
 
+### Context files
+
+Context files live in the worker's project folder under `.ro-context/`; they
+are not a control-plane entity and have no database table (D-069). The event
+ledger records `context.file_added` and `context.file_removed` without file
+names, paths, or contents. File bytes pass through the control plane to the
+worker and are not persisted there.
+
 ### TerminalSession
 
 One long-lived interactive agent session on a worker, `tsess_...`. It is named
@@ -70,7 +78,7 @@ enforced by a partial unique index, mirroring WorkerSession.
 The name is deliberately not agent-shaped: a TerminalSession may run Claude
 Code, Codex or a plain shell. Which one is recorded in `agent_type`, the
 adapter name the worker runs (the same value as `RO_AGENT`: `claude-code`,
-`codex`, `shell`; `shell` unless the worker sets `RO_SHELL=off`, D-073), fixed when the row is created. Finding a live session
+`codex`, `shell`; `shell` unless the worker sets `RO_SHELL=off`, D-075), fixed when the row is created. Finding a live session
 whose `agent_type` differs from the worker's configured agent is an error,
 never a silent reuse. Since D-035 a worker
 may hold several live sessions, one per tmux name: `ro-main`, and extra

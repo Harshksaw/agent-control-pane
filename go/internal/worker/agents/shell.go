@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 )
 
-// Shell is the adapter name of a plain shell (D-073): a
+// Shell is the adapter name of a plain shell (D-075): a
 // terminal session that runs the machine user's login shell and no agent. It
 // is on unless the worker sets RO_SHELL=off, and is reported by the worker
 // itself, so it is never part of Installed.

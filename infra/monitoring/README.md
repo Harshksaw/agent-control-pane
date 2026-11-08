@@ -1,5 +1,10 @@
 # Monitoring the production VPS
 
+**From outside the VPS:** Better Stack (D-070) for alerts when the site, a
+job or the machine stops, error reports, traffic, logs and load. Setup in
+[`betterstack/README.md`](betterstack/README.md). The tools below stay as
+the local view.
+
 Two free, self-hosted tools, both reachable only from the server itself
 (D-048). Open them through an SSH tunnel:
 

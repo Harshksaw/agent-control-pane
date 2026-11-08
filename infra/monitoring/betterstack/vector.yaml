@@ -1,0 +1,209 @@
+# Vector on the production VPS ships three streams to Better Stack (D-070):
+#
+#   traffic  nginx's ro_traffic log: route, status, timing, a /24 network.
+#   app      the control plane's JSON log, reduced to an allowlist.
+#   metrics  host CPU, memory, load, disk and network; the control plane's
+#            /metrics (product counts, routes, workers, the pool, Go
+#            runtime); Postgres (connections, cache hits, size, locks).
+#
+# Rendered by install.sh into /etc/vector/vector.yaml: each @@...@@ name is replaced
+# by that variable from /etc/remote-orchestrator/betterstack.env. Vector 0.57 and
+# newer do not interpolate environment variables by default, and the tokens
+# should not sit in a unit's environment anyway.
+#
+# What may leave the machine is an allowlist, not a denylist. A field that
+# is not named below is dropped. Nothing here reads terminal bytes, agent
+# output, file names, folder paths, query strings, cookies or headers.
+
+data_dir: /var/lib/vector
+
+sources:
+  traffic_log:
+    type: file
+    include: [/var/log/nginx/ro-traffic.log]
+    read_from: end
+
+  app_journal:
+    type: journald
+    include_units: [ro-control-plane.service]
+    current_boot_only: false
+
+  host:
+    type: host_metrics
+    scrape_interval_secs: 30
+    collectors: [cpu, disk, filesystem, load, host, memory, network]
+    filesystem:
+      devices:
+        excludes: [binfmt_misc]
+      filesystems:
+        excludes: [tmpfs, devtmpfs, overlay, squashfs, proc, sysfs, cgroup2]
+    network:
+      devices:
+        excludes: ["veth*", "docker*", "br-*", "lo"]
+
+  control_plane:
+    type: prometheus_scrape
+    # RO_METRICS_ADDR in the control plane's env file; loopback only.
+    endpoints: ["http://127.0.0.1:9180/metrics"]
+    scrape_interval_secs: 30
+    scrape_timeout_secs: 10
+
+  postgres:
+    type: postgresql_metrics
+    # ro_monitor: pg_monitor and nothing else, read-only (install.sh).
+    endpoints: ["@@RO_MONITOR_DATABASE_URL@@"]
+    include_databases: ["^ro_prod$"]
+    scrape_interval_secs: 30
+
+transforms:
+  traffic:
+    type: remap
+    inputs: [traffic_log]
+    drop_on_error: true
+    source: |
+      r = parse_json!(string!(.message))
+      path = to_string(r.path) ?? ""
+
+      # Only route words survive; any other segment (an id, a connect
+      # code, a version, a name) becomes {id}. Static files collapse.
+      words = ["api", "v1", "auth", "me", "setup", "login", "logout", "signup",
+        "connect-requests", "approve", "deny", "runs", "diff", "events", "cancel",
+        "sessions", "stream", "end", "restart", "system", "status", "workers",
+        "files", "content", "terminals", "end-all", "update", "check", "install",
+        "auto", "approvals", "terminal-requests", "allow", "join-codes", "connect",
+        "poll", "join", "context", "worker", "ws", "health", "ready", "favicon.ico",
+        "robots.txt"]
+      route = if starts_with(path, "/_next/") {
+        "/_next/*"
+      } else if starts_with(path, "/downloads/") {
+        "/downloads/*"
+      } else {
+        segs = split(path, "/")
+        segs = map_values(segs) -> |s| {
+          if s == "" || includes(words, s) { s } else { "{id}" }
+        }
+        join!(segs, "/")
+      }
+
+      status = to_int(r.status) ?? 0
+      method = to_string(r.method) ?? ""
+      client = to_string(r.client) ?? ""
+      net = if contains(client, ":") {
+        ip_subnet(client, "/48") ?? "unknown"
+      } else {
+        ip_subnet(client, "/24") ?? "unknown"
+      }
+
+      # Product events, so dashboards can count people and use without
+      # the control plane recording anything new.
+      ok = status >= 200 && status < 300
+      event = if method == "POST" && route == "/api/v1/auth/login" && ok { "login" }
+        else if method == "POST" && route == "/api/v1/auth/signup" && ok { "signup" }
+        else if method == "POST" && route == "/api/v1/auth/setup" && ok { "setup" }
+        else if starts_with(route, "/worker/") && status == 101 { "worker_connected" }
+        else if route == "/api/v1/sessions/{id}/stream" && status == 101 { "terminal_opened" }
+        else if method == "POST" && route == "/api/v1/workers/{id}/terminals" && ok { "terminal_started" }
+        else if method == "POST" && route == "/api/v1/runs" && ok { "run_created" }
+        else if method == "POST" && route == "/api/v1/workers/join" && ok { "worker_joined" }
+        else if method == "POST" && route == "/api/v1/workers/connect" && ok { "worker_connect_requested" }
+        else if method == "POST" && route == "/api/v1/workers/{id}/context" && ok { "context_file_added" }
+        else { null }
+
+      . = compact({
+        "dt": r.time,
+        "stream": "traffic",
+        "host": r.host,
+        "method": method,
+        "route": route,
+        "status": status,
+        "bytes": r.bytes,
+        "request_time": r.request_time,
+        "upstream_time": r.upstream_time,
+        "websocket": r.upgrade == "websocket",
+        "client_net": net,
+        "agent": truncate(to_string(r.agent) ?? "", 200),
+        "event": event,
+      })
+
+  app:
+    type: remap
+    inputs: [app_journal]
+    drop_on_error: true
+    source: |
+      # Lines that are not the control plane's JSON (a Go runtime crash
+      # dump, say) stay in the journal only.
+      r = parse_json!(string!(.message))
+      if !is_object(r) { abort }
+
+      message = to_string(r.message) ?? ""
+      # The one log line that can carry a secret no redactor knows: the
+      # first-run setup token.
+      if starts_with(message, "setup required") {
+        message = "setup required (token not shipped)"
+      }
+
+      # Mirrors observability.ReportedAttr in the Go code. Values are
+      # strings, cut to 1 KiB.
+      keep = ["error", "code", "status", "route", "method", "component",
+        "project_id", "objective_id", "work_unit_id", "agent_run_id",
+        "execution_id", "worker_id", "worker_session_id",
+        "terminal_session_id", "trace_id"]
+      fields = {}
+      for_each(keep) -> |_i, k| {
+        v = get!(r, [k])
+        if v != null {
+          fields = set!(fields, [k], truncate(to_string(v) ?? encode_json(v), 1024))
+        }
+      }
+
+      . = merge({
+        "dt": r.time,
+        "stream": "app",
+        "service": r.service,
+        "level": r.level,
+        "message": truncate(message, 1024),
+      }, fields)
+      . = compact(.)
+
+sinks:
+  traffic_out:
+    type: http
+    inputs: [traffic]
+    uri: "https://@@RO_BETTERSTACK_TRAFFIC_HOST@@/"
+    method: post
+    encoding:
+      codec: json
+    compression: gzip
+    auth:
+      strategy: bearer
+      token: "@@RO_BETTERSTACK_TRAFFIC_TOKEN@@"
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+
+  app_out:
+    type: http
+    inputs: [app]
+    uri: "https://@@RO_BETTERSTACK_APP_HOST@@/"
+    method: post
+    encoding:
+      codec: json
+    compression: gzip
+    auth:
+      strategy: bearer
+      token: "@@RO_BETTERSTACK_APP_TOKEN@@"
+    buffer:
+      type: disk
+      max_size: 268435488
+      when_full: drop_newest
+
+  metrics_out:
+    type: prometheus_remote_write
+    inputs: [host, control_plane, postgres]
+    endpoint: "https://@@RO_BETTERSTACK_METRICS_HOST@@/metrics"
+    auth:
+      strategy: bearer
+      token: "@@RO_BETTERSTACK_METRICS_TOKEN@@"
+    healthcheck:
+      enabled: false
