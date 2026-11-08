@@ -102,7 +102,11 @@ export function useContextSlot(workerId: string): ContextSlot {
   // Lists a folder's slot; resolves to what its caps count and its files, or
   // null when it could not be listed or a newer listing took over.
   const load = useCallback(
-    async (folder: string): Promise<{ usage: SlotUsage; files: FileEntry[] } | null> => {
+    async (
+      folder: string,
+      signal?: AbortSignal,
+    ): Promise<{ usage: SlotUsage; files: FileEntry[] } | null> => {
+      const previous = latest.current.lists[folder];
       const n = (seq.current.get(folder) ?? 0) + 1;
       seq.current.set(folder, n);
       setLists((l) => ({
@@ -114,7 +118,11 @@ export function useContextSlot(workerId: string): ContextSlot {
         },
       }));
       try {
-        const listing = await api.listFiles(workerId, slotPath(folder));
+        const listing = await api.listFiles(
+          workerId,
+          slotPath(folder),
+          signal ? { signal } : undefined,
+        );
         if (seq.current.get(folder) !== n) return null;
         const usage = slotUsage(listing.entries);
         const files = slotFiles(listing);
@@ -122,6 +130,21 @@ export function useContextSlot(workerId: string): ContextSlot {
         return { usage, files };
       } catch (err) {
         if (seq.current.get(folder) !== n) return null;
+        if (signal?.aborted) {
+          setLists((l) => {
+            const restored = { ...l };
+            if (!previous || previous.status === "loading") {
+              restored[folder] = {
+                files: previous?.files ?? [],
+                usage: previous?.usage ?? EMPTY,
+                status: "error",
+                problem: { code: "cancelled", text: "The context folder could not be refreshed." },
+              };
+            } else restored[folder] = previous;
+            return restored;
+          });
+          return null;
+        }
         const problem = filesProblem(err);
         // No slot yet: nothing has been added to this project.
         if (problem.code === "not_found") {
@@ -170,7 +193,7 @@ export function useContextSlot(workerId: string): ContextSlot {
   // have been (spec §4.6); otherwise say both.
   const explainDropped = useCallback(
     async (u: Upload, signal: AbortSignal) => {
-      const listed = load(u.folder);
+      const listed = load(u.folder, signal);
       let text = DROPPED_TEXT;
       let code = "network";
       try {

@@ -58,6 +58,10 @@ uploads = []  # each POST: worker, directory, name, allow, size, started, ended,
 removals = []  # each DELETE: worker, directory, name
 cancelled = threading.Event()
 release = threading.Event()  # lets hold.bin's answer go
+stall_listing = threading.Event()
+listing_entered = threading.Event()
+release_listing = threading.Event()
+listing_requests = []
 
 
 # ---- the mock's data ----------------------------------------------------------------
@@ -195,6 +199,19 @@ SCRIPT = {
 
 
 class Handler(mock.MockControlPlaneHandler):
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        if (stall_listing.is_set() and parsed.path.endswith("/files")
+                and ".ro-context" in parse_qs(parsed.query).get("path", [""])[0]):
+            listing_requests.append(self.path)
+            listing_entered.set()
+            release_listing.wait(15)
+        try:
+            return super().do_GET()
+        except (BrokenPipeError, ConnectionResetError):
+            # A cancelled recovery listing has no browser waiting for its reply.
+            pass
+
     def _problem(self, status, code, detail=None):
         self.send_response(status)
         self.send_header("Content-Type", "application/problem+json")
@@ -530,6 +547,37 @@ def check_desktop(browser):
     page.click("[data-testid=context-upload][data-name='drop.bin'] [data-testid=context-upload-retry]")
     page.wait_for_selector("[data-testid=context-row][data-name='drop.bin']")
     print("  ✓ the sentence for both cases; Try again sends it")
+
+    print("  12b. Cancel during stalled recovery releases the upload queue")
+    listing_entered.clear()
+    release_listing.clear()
+    listing_requests.clear()
+    release.clear()
+    SCRIPT["after-recovery.txt"] = ["hold"]
+    stall_listing.set()
+    page.evaluate("window.dispatchEvent(new Event('focus'))")
+    wait_until(lambda: page.wait_for_timeout(50) or listing_entered.is_set(), "first listing started")
+
+    def drop_and_stall(route):
+        stall_listing.set()
+        route.abort("connectionreset")
+
+    page.route("**/api/v1/workers/wrk_ctx/context?*name=stall-recovery.bin*", drop_and_stall)
+    try:
+        upload(page, "stall-recovery.bin")
+        wait_until(lambda: page.wait_for_timeout(50) or len(listing_requests) >= 2, "recovery listing started")
+        upload(page, "after-recovery.txt")
+        page.click("[data-testid=context-upload][data-name='stall-recovery.bin'] [data-testid=context-upload-cancel]")
+        page.wait_for_selector("[data-testid=context-upload][data-name='stall-recovery.bin'][data-state=cancelled]", timeout=6000)
+        page.wait_for_selector("[data-testid=context-list-error]", timeout=6000)
+        wait_until(lambda: len(posts("after-recovery.txt")) == 1, "queued upload proceeds after cancel", timeout=6)
+    finally:
+        stall_listing.clear()
+        release_listing.set()
+        release.set()
+        page.unroute("**/api/v1/workers/wrk_ctx/context?*name=stall-recovery.bin*")
+    page.wait_for_selector("[data-testid=context-row][data-name='after-recovery.txt']")
+    print("  ✓ Cancel finishes and the queued upload starts while the listing is still stalled")
 
     print("  13. Cancel ends an upload in progress")
     cancelled.clear()
