@@ -1989,6 +1989,40 @@ key is worth less than a prompt sent with a path in it.
 
 **Rules out:** any automatic focus move onto Insert or the strip's Insert.
 
+## D-074 · 2026-11-07 · Zustand owns only the workspace's shared agent-tab state for now
+
+At the owner's request, the dashboard adopts Zustand for shared client state,
+beginning with the agent tabs in `apps/web`. The full inventory and migration
+boundaries are in `docs/superpowers/plans/2026-11-07-zustand-state-management.md`.
+
+- A typed factory and client provider create one agent-tab store per mounted
+  worker workspace, never a module singleton. Worker navigation replaces the
+  scope, and cleanup resets its memory on worker change, logout and unmount.
+  The first server and client snapshots are identical; existing browser values
+  load after hydration.
+- `agentTabsReducer` stays the transition authority. Selection, tracked
+  requests and kept tabs remain memory-only. Only the already-persisted
+  dismissed-request and Home-attribution IDs use their existing per-worker
+  localStorage keys and failure behavior. Reset leaves those preferences
+  intact. Neither Zustand persist middleware nor devtools is enabled.
+- Worker/session/account snapshots stay under server/resource ownership;
+  route state stays in the URL; component interaction state stays in React.
+  Rail/Explorer preferences keep their existing persisted-toggle hook.
+- Terminal connections and bytes, xterm objects, file contents, upload queues,
+  local files and abort controllers do not enter this store. Fleet/shell worker
+  polling deduplication is a separate resource-hook proposal, not a reason to
+  turn Zustand into a server cache.
+
+**Why:** agent tabs already have one owner, several consumers, tested pure
+transitions and two deliberately persisted lists. A narrow vertical slice
+gains the requested shared-store foundation without changing product behavior
+or risking live upload/terminal resources.
+
+**Rules out:** Redux, a request-shared store, rewriting every `useState` or
+`useReducer`, new persistence, a server-state dependency without a separate
+justification, and migrating terminal/upload/live-resource handles for
+consistency.
+
 ## D-076 · 2026-11-05 · Markdown files render, and files open in a pane beside the terminal (amends D-047)
 
 **Decision:**
