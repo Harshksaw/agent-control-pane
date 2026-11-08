@@ -9,6 +9,7 @@ import {
   DROPPED_TEXT,
   NOT_SUPPORTED_TEXT,
   OFFLINE_TEXT,
+  SLOT_FULL_TEXT,
   type SlotUsage,
   type UploadResult,
   canRetry,
@@ -18,6 +19,7 @@ import {
   slotFiles,
   slotPath,
   slotUsage,
+  storedAs,
   uploadProblemText,
 } from "../context-slot";
 import { uploadContextFile } from "../context-upload";
@@ -97,8 +99,10 @@ export function useContextSlot(workerId: string): ContextSlot {
   const aborts = useRef(new Map<number, AbortController>());
   const sending = useRef(false);
 
-  const refresh = useCallback(
-    async (folder: string) => {
+  // Lists a folder's slot; resolves to what its caps count and its files, or
+  // null when it could not be listed or a newer listing took over.
+  const load = useCallback(
+    async (folder: string): Promise<{ usage: SlotUsage; files: FileEntry[] } | null> => {
       const n = (seq.current.get(folder) ?? 0) + 1;
       seq.current.set(folder, n);
       setLists((l) => ({
@@ -113,22 +117,16 @@ export function useContextSlot(workerId: string): ContextSlot {
         const listing = await api.listFiles(workerId, slotPath(folder));
         if (seq.current.get(folder) !== n) return null;
         const usage = slotUsage(listing.entries);
-        setLists((l) => ({
-          ...l,
-          [folder]: {
-            status: "loaded",
-            files: slotFiles(listing),
-            usage,
-          },
-        }));
-        return usage;
+        const files = slotFiles(listing);
+        setLists((l) => ({ ...l, [folder]: { status: "loaded", files, usage } }));
+        return { usage, files };
       } catch (err) {
         if (seq.current.get(folder) !== n) return null;
         const problem = filesProblem(err);
         // No slot yet: nothing has been added to this project.
         if (problem.code === "not_found") {
           setLists((l) => ({ ...l, [folder]: { status: "loaded", files: [], usage: EMPTY } }));
-          return EMPTY;
+          return { usage: EMPTY, files: [] };
         }
         setLists((l) => ({
           ...l,
@@ -143,6 +141,10 @@ export function useContextSlot(workerId: string): ContextSlot {
       }
     },
     [workerId],
+  );
+  const refresh = useCallback(
+    async (folder: string) => (await load(folder))?.usage ?? null,
+    [load],
   );
 
   const patch = useCallback((id: number, change: Partial<Upload>) => {
@@ -163,11 +165,12 @@ export function useContextSlot(workerId: string): ContextSlot {
     [patch],
   );
 
-  // A dropped connection: refused or cut off. The worker's state says which
-  // it may have been; otherwise say both.
+  // A dropped connection: refused or cut off. The worker's state, and the
+  // slot's list (an agent may have filled it meanwhile), say which it may
+  // have been (spec §4.6); otherwise say both.
   const explainDropped = useCallback(
-    async (id: number, folder: string, signal: AbortSignal) => {
-      void refresh(folder);
+    async (u: Upload, signal: AbortSignal) => {
+      const listed = load(u.folder);
       let text = DROPPED_TEXT;
       let code = "network";
       try {
@@ -182,14 +185,26 @@ export function useContextSlot(workerId: string): ContextSlot {
       } catch {
         // The control plane is unreachable too: the dropped sentence stands.
       }
+      const slot = await listed;
+      if (code === "network" && slot && !slot.files.some((f) => storedAs(f.name, u.file.name))) {
+        // A fresh part file is this upload's own (the worker takes one at a
+        // time), so its bytes are not counted twice; and a file already listed
+        // may be this one, stored with its answer lost. Otherwise, a file
+        // that no longer fits: Retry could only be refused again.
+        const { count, bytes, partBytes } = slot.usage;
+        if (preflight(u.file, { count, bytes: bytes - partBytes }) === "slot_full") {
+          text = SLOT_FULL_TEXT;
+          code = "slot_full";
+        }
+      }
       // Cancelled while the worker was asked about: the owner's word wins.
       if (signal.aborted) {
-        patch(id, { state: "cancelled" });
+        patch(u.id, { state: "cancelled" });
         return;
       }
-      patch(id, { state: "failed", code, text, detail: undefined, retry: canRetry(code) });
+      patch(u.id, { state: "failed", code, text, detail: undefined, retry: canRetry(code) });
     },
-    [patch, refresh, workerId],
+    [load, patch, workerId],
   );
 
   const send = useCallback(
@@ -244,7 +259,7 @@ export function useContextSlot(workerId: string): ContextSlot {
           return;
         case "network":
           // Cancel still works, and the queue waits, while the worker is asked about.
-          await explainDropped(u.id, u.folder, controller.signal);
+          await explainDropped(u, controller.signal);
           aborts.current.delete(u.id);
           return;
         case "problem":
@@ -289,15 +304,13 @@ export function useContextSlot(workerId: string): ContextSlot {
         u.folder === folder &&
         (u.state === "queued" || u.state === "uploading" || u.state === "confirm"),
     );
-    // A part file listed while its upload is in flight is counted in full as
-    // pending already.
-    const inFlight = pending.some((u) => u.state === "uploading");
+    // A fresh part file is an upload in flight, counted in full as pending
+    // already, or one cut short that the worker is about to delete: the
+    // listing may be from before it went. Either way it is not counted here;
+    // the worker counts its own and refuses cleanly.
     const usage: SlotUsage = {
       count: known.count + pending.length,
-      bytes:
-        known.bytes -
-        (inFlight ? known.partBytes : 0) +
-        pending.reduce((sum, u) => sum + u.size, 0),
+      bytes: known.bytes - known.partBytes + pending.reduce((sum, u) => sum + u.size, 0),
       partBytes: 0,
     };
     const added: Upload[] = [];

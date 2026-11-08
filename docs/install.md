@@ -358,6 +358,36 @@ another name is shown without asking, and the list lives in
 `go/internal/worker/files`, so a change to it is a code change. Treat what is
 on the screen as readable by anyone who can see it.
 
+## Giving an agent a file
+
+In an agent's workspace, open **Files** and use **Add** in **Context files**.
+You can select several files, drop files onto the Explorer or terminal, or
+paste a file or screenshot into the terminal. Text paste continues to work as
+before. On a phone, open the Files drawer first to use Add.
+
+Files are saved in `.ro-context/` inside the selected agent's project folder.
+After a file appears in the list, choose **Insert** to put its relative path
+in the terminal, then write your prompt and press Enter yourself. Insert never
+submits the prompt. **Copy path** copies the absolute path; **Delete** asks
+for confirmation. The Home tab has no context folder.
+
+Each file can be at most 50 MiB; a folder can hold at most 100 files and
+200 MiB, with at least 1 GiB of free disk left after an upload. Existing files
+are not overwritten: a duplicate name gets a suffix. Uploads run one at a
+time per worker. If the worker is offline or too old, reconnect or update it
+(see **Updating a worker**). A cancelled or interrupted upload can be retried
+from the start. On very slow worker connections, uploads can delay terminal
+input or disconnect the worker.
+
+The folder is ignored by Git, but it lives on the worker: `git clean -fdx`
+can remove it. Every agent in that project folder can read its files, and
+anything an agent reads may be sent to its model provider. Only add what you
+would be comfortable pasting into a prompt. A file can also contain instructions
+aimed at the agent; Run Control does not inspect it for those instructions.
+The sensitive-name confirmation helps prevent accidents based on the name,
+not on the contents. Supervised runs use a separate clone and cannot use this
+folder.
+
 ## AI usage in the dashboard
 
 The fleet cards, the header and the worker's **AI Usage** section show each

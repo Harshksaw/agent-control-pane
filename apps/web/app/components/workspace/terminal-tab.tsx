@@ -169,11 +169,13 @@ export function TerminalTab({
   // shows; aria-disabled, not disabled, so the focus stays on them.
   const askedId = askSensitive?.id ?? null;
   const [settledId, setSettledId] = useState<number | null>(null);
+  // A key pressed before it settles starts the settle again (below).
+  const [settleRound, setSettleRound] = useState(0);
   useEffect(() => {
     if (askedId === null) return;
     const t = setTimeout(() => setSettledId(askedId), SETTLE_MS);
     return () => clearTimeout(t);
-  }, [askedId]);
+  }, [askedId, settleRound]);
   const settled = askedId !== null && settledId === askedId;
   // Each new file is asked with the focus on Don't add, the safe answer, so a
   // key pressed for the last file cannot add this one.
@@ -183,6 +185,34 @@ export function TerminalTab({
     const t = setTimeout(() => declineRef.current?.focus(), 0);
     return () => clearTimeout(t);
   }, [askedId]);
+  // The worker can ask while the owner types in the terminal. Keys that
+  // arrive before the dialog settles were meant for the prompt: each starts
+  // the settle again, so it counts from the last key, and Tab cannot carry
+  // the focus to Add anyway, where a later Space would answer yes. Heard on
+  // the document, for as long as the dialog is open: a click outside, or on
+  // the dialog's text, takes the focus off its answers, and the next key,
+  // settled or not, is held, puts the focus back on Don't add and starts
+  // the settle again.
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (askedId === null) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      const a = document.activeElement;
+      const onAnswer = a !== null && (a === declineRef.current || a === confirmRef.current);
+      if (onAnswer && settled) return;
+      setSettleRound((r) => r + 1);
+      if (!onAnswer || e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (!onAnswer) {
+        setSettledId(null);
+        declineRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [askedId, settled]);
   const answerSensitive = (yes: boolean) => {
     if (!askSensitive || !settled) return;
     context.confirm(askSensitive.id, yes);
@@ -583,6 +613,7 @@ export function TerminalTab({
               Don&apos;t add
             </Button>
             <Button
+              ref={confirmRef}
               type="button"
               data-testid="context-sensitive-confirm"
               onKeyDown={noRepeat}
