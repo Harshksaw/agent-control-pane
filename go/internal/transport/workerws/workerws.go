@@ -111,7 +111,9 @@ const FeatureHomeAgent = "home_agent"
 // to a project's .ro-context/ folder from the browser. A worker lists it in
 // WorkerCapabilities.features; a control plane lists it in
 // WorkerWelcome.features. ContextRequest and ContextReply flow only on a
-// connection where both did. Neither side lists it before C2 and C3.
+// connection where both did. A worker lists it when it has folders to serve;
+// a control plane lists it when it relays context slot requests (always, since
+// C3).
 const FeatureContextSlot = "context_slot"
 
 // FeatureWorkerRelease is listed in WorkerWelcome.features by a control

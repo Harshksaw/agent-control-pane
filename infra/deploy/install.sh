@@ -109,7 +109,12 @@ fetch_and_build() {
 	local vpkg=github.com/Harshksaw/agent-control-pane/go/internal/platform/version
 	say "build $DEPLOY_VERSION, offering workers ${WORKER_RELEASE:-no release} (Go binaries, then the dashboard)"
 	as_u bash -c "cd $SRC/go && go build -ldflags '-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit -X $vpkg.WorkerRelease=$WORKER_RELEASE' -o $ROOT/bin/ ./cmd/..."
-	as_u bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
+	# The browser's error-report DSN is built in (D-070): public by design,
+	# read here because web.env is root-only.
+	local web_dsn
+	web_dsn=$(sed -n 's/^RO_WEB_ERROR_DSN=//p' $ETC/web.env 2>/dev/null | head -n 1)
+	case $web_dsn in ''|https://*) ;; *) echo "FAIL: RO_WEB_ERROR_DSN in $ETC/web.env must be an https DSN" >&2; return 1 ;; esac
+	as_u env NEXT_PUBLIC_RO_ERROR_DSN="$web_dsn" bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
 	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
 	install -d -m 0755 -o root -g root $ROOT/node $ROOT/node/bin
 	install -m 0755 -o root -g root $NODEBIN/node $NODE

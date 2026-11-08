@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -105,7 +106,7 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 }
 
 func TestHelloAlwaysListsUsage(t *testing.T) {
-	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true, true})} {
+	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true, true, true})} {
 		found := false
 		for _, x := range f {
 			found = found || x == "usage"
@@ -184,5 +185,16 @@ func TestUpdateControlAnswersLockedWhenTheMachineTurnedItOff(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Fatalf("a locked worker wrote into its state directory: %v", entries)
+	}
+}
+
+// The default executions folder is refused even when RO_EXECUTIONS_DIR is
+// unset, which is how a worker with supervised runs off leaves it.
+func TestContextSlotForbidsTheDefaultExecutionsFolder(t *testing.T) {
+	t.Setenv("XDG_DATA_HOME", "/data")
+	got := contextSlotForbidden(Config{RunsDir: "/runs", StateDir: "/state"})
+	want := []string{"/runs", "/data/remote-orchestrator/executions", "/state"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("forbidden = %v, want %v", got, want)
 	}
 }

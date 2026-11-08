@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# ro-heartbeat: tells Better Stack that production is alive (D-070).
+#
+#   ro-heartbeat check          run every minute by ro-heartbeat.timer: the
+#                               control plane's /ready, the dashboard, and
+#                               the ro-ci and ro-release services, each with
+#                               its own heartbeat
+#   ro-heartbeat ping NAME [OK] one heartbeat: OK is "success" (default) or
+#                               anything else for a failure, such as
+#                               systemd's $SERVICE_RESULT
+#
+# A heartbeat's URL comes from RO_HEARTBEAT_<NAME>_URL (NAME upper-cased,
+# dashes as underscores), set in /etc/remote-orchestrator/betterstack.env.
+# A heartbeat with no URL is skipped, so each can be turned on alone.
+#
+# The URL holds a secret token: it is passed to curl on stdin, never on the
+# command line, so it is not in the process list. A failure sends a short
+# reason this script wrote itself, never output from what it checked.
+# Heartbeats must never fail what they watch: every error here is ignored.
+set -u
+
+CONTROL_PLANE=${RO_HEARTBEAT_CONTROL_PLANE_ADDR:-127.0.0.1:8180}
+DASHBOARD=${RO_HEARTBEAT_DASHBOARD_ADDR:-127.0.0.1:3000}
+
+url_for() {
+  local var="RO_HEARTBEAT_$(printf '%s' "$1" | tr '[:lower:]-' '[:upper:]_')_URL"
+  printf '%s' "${!var:-}"
+}
+
+# send URL [REASON]: a success with no reason, a failure with one.
+send() {
+  local url=$1 reason=${2:-}
+  case $url in https://*) ;; *) return 0 ;; esac
+  # Only plain characters reach the curl config: no quote can end a string.
+  reason=$(printf '%s' "$reason" | tr -cd 'A-Za-z0-9 :._/()-' | cut -c1-200)
+  if [ -n "$reason" ]; then
+    printf 'url = "%s/fail"\ndata = "%s"\n' "$url" "$reason"
+  else
+    printf 'url = "%s"\n' "$url"
+  fi | curl -fsS -m 10 --retry 2 --retry-max-time 20 -o /dev/null -K - 2>/dev/null || true
+}
+
+ping() {
+  local name=$1 result=${2:-success} url
+  url=$(url_for "$name")
+  [ -n "$url" ] || return 0
+  if [ "$result" = success ]; then
+    send "$url"
+  else
+    send "$url" "$name ended with $result"
+  fi
+}
+
+http_code() {
+  curl -s -o /dev/null -m 5 -w '%{http_code}' "http://$1$2" 2>/dev/null || true
+}
+
+check_control_plane() {
+  local body
+  body=$(curl -s -m 5 "http://$CONTROL_PLANE/ready" 2>/dev/null) || {
+    echo "control plane did not answer"; return 1; }
+  case $body in
+    *'"database":"ok"'*) return 0 ;;
+    *) echo "control plane not ready: database unavailable"; return 1 ;;
+  esac
+}
+
+check_dashboard() {
+  local code
+  code=$(http_code "$DASHBOARD" /login)
+  [ "$code" = 200 ] && return 0
+  echo "dashboard answered HTTP ${code:-none}"; return 1
+}
+
+check_unit() {
+  systemctl is-active --quiet "$1" && return 0
+  echo "$1 is $(systemctl is-active "$1" 2>/dev/null || echo unknown)"; return 1
+}
+
+# run NAME CHECK...: the check's own message is the failure reason.
+run() {
+  local name=$1 url reason
+  shift
+  url=$(url_for "$name")
+  [ -n "$url" ] || return 0
+  if reason=$("$@"); then
+    send "$url"
+  else
+    send "$url" "${reason:-$name check failed}"
+  fi
+}
+
+case ${1:-} in
+  check)
+    run control-plane check_control_plane
+    run dashboard check_dashboard
+    run ro-ci check_unit ro-ci.service
+    run ro-release check_unit ro-release.service
+    ;;
+  ping)
+    [ -n "${2:-}" ] || { echo "usage: ro-heartbeat ping NAME [success|RESULT]" >&2; exit 2; }
+    ping "$2" "${3:-success}"
+    ;;
+  *)
+    echo "usage: ro-heartbeat check | ping NAME [success|RESULT]" >&2
+    exit 2
+    ;;
+esac
+exit 0

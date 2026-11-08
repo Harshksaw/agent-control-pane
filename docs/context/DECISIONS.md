@@ -1141,6 +1141,8 @@ site, the database or the backup failed. Kuma is light, free, and has push
 monitors for jobs; Netdata was already there.
 **Rules out, for now:** Grafana, Prometheus and Loki (too heavy for one
 VPS); a hosted monitoring service; a public status page.
+**Amended by D-070 (5 Nov):** a hosted service, Better Stack, now watches from
+outside the VPS and takes an allowlist of errors, traffic, logs and metrics.
 
 ## D-049 · 2026-10-25 · Supervised agents run as a separate run user; same-user runs are for tests only
 
@@ -1840,7 +1842,154 @@ agents about the slot automatically; supervised runs seeing it (`ro-run` must
 never be pointed at the source folder, D-049); resuming an upload; folders and
 archives.
 
-## D-072 · 2026-11-05 · Markdown files render, and files open in a pane beside the terminal (amends D-047)
+## D-070 · 2026-11-05 · Better Stack watches production from outside; only an allowlist leaves the VPS (amends D-048)
+
+Asked for by the owner on 5 Nov: a free tool for "load, users and traffic",
+using as much of it as possible. They chose Better Stack alone over Sentry plus
+Better Stack, and over a self-hosted Prometheus and Grafana. Setup in
+`infra/monitoring/betterstack/README.md`.
+
+- **Outside the box:** uptime monitors (the site, `/downloads/LATEST`) and
+  heartbeats (the control plane with its database, the dashboard, `ro-ci`,
+  `ro-release`, the nightly backup). A failure is pushed at once with a reason
+  the machine wrote; a dead machine is noticed by the missed beat. This is what
+  D-048's tools on the VPS could not do.
+- **Error reports** from the control plane through the Sentry SDK
+  (`sentry-go`), to any Sentry-protocol DSN in `RO_ERROR_DSN`: panics in HTTP
+  handlers (answered 500, reported once with the stack and the route pattern)
+  and every `Error` log record. At most 30 a minute. Off when the variable is
+  empty.
+- **Traffic, the app log and host metrics** through Vector: nginx's own
+  `ro_traffic` log, the control plane's journal, and `host_metrics` by
+  Prometheus remote write.
+- **Only an allowlist leaves the machine.** Error reports: the message, the
+  `error` text, ids, `code`, `status`, the route pattern; no request, user,
+  breadcrumbs, source lines or other attributes; secrets masked as the log
+  redactor masks them (`observability.ReportedAttr`). Traffic: `$uri` (never a
+  query string, which carries names), each non-route path segment as `{id}`, a
+  /24 or /48 instead of the address, no cookie, referer or header. The app log:
+  the same fields as reports. A test keeps the two lists equal.
+- **Users are counted from traffic,** as events Vector derives (login, sign-up,
+  worker connected, terminal opened, run created) and distinct networks a day.
+  Nothing new is recorded by the control plane.
+- **Monitoring stays outside the product:** nothing waits on Better Stack, and
+  `observability.Setup` never fails a start. D-048's Uptime Kuma, Netdata and
+  CodeBurn stay as the local view.
+
+**Why:** nothing told the owner when production broke (Kuma had no alert
+channel), and there was no view of errors, traffic or use. Better Stack's free
+plan covers all of it in one place, takes the Sentry SDK as it is, and is the one
+tool that can see the VPS stop.
+
+**Rules out:** session replay (it would record the terminal); sending request
+data, file names, folder paths, prompts or terminal bytes to any third party;
+reports from workers (other people's machines); the default nginx access log
+leaving the machine (it holds query strings); a self-hosted Prometheus, Loki and
+Grafana on this VPS (D-048's reason stands).
+
+**Left for later:** the dashboard's own errors (`@sentry/nextjs`, UI side under
+D-017), exact product counts as a localhost `/metrics`, Postgres metrics.
+
+## D-071 · 2026-11-05 · Metrics for everything the service does, labelled by nothing personal (extends D-070)
+
+Asked for by the owner on 5 Nov ("integrate Better Stack deeply, all possible
+metrics"), with three choices made: this builds on #169; Claude Code adds the
+dashboard's error reporting this once (configuration only, no page or
+component changed, an exception to D-017); and `install.sh` creates the
+Postgres monitoring role. Alerts go to email.
+
+- **The control plane serves Prometheus `/metrics`** on `RO_METRICS_ADDR`, which
+  must be a loopback address (refused otherwise; empty serves none). Vector
+  scrapes it every 30 s. It has:
+  - **HTTP:** requests by route pattern, method and status; timings by route
+    (WebSocket upgrades counted, not timed); requests in flight.
+  - **Workers:** connected now; connections, reconnects, instance refusals, and
+    messages dropped on a full queue.
+  - **Product counts**, read at scrape time with a 3 s limit: accounts; accounts
+    active in 1, 7 and 30 days (by login sessions seen); live login sessions;
+    workers by OS and release; open worker sessions; open terminals by agent
+    type; runs by state; unended executions; pending approvals; approvals
+    decided in 24 h by outcome. `ro_db_counts_up` says whether they were read.
+  - **The pool, the Go runtime and the process,** and `ro_build_info{version}`.
+- **Labels are bounded and impersonal:** route pattern, method, status, agent
+  type, state, outcome, OS, release. Never an account, a worker, an email, a path
+  or a name. A grouped count stops at 20 series and sums the rest as "other".
+- **Postgres** through Vector's `postgresql_metrics` as `ro_monitor`: `pg_monitor`
+  and `CONNECT` on `ro_prod`, read-only, three connections at most, no table
+  grants. Its password is made once and kept root-only.
+- **The dashboard reports errors** with `@sentry/nextjs` (server: `RO_WEB_ERROR_DSN`
+  at start; browser: built in from the same value by `infra/deploy/install.sh`,
+  a public-by-design DSN). Only the error's type, message and stack leave, with
+  secrets masked and query strings cut; no request, user, breadcrumbs, tracing,
+  replay, source lines or variables. `@sentry/cli`'s postinstall stays denied:
+  no source maps are uploaded.
+
+**Why:** the owner wants the whole service visible: who uses it, how much, how
+fast, and what breaks. Counting from the database's own state is exact where
+D-070's traffic events are estimates, and a scrape-time read adds no table and
+no write.
+
+**Rules out:** per-account or per-worker series; a public `/metrics`; metrics
+from workers; tracing, Web Vitals and replay in the browser; uploading source
+maps.
+
+## D-072 · 2026-11-06 · The dashboard's rewrite carries a 51 MiB body (C4, D-069)
+
+Found by C4: Next.js copies every request body its `/api/v1` rewrite proxies and
+passes on only the first 10 MB, so the context slot's 50 MiB upload reached the
+control plane short and timed out. `apps/web/next.config.ts` sets
+`experimental.proxyClientMaxBodySize: "51mb"`, the same as nginx's limit on that
+route.
+
+- **Production is unchanged in practice:** its nginx sends `/api/` straight to the
+  control plane (`infra/deploy/nginx/ro.conf`), so Next never sees an upload.
+- **An install without that nginx site** holds up to 51 MiB per request in the
+  dashboard's memory: Next reads the whole body as fast as the client sends it,
+  whatever the control plane's pace (C4's challenge: 51 MiB in 0.1 s against a
+  52 s upstream; four uploads added about 130 MB). This applies to every
+  `/api/v1` route through the rewrite, signed in or not, until the control plane
+  answers; the control plane takes one upload per worker and eight in all.
+- **Next logs the target URL** on a proxy error ("Failed to proxy …") and past
+  its body limit, and the upload's URL holds the folder and the file name. That
+  is Next's own logging and cannot be turned off here; it is one more reason
+  production keeps `/api/` off the rewrite. nginx's access log for the route
+  leaves the query out (`ro_no_query`).
+- **A refusal through the rewrite may arrive as a connection reset** (6 of 32 in
+  C4's runs), not the control plane's answer. The browser (C6) checks size, slot
+  total and sensitive names first, and treats a network error as "refused or cut
+  off": it refreshes the worker and the list before saying which.
+
+**Why:** without it, every upload over 10 MB fails after 30 s on dev and LAN
+installs, with an error that names the worker, not the proxy.
+
+**Rules out:** a second upload route that bypasses Next; streaming through a
+custom Next route handler; lowering the file cap to 10 MB.
+
+## D-073 · 2026-11-06 · Insert never takes the focus by itself (amends the context slot spec §4.6)
+
+The spec said that after an upload "Insert has focus, so the common case is two
+keys". C6's challenge (#175) found, in each of five rounds, a way for that focus
+move to turn the owner's next key into an Insert: a path typed into the middle
+of their prompt, often followed by their own Enter sending it. Narrowing the rule
+each round (only when nothing held the focus; only from the section; only from
++; only from the + that chose the file) moved the hole, not closed it: the
+drawer focuses + by itself, Tab returns to +, a second pick, a cancelled picker.
+
+- **Nothing moves the focus to Insert.** A stored file's row is marked for 6 s;
+  Insert is a click, or Tab to it and press it. A mouse press never focuses
+  Insert either, so a double click or a press dragged off leaves the focus
+  where it was (round 6).
+- Kept: the sensitive question moves the focus to Don't add (the safe answer)
+  for each file, and dialogs give the focus back where it was.
+
+**Why:** typing into an agent is the one thing the browser must never do
+unasked (D-069: Insert puts the path in the terminal on an explicit click, and
+never presses Enter after it). A saved
+key is worth less than a prompt sent with a path in it.
+
+**Rules out:** any automatic focus move onto Insert or the strip's Insert.
+
+## D-076 · 2026-11-05 · Markdown files render, and files open in a pane beside the terminal (amends D-047)
 
 **Decision:**
 - **A `.md` file previews rendered**, with a Rendered / Source switch. Rendering

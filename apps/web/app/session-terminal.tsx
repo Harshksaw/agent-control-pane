@@ -2,7 +2,7 @@
 
 import "@xterm/xterm/css/xterm.css";
 
-import { useEffect, useRef, useState } from "react";
+import { type MutableRefObject, useEffect, useRef, useState } from "react";
 
 import type { TerminalSession } from "@ro/api-client";
 
@@ -233,17 +233,39 @@ function helperKeyClass(key: HelperKey): string {
   return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
 }
 
+/** What the page may do with an open terminal. */
+export interface TerminalInput {
+  /**
+   * Puts text in the terminal as a paste does: through xterm.js's paste, so
+   * bracketed paste applies and only its byte count is recorded. Nothing
+   * presses Enter (D-069).
+   */
+  paste: (text: string) => void;
+  /**
+   * Gives the terminal the focus from a dialog that closed on a key, dropping
+   * that key's auto-repeat, as after a paste.
+   */
+  focus: () => void;
+}
+
 export function TerminalView({
   sessionId,
   onStatusChange,
+  inputRef,
   className = "",
 }: {
   sessionId: string;
   onStatusChange?: (status: SessionStatus) => void;
+  /** Set while the terminal is open, for Insert (D-069). */
+  inputRef?: MutableRefObject<TerminalInput | null> | undefined;
   /** Sizes the frame; the terminal fills whatever height it is given. */
   className?: string;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  const inputRefRef = useRef(inputRef);
+  useEffect(() => {
+    inputRefRef.current = inputRef;
+  });
   const statusCallbackRef = useRef(onStatusChange);
   const sendInputRef = useRef<((key: HelperKey) => void) | null>(null);
   const selectionRef = useRef<(() => string) | null>(null);
@@ -334,7 +356,15 @@ export function TerminalView({
       // Without this, Ctrl+C and Ctrl+V reach the agent as ^C and ^V.
       // Returning false hands paste back to the browser, whose paste event
       // xterm.js already handles.
+      // After a paste from the page (Insert), the key that pressed the button
+      // may still be held: its auto-repeat must not reach the agent as more
+      // Enters. Repeats are dropped until the key goes up or another is pressed.
+      let afterPaste = false;
       term.attachCustomKeyEventHandler((ev) => {
+        if (afterPaste) {
+          if (ev.repeat) return false;
+          afterPaste = false;
+        }
         const action = clipboardKey(ev, term.hasSelection(), isMac);
         if (action === null) return true;
         if (action === "copy") {
@@ -499,6 +529,19 @@ export function TerminalView({
         send(encodeInput(encoder.encode(input)));
       };
 
+      const input: TerminalInput = {
+        paste: (text) => {
+          afterPaste = true;
+          term.paste(text);
+          term.focus();
+        },
+        focus: () => {
+          afterPaste = true;
+          term.focus();
+        },
+      };
+      if (inputRefRef.current) inputRefRef.current.current = input;
+
       let fitRaf: number | undefined;
       const observer = new ResizeObserver(() => {
         if (fitRaf !== undefined) cancelAnimationFrame(fitRaf);
@@ -514,6 +557,7 @@ export function TerminalView({
       connect();
 
       cleanup = () => {
+        if (inputRefRef.current?.current === input) inputRefRef.current.current = null;
         sendInputRef.current = null;
         selectionRef.current = null;
         onClipboard.dispose();

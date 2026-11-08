@@ -15,6 +15,7 @@ sed -e "s#/etc/letsencrypt/live/ro.example.com/fullchain.pem#$t/c.pem#" \
 	-e "s#/etc/letsencrypt/live/ro.example.com/privkey.pem#$t/k.pem#" \
 	-e "s#listen 80;#listen 127.0.0.1:18081;#" -e "s#listen \[::\]:80;##" \
 	-e "s#listen 443 ssl http2;#listen 127.0.0.1:18443 ssl http2;#" -e "s#listen \[::\]:443 ssl http2;##" \
+	-e "s#/var/log/nginx/access.log#$t/access.log#" \
 	"$here/nginx/ro.conf" >"$t/site.conf"
 cat >"$t/nginx.conf" <<CONF
 pid $t/nginx.pid;
