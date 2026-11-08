@@ -2059,3 +2059,39 @@ and dropped: an off-by-default `RO_SHELL=on` opt-in.)
 **Rules out (for now):** a root shell started by the control plane; stored
 sudo passwords or a "run this as root" button; recording shell input; a shell
 inside a run's worktree.
+
+## D-076 · 2026-11-05 · Markdown files render, and files open in a pane beside the terminal (amends D-047)
+
+**Decision:**
+- **A `.md` file previews rendered**, with a Rendered / Source switch. Rendering
+  is `react-markdown` with GitHub tables and task lists. Raw HTML is dropped,
+  images are not loaded (a placeholder says so), and only `http(s):` and
+  `mailto:` links go out, in a new tab with `noopener`. Nothing the file holds
+  runs or is fetched.
+- **Links between files stay inside the pane.** A relative link resolves
+  against the file's folder, a leading `/` against the folder the Explorer
+  shows. A path above that folder, or any other scheme, is not followed.
+  Following a link pins the file you left, so it stays as a tab to go back to.
+- **Files open in a split pane beside the terminal** at 1024 px and up, as tabs
+  (an editor's preview tab: one click replaces the unpinned tab, pinning keeps
+  it; at most 12). The width is draggable or set with the arrow keys, kept
+  between 25% and 75%, and remembered in `localStorage`. Below 1024 px the
+  active file covers the terminal as before and Esc closes it. Beside the
+  terminal Esc is the agent's, so it does not close the pane.
+- **The open file is in the page address** as `#file=<absolute path>`, so the
+  page can be reloaded or shared with the file open. It is a fragment, never a
+  query, so the path is not sent to the server or written to its logs. This
+  is the fragment only: nothing new is stored by the control plane.
+- **Browser only.** No API, protocol or data change; it reads through the same
+  `readFile` route, with the same sensitive-name confirmation.
+
+**Why:** reading a plan or README next to the agent that is working from it was
+not possible: the overlay hid the terminal. Following a link was copy, close,
+find, open.
+
+**Rules out (for now):** a back/forward history for file navigation (tabs and
+the address cover going back); rendering images from the worker; editing; HTML in
+Markdown; opening a file outside the Explorer's folder by link.
+
+**Process note:** UI is Gemini/Codex's side under D-017. The owner asked Claude
+to build this one directly; that is not a change to the split.

@@ -8,6 +8,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useReducer,
   useRef,
   useState,
 } from "react";
@@ -32,10 +33,22 @@ import {
   startAgainBlock,
   startHomeOffer,
 } from "@/lib/agent-tabs";
+import { EXPLORER_PANEL_MIN_WIDTH_PX } from "@/lib/file-browser";
+import { basename, dirname, fileHash, readFileHash } from "@/lib/file-links";
+import {
+  FILE_PANE_MAX,
+  FILE_PANE_MIN,
+  activeTab,
+  fileTabsReducer,
+  noFileTabs,
+  readPaneShare,
+  writePaneShare,
+} from "@/lib/file-tabs";
 import { folderName } from "@/lib/agent-folders";
 import { SENSITIVE_TEXT, slotBlock, slotFolder } from "@/lib/context-slot";
 import type { ContextSlot } from "@/lib/hooks/use-context-slot";
 import type { FileTree } from "@/lib/hooks/use-file-tree";
+import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { commandErrorText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import { AgentTabMenu } from "./agent-menu";
@@ -44,6 +57,7 @@ import { AgentTabStrip } from "./agent-tab-strip";
 import { ContextSection, ContextStrip } from "./context-section";
 import { type AgentChange, ConfirmAgentDialog } from "./confirm-agent-dialog";
 import { FileExplorer } from "./file-explorer";
+import { FilePane, PaneResizer } from "./file-pane";
 import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
 import { HOME_HINT, StartHomeDialog } from "./start-home-dialog";
@@ -131,21 +145,19 @@ export function TerminalTab({
   const [homeDialog, setHomeDialog] = useState(false);
   const [change, setChange] = useState<AgentChange | null>(null);
   const [actionError, setActionError] = useState<{ key: string; text: string } | null>(null);
-  // The file previewed over the terminal; the terminal stays mounted under it.
-  const [preview, setPreview] = useState<{
-    entry: FileEntry & { path: string };
-    folder: string;
-  } | null>(null);
+  // The files open beside the terminal, as tabs. Below 1024 px the active one
+  // covers the terminal instead; the terminal stays mounted either way.
+  const [files, dispatchFiles] = useReducer(fileTabsReducer, noFileTabs);
+  const current = activeTab(files);
+  const wide = useMediaQuery(`(min-width: ${EXPLORER_PANEL_MIN_WIDTH_PX}px)`) === true;
+  const [share, setShare] = useState(() =>
+    readPaneShare(typeof window === "undefined" ? null : window.localStorage),
+  );
+  const split = useRef<HTMLDivElement>(null);
   const { reload } = explorer.tree;
-  const previewFolder = preview?.folder ?? null;
-  const closePreview = useCallback(() => setPreview(null), []);
-  // A file found gone: its folder is listed again, so the tree drops it.
-  const onGone = useCallback(() => {
-    if (previewFolder !== null) reload(previewFolder);
-  }, [reload, previewFolder]);
+  const onGone = useCallback((path: string) => reload(dirname(path)), [reload]);
 
   const folder = selected ? selected.session?.workspace_dir || selected.directory || "" : "";
-
   // The context slot (D-069): the selected tab's project, never the Home tab's root.
   const contextFolder = slotFolder(selected);
   const terminalInput = useRef<TerminalInput | null>(null);
@@ -337,11 +349,53 @@ export function TerminalTab({
         pastePreparing.current = false;
       });
   };
-  const openFile = (entry: FileEntry, inFolder: string) => {
+  const openPath = useCallback((path: string, anchor: string | null = null, listed?: FileEntry) => {
+    dispatchFiles({
+      type: "open",
+      path,
+      name: basename(path),
+      anchor,
+      size: listed?.size ?? null,
+      modified_at: listed?.modified_at ?? null,
+    });
+  }, []);
+  const openFile = (entry: FileEntry) => {
     if (!entry.path) return;
-    setPreview({ entry: { ...entry, path: entry.path }, folder: inFolder });
+    openPath(entry.path, null, entry);
     if (explorer.mode === "drawer") explorer.onClose();
   };
+  // A link in a Markdown file: the file it was in stays as a tab, to go back to.
+  const followLink = (path: string, anchor: string | null) => {
+    if (current) dispatchFiles({ type: "pin", path: current.path });
+    openPath(path, anchor);
+  };
+
+  // The open file is in the page address (#file=/path), so the page can be
+  // shared or reloaded. The fragment is never sent to the server.
+  useEffect(() => {
+    const fromHash = () => {
+      const path = readFileHash(window.location.hash);
+      if (path) openPath(path);
+    };
+    fromHash();
+    window.addEventListener("hashchange", fromHash);
+    return () => window.removeEventListener("hashchange", fromHash);
+  }, [openPath]);
+  const currentPath = current?.path ?? null;
+  const hadFile = useRef(false);
+  useEffect(() => {
+    // Until a file has been open, a #file= in the address is still waiting to be read.
+    if (currentPath === null && !hadFile.current) return;
+    hadFile.current = true;
+    if (readFileHash(window.location.hash) === currentPath) return;
+    const { pathname, search } = window.location;
+    window.history.replaceState(
+      window.history.state,
+      "",
+      `${pathname}${search}${fileHash(currentPath)}`,
+    );
+  }, [currentPath]);
+
   const startHere = (path: string) => {
     if (explorer.mode === "drawer") explorer.onClose();
     setDialog({ kind: "new", directory: path });
@@ -353,7 +407,7 @@ export function TerminalTab({
       folder={folder}
       sessions={sessions}
       requests={requests}
-      previewing={preview?.entry.path ?? null}
+      previewing={currentPath}
       lastOutputUnixMs={explorer.lastOutputUnixMs}
       variant={variant}
       onOpenFile={openFile}
@@ -490,46 +544,80 @@ export function TerminalTab({
               }
             />
           )}
-          <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-            <AgentPanel
-              worker={worker}
-              tab={selected}
-              panelId={panelId}
-              inFocus={inFocus}
-              blocked={blocked}
-              startAgainBlocked={startAgainBlocked}
-              actionError={
-                actionError && actionError.key === selected?.key ? actionError.text : null
-              }
-              onStatus={onStatus}
-              onAdd={() => setDialog({ kind: "new" })}
-              onStartAgain={() => selected && session && startAgain(session, selected.key)}
-              onChoose={() => session && setDialog({ kind: "slot", session })}
-              onRetry={() => {
-                if (!selected) return;
-                onClose(selected);
-                setDialog({
-                  kind: "new",
-                  agentType: selected.agentType,
-                  directory: selected.directory,
-                });
-              }}
-              onDismiss={onDismiss}
-              onClose={() => selected && onClose(selected)}
-              onDismissError={() => setActionError(null)}
-              terminalInput={terminalInput}
-            />
-            {(explorer.mode === null || inFocus) && (
-              <ContextStrip folder={contextFolder} slot={context} onInsert={onInsert} />
-            )}
-            {preview && !inFocus && (
-              <FilePreview
-                key={preview.entry.path}
-                workerId={worker.id}
-                entry={preview.entry}
-                onClose={closePreview}
-                onGone={onGone}
+          <div ref={split} className="flex min-h-0 min-w-0 flex-1 gap-4">
+            <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+              <AgentPanel
+                worker={worker}
+                tab={selected}
+                panelId={panelId}
+                inFocus={inFocus}
+                blocked={blocked}
+                startAgainBlocked={startAgainBlocked}
+                actionError={
+                  actionError && actionError.key === selected?.key ? actionError.text : null
+                }
+                onStatus={onStatus}
+                onAdd={() => setDialog({ kind: "new" })}
+                onStartAgain={() => selected && session && startAgain(session, selected.key)}
+                onChoose={() => session && setDialog({ kind: "slot", session })}
+                onRetry={() => {
+                  if (!selected) return;
+                  onClose(selected);
+                  setDialog({
+                    kind: "new",
+                    agentType: selected.agentType,
+                    directory: selected.directory,
+                  });
+                }}
+                onDismiss={onDismiss}
+                onClose={() => selected && onClose(selected)}
+                onDismissError={() => setActionError(null)}
+                terminalInput={terminalInput}
               />
+              {(explorer.mode === null || inFocus) && (
+                <ContextStrip folder={contextFolder} slot={context} onInsert={onInsert} />
+              )}
+              {current && !inFocus && !wide && (
+                <FilePreview
+                  key={current.path}
+                  workerId={worker.id}
+                  entry={current}
+                  root={folder || "/"}
+                  anchor={current.anchor}
+                  onOpenFile={followLink}
+                  onClose={() => dispatchFiles({ type: "closeAll" })}
+                  onGone={onGone}
+                />
+              )}
+            </div>
+            {current && !inFocus && wide && (
+              <>
+                <PaneResizer
+                  share={share}
+                  min={FILE_PANE_MIN}
+                  max={FILE_PANE_MAX}
+                  container={split}
+                  onChange={setShare}
+                  onCommit={(next) => writePaneShare(window.localStorage, next)}
+                />
+                <div
+                  data-testid="file-pane-column"
+                  style={{ flexBasis: `${share * 100}%` }}
+                  className="flex min-h-0 min-w-0 shrink-0 grow-0 flex-col"
+                >
+                  <FilePane
+                    workerId={worker.id}
+                    state={files}
+                    root={folder || "/"}
+                    onActivate={(path) => dispatchFiles({ type: "activate", path })}
+                    onPin={(path) => dispatchFiles({ type: "pin", path })}
+                    onClose={(path) => dispatchFiles({ type: "close", path })}
+                    onCloseAll={() => dispatchFiles({ type: "closeAll" })}
+                    onOpenFile={followLink}
+                    onGone={onGone}
+                  />
+                </div>
+              </>
             )}
           </div>
         </div>

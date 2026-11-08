@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import type { FileContent, FileEntry } from "@ro/api-client";
-import { Button, Check, Copy, LoaderCircle, TriangleAlert, X, cn } from "@ro/ui";
+import { Button, Check, Code, Copy, Eye, LoaderCircle, TriangleAlert, X, cn } from "@ro/ui";
 
 import { api } from "@/lib/api";
 import { writeClipboard } from "@/lib/clipboard";
@@ -16,6 +16,7 @@ import {
   withBusyRetry,
 } from "@/lib/file-browser";
 import { languageFor, lineNumbers } from "@/lib/file-language";
+import { isMarkdown } from "@/lib/file-links";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 
 type Load =
@@ -24,10 +25,23 @@ type Load =
   | { status: "loaded"; content: FileContent }
   | { status: "error"; problem: FilesProblem };
 
+// Rendered Markdown loads only when a .md file is shown.
+const MarkdownView = lazy(() => import("./markdown-view"));
+
+/** What the preview needs of a file: a listing entry, or just a path from a link. */
+export type PreviewTarget = Pick<FileEntry, "name" | "size" | "modified_at"> & { path: string };
+
 interface FilePreviewProps {
   workerId: string;
-  /** A file entry with a path. */
-  entry: FileEntry & { path: string };
+  entry: PreviewTarget;
+  /** "overlay" covers the terminal (narrow screens); "pane" fills the split pane. */
+  variant?: "overlay" | "pane";
+  /** The folder the Explorer shows: where a link starting with / begins. */
+  root?: string;
+  /** A heading to scroll to once a Markdown file is shown. */
+  anchor?: string | null;
+  /** A link in a Markdown file led to another file. */
+  onOpenFile?: (path: string, anchor: string | null) => void;
   onClose: () => void;
   /** The file is gone: its folder should be listed again. */
   onGone: (path: string) => void;
@@ -37,10 +51,21 @@ const smallButton =
   "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-zinc-200 px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:border-blue-400 hover:text-blue-600 disabled:pointer-events-none disabled:opacity-40 dark:border-zinc-700 dark:text-zinc-300 dark:hover:border-blue-500 dark:hover:text-blue-300";
 
 /**
- * A read-only preview over the terminal (spec §4.6). The terminal under it
- * stays mounted and connected. Esc or the close button closes it.
+ * A read-only preview of one file (spec §4.6). As an overlay it covers the
+ * terminal, which stays mounted and connected; Esc or the close button closes
+ * it. As a pane it sits beside the terminal and stays until its tab is closed.
+ * Markdown files show rendered, with a switch to the source.
  */
-export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewProps) {
+export function FilePreview({
+  workerId,
+  entry,
+  variant = "overlay",
+  root = "/",
+  anchor = null,
+  onOpenFile,
+  onClose,
+  onGone,
+}: FilePreviewProps) {
   const path = entry.path;
   // Everything here belongs to one path. The caller keys this component by
   // path too, but it does not rely on that: a confirmation for one sensitive
@@ -78,10 +103,12 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
   }, [workerId, path, allowSensitive, tries, onGone]);
 
   // The preview takes the keyboard, so Esc closes it rather than reaching the agent.
+  const overlay = variant === "overlay";
   useEffect(() => {
-    panel.current?.focus();
-  }, []);
+    if (overlay) panel.current?.focus();
+  }, [overlay]);
   useEffect(() => {
+    if (!overlay) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       // Esc typed into the terminal is the agent's; one in a dialog or menu is theirs.
@@ -92,7 +119,10 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, overlay]);
+
+  const [view, setView] = useState<"rendered" | "source">("rendered");
+  const markdown = isMarkdown(entry.name);
 
   const content = load.status === "loaded" ? load.content : null;
   const modified = entry.modified_at ? new Date(entry.modified_at) : null;
@@ -104,7 +134,11 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
       aria-label={`Preview of ${entry.name}`}
       tabIndex={-1}
       data-testid="file-preview"
-      className="absolute inset-0 z-20 flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl outline-none dark:border-zinc-700 dark:bg-zinc-950"
+      data-variant={variant}
+      className={cn(
+        "flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border border-zinc-200 bg-white outline-none dark:border-zinc-700 dark:bg-zinc-950",
+        overlay ? "absolute inset-0 z-20 shadow-xl" : "h-full flex-1",
+      )}
     >
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b border-zinc-200 px-3 py-2 dark:border-zinc-800">
         <div className="min-w-0 flex-1">
@@ -133,6 +167,28 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
+          {markdown && content && !content.binary && (
+            <div
+              role="group"
+              aria-label="Markdown view"
+              className="inline-flex overflow-hidden rounded-md border border-zinc-200 dark:border-zinc-700"
+            >
+              <ViewButton
+                testId="preview-view-rendered"
+                label="Rendered"
+                icon={<Eye aria-hidden="true" className="h-3 w-3" />}
+                active={view === "rendered"}
+                onClick={() => setView("rendered")}
+              />
+              <ViewButton
+                testId="preview-view-source"
+                label="Source"
+                icon={<Code aria-hidden="true" className="h-3 w-3" />}
+                active={view === "source"}
+                onClick={() => setView("source")}
+              />
+            </div>
+          )}
           <CopyButton testId="preview-copy-path" label="Copy path" text={content?.path ?? path} />
           <CopyButton
             testId="preview-copy-contents"
@@ -142,8 +198,8 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
           <button
             type="button"
             data-testid="preview-close"
-            aria-label="Close preview"
-            title="Close (Esc)"
+            aria-label={overlay ? "Close preview" : "Close file"}
+            title={overlay ? "Close (Esc)" : "Close"}
             onClick={onClose}
             className="inline-flex h-7 w-7 items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
@@ -220,7 +276,17 @@ export function FilePreview({ workerId, entry, onClose, onGone }: FilePreviewPro
         </div>
       )}
 
-      {content && <Body content={content} name={entry.name} />}
+      {content && (
+        <Body
+          content={content}
+          name={entry.name}
+          path={path}
+          root={root}
+          anchor={anchor}
+          rendered={markdown && view === "rendered"}
+          onOpenFile={onOpenFile}
+        />
+      )}
     </div>
   );
 }
@@ -265,7 +331,66 @@ function CopyButton({
   );
 }
 
-function Body({ content, name }: { content: FileContent; name: string }) {
+function ViewButton({
+  testId,
+  label,
+  icon,
+  active,
+  onClick,
+}: {
+  testId: string;
+  label: string;
+  icon: React.ReactNode;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        "inline-flex h-7 items-center gap-1 px-2 text-[11px] font-medium transition-colors",
+        active
+          ? "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
+          : "text-zinc-600 hover:bg-zinc-50 dark:text-zinc-300 dark:hover:bg-zinc-900",
+      )}
+    >
+      {icon}
+      <span className="hidden sm:inline">{label}</span>
+      <span className="sr-only sm:hidden">{label}</span>
+    </button>
+  );
+}
+
+/** Scrolls to the heading with this id inside the container, if there is one. */
+function scrollToHeading(container: HTMLElement | null, id: string) {
+  if (!container) return;
+  const target = Array.from(container.querySelectorAll<HTMLElement>("[id]")).find(
+    (el) => el.id === id,
+  );
+  target?.scrollIntoView({ block: "start" });
+}
+
+function Body({
+  content,
+  name,
+  path,
+  root,
+  anchor,
+  rendered,
+  onOpenFile,
+}: {
+  content: FileContent;
+  name: string;
+  path: string;
+  root: string;
+  anchor: string | null;
+  rendered: boolean;
+  onOpenFile: ((path: string, anchor: string | null) => void) | undefined;
+}) {
+  const scroller = useRef<HTMLDivElement>(null);
   const text = content.binary ? null : (content.text ?? "");
   const [html, setHtml] = useState<{ text: string; html: string } | null>(null);
   const language = languageFor(name);
@@ -293,6 +418,43 @@ function Body({ content, name }: { content: FileContent; name: string }) {
     );
   }
   const colored = html && html.text === text ? html.html : null;
+  if (rendered) {
+    return (
+      <>
+        {content.truncated && (
+          <p
+            data-testid="preview-truncated"
+            className="shrink-0 border-b border-amber-200 bg-amber-50 px-3 py-1 text-[11px] font-medium text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            {TRUNCATED_FILE_TEXT}
+          </p>
+        )}
+        <div
+          ref={scroller}
+          data-testid="preview-body"
+          className="min-h-0 flex-1 overflow-auto px-4 py-3"
+        >
+          <Suspense
+            fallback={
+              <p className="flex items-center gap-2 text-xs text-zinc-500">
+                <LoaderCircle aria-hidden="true" className="h-3.5 w-3.5 animate-spin" />
+                Rendering…
+              </p>
+            }
+          >
+            <MarkdownView
+              text={text}
+              path={path}
+              root={root}
+              onOpenFile={(to, at) => onOpenFile?.(to, at)}
+              onAnchor={(id) => scrollToHeading(scroller.current, id)}
+            />
+            <AnchorScroll container={scroller} anchor={anchor} path={path} />
+          </Suspense>
+        </div>
+      </>
+    );
+  }
   return (
     <>
       {content.truncated && (
@@ -328,4 +490,20 @@ function Body({ content, name }: { content: FileContent; name: string }) {
       </div>
     </>
   );
+}
+
+/** After the rendered file mounts, brings the linked heading into view. */
+function AnchorScroll({
+  container,
+  anchor,
+  path,
+}: {
+  container: React.RefObject<HTMLDivElement | null>;
+  anchor: string | null;
+  path: string;
+}) {
+  useEffect(() => {
+    if (anchor) scrollToHeading(container.current, anchor);
+  }, [container, anchor, path]);
+  return null;
 }

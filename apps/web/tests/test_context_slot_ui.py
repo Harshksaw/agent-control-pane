@@ -840,14 +840,16 @@ def check_focus(browser):
     assert typed(session)[len(before):] == b"look at ", typed(session)[len(before):]
     print("  ✓ the agent has 'look at ' and no \\r")
 
-    print("  28. An overlay closed mid-upload (the preview, Esc) leaves the focus alone")
+    print("  28. A file view closed mid-upload (the pane's close button) leaves the focus alone")
     page.click(".xterm")
     release.clear()
     upload(page, "hold2.bin", b"x" * 50)
     page.wait_for_selector("[data-testid=context-upload][data-name='hold2.bin'][data-state=uploading]")
     page.locator("[data-testid=tree-item][data-name='README.md'] [data-testid=tree-item-name]").first.click()
     page.wait_for_selector("[data-testid=file-preview]")
-    page.keyboard.press("Escape")
+    # At 1280 px the file opens in the pane beside the terminal, where Esc is
+    # the agent's (D-076); its close button goes, taking the focus with it.
+    page.click("[data-testid=file-preview] [data-testid=preview-close]")
     page.wait_for_selector("[data-testid=file-preview]", state="detached")
     release.set()
     page.wait_for_selector("[data-testid=context-row][data-name='hold2.bin']")
