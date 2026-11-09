@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -386,8 +388,9 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 
 // writeSignIn writes the sign-in's files into the agent's config
 // directory, new, with exactly mode whatever the umask: the run user's
-// group reads them under IsolationRunUser (spec §5.3). Their contents
-// are never in an error.
+// group reads them under IsolationRunUser (spec §5.3). Neither their
+// contents nor their path is ever in an error: it ends up in the end
+// report the control plane records.
 func writeSignIn(configDir string, s SignIn, mode os.FileMode) error {
 	if err := s.check(); err != nil {
 		return err
@@ -396,7 +399,7 @@ func writeSignIn(configDir string, s SignIn, mode os.FileMode) error {
 		path := filepath.Join(configDir, name)
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err != nil {
-			return fmt.Errorf("write the sign-in: %w", err)
+			return fmt.Errorf("write the sign-in: %w", pathless(err))
 		}
 		_, err = f.Write(data)
 		if err == nil {
@@ -407,10 +410,49 @@ func writeSignIn(configDir string, s SignIn, mode os.FileMode) error {
 		}
 		if err != nil {
 			_ = os.Remove(path)
-			return fmt.Errorf("write the sign-in's %s: %w", name, err)
+			return fmt.Errorf("write the sign-in's %s: %w", name, pathless(err))
 		}
 	}
 	return nil
+}
+
+// pathless is err without the path an *fs.PathError names.
+func pathless(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
+}
+
+// removeSignIn deletes the sign-in's files the record names
+// (SignInFiles) from the execution's agent config directory, as the
+// worker, which wrote them and owns that directory, whatever becomes of
+// the rest of it: the run user's clean-up may fail, or the run's folder
+// be kept (a failed fetch back, a worker restarted without the run
+// user). It follows no link the agent may have put in the way. Run at
+// every end of an execution, and for every record at a start, so no
+// sign-in outlives its run (D-077).
+func (e *Executor) removeSignIn(rec *Record) {
+	if len(rec.SignInFiles) == 0 {
+		return
+	}
+	id := rec.Dispatch.ExecutionID
+	root, dirs := e.cfg.WorkspaceRoot, []string{id, agentConfigDir}
+	if rec.Dispatch.Isolation == IsolationRunUser {
+		if rec.RunDir == "" {
+			return
+		}
+		root, dirs = filepath.Dir(rec.RunDir), []string{filepath.Base(rec.RunDir), agentConfigDir}
+	}
+	for _, name := range rec.SignInFiles {
+		if (SignIn{Files: map[string][]byte{name: nil}}).check() != nil {
+			continue
+		}
+		if err := unlinkBeneath(root, dirs, name); err != nil {
+			e.log.Error("cannot delete the agent's sign-in", "execution_id", id, "file", name, "err", err)
+		}
+	}
 }
 
 func (e *Executor) run(x *execution, spec AgentSpec) {
@@ -471,7 +513,7 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 		// The agent's own config directory holds only what Credentials
 		// copies into it, and is deleted when the execution ends (design
 		// §8). The run user's is in its run's folder.
-		configDir = filepath.Join(wsDir, "agent-config")
+		configDir = filepath.Join(wsDir, agentConfigDir)
 		if err := os.RemoveAll(configDir); err != nil {
 			return notStarted(StopAgentFailed, err)
 		}
@@ -485,7 +527,20 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 		}()
 	}
 	// The sign-in found when the dispatch was checked (D-077): the run
-	// user reads its files through the run's group (spec §5.3).
+	// user reads its files through the run's group (spec §5.3). Their
+	// names are recorded before they are written, so a restarted worker
+	// deletes them too, and they are deleted first thing at the end,
+	// before (and whatever becomes of) the rest of the config directory.
+	if len(spec.signIn.Files) > 0 {
+		names := slices.Sorted(maps.Keys(spec.signIn.Files))
+		if err := x.update(func(r *Record) { r.SignInFiles = names }); err != nil {
+			return notStarted(StopAgentFailed, fmt.Errorf("prepare agent config: %w", pathless(err)))
+		}
+		defer func() {
+			rec := x.record()
+			e.removeSignIn(&rec)
+		}()
+	}
 	mode := os.FileMode(0o600)
 	if run != nil {
 		mode = 0o640

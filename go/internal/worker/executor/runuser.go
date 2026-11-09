@@ -122,6 +122,10 @@ func ProbeRunUser(ctx context.Context, c supervisor.Capability, r RunUser) (*Run
 	return &r, nil
 }
 
+// agentConfigDir is the agent's config directory, in a host execution's
+// workspace folder or a run's folder.
+const agentConfigDir = "agent-config"
+
 // runDirs is one run's folder and what it holds.
 type runDirs struct {
 	dir, repo, home, tmp, config, seed, seedConfig string
@@ -133,7 +137,7 @@ func runDirsAt(dir string) runDirs {
 		repo:       filepath.Join(dir, "repo"),
 		home:       filepath.Join(dir, "home"),
 		tmp:        filepath.Join(dir, "tmp"),
-		config:     filepath.Join(dir, "agent-config"),
+		config:     filepath.Join(dir, agentConfigDir),
 		seed:       filepath.Join(dir, "seed.git"),
 		seedConfig: filepath.Join(dir, "seed.gitconfig"),
 	}
@@ -378,7 +382,8 @@ func (r *RunUser) canRun(ctx context.Context, prog string) error {
 // removes the run's folder, as the run user. If the fetch fails, the clone
 // is kept, and named in the end report, while the rest of the folder (the
 // agent's home, its temporary files and its config) is removed. A folder
-// already gone is left at that.
+// already gone is left at that. The sign-in is not left to this: the
+// worker deletes it itself first (removeSignIn).
 func (e *Executor) collect(ctx context.Context, x *execution, end *EndReport) {
 	rec := x.record()
 	if rec.RunDir == "" {

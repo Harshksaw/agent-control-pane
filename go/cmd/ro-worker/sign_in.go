@@ -12,8 +12,12 @@ import (
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/config"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/daemon"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/identity"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/signin"
 )
+
+// ownedByMe reports whether a file is this user's own; a test changes it.
+var ownedByMe = signin.OwnedByCurrentUser
 
 const signInUsage = "usage: ro-worker sign-in claude-code [--remove] [--state-dir DIR]  (reads the token from standard input)"
 
@@ -53,6 +57,9 @@ func signInWith(args []string, in io.Reader, terminal bool, out io.Writer, state
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("the state directory %q must be an absolute path", dir)
 	}
+	if err := checkWorkerState(dir); err != nil {
+		return err
+	}
 	if *remove {
 		removed, err := signin.RemoveSetupToken(dir)
 		if err != nil {
@@ -73,6 +80,29 @@ func signInWith(args []string, in io.Reader, terminal bool, out io.Writer, state
 		return err
 	}
 	fmt.Fprintf(out, "Stored. Supervised Claude Code runs on this worker sign in with it (%s, readable by you only).\n", signin.SetupTokenPath(dir))
+	return nil
+}
+
+// asWorkerUser says how to run the command where the worker reads its
+// token. install.sh's worker user is ro-agent unless RO_AGENT_USER named
+// another.
+const asWorkerUser = "run it as the worker's user, where `ro-worker join` stored its credential (from root, for an install as ro-agent: `su - ro-agent -c 'ro-worker sign-in claude-code'`)"
+
+// checkWorkerState refuses a state directory the worker would not read
+// the token from: one without the worker's credential (written by
+// `ro-worker join`), such as the default of another user run as, or one
+// that is not this user's own. A token stored there would never be used,
+// and a folder made in it as root would block the worker's user later.
+func checkWorkerState(dir string) error {
+	cred := filepath.Join(dir, identity.CredentialFileName)
+	di, err := os.Stat(dir)
+	ci, cerr := os.Lstat(cred)
+	if err != nil || cerr != nil || !di.IsDir() || !ci.Mode().IsRegular() {
+		return fmt.Errorf("%s is not this worker's state directory: it holds no %s from `ro-worker join`; %s", dir, identity.CredentialFileName, asWorkerUser)
+	}
+	if !ownedByMe(di) || !ownedByMe(ci) {
+		return fmt.Errorf("the worker's state directory %s belongs to another user, not the one running this; %s", dir, asWorkerUser)
+	}
 	return nil
 }
 

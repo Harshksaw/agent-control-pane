@@ -134,3 +134,23 @@ func TestAgentEnv(t *testing.T) {
 		})
 	}
 }
+
+// Every variable package signin takes as Claude Code's or Codex's sign-in
+// from the environment (D-077), which copies nothing, reaches the agent on
+// both paths: the run user's allowlist and the host's denylist.
+func TestEnvSignInsReachTheAgent(t *testing.T) {
+	for _, k := range []string{
+		"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN",
+		"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+		"ANTHROPIC_BASE_URL", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_VERTEX_PROJECT_ID", "CLOUD_ML_REGION",
+		"AWS_REGION", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_BEARER_TOKEN_BEDROCK",
+		"OPENAI_API_KEY", "CODEX_API_KEY",
+	} {
+		if !inherited(k) {
+			t.Errorf("the run user's agent does not inherit %s", k)
+		}
+		if withheld(k) {
+			t.Errorf("a host agent does not inherit %s", k)
+		}
+	}
+}

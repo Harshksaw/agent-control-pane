@@ -73,6 +73,26 @@ func TestOnlyATokenIsStored(t *testing.T) {
 	}
 }
 
+// A sign-in folder that belongs to another user (made by running the
+// command as root, say) is refused with what to do, not left to block
+// every later write, and the token in it is left as it was.
+func TestStoreRefusesAFolderOfAnotherUser(t *testing.T) {
+	state := t.TempDir()
+	if err := signin.StoreSetupToken(state, setupToken); err != nil {
+		t.Fatal(err)
+	}
+	signin.SetEUIDForTest(t, os.Geteuid()+1)
+	err := signin.StoreSetupToken(state, setupToken+"2")
+	if err == nil || !strings.Contains(err.Error(), "belongs to another user") || !strings.Contains(err.Error(), "worker's user") {
+		t.Fatalf("err = %v", err)
+	}
+	noSecrets(t, "the error", err.Error())
+	signin.SetEUIDForTest(t, os.Geteuid())
+	if tok, ok, err := signin.ReadSetupToken(state); err != nil || !ok || tok != setupToken {
+		t.Fatalf("the stored token changed: ok %v, err %v", ok, err)
+	}
+}
+
 // A stored file that is not a token is an error, never a fall-back to a
 // copy: the owner chose the setup-token.
 func TestAStoredFileThatIsNotATokenRefuses(t *testing.T) {

@@ -10,7 +10,7 @@
 //	ro-worker rollback                                 go back to the version before the last update
 //	ro-worker mcp --state-dir <dir>                    the Home agent's tools, over stdio (D-046)
 //	sudo ro-worker setup-run-user [--worker-user NAME]  the user supervised agents run as (D-049)
-//	ro-worker sign-in claude-code [--remove]          store a `claude setup-token` token for supervised runs (D-077)
+//	ro-worker sign-in claude-code [--remove] [--state-dir DIR]  store a `claude setup-token` token for supervised runs (D-077)
 //	ro-worker ui check|choose|confirm ...              install.sh's menus (ui.go)
 //
 // mcp is the MCP server the Home agent starts (D-046): the worker's Home
@@ -25,7 +25,9 @@
 // standard input and stores it, 0600, in the worker's state directory:
 // supervised Claude Code runs then sign in with it instead of a copy of the
 // worker user's own sign-in, which expires within hours (D-077). --remove
-// deletes it.
+// deletes it from the worker; it does not revoke it. It must run as the
+// worker's user: it refuses a state directory that does not hold the
+// worker's credential.json or is not that user's own.
 //
 // join without --code prints a link to approve this machine in the browser
 // and waits for it (D-029). With --code it exchanges a code from the

@@ -3,17 +3,22 @@
 //
 // Per agent, the first source found wins:
 //
-//   - Claude Code: ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in the
-//     worker's environment, which the run inherits as it is (D-045,
-//     D-049), so nothing is added (source env); else a long-lived token
+//   - Claude Code: ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN (a gateway's)
+//     or CLAUDE_CODE_OAUTH_TOKEN in the worker's environment, or
+//     CLAUDE_CODE_USE_BEDROCK, CLAUDE_CODE_USE_VERTEX or
+//     CLAUDE_CODE_USE_FOUNDRY switched on (the cloud's own credentials),
+//     which the run inherits as they are (D-045, D-049), so nothing is
+//     added (source env); else a long-lived token
 //     from `claude setup-token`, stored with `ro-worker sign-in
 //     claude-code` in the worker's state directory and given to the run as
 //     CLAUDE_CODE_OAUTH_TOKEN, with no file (setup_token); else a cut-down
 //     copy of the worker user's own .credentials.json: claudeAiOauth alone,
-//     without its refresh token (copy).
+//     and of it only the keys the CLI needs, never its refresh token
+//     (copy).
 //   - Codex: OPENAI_API_KEY or CODEX_API_KEY in the worker's environment
-//     (env); else a cut-down copy of the worker user's own auth.json, whose
-//     refresh token is present but empty (copy).
+//     (env); else a cut-down copy of the worker user's own auth.json: its
+//     API key alone if it signs in with one (auth_mode apikey), else its
+//     tokens with the refresh token present but empty (copy).
 //
 // A copy can never refresh, so it must outlive the run: its access token
 // must expire after the run's wall-clock limit plus Margin, or the dispatch
@@ -33,6 +38,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,8 +61,12 @@ const (
 )
 
 // Margin is how long a copied access token must outlive the run's
-// wall-clock limit (D-077).
-const Margin = 5 * time.Minute
+// wall-clock limit (D-077). The check is made when the dispatch arrives,
+// but the wall clock starts only once the run's clone is made and its
+// agent is up, and Claude Code treats its token as expired some minutes
+// before expiresAt and then tries to refresh, which a copy cannot. Fifteen
+// minutes covers both.
+const Margin = 15 * time.Minute
 
 // maxFile bounds what is read of a credentials file. Claude's holds every
 // MCP server's OAuth tokens too, so it is not small, but it is never this.
@@ -133,8 +143,34 @@ func (s Sources) configDir(env, dflt string) (string, error) {
 	return filepath.Join(h, dflt), nil
 }
 
+// claudeEnvSignIn reports whether the worker's environment signs Claude
+// Code in on its own: a key or token, or a cloud provider switched on,
+// whose credentials (AWS_*, Google's, Azure's) the run inherits too.
+func (s Sources) claudeEnvSignIn() bool {
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"} {
+		if s.getenv(k) != "" {
+			return true
+		}
+	}
+	for _, k := range []string{"CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"} {
+		if truthy(s.getenv(k)) {
+			return true
+		}
+	}
+	return false
+}
+
+// truthy is how Claude Code reads a switch in its environment.
+func truthy(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "1", "true", "yes", "on":
+		return true
+	}
+	return false
+}
+
 func (s Sources) claude(duration time.Duration) (executor.SignIn, error) {
-	if s.getenv("ANTHROPIC_API_KEY") != "" || s.getenv("CLAUDE_CODE_OAUTH_TOKEN") != "" {
+	if s.claudeEnvSignIn() {
 		return executor.SignIn{Source: SourceEnv}, nil
 	}
 	if s.StateDir != "" {
@@ -195,10 +231,15 @@ func (s Sources) codex(duration time.Duration) (executor.SignIn, error) {
 }
 
 // outlives refuses a copied token that expires before the run's limit plus
-// Margin is up.
+// Margin is up. The sum saturates rather than wrapping, so a limit near the
+// largest duration never makes an expired token look fresh.
 func (s Sources) outlives(agent string, expires time.Time, duration time.Duration, fix string) error {
 	now := s.now()
-	if expires.After(now.Add(duration + Margin)) {
+	need := time.Duration(math.MaxInt64)
+	if duration < need-Margin {
+		need = duration + Margin
+	}
+	if expires.Sub(now) > need {
 		return nil
 	}
 	when := "has expired"
@@ -239,9 +280,15 @@ func cause(err error) error {
 	return err
 }
 
+// claudeKeys are the keys of claudeAiOauth a run's copy keeps: an
+// allowlist, so a key the CLI adds later, or a refresh token nested
+// anywhere, never reaches a run.
+var claudeKeys = []string{"accessToken", "expiresAt", "scopes", "subscriptionType", "rateLimitTier"}
+
 // CutClaude cuts Claude Code's .credentials.json down to what a run may
-// have: the claudeAiOauth object alone, without refreshToken and
-// refreshTokenExpiresAt. Never mcpOAuth, nor any other key. It returns the
+// have: of the claudeAiOauth object, claudeKeys alone, so never
+// refreshToken nor refreshTokenExpiresAt. Never mcpOAuth, nor any other
+// key. It returns the
 // file and when its access token expires (expiresAt, in milliseconds since
 // the epoch). Its error says what is wrong in words, never with the file's
 // contents.
@@ -258,8 +305,13 @@ func CutClaude(b []byte) ([]byte, time.Time, error) {
 	if err := json.Unmarshal(raw, &oauth); err != nil {
 		return nil, time.Time{}, errors.New("has a claudeAiOauth that is not a JSON object")
 	}
-	delete(oauth, "refreshToken")
-	delete(oauth, "refreshTokenExpiresAt")
+	kept := make(map[string]json.RawMessage, len(claudeKeys))
+	for _, k := range claudeKeys {
+		if v, ok := oauth[k]; ok {
+			kept[k] = v
+		}
+	}
+	oauth = kept
 	if !nonEmptyString(oauth["accessToken"]) {
 		return nil, time.Time{}, errors.New("has no access token")
 	}
@@ -274,17 +326,33 @@ func CutClaude(b []byte) ([]byte, time.Time, error) {
 	return out, time.UnixMilli(ms), nil
 }
 
-// CutCodex cuts Codex's auth.json down to what a run may have: auth_mode,
-// last_refresh, OPENAI_API_KEY only if it is set, and tokens with id_token,
-// access_token and account_id, and refresh_token present but empty (Codex
-// reads a file without it as signed out). It returns the file and when the
-// access token expires (its JWT's exp, the signature unchecked), or the
-// zero time for a file holding an API key and no tokens. Its error says
-// what is wrong in words, never with the file's contents.
+// CutCodex cuts Codex's auth.json down to what a run may have. Signed in
+// with an API key (auth_mode apikey): auth_mode and OPENAI_API_KEY alone,
+// any tokens dropped. Else auth_mode, last_refresh, OPENAI_API_KEY only if
+// it is set, and tokens with id_token, access_token and account_id, and
+// refresh_token present but empty (Codex reads a file without it as signed
+// out). It returns the file and when the access token expires (its JWT's
+// exp, the signature unchecked), or the zero time for a file holding an
+// API key and no tokens. Its error says what is wrong in words, never with
+// the file's contents.
 func CutCodex(b []byte) ([]byte, time.Time, error) {
 	var file map[string]json.RawMessage
 	if err := json.Unmarshal(b, &file); err != nil {
 		return nil, time.Time{}, errors.New("is not a JSON object")
+	}
+	var mode string
+	if raw, ok := file["auth_mode"]; ok && json.Unmarshal(raw, &mode) != nil {
+		return nil, time.Time{}, errors.New("has an auth_mode that is not a string")
+	}
+	if mode == "apikey" {
+		if !nonEmptyString(file["OPENAI_API_KEY"]) {
+			return nil, time.Time{}, errors.New("signs in with an API key (auth_mode apikey) but holds none")
+		}
+		data, err := json.Marshal(map[string]json.RawMessage{"auth_mode": file["auth_mode"], "OPENAI_API_KEY": file["OPENAI_API_KEY"]})
+		if err != nil {
+			return nil, time.Time{}, errors.New("cannot be written back")
+		}
+		return data, time.Time{}, nil
 	}
 	out := map[string]json.RawMessage{}
 	for _, k := range []string{"auth_mode", "last_refresh"} {
