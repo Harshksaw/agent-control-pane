@@ -254,6 +254,7 @@ def run_checks(browser, width, height):
     page.click("[data-testid=remove-worker-button]")
     page.click("[data-testid=confirm-remove-button]")
     page.wait_for_url(f"{base}/")
+    assert deletes == ["wrk_old01", "wrk_gone05"], deletes
     print(f"  ✓ {tag} a 404 counts as removed")
 
     # 5. worker_online: it reconnected. Said in the dialog, the worker
@@ -264,17 +265,39 @@ def run_checks(browser, width, height):
     page.wait_for_selector("[data-testid=remove-worker-error]")
     err = page.inner_text("[data-testid=remove-worker-error]")
     assert "reconnected" in err, err
+    assert not page.is_visible("[data-testid=remove-worker-online-hint]")
     # The page asks for the worker again at once, not at its next 5 s poll.
     page.wait_for_function(
         "document.querySelector('[data-testid=confirm-remove-button]')?.disabled === true",
         timeout=1500,
     )
     assert page.url.startswith(f"{base}/workers/wrk_race03")
+    # Offline again (a later poll): the message no longer holds and goes.
+    state["wrk_race03"]["worker"]["status"] = "offline"
+    page.wait_for_selector("[data-testid=remove-worker-error]", state="hidden", timeout=8000)
+    assert page.is_enabled("[data-testid=confirm-remove-button]")
+    state["wrk_race03"]["worker"]["status"] = "online"
+    page.wait_for_selector("[data-testid=confirm-remove-button]:disabled", timeout=8000)
     page.click("[data-testid=cancel-remove-button]")
     page.wait_for_selector("[data-testid=remove-confirm-dialog]", state="hidden")
     assert page.is_disabled("[data-testid=remove-worker-button]")
     assert page.is_visible("[data-testid=remove-worker-hint]")
     print(f"  ✓ {tag} worker_online says it reconnected and refreshes the worker")
+
+    # 5b. Online while the dialog is open (the page's poll): Remove goes
+    # disabled and the dialog says why.
+    open_danger_zone(page, "wrk_busy04")
+    page.click("[data-testid=remove-worker-button]")
+    page.wait_for_selector("[data-testid=remove-confirm-dialog]")
+    assert not page.is_visible("[data-testid=remove-worker-online-hint]")
+    state["wrk_busy04"]["worker"]["status"] = "online"
+    page.wait_for_selector("[data-testid=remove-worker-online-hint]", timeout=8000)
+    assert page.is_disabled("[data-testid=confirm-remove-button]")
+    state["wrk_busy04"]["worker"]["status"] = "offline"
+    page.wait_for_selector("[data-testid=remove-worker-online-hint]", state="hidden", timeout=8000)
+    page.click("[data-testid=cancel-remove-button]")
+    page.wait_for_selector("[data-testid=remove-confirm-dialog]", state="hidden")
+    print(f"  ✓ {tag} going online with the dialog open disables Remove and says why")
 
     # 6. executions_unended: says a run is still open; stays on the page.
     open_danger_zone(page, "wrk_busy04")

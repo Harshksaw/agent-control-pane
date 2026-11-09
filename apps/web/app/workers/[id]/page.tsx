@@ -114,7 +114,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
   // Remove dialog state (D-060): the refusal, when the server gave one.
   const [showRemoveDialog, setShowRemoveDialog] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<{ code: string; text: string } | null>(null);
   const [showRenameDialog, setShowRenameDialog] = useState(false);
 
   // Layout (§11.2): the rail is kept per browser; focus mode lasts the visit.
@@ -347,17 +347,19 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
       }
       const code = err instanceof ApiError ? err.problem?.code : undefined;
       if (code === "worker_online") {
-        setRemoveError(
-          "This worker reconnected, so it can't be removed. Stop ro-worker on the machine, or revoke it, first.",
-        );
+        setRemoveError({
+          code,
+          text: "This worker reconnected, so it can't be removed. Stop ro-worker on the machine, or revoke it, first.",
+        });
         void loadWorkerData();
       } else if (code === "executions_unended") {
-        setRemoveError(
-          "A run is still open on this worker. It can be removed once every run on it has ended.",
-        );
+        setRemoveError({
+          code,
+          text: "A run is still open on this worker. It can be removed once every run on it has ended.",
+        });
       } else {
         console.error("Failed to remove worker", err);
-        setRemoveError("The worker could not be removed. Try again.");
+        setRemoveError({ code: "failed", text: "The worker could not be removed. Try again." });
       }
     }
     setRemoving(false);
@@ -732,14 +734,26 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
             </DialogDescription>
           </DialogHeader>
 
-          {removeError && (
+          {/* "It reconnected" no longer holds once the poll sees it offline again. */}
+          {removeError && !(removeError.code === "worker_online" && worker.status === "offline") ? (
             <p
               role="alert"
               data-testid="remove-worker-error"
               className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
             >
-              {removeError}
+              {removeError.text}
             </p>
+          ) : (
+            worker.status !== "offline" && (
+              // The worker came online while the dialog was open (the page polls).
+              <p
+                role="status"
+                data-testid="remove-worker-online-hint"
+                className="text-sm text-zinc-600 dark:text-zinc-400"
+              >
+                This worker is online. Stop ro-worker on the machine, or revoke it, to remove it.
+              </p>
+            )
           )}
 
           <DialogFooter className="mt-4 gap-2">
