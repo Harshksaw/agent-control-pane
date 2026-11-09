@@ -592,6 +592,36 @@ runs. The worker's page in the API says what it offers:
 `GET /api/v1/workers/<worker id>` has `supervised_runs`, null while it is
 offline, else `available` (it takes runs) and `run_user`.
 
+**Sign-in for supervised runs.** A run's agent signs in to its provider
+with what the worker has, found when the run arrives, first found wins
+(D-077):
+
+1. An API key or token in the worker's environment (`worker.env`):
+   `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code,
+   `OPENAI_API_KEY` or `CODEX_API_KEY` for Codex. The run gets it as it is.
+2. For Claude Code, recommended: a long-lived token from
+   `claude setup-token`, stored once on the worker. Run `claude setup-token`
+   as the worker's user, then paste the token it prints into
+   `ro-worker sign-in claude-code` (it does not echo, and also reads a piped
+   token: `printf %s "$TOKEN" | ro-worker sign-in claude-code`). It is kept
+   in the worker's state directory, readable by you only, and given to each
+   run as `CLAUDE_CODE_OAUTH_TOKEN`. `ro-worker sign-in claude-code --remove`
+   deletes it. No restart is needed.
+3. Otherwise a cut-down copy of the worker user's own sign-in
+   (`~/.claude/.credentials.json`, `~/.codex/auth.json`, or under
+   `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`): the provider's access token only,
+   never a refresh token, and nothing else from those folders (no MCP or
+   plugin tokens). A copy cannot refresh, so the worker refuses a run whose
+   time limit plus 5 minutes outlasts it. Claude Code's interactive token
+   lasts a few hours at most, which is why the setup-token is better; Codex's
+   lasts days. On macOS Claude Code keeps its sign-in in the Keychain, so
+   there is no copy: use a setup-token or an API key.
+
+A worker with none of these for the agent, or only a copy that expires too
+soon, refuses the run before anything starts (`sign_in_unavailable`), and
+the refusal says when the copy expires and what to do. Claude Code runs
+never load your account's claude.ai connectors.
+
 **The Runs API.** With your session (the dashboard's cookie, or
 `Authorization: Bearer` as the CLI sends it); a state-changing request from
 a browser must come from the dashboard's origin. The full contract is

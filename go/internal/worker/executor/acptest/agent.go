@@ -40,13 +40,15 @@
 //	                                session/cancel kill both and end the turn
 //	                                cancelled, unless ignore-cancel=1: then
 //	                                ignore cancel, SIGTERM and stdin EOF.
-//	commit      file=NAME [probe=PATH,...] [escape=PATH] [drop-branch=1]
+//	commit      file=NAME [probe=PATH,...] [stat=PATH,...] [escape=PATH] [drop-branch=1]
 //	                                write NAME in the working directory and
 //	                                commit it on the current branch. NAME
 //	                                holds what the agent saw: its uid, its
 //	                                environment ("env K=V" lines, sorted),
 //	                                for each probe whether it could read the
-//	                                file ("read PATH ok|denied"), and for
+//	                                file ("read PATH ok|denied"), for each
+//	                                stat its permission bits ("stat PATH
+//	                                0640", or "missing"), and for
 //	                                escape whether writing its PID to that
 //	                                cgroup.procs moved it ("escape PATH
 //	                                ok|denied"). drop-branch=1 then detaches
@@ -589,6 +591,16 @@ func (t *turn) commit(ctx context.Context, args map[string]string) (acp.PromptRe
 			result = "denied"
 		}
 		lines = append(lines, "read "+p+" "+result)
+	}
+	for _, p := range strings.Split(args["stat"], ",") {
+		if p == "" {
+			continue
+		}
+		result := "missing"
+		if fi, err := os.Lstat(p); err == nil {
+			result = fmt.Sprintf("%04o", fi.Mode().Perm())
+		}
+		lines = append(lines, "stat "+p+" "+result)
 	}
 	if p := args["escape"]; p != "" {
 		result := "ok"

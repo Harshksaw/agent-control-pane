@@ -9,7 +9,9 @@
 //     §7), or in the run user's own clone, fetched back at the end, as the
 //     run user ro-run (IsolationRunUser, D-049; runuser.go);
 //   - gives the agent its own config directory, deleted at the end
-//     (design §8);
+//     (design §8), and its sign-in, found when the dispatch is checked:
+//     a dispatch with none that outlives the run is refused before
+//     anything starts (Config.Credentials, D-077);
 //   - starts the ACP adapter through the supervisor's launcher, so the
 //     worker owns its PID and its containment, and talks ACP to it over
 //     stdio with github.com/caelis-labs/acp-go-sdk (design §12);

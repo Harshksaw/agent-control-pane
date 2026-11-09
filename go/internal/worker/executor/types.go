@@ -264,6 +264,10 @@ const (
 	// The repository carries agent settings the adapter would load and
 	// cannot be told to ignore (AgentSpec.RefuseRepoPaths).
 	RefusedAgentSettings RefusalReason = "agent_settings"
+	// The worker has no sign-in for the agent, or only one that expires
+	// before the run's wall-clock limit plus 5 minutes is up (D-077,
+	// Config.Credentials).
+	RefusedSignIn RefusalReason = "sign_in_unavailable"
 	// The worker cannot take it now (shutting down, no room for its
 	// state); nothing was started. The protocol has no reason for these
 	// (REASON_UNSPECIFIED, with Refused as the detail).

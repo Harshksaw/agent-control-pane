@@ -507,14 +507,18 @@ func TestAdapterAgentsCarrySettingsHandling(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(claude.SessionMeta["claudeCode"]) != `{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}` || len(claude.RefuseRepoPaths) != 0 {
+	if string(claude.SessionMeta["claudeCode"]) != `{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false,"strictMcpConfig":true}}` || len(claude.RefuseRepoPaths) != 0 {
 		t.Fatalf("claude-code: meta %s, refuse %v", claude.SessionMeta["claudeCode"], claude.RefuseRepoPaths)
+	}
+	// The account's claude.ai connectors stay out of a run (A0, D-077).
+	if !slices.Equal(claude.Env, []string{"ENABLE_CLAUDEAI_MCP_SERVERS=false"}) {
+		t.Fatalf("claude-code: env %q", claude.Env)
 	}
 	codex, err := executor.AdapterAgents(executor.Dispatch{AgentType: "codex", Policy: "ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(codex.SessionMeta) != 0 || !slices.Equal(codex.RefuseRepoPaths, []string{".codex"}) {
-		t.Fatalf("codex: meta %v, refuse %v", codex.SessionMeta, codex.RefuseRepoPaths)
+	if len(codex.SessionMeta) != 0 || !slices.Equal(codex.RefuseRepoPaths, []string{".codex"}) || len(codex.Env) != 0 {
+		t.Fatalf("codex: meta %v, refuse %v, env %q", codex.SessionMeta, codex.RefuseRepoPaths, codex.Env)
 	}
 }
