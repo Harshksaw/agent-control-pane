@@ -158,7 +158,7 @@ recommended.
 | R1 | `state-model.md` amendment, D-060, migration 00009, `removed_at` in the memory and Postgres stores, owner-scoped reads skip removed workers, storetest contracts | Claude Code | [x] |
 | R2 | `workers.Service.Remove` with the three checks, `worker.removed`, `Open` refusing a removed worker, `Join` restoring one; tests for every row of §4 and both races in §5 | Claude Code | [x] |
 | R3 | `DELETE /api/v1/workers/{id}`, OpenAPI, `@ro/api-client` `removeWorker`; e2e: remove an offline worker, it cannot connect, join it again and it returns with its name | Claude Code | [x] |
-| R4 | Details tab button, dialog, states of §7; vitest and Playwright | Gemini or Codex | [ ] |
+| R4 | Details tab button, dialog, states of §7; Playwright (`apps/web/tests/test_remove_worker_ui.py`) | Claude Code (D-037; handed to Kimi under D-065, never built) | [x] |
 | R5 | `docs/install.md`: "Removing a worker", beside revoking | Claude Code | [x] |
 
 R1 to R3 in one PR, R5 with them. R4 builds against the contract once R3

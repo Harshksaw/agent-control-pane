@@ -20,6 +20,8 @@ interface DetailsTabProps {
   worker: Worker;
   onRename: () => void;
   onRevoke: () => void;
+  /** Opens Remove's confirmation (D-060). Offered only while the worker is offline. */
+  onRemove: () => void;
   /** The worker's update state may have changed: ask for it again soon (D-056). */
   onUpdateChanged: () => void;
   /** Restart worker and End all agents (D-057). */
@@ -27,13 +29,14 @@ interface DetailsTabProps {
 }
 
 /**
- * Machine facts, the connection, and revoking (§5.2). Machine facts and the
+ * Machine facts, the connection, revoking (§5.2) and removing (D-060). Machine facts and the
  * connection start open; the danger zone starts closed (§11.2).
  */
 export function DetailsTab({
   worker,
   onRename,
   onRevoke,
+  onRemove,
   onUpdateChanged,
   controls,
 }: DetailsTabProps) {
@@ -269,6 +272,33 @@ export function DetailsTab({
           >
             Revoke this worker
           </Button>
+        </div>
+        <div className="mt-4 border-t border-rose-200 pt-4 dark:border-rose-950">
+          <p className="text-xs text-rose-700/80 dark:text-rose-400">
+            Removing takes this worker out of your fleet. Its history is kept.
+          </p>
+          <div className="mt-3">
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              data-testid="remove-worker-button"
+              onClick={onRemove}
+              disabled={worker.status !== "offline"}
+              aria-describedby={worker.status !== "offline" ? "remove-worker-hint" : undefined}
+            >
+              Remove this worker
+            </Button>
+            {worker.status !== "offline" && (
+              <p
+                id="remove-worker-hint"
+                data-testid="remove-worker-hint"
+                className="mt-2 text-xs text-zinc-500 dark:text-zinc-400"
+              >
+                Stop ro-worker on the machine, or revoke it, to remove it.
+              </p>
+            )}
+          </div>
         </div>
       </CollapsibleSection>
     </div>
