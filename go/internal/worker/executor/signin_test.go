@@ -145,7 +145,7 @@ func TestDispatchWithAShortLivedCopyIsRefusedBeforeAnythingStarts(t *testing.T) 
 	}
 	nothingStarted(t, h, d, calls)
 	// The same run, shorter, outlives the copy, and is accepted.
-	d.Limits.Duration = 20 * time.Minute
+	d.Limits.Duration = 10 * time.Minute
 	if r := h.ex.Dispatch(d); r.State != executor.StateAccepted {
 		t.Fatalf("reply = %+v", r)
 	}

@@ -2,6 +2,7 @@ package signin
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -12,6 +13,20 @@ import (
 // maxToken bounds a stored setup-token. Claude's are about a hundred
 // bytes.
 const maxToken = 4096
+
+// geteuid is os.Geteuid; a test changes it.
+var geteuid = os.Geteuid
+
+// OwnedByCurrentUser reports whether fi's file belongs to the user this
+// process runs as. Where files have no owner it is true.
+func OwnedByCurrentUser(fi fs.FileInfo) bool {
+	uid, ok := fileOwner(fi)
+	return !ok || uid == geteuid()
+}
+
+// asWorkerUser is what to do about a sign-in folder or state directory of
+// another user.
+const asWorkerUser = "run `ro-worker sign-in claude-code` as the worker's user (from root: `su - ro-agent -c 'ro-worker sign-in claude-code'`)"
 
 // SetupTokenPath is where `ro-worker sign-in claude-code` stores the
 // setup-token, in the worker's state directory: sign-in/claude-code, 0600.
@@ -36,7 +51,10 @@ func CleanToken(token string) (string, error) {
 
 // StoreSetupToken stores a Claude Code setup-token for supervised runs,
 // readable by the worker's user only, by write and rename so a crash never
-// leaves half of it. Its error never holds the token.
+// leaves half of it. A sign-in folder that is not this user's own (made by
+// running this as root, or a link) is refused, not written through: the
+// worker could not read what landed there. Its error never holds the
+// token.
 func StoreSetupToken(stateDir, token string) error {
 	t, err := CleanToken(token)
 	if err != nil {
@@ -46,6 +64,16 @@ func StoreSetupToken(stateDir, token string) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a folder: remove it, then %s", dir, asWorkerUser)
+	}
+	if !OwnedByCurrentUser(fi) {
+		return fmt.Errorf("%s belongs to another user, not the one running this (was it run as root?): remove that folder, then %s", dir, asWorkerUser)
 	}
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return err

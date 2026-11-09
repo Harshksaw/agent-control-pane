@@ -597,22 +597,37 @@ with what the worker has, found when the run arrives, first found wins
 (D-077):
 
 1. An API key or token in the worker's environment (`worker.env`):
-   `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code,
+   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` (a gateway's) or
+   `CLAUDE_CODE_OAUTH_TOKEN` for Claude Code, or `CLAUDE_CODE_USE_BEDROCK`,
+   `CLAUDE_CODE_USE_VERTEX` or `CLAUDE_CODE_USE_FOUNDRY` set to `1`;
    `OPENAI_API_KEY` or `CODEX_API_KEY` for Codex. The run gets it as it is.
+   Give a cloud's credentials as variables too (`AWS_*`, `ANTHROPIC_*`):
+   the run user cannot read a credentials file in the worker user's home.
 2. For Claude Code, recommended: a long-lived token from
    `claude setup-token`, stored once on the worker. Run `claude setup-token`
-   as the worker's user, then paste the token it prints into
-   `ro-worker sign-in claude-code` (it does not echo, and also reads a piped
-   token: `printf %s "$TOKEN" | ro-worker sign-in claude-code`). It is kept
-   in the worker's state directory, readable by you only, and given to each
-   run as `CLAUDE_CODE_OAUTH_TOKEN`. `ro-worker sign-in claude-code --remove`
-   deletes it. No restart is needed.
+   as the worker's user, then run `ro-worker sign-in claude-code` and paste
+   the token it printed at its prompt, which does not echo it. Don't put the
+   token in a shell variable or on a command line, where your shell's
+   history keeps it. It is kept in the worker's state directory, readable by
+   you only, and given to each run as `CLAUDE_CODE_OAUTH_TOKEN`. No restart
+   is needed. `ro-worker sign-in claude-code --remove` deletes it from the
+   worker, but the token itself works for about a year until you revoke it
+   in your claude.ai account settings.
+   Run `ro-worker sign-in` as the worker's user, as the worker reads the token
+   from that user's state directory: from root,
+   `su - ro-agent -c 'ro-worker sign-in claude-code'`. It refuses any other
+   user's folder. It finds the state directory the installer set up
+   (`~/.config/remote-orchestrator/worker`, macOS included); if you moved
+   it, pass `--state-dir` with the `RO_WORKER_STATE_DIR` from the worker's
+   `worker.env`.
 3. Otherwise a cut-down copy of the worker user's own sign-in
    (`~/.claude/.credentials.json`, `~/.codex/auth.json`, or under
    `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`): the provider's access token only,
    never a refresh token, and nothing else from those folders (no MCP or
-   plugin tokens). A copy cannot refresh, so the worker refuses a run whose
-   time limit plus 5 minutes outlasts it. Claude Code's interactive token
+   plugin tokens). Codex signed in with an API key gets that key alone. A
+   copied token cannot refresh, so the worker refuses a run whose time limit
+   plus 15 minutes outlasts it (the run's setup, and Claude Code treats a
+   token as expired a few minutes early). Claude Code's interactive token
    lasts a few hours at most, which is why the setup-token is better; Codex's
    lasts days. On macOS Claude Code keeps its sign-in in the Keychain, so
    there is no copy: use a setup-token or an API key.
@@ -620,7 +635,10 @@ with what the worker has, found when the run arrives, first found wins
 A worker with none of these for the agent, or only a copy that expires too
 soon, refuses the run before anything starts (`sign_in_unavailable`), and
 the refusal says when the copy expires and what to do. Claude Code runs
-never load your account's claude.ai connectors.
+never load your account's claude.ai connectors. The worker deletes the
+copied sign-in file it wrote, where it wrote it, when the run ends, even
+when it keeps the run's folder. An agent that moved the file elsewhere
+could as well have sent the token anywhere.
 
 **The Runs API.** With your session (the dashboard's cookie, or
 `Authorization: Bearer` as the CLI sends it); a state-changing request from
