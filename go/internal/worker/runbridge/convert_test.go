@@ -52,6 +52,30 @@ func TestEndReportTranslation(t *testing.T) {
 	}
 }
 
+// Each of the executor's refusal reasons has its own protocol reason; only
+// RefusedUnavailable, which the protocol has none for, is unspecified.
+func TestRefusalReasons(t *testing.T) {
+	for r, want := range map[executor.RefusalReason]executionv1.ExecutionRefused_Reason{
+		executor.RefusedInvalid:              executionv1.ExecutionRefused_REASON_INVALID,
+		executor.RefusedUnknownAgent:         executionv1.ExecutionRefused_REASON_UNKNOWN_AGENT,
+		executor.RefusedNoSuchRepo:           executionv1.ExecutionRefused_REASON_NO_SUCH_REPO,
+		executor.RefusedIsolationUnavailable: executionv1.ExecutionRefused_REASON_ISOLATION_UNAVAILABLE,
+		executor.RefusedLingeringUnavailable: executionv1.ExecutionRefused_REASON_LINGERING_UNAVAILABLE,
+		executor.RefusedAgentSettings:        executionv1.ExecutionRefused_REASON_AGENT_SETTINGS,
+		executor.RefusedSignIn:               executionv1.ExecutionRefused_REASON_SIGN_IN_UNAVAILABLE,
+		executor.RefusedUnavailable:          executionv1.ExecutionRefused_REASON_UNSPECIFIED,
+	} {
+		if got := refusedReason(r); got != want {
+			t.Errorf("%s = %s, want %s", r, got, want)
+		}
+	}
+	// The control plane names a refusal by the protocol's name
+	// (runs.refusalName): the same as the worker's.
+	if n := strings.ToLower(strings.TrimPrefix(executionv1.ExecutionRefused_REASON_SIGN_IN_UNAVAILABLE.String(), "REASON_")); n != string(executor.RefusedSignIn) {
+		t.Errorf("the control plane names it %q, the worker %q", n, executor.RefusedSignIn)
+	}
+}
+
 func TestEventTranslation(t *testing.T) {
 	now := time.Now()
 	gap := eventMessage("exec_x", executor.Event{Seq: 4, Time: now, Kind: executor.KindGap, Gap: &executor.Gap{Through: 9, Events: 6}}).GetExecutionEvent()

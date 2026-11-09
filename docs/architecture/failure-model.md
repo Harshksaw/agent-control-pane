@@ -150,6 +150,19 @@ server, the worker user's systemd manager, the worker's
   group, so one run can read another's clone and its copy of the provider
   sign-in. All runs on a worker belong to one owner. Per-run users are later
   work.
+- **The run's own sign-in and what comes with it (D-077).** The agent can
+  read the provider token it runs on and send it anywhere. A copied sign-in
+  has no refresh token, so it cannot outlive its access token or touch your
+  own sign-in, but it is a live token until then. Claude brings your
+  account's synced plugins and skills into the run, and Codex its bundled
+  skills; the claude.ai connectors are kept out.
+- **Commands the agent does not ask about.** Claude Code runs commands it
+  judges safe without asking, so approvals never see them; Codex writes
+  files through shell commands, so a policy on paths cannot see its writes.
+- **The agent's cancel ends the turn, not the work.** ACP's
+  `session/cancel` ends the agent's turn but leaves the commands it started
+  running (A0). They end because a run's cancel, like every end of a run,
+  then stops its whole scope (D-026); nothing short of that does.
 - **What you merge.** The run's branch comes back through a fetch, and the
   worker never runs git inside the run's clone. But a hook, a build script
   or a CI file in that branch runs with *your* rights once you check it out

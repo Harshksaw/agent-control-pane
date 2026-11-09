@@ -63,6 +63,10 @@ type AgentSpec struct {
 	// so a ref moved in between cannot bring settings in. Set by the
 	// executor, empty when there was nothing to check.
 	BaseCommit string `json:"-"`
+
+	// signIn is the agent's sign-in, found when the dispatch was checked
+	// (Config.Credentials). Never logged, recorded or sent.
+	signIn SignIn
 }
 
 // AgentResolver returns how to run the dispatch's agent, or an error that
@@ -84,7 +88,7 @@ func AdapterAgents(d Dispatch) (AgentSpec, error) {
 		return AgentSpec{}, refuse(RefusedInvalid, "unknown approval policy %q", d.Policy)
 	}
 	s := acpAdapter.ACP(d.Policy)
-	spec := AgentSpec{Path: s.Prog, Args: s.Args, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode, RefuseRepoPaths: s.RefuseRepoPaths}
+	spec := AgentSpec{Path: s.Prog, Args: s.Args, Env: s.Env, ConfigDirEnv: s.ConfigDirEnv, Mode: s.Mode, RefuseRepoPaths: s.RefuseRepoPaths}
 	if len(s.SessionMeta) > 0 {
 		if err := json.Unmarshal([]byte(s.SessionMeta), &spec.SessionMeta); err != nil {
 			return AgentSpec{}, fmt.Errorf("agent %q: session meta: %w", d.AgentType, err)
@@ -93,9 +97,43 @@ func AdapterAgents(d Dispatch) (AgentSpec, error) {
 	return spec, nil
 }
 
-// Credentials fills an execution's isolated agent config directory.
+// Credentials finds the sign-in an execution's agent runs on (design §8,
+// D-077; package signin).
 type Credentials interface {
-	Populate(agentType, configDir string) error
+	// SignIn finds the sign-in for agentType that a run of duration needs.
+	// It is called when the dispatch is checked, before anything is
+	// recorded or started: an error refuses the dispatch, as
+	// RefusedSignIn unless it is a *RefusalError of another reason. The
+	// error is the refusal's detail, sent to the control plane, so it
+	// never holds a token, a file's contents or its path.
+	SignIn(agentType string, duration time.Duration) (SignIn, error)
+}
+
+// SignIn is what an execution's agent gets of its sign-in: variables for
+// its environment and files for its config directory. The zero value gives
+// nothing, for an agent that needs nothing from the worker (the mock).
+type SignIn struct {
+	// Source names where the sign-in came from (env, setup_token, copy),
+	// for the worker's log; empty when nothing was needed. Never a path.
+	Source string
+	// Env is added to the agent's environment, after the adapter's own.
+	Env []string
+	// Files are written into the agent's config directory, by plain name:
+	// 0600 under IsolationHost, 0640 with the run's group under
+	// IsolationRunUser (credential boundary spec §5.3). They go with the
+	// directory when the execution ends.
+	Files map[string][]byte
+}
+
+// check refuses a file name that is not a plain name in the config
+// directory.
+func (s SignIn) check() error {
+	for name := range s.Files {
+		if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+			return fmt.Errorf("the sign-in names a file %q outside the agent's config directory", name)
+		}
+	}
+	return nil
 }
 
 // Config configures an Executor.
@@ -117,12 +155,8 @@ type Config struct {
 	// the run user (ProbeRunUser). Nil refuses them.
 	RunUser *RunUser
 	Sender  Sender
-	// Credentials fills the agent config directory. Nil copies nothing.
-	//
-	// TODO(A0): copy the owner's provider credentials per agent (design
-	// §8) once the real-prompt run shows what the adapters need and what an
-	// OAuth refresh does to a copy. Until then nothing is copied, and tests
-	// never touch the real config directories.
+	// Credentials finds each execution's agent sign-in and refuses a
+	// dispatch it has none for (D-077). Nil gives the agent nothing.
 	Credentials Credentials
 
 	Buffer BufferLimits
@@ -627,6 +661,23 @@ func (e *Executor) validate(d Dispatch) (AgentSpec, error) {
 		return AgentSpec{}, err
 	}
 	spec.BaseCommit = base
+	if e.cfg.Credentials != nil {
+		// Before anything is recorded or started: a run without a sign-in
+		// that outlives its limit is refused, not left to fail mid-way
+		// (D-077).
+		s, err := e.cfg.Credentials.SignIn(d.AgentType, d.Limits.Duration)
+		if err != nil {
+			var rf *RefusalError
+			if errors.As(err, &rf) {
+				return AgentSpec{}, err
+			}
+			return AgentSpec{}, &RefusalError{Reason: RefusedSignIn, Err: err}
+		}
+		if err := s.check(); err != nil {
+			return AgentSpec{}, refuse(RefusedSignIn, "%s: %w", d.AgentType, err)
+		}
+		spec.signIn = s
+	}
 	return spec, nil
 }
 

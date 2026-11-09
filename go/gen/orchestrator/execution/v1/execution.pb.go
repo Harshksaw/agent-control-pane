@@ -650,6 +650,11 @@ const (
 	// agent's adapter would load and the worker cannot keep out: they could
 	// pre-allow what the approval policy would ask about (design §6).
 	ExecutionRefused_REASON_AGENT_SETTINGS ExecutionRefused_Reason = 6
+	// The worker has no sign-in for the agent, or only a copied one whose
+	// access token expires before the run's wall-clock limit plus 5
+	// minutes (D-077). The detail names the agent, when the token
+	// expires, and the fix; never a token.
+	ExecutionRefused_REASON_SIGN_IN_UNAVAILABLE ExecutionRefused_Reason = 7
 )
 
 // Enum value maps for ExecutionRefused_Reason.
@@ -662,6 +667,7 @@ var (
 		4: "REASON_ISOLATION_UNAVAILABLE",
 		5: "REASON_LINGERING_UNAVAILABLE",
 		6: "REASON_AGENT_SETTINGS",
+		7: "REASON_SIGN_IN_UNAVAILABLE",
 	}
 	ExecutionRefused_Reason_value = map[string]int32{
 		"REASON_UNSPECIFIED":           0,
@@ -671,6 +677,7 @@ var (
 		"REASON_ISOLATION_UNAVAILABLE": 4,
 		"REASON_LINGERING_UNAVAILABLE": 5,
 		"REASON_AGENT_SETTINGS":        6,
+		"REASON_SIGN_IN_UNAVAILABLE":   7,
 	}
 )
 
@@ -2686,11 +2693,11 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eSTATE_ACCEPTED\x10\x01\x12\x11\n" +
 	"\rSTATE_RUNNING\x10\x02\x12\x0f\n" +
-	"\vSTATE_ENDED\x10\x03\"\xe2\x02\n" +
+	"\vSTATE_ENDED\x10\x03\"\x82\x03\n" +
 	"\x10ExecutionRefused\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12J\n" +
 	"\x06reason\x18\x02 \x01(\x0e22.orchestrator.execution.v1.ExecutionRefused.ReasonR\x06reason\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xc6\x01\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xe6\x01\n" +
 	"\x06Reason\x12\x16\n" +
 	"\x12REASON_UNSPECIFIED\x10\x00\x12\x12\n" +
 	"\x0eREASON_INVALID\x10\x01\x12\x18\n" +
@@ -2698,7 +2705,8 @@ const file_orchestrator_execution_v1_execution_proto_rawDesc = "" +
 	"\x13REASON_NO_SUCH_REPO\x10\x03\x12 \n" +
 	"\x1cREASON_ISOLATION_UNAVAILABLE\x10\x04\x12 \n" +
 	"\x1cREASON_LINGERING_UNAVAILABLE\x10\x05\x12\x19\n" +
-	"\x15REASON_AGENT_SETTINGS\x10\x06\"\xb6\x05\n" +
+	"\x15REASON_AGENT_SETTINGS\x10\x06\x12\x1e\n" +
+	"\x1aREASON_SIGN_IN_UNAVAILABLE\x10\a\"\xb6\x05\n" +
 	"\x0eExecutionEvent\x12!\n" +
 	"\fexecution_id\x18\x01 \x01(\tR\vexecutionId\x12\x10\n" +
 	"\x03seq\x18\x02 \x01(\x04R\x03seq\x12 \n" +

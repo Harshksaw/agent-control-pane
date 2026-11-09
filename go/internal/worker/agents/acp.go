@@ -4,6 +4,9 @@ package agents
 type ACP struct {
 	Prog string
 	Args []string
+	// Env is added to the adapter's environment, e.g. a setting that keeps
+	// something of the account out of the run (D-077).
+	Env []string
 	// ConfigDirEnv names the variable that points the adapter at its config
 	// directory. Each execution gets its own (design §8).
 	ConfigDirEnv string
@@ -57,14 +60,20 @@ func KnownPolicy(name string) bool {
 // claude-agent-acp 0.90.0 on 3 Nov without a prompt (no model quota):
 // session/new with this _meta starts the Claude CLI with
 // --setting-sources=user and without --allow-dangerously-skip-permissions,
-// and without it with --setting-sources=user,project,local. Not yet with a
-// real prompt (plan task A0). The adapter still reads the project's
-// settings for its own mode and model lists; the pinned mode is set and
-// checked after session/new.
+// and without it with --setting-sources=user,project,local; and with a
+// real prompt in plan task A0 (8 Nov, docs/research/2026-11-08-a0-real-prompt.md).
+// The adapter still reads the project's settings for its own mode and
+// model lists; the pinned mode is set and checked after session/new.
+//
+// The sign-in alone loads the account's claude.ai connectors (remote MCP
+// servers) into the run, A0 found. ENABLE_CLAUDEAI_MCP_SERVERS=false and
+// strictMcpConfig (with no MCP servers passed) each kept them out there;
+// both are set (D-077).
 func (claudeCode) ACP(string) ACP {
 	return ACP{
 		Prog:         "npx",
 		Args:         []string{"-y", "@agentclientprotocol/claude-agent-acp@0.90.0"},
+		Env:          []string{"ENABLE_CLAUDEAI_MCP_SERVERS=false"},
 		ConfigDirEnv: "CLAUDE_CONFIG_DIR",
 		Mode:         "default",
 		SessionMeta:  ClaudeCodeMeta,
@@ -72,9 +81,9 @@ func (claudeCode) ACP(string) ACP {
 }
 
 // ClaudeCodeMeta is the _meta claude-agent-acp's session/new gets: the
-// SDK's setting sources limited to the user's own, and no bypass mode (see
-// claudeCode.ACP).
-const ClaudeCodeMeta = `{"claudeCode":{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false}}}`
+// SDK's setting sources limited to the user's own, no bypass mode, and no
+// MCP server but those passed, which are none (see claudeCode.ACP).
+const ClaudeCodeMeta = `{"claudeCode":{"options":{"settingSources":["user"],"allowDangerouslySkipPermissions":false,"strictMcpConfig":true}}}`
 
 // CodexSettingsPaths are the repository paths Codex would read as its own
 // project configuration (config.toml, rules). codex-acp has no option that

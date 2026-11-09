@@ -249,6 +249,11 @@ message ExecutionRefused {
     // agent's adapter would load and the worker cannot keep out: they could
     // pre-allow what the approval policy would ask about (design §6).
     REASON_AGENT_SETTINGS = 6;
+    // The worker has no sign-in for the agent, or only a copied one whose
+    // access token expires before the run's wall-clock limit plus 5
+    // minutes (D-077). The detail names the agent, when the token
+    // expires, and the fix; never a token.
+    REASON_SIGN_IN_UNAVAILABLE = 7;
   }
 }
 

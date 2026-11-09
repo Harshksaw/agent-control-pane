@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -383,6 +384,35 @@ func (e *Executor) summarize(x *execution, end *EndReport) {
 
 // ---- running ----------------------------------------------------------------
 
+// writeSignIn writes the sign-in's files into the agent's config
+// directory, new, with exactly mode whatever the umask: the run user's
+// group reads them under IsolationRunUser (spec §5.3). Their contents
+// are never in an error.
+func writeSignIn(configDir string, s SignIn, mode os.FileMode) error {
+	if err := s.check(); err != nil {
+		return err
+	}
+	for name, data := range s.Files {
+		path := filepath.Join(configDir, name)
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err != nil {
+			return fmt.Errorf("write the sign-in: %w", err)
+		}
+		_, err = f.Write(data)
+		if err == nil {
+			err = f.Chmod(mode)
+		}
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			_ = os.Remove(path)
+			return fmt.Errorf("write the sign-in's %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
 func (e *Executor) run(x *execution, spec AgentSpec) {
 	end, failedEarly := e.execute(x, spec)
 	x.settle(&end, failedEarly)
@@ -454,13 +484,19 @@ func (e *Executor) execute(x *execution, spec AgentSpec) (end EndReport, failedE
 			}
 		}()
 	}
-	// TODO(A0): the run user's copy must be readable by its group (spec
-	// §5.3: files 0640).
-	if e.cfg.Credentials != nil {
-		if err := e.cfg.Credentials.Populate(d.AgentType, configDir); err != nil {
-			return notStarted(StopAgentFailed, fmt.Errorf("prepare agent config: %w", err))
-		}
+	// The sign-in found when the dispatch was checked (D-077): the run
+	// user reads its files through the run's group (spec §5.3).
+	mode := os.FileMode(0o600)
+	if run != nil {
+		mode = 0o640
 	}
+	if err := writeSignIn(configDir, spec.signIn, mode); err != nil {
+		return notStarted(StopAgentFailed, fmt.Errorf("prepare agent config: %w", err))
+	}
+	if spec.signIn.Source != "" {
+		e.log.Info("the agent's sign-in", "execution_id", x.id, "agent_type", d.AgentType, "source", spec.signIn.Source)
+	}
+	spec.Env = append(slices.Clip(spec.Env), spec.signIn.Env...)
 
 	x.mu.Lock()
 	x.workdir = cwd
