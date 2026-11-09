@@ -25,8 +25,8 @@ func workerState(t *testing.T) string {
 	return dir
 }
 
-func stateDirIs(dir string) func() (string, error) {
-	return func() (string, error) { return dir, nil }
+func stateDirIs(dirs ...string) func() ([]string, error) {
+	return func() ([]string, error) { return dirs, nil }
 }
 
 func TestSignInStoresTheTokenForTheWorkerOnly(t *testing.T) {
@@ -133,5 +133,41 @@ func TestSignInRefusesAStateDirectoryOfAnotherUser(t *testing.T) {
 	}
 	if _, err := os.Stat(signin.SetupTokenPath(state)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("something was stored: %v", err)
+	}
+}
+
+// On macOS the daemon's default (~/Library/Application Support) is not
+// where install.sh keeps the worker (~/.config, through worker.env): the
+// first candidate holding the worker's credential is used (#187's
+// challenge, M1).
+func TestSignInFindsTheInstallersStateDirectory(t *testing.T) {
+	osDefault := filepath.Join(t.TempDir(), "Library", "Application Support", "remote-orchestrator", "worker")
+	state := workerState(t)
+	var out bytes.Buffer
+	if err := signInWith([]string{"claude-code"}, strings.NewReader(token), false, &out, stateDirIs(osDefault, state)); err != nil {
+		t.Fatalf("sign-in: %v", err)
+	}
+	if _, err := os.Stat(signin.SetupTokenPath(state)); err != nil {
+		t.Fatalf("the token is not in the installer's state directory: %v", err)
+	}
+	if _, err := os.Stat(osDefault); !os.IsNotExist(err) {
+		t.Fatalf("the OS default was created or used: %v", err)
+	}
+}
+
+// Neither candidate is the worker's: the refusal names both and --state-dir.
+func TestSignInListsWhereItLookedAndTheFlag(t *testing.T) {
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	err := signInWith([]string{"claude-code"}, strings.NewReader(token), false, &bytes.Buffer{}, stateDirIs(a, b))
+	if err == nil {
+		t.Fatal("signed in without a worker state directory")
+	}
+	for _, want := range []string{a, b, "--state-dir", "worker.env"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal %q does not mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Fatal("the refusal holds the token")
 	}
 }

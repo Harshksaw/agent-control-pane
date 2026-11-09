@@ -616,7 +616,10 @@ with what the worker has, found when the run arrives, first found wins
    Run `ro-worker sign-in` as the worker's user, as the worker reads the token
    from that user's state directory: from root,
    `su - ro-agent -c 'ro-worker sign-in claude-code'`. It refuses any other
-   user's folder.
+   user's folder. It finds the state directory the installer set up
+   (`~/.config/remote-orchestrator/worker`, macOS included); if you moved
+   it, pass `--state-dir` with the `RO_WORKER_STATE_DIR` from the worker's
+   `worker.env`.
 3. Otherwise a cut-down copy of the worker user's own sign-in
    (`~/.claude/.credentials.json`, `~/.codex/auth.json`, or under
    `$CLAUDE_CONFIG_DIR`, `$CODEX_HOME`): the provider's access token only,
@@ -632,8 +635,10 @@ with what the worker has, found when the run arrives, first found wins
 A worker with none of these for the agent, or only a copy that expires too
 soon, refuses the run before anything starts (`sign_in_unavailable`), and
 the refusal says when the copy expires and what to do. Claude Code runs
-never load your account's claude.ai connectors. The worker deletes a run's
-copied sign-in when the run ends, even when it keeps the run's folder.
+never load your account's claude.ai connectors. The worker deletes the
+copied sign-in file it wrote, where it wrote it, when the run ends, even
+when it keeps the run's folder. An agent that moved the file elsewhere
+could as well have sent the token anywhere.
 
 **The Runs API.** With your session (the dashboard's cookie, or
 `Authorization: Bearer` as the CLI sends it); a state-changing request from
