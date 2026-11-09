@@ -2095,3 +2095,70 @@ Markdown; opening a file outside the Explorer's folder by link.
 
 **Process note:** UI is Gemini/Codex's side under D-017. The owner asked Claude
 to build this one directly; that is not a change to the split.
+
+## D-077 · 2026-11-08 · A supervised run's sign-in: a cut-down copy, never a refresh token (design §8, A0)
+
+Evidence: `docs/research/2026-11-08-a0-real-prompt.md` (plan task A0, six
+real-prompt runs through claude-agent-acp 0.90.0 and codex-acp 2.2.2).
+
+**Decision:**
+- **Where a run's sign-in comes from, per agent, first found wins:**
+  - **Claude Code:** (1) the worker's environment already has
+    `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` (passed through as
+    before, D-045, D-049): nothing is copied. (2) A long-lived token from
+    `claude setup-token`, stored once on the worker with
+    `ro-worker sign-in claude-code` (reads it from stdin; `--remove` deletes
+    it) in the worker's state directory, mode 0600. It is given to the run as
+    `CLAUDE_CODE_OAUTH_TOKEN`, and no file is written. (3) The owner's own
+    sign-in, cut down: a `.credentials.json` holding only `claudeAiOauth`
+    without `refreshToken` and `refreshTokenExpiresAt`. Never `mcpOAuth`.
+  - **Codex:** (1) `OPENAI_API_KEY` or `CODEX_API_KEY` in the worker's
+    environment: nothing is copied. (2) The owner's own sign-in, cut down: an
+    `auth.json` holding `auth_mode`, `tokens` with `refresh_token: ""`
+    (present but empty: Codex reads a file without the field as signed out),
+    and `last_refresh`. `OPENAI_API_KEY` from the file is kept only if set.
+  - The owner's files are read from the worker user's own config
+    (`$CLAUDE_CONFIG_DIR` or `~/.claude`, `$CODEX_HOME` or `~/.codex`). Nothing
+    else from those folders is copied.
+- **A copied access token must outlive the run.** Its expiry (`expiresAt`
+  for Claude, the access token's `exp` for Codex) must come after the run's
+  wall-clock limit plus 5 minutes. A worker with no sign-in for the agent, or
+  only one that expires too soon, **refuses the dispatch** before anything
+  starts, with the new reason `sign_in_unavailable` (protocol
+  `REASON_SIGN_IN_UNAVAILABLE = 7`, additive). The detail says which agent,
+  when the token expires, and the fix (`claude setup-token` and
+  `ro-worker sign-in claude-code`; for Codex, open Codex once on the worker
+  so it refreshes). A token from the environment or `setup-token` is not
+  checked: its expiry is not known locally.
+- **Claude never loads the account's claude.ai connectors in a run:**
+  `ENABLE_CLAUDEAI_MCP_SERVERS=false` in its environment and
+  `strictMcpConfig: true` in the session's `_meta` options (each alone was
+  enough in A0; both are set).
+- **Files:** 0600 under host isolation; 0640 with the run's group under the
+  run user (credential boundary spec §5.3). They are deleted with the config
+  directory when the execution ends, as today.
+- **Never** in a log, an event, the ledger or anything sent to the control
+  plane: a token, or which file it came from beyond the source's name
+  (`env`, `setup_token`, `copy`).
+
+**Why:** a whole-file copy hands the run every MCP and plugin token in
+Claude's `.credentials.json`, and a refresh token in a copy could rotate the
+owner's own sign-in and sign them out. A0 showed both adapters run on a copy
+that cannot refresh, and that the copy's short life (Claude's interactive
+token had 131 minutes left) is the cost; `setup-token` removes it for Claude.
+Refusing up front is clearer than a run that fails mid-way when its token
+expires.
+
+**Rules out:** copying the whole config folder; the worker refreshing tokens
+on a run's behalf (it would race the owner's own CLI for the same refresh
+token); testing a provider's refresh rotation against the owner's live
+sign-in. On macOS Claude keeps its sign-in in the Keychain, so source (3) does
+not exist there: `setup-token` or an API key.
+
+**Not kept out (recorded in the failure model):** the account's synced
+plugins and skills (Claude) and the vendor's bundled skills (Codex) arrive
+with the sign-in; the agent can read its own token and send it anywhere;
+`session/cancel` ends the turn but not the tool's processes (only the scope
+stop does, D-026); Claude runs commands it judges safe without asking, so
+approvals never see them; Codex writes files through shell commands, so a
+path policy cannot see its writes.

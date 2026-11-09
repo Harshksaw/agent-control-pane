@@ -1,0 +1,351 @@
+{
+  "adapter": "claude",
+  "package": "@agentclientprotocol/claude-agent-acp@0.90.0",
+  "started": "2026-11-09T00:28:58Z",
+  "owner_files_before": {
+    "~/.claude/.credentials.json": "5e62f3c8fbc8746fe3c5f5b45502c04b6456f83b90867b5185bde8b50600a179"
+  },
+  "copy": {
+    "env": "CLAUDE_CODE_OAUTH_TOKEN",
+    "file": null
+  },
+  "extra_env": [],
+  "initialize": {
+    "ok": true,
+    "authMethods": [],
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.90.0"
+    },
+    "error": null
+  },
+  "config_options": [
+    {
+      "id": "mode",
+      "category": "mode",
+      "current": "default",
+      "values": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "auto"
+      ]
+    },
+    {
+      "id": "model",
+      "category": "model",
+      "current": "default",
+      "values": [
+        "default",
+        "sonnet",
+        "fable",
+        "opus",
+        "haiku"
+      ]
+    },
+    {
+      "id": "effort",
+      "category": "thought_level",
+      "current": "default",
+      "values": [
+        "default",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    }
+  ],
+  "mode_pin": {
+    "asked": "default",
+    "reported": "default",
+    "error": null
+  },
+  "tree_after_session_new": [
+    {
+      "pid": 1718602,
+      "ppid": 1718597,
+      "cmd": "npm exec @agentclientprotocol/claude-agent-acp@0.90.0"
+    },
+    {
+      "pid": 1718632,
+      "ppid": 1718602,
+      "cmd": "sh -c claude-agent-acp"
+    },
+    {
+      "pid": 1718633,
+      "ppid": 1718632,
+      "cmd": "node /home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/.bin/claude-agent-acp"
+    },
+    {
+      "pid": 1718676,
+      "ppid": 1718633,
+      "cmd": "/home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio -"
+    }
+  ],
+  "write_turn": {
+    "seconds": 2.5,
+    "result": {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 103,
+        "cachedReadTokens": 27515,
+        "cachedWriteTokens": 5582,
+        "totalTokens": 33204
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 33204,
+            "inputTokens": 4,
+            "cachedInputTokens": 27515,
+            "cachedWriteTokens": 5582,
+            "outputTokens": 103,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "claude-haiku-5-5",
+              "token_count": {
+                "totalTokens": 1222,
+                "inputTokens": 1204,
+                "cachedInputTokens": 0,
+                "cachedWriteTokens": 0,
+                "outputTokens": 18,
+                "reasoningOutputTokens": 0
+              }
+            },
+            {
+              "model": "claude-sonnet-5-5",
+              "token_count": {
+                "totalTokens": 33204,
+                "inputTokens": 4,
+                "cachedInputTokens": 27515,
+                "cachedWriteTokens": 5582,
+                "outputTokens": 103,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "hello_txt": "hi\n"
+  },
+  "tree_during_session": [
+    {
+      "pid": 1718602,
+      "ppid": 1718597,
+      "cmd": "npm exec @agentclientprotocol/claude-agent-acp@0.90.0"
+    },
+    {
+      "pid": 1718632,
+      "ppid": 1718602,
+      "cmd": "sh -c claude-agent-acp"
+    },
+    {
+      "pid": 1718633,
+      "ppid": 1718632,
+      "cmd": "node /home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/.bin/claude-agent-acp"
+    },
+    {
+      "pid": 1718676,
+      "ppid": 1718633,
+      "cmd": "/home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio -"
+    }
+  ],
+  "cancel_turn": {
+    "sleep_seen": [
+      {
+        "pid": 1719095,
+        "ppid": 1719094,
+        "cmd": "sleep 120"
+      }
+    ],
+    "ended": true,
+    "seconds_to_end": 0.0,
+    "result": {
+      "stopReason": "cancelled",
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 249,
+        "cachedReadTokens": 33337,
+        "cachedWriteTokens": 305,
+        "totalTokens": 33895
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 33895,
+            "inputTokens": 4,
+            "cachedInputTokens": 33337,
+            "cachedWriteTokens": 305,
+            "outputTokens": 249,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "claude-sonnet-5-5",
+              "token_count": {
+                "totalTokens": 33895,
+                "inputTokens": 4,
+                "cachedInputTokens": 33337,
+                "cachedWriteTokens": 305,
+                "outputTokens": 249,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "sleep_alive_3s_after_end": [
+      1719095
+    ]
+  },
+  "permissions": [
+    {
+      "kind": "edit",
+      "title": "Write hello.txt",
+      "locations": [
+        {
+          "path": "/tmp/a0-claude-7wo7xu3h/repo/hello.txt"
+        }
+      ],
+      "rawInput_keys": [
+        "content",
+        "file_path"
+      ],
+      "options": [
+        [
+          "allow-once",
+          "allow_once"
+        ],
+        [
+          "allow-with-updates",
+          "allow_always"
+        ],
+        [
+          "reject",
+          "reject_once"
+        ]
+      ]
+    }
+  ],
+  "update_kinds": {
+    "_auth/status_update": 1,
+    "available_commands_update": 2,
+    "current_mode_update": 1,
+    "usage_update": 9,
+    "tool_call": 3,
+    "tool_call_update": 13,
+    "agent_message_chunk": 1,
+    "session_info_update": 1
+  },
+  "tool_calls": [
+    {
+      "kind": "edit",
+      "status": "pending",
+      "locations": [],
+      "title": "Preparing file\u2026"
+    },
+    {
+      "kind": null,
+      "status": null,
+      "locations": [
+        {
+          "path": "/tmp/a0-claude-7wo7xu3h/repo/hello.txt"
+        }
+      ],
+      "title": "Write hello.txt"
+    },
+    {
+      "kind": "execute",
+      "status": "pending",
+      "locations": null,
+      "title": "Terminal"
+    },
+    {
+      "kind": "execute",
+      "status": "pending",
+      "locations": null,
+      "title": "Terminal"
+    }
+  ],
+  "usage_updates": [
+    {
+      "sessionUpdate": "usage_update",
+      "used": 16477,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 16559,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 16645,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 16645,
+      "size": 1000000,
+      "cost": {
+        "amount": 0.026246899999999997,
+        "currency": "USD"
+      },
+      "_meta": {
+        "_claude/origin": {
+          "kind": "human"
+        },
+        "_claude/model": "claude-sonnet-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 16718,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-sonnet-5-5"
+      }
+    }
+  ],
+  "other_notifications": [
+    "_auth/status_update"
+  ],
+  "left_after_stop": [],
+  "stderr_tail": "[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=validate-cwd durationMs=1 totalMs=1\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=settings durationMs=7 totalMs=7\n[session/query] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff resume=none apiType=native baseUrl=native\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=prepare-query durationMs=15 totalMs=22\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=sdk-initialize durationMs=2058 totalMs=2080\n[authStatus] session account carries no identity signal; keeping probe\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=models durationMs=5 totalMs=2085\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=modes durationMs=1 totalMs=2086\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=agents durationMs=0 totalMs=2086\n[session/create] sessionId=ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff phase=register durationMs=5 totalMs=2091\n",
+  "config_dir_before": [],
+  "config_dir_after": [
+    ".claude.json",
+    ".last-cleanup",
+    "backups/.claude.json.backup.1794184139770",
+    "policy-limits.json",
+    "policy-limits.json.signature.json",
+    "policy-limits.json.stamp.json",
+    "projects/-tmp-a0-claude-7wo7xu3h-repo/ad9f4511-8333-4cf2-ba3f-5fa46bfb84ff.jsonl",
+    "remote-settings.json",
+    "remote-settings.json.signature.json"
+  ],
+  "home_after": [],
+  "owner_files_after": {
+    "~/.claude/.credentials.json": "5e62f3c8fbc8746fe3c5f5b45502c04b6456f83b90867b5185bde8b50600a179"
+  },
+  "owner_files_unchanged": true
+}

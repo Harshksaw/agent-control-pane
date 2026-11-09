@@ -1,0 +1,456 @@
+{
+  "adapter": "codex",
+  "package": "@agentclientprotocol/codex-acp@2.2.2",
+  "started": "2026-11-09T00:28:19Z",
+  "owner_files_before": {
+    "~/.codex/auth.json": "ccaacd09a84a4b6a797aaa5d093b3db7d67aab88de6754163a6e2c122f2aad26"
+  },
+  "copy": {
+    "kept_tokens": [
+      "access_token",
+      "account_id",
+      "id_token",
+      "refresh_token"
+    ],
+    "dropped": [
+      "tokens.refresh_token"
+    ],
+    "last_refresh": "2026-11-06T00:29:20.735Z"
+  },
+  "extra_env": [],
+  "initialize": {
+    "ok": true,
+    "authMethods": [
+      {
+        "id": "api-key",
+        "name": "API Key",
+        "description": "Use an API key to authenticate",
+        "_meta": {
+          "api-key": {
+            "provider": "openai"
+          }
+        }
+      },
+      {
+        "id": "chat-gpt",
+        "name": "ChatGPT",
+        "description": "Use ChatGPT to authenticate"
+      }
+    ],
+    "agentInfo": {
+      "name": "@agentclientprotocol/codex-acp",
+      "title": "Codex",
+      "version": "2.2.2"
+    },
+    "error": null
+  },
+  "config_options": [
+    {
+      "id": "mode",
+      "category": "mode",
+      "current": "agent",
+      "values": [
+        "read-only",
+        "workspace-write",
+        "agent",
+        "agent-full-access"
+      ]
+    },
+    {
+      "id": "collaboration_mode",
+      "category": "collaboration_mode",
+      "current": "default",
+      "values": [
+        "default",
+        "plan"
+      ]
+    },
+    {
+      "id": "model",
+      "category": "model",
+      "current": "gpt-6.1-sol",
+      "values": [
+        "gpt-6.1-sol",
+        "gpt-6-astra",
+        "gpt-6.1-terra",
+        "gpt-6-sol",
+        "gpt-6-luna",
+        "gpt-5.6-sol",
+        "gpt-5.6-terra",
+        "gpt-5.6-luna"
+      ]
+    },
+    {
+      "id": "reasoning_effort",
+      "category": "thought_level",
+      "current": "low",
+      "values": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max",
+        "ultra"
+      ]
+    },
+    {
+      "id": "fast-mode",
+      "category": "model_config",
+      "current": "off",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  ],
+  "mode_pin": {
+    "asked": "workspace-write",
+    "reported": "workspace-write",
+    "error": null
+  },
+  "tree_after_session_new": [
+    {
+      "pid": 1716906,
+      "ppid": 1716901,
+      "cmd": "npm exec @agentclientprotocol/codex-acp@2.2.2"
+    },
+    {
+      "pid": 1716955,
+      "ppid": 1716906,
+      "cmd": "sh -c codex-acp"
+    },
+    {
+      "pid": 1716956,
+      "ppid": 1716955,
+      "cmd": "node /home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/.bin/codex-acp"
+    },
+    {
+      "pid": 1716963,
+      "ppid": 1716956,
+      "cmd": "/home/ubuntu/.nvm/versions/node/v22.23.3/bin/node /home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/@openai/codex/bin/codex.js app-server"
+    },
+    {
+      "pid": 1716974,
+      "ppid": 1716963,
+      "cmd": "/home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex app-server"
+    }
+  ],
+  "write_turn": {
+    "seconds": 5.9,
+    "result": {
+      "stopReason": "end_turn",
+      "usage": {
+        "totalTokens": 45825,
+        "inputTokens": 3360,
+        "cachedReadTokens": 42368,
+        "cachedWriteTokens": 0,
+        "outputTokens": 97,
+        "thoughtTokens": 0
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 45825,
+            "inputTokens": 3360,
+            "cachedInputTokens": 42368,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 97,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "gpt-6.1-sol",
+              "token_count": {
+                "totalTokens": 45825,
+                "inputTokens": 3360,
+                "cachedInputTokens": 42368,
+                "cacheWriteInputTokens": 0,
+                "outputTokens": 97,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "hello_txt": "hi\n"
+  },
+  "tree_during_session": [
+    {
+      "pid": 1716906,
+      "ppid": 1716901,
+      "cmd": "npm exec @agentclientprotocol/codex-acp@2.2.2"
+    },
+    {
+      "pid": 1716955,
+      "ppid": 1716906,
+      "cmd": "sh -c codex-acp"
+    },
+    {
+      "pid": 1716956,
+      "ppid": 1716955,
+      "cmd": "node /home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/.bin/codex-acp"
+    },
+    {
+      "pid": 1716963,
+      "ppid": 1716956,
+      "cmd": "/home/ubuntu/.nvm/versions/node/v22.23.3/bin/node /home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/@openai/codex/bin/codex.js app-server"
+    },
+    {
+      "pid": 1716974,
+      "ppid": 1716963,
+      "cmd": "/home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex app-server"
+    },
+    {
+      "pid": 1717319,
+      "ppid": 1716974,
+      "cmd": "/home/ubuntu/.npm/_npx/4a4ca55c38a52b9f/node_modules/@openai/codex-linux-arm64/vendor/aarch64-unknown-linux-musl/bin/codex-code-mode-host"
+    }
+  ],
+  "cancel_turn": {
+    "sleep_seen": [
+      {
+        "pid": 1717727,
+        "ppid": 1716974,
+        "cmd": "sleep 120"
+      }
+    ],
+    "ended": true,
+    "seconds_to_end": 0.0,
+    "result": {
+      "stopReason": "cancelled",
+      "usage": {
+        "totalTokens": 30995,
+        "inputTokens": 422,
+        "cachedReadTokens": 30464,
+        "cachedWriteTokens": 0,
+        "outputTokens": 109,
+        "thoughtTokens": 0
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 30995,
+            "inputTokens": 422,
+            "cachedInputTokens": 30464,
+            "cacheWriteInputTokens": 0,
+            "outputTokens": 109,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "gpt-6.1-sol",
+              "token_count": {
+                "totalTokens": 30995,
+                "inputTokens": 422,
+                "cachedInputTokens": 30464,
+                "cacheWriteInputTokens": 0,
+                "outputTokens": 109,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "sleep_alive_3s_after_end": [
+      1717727
+    ]
+  },
+  "permissions": [
+    {
+      "kind": "execute",
+      "title": "Run command",
+      "locations": null,
+      "rawInput_keys": [
+        "command",
+        "cwd"
+      ],
+      "options": [
+        [
+          "allow_once",
+          "allow_once"
+        ],
+        [
+          "accept_execpolicy_amendment",
+          "allow_always"
+        ],
+        [
+          "cancel",
+          "reject_once"
+        ]
+      ]
+    },
+    {
+      "kind": "execute",
+      "title": "Run command",
+      "locations": null,
+      "rawInput_keys": [
+        "command",
+        "cwd"
+      ],
+      "options": [
+        [
+          "allow_once",
+          "allow_once"
+        ],
+        [
+          "accept_execpolicy_amendment",
+          "allow_always"
+        ],
+        [
+          "cancel",
+          "reject_once"
+        ]
+      ]
+    }
+  ],
+  "update_kinds": {
+    "_auth/status_update": 1,
+    "available_commands_update": 1,
+    "session_info_update": 10,
+    "usage_update": 5,
+    "tool_call": 2,
+    "tool_call_update": 1,
+    "agent_message_chunk": 13
+  },
+  "tool_calls": [
+    {
+      "kind": "execute",
+      "status": "in_progress",
+      "locations": null,
+      "title": "printf 'hi\\n' > hello.txt"
+    },
+    {
+      "kind": "execute",
+      "status": "in_progress",
+      "locations": null,
+      "title": "sleep 120"
+    }
+  ],
+  "usage_updates": [
+    {
+      "sessionUpdate": "usage_update",
+      "used": 15171,
+      "size": 475000
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 15296,
+      "size": 475000
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 15358,
+      "size": 475000
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 15436,
+      "size": 475000
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 15559,
+      "size": 475000
+    }
+  ],
+  "other_notifications": [
+    "_auth/status_update"
+  ],
+  "left_after_stop": [],
+  "stderr_tail": "",
+  "config_dir_before": [
+    "auth.json"
+  ],
+  "config_dir_after": [
+    ".sandbox_migration",
+    "auth.json",
+    "cache/codex_apps_server_info/c1117e762134c9b0c61d9b6d936125a248a8c340.json",
+    "cache/codex_apps_tools/c1117e762134c9b0c61d9b6d936125a248a8c340.json",
+    "goals_1.sqlite",
+    "goals_1.sqlite-shm",
+    "goals_1.sqlite-wal",
+    "installation_id",
+    "logs_2.sqlite",
+    "logs_2.sqlite-shm",
+    "logs_2.sqlite-wal",
+    "mcp-oauth-locks/file-store.lock",
+    "memories_1.sqlite",
+    "memories_1.sqlite-shm",
+    "memories_1.sqlite-wal",
+    "models_cache.json",
+    "plugins/cache/openai-curated-remote/app-69d7b54757fc8191acd04ebb7134c30b/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/app-69d7b54757fc8191acd04ebb7134c30b/1.0.0/.app.json",
+    "plugins/cache/openai-curated-remote/app-69d7b54757fc8191acd04ebb7134c30b/1.0.0/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/.codex-plugin/assets/composer-icon.png",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/.codex-plugin/assets/logo.png",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/assets/logo.png",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/SKILL.md",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/agents/openai.yaml",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/references/codex-session-fields.md",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/references/decision-policy.md",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/references/scheduled-task-prompt.md",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/_common.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/aggregate_global_candidates.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/apply_agents_update.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/build_conversation_records.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/check_weekly_quota.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/prepare_review_chunks.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/reconcile_agents.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/scan_sessions.py",
+    "plugins/cache/openai-curated-remote/auto-optimize-codex-agents-md/1.0.2/skills/auto-preference-learner/scripts/search_transcript_evidence.py",
+    "plugins/cache/openai-curated-remote/canva/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/canva/17.0.1/.app.json",
+    "plugins/cache/openai-curated-remote/canva/17.0.1/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/codex-material-themes/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/.codex-plugin/assets/composer-icon.svg",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/.codex-plugin/assets/logo.svg",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/assets/icon.svg",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/assets/logo.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/assets/screenshot-1.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/SKILL.md",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/agents/openai.yaml",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme01.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme02.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme03.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme04.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme05.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme06.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme07.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/assets/Theme08.png",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/references/themes.json",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/references/ui-labels.json",
+    "plugins/cache/openai-curated-remote/codex-material-themes/1.0.2/skills/choose-codex-theme/scripts/build-theme.mjs",
+    "plugins/cache/openai-curated-remote/github/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/.app.json",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/assets/github-dark.png",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/assets/github-small.svg",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/assets/github.png",
+    "plugins/cache/openai-curated-remote/github/0.1.13-77c10e110b37/integrity.json",
+    "plugins/cache/openai-curated-remote/gmail/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/.app.json",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/README.md",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/assets/gmail-small.svg",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/assets/gmail.png",
+    "plugins/cache/openai-curated-remote/gmail/0.1.10/tests/test_gmail_plugin_contract.py",
+    "plugins/cache/openai-curated-remote/google-calendar/.codex-remote-plugin-install.json",
+    "plugins/cache/openai-curated-remote/google-calendar/1.2.7/.app.json",
+    "plugins/cache/openai-curated-remote/google-calendar/1.2.7/.codex-plugin/plugin.json",
+    "plugins/cache/openai-curated-remote/google-calendar/1.2.7/assets/icon.png",
+    "plugins/cache/openai-curated-remote/google-calendar/1.2.7/assets/logo.png"
+  ],
+  "copy_after_has_refresh_token": false,
+  "home_after": [],
+  "owner_files_after": {
+    "~/.codex/auth.json": "ccaacd09a84a4b6a797aaa5d093b3db7d67aab88de6754163a6e2c122f2aad26"
+  },
+  "owner_files_unchanged": true
+}

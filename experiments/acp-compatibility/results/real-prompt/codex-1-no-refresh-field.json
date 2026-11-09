@@ -1,0 +1,137 @@
+{
+  "adapter": "codex",
+  "package": "@agentclientprotocol/codex-acp@2.2.2",
+  "started": "2026-11-09T00:27:49Z",
+  "owner_files_before": {
+    "~/.codex/auth.json": "ccaacd09a84a4b6a797aaa5d093b3db7d67aab88de6754163a6e2c122f2aad26"
+  },
+  "copy": {
+    "kept_tokens": [
+      "access_token",
+      "account_id",
+      "id_token"
+    ],
+    "dropped": [
+      "tokens.refresh_token"
+    ],
+    "last_refresh": "2026-11-06T00:29:20.735Z"
+  },
+  "extra_env": [],
+  "initialize": {
+    "ok": true,
+    "authMethods": [
+      {
+        "id": "api-key",
+        "name": "API Key",
+        "description": "Use an API key to authenticate",
+        "_meta": {
+          "api-key": {
+            "provider": "openai"
+          }
+        }
+      },
+      {
+        "id": "chat-gpt",
+        "name": "ChatGPT",
+        "description": "Use ChatGPT to authenticate"
+      }
+    ],
+    "agentInfo": {
+      "name": "@agentclientprotocol/codex-acp",
+      "title": "Codex",
+      "version": "2.2.2"
+    },
+    "error": null
+  },
+  "session_new_error": {
+    "code": -32000,
+    "message": "Authentication required"
+  },
+  "failure": "RuntimeError: session/new failed",
+  "permissions": [],
+  "update_kinds": {},
+  "tool_calls": [],
+  "usage_updates": [],
+  "other_notifications": [],
+  "left_after_stop": [],
+  "stderr_tail": "",
+  "config_dir_before": [
+    "auth.json"
+  ],
+  "config_dir_after": [
+    ".tmp/git-aKe66q/HEAD",
+    ".tmp/plugins.sync.lock",
+    "auth.json",
+    "goals_1.sqlite",
+    "goals_1.sqlite-shm",
+    "goals_1.sqlite-wal",
+    "installation_id",
+    "logs_2.sqlite",
+    "logs_2.sqlite-shm",
+    "logs_2.sqlite-wal",
+    "memories_1.sqlite",
+    "memories_1.sqlite-shm",
+    "memories_1.sqlite-wal",
+    "queue_1.sqlite",
+    "queue_1.sqlite-shm",
+    "queue_1.sqlite-wal",
+    "skills/.system/.codex-system-skills.marker",
+    "skills/.system/imagegen/LICENSE.txt",
+    "skills/.system/imagegen/SKILL.md",
+    "skills/.system/imagegen/agents/openai.yaml",
+    "skills/.system/imagegen/assets/imagegen-small.svg",
+    "skills/.system/imagegen/assets/imagegen.png",
+    "skills/.system/imagegen/references/cli.md",
+    "skills/.system/imagegen/references/codex-network.md",
+    "skills/.system/imagegen/references/image-api.md",
+    "skills/.system/imagegen/references/prompting.md",
+    "skills/.system/imagegen/references/sample-prompts.md",
+    "skills/.system/imagegen/scripts/image_gen.py",
+    "skills/.system/imagegen/scripts/remove_chroma_key.py",
+    "skills/.system/openai-docs/LICENSE.txt",
+    "skills/.system/openai-docs/SKILL.md",
+    "skills/.system/openai-docs/agents/openai.yaml",
+    "skills/.system/openai-docs/assets/openai-small.svg",
+    "skills/.system/openai-docs/assets/openai.png",
+    "skills/.system/openai-docs/references/codex-self-knowledge.md",
+    "skills/.system/openai-docs/references/latest-model.md",
+    "skills/.system/openai-docs/references/mcp-diagnostics.md",
+    "skills/.system/openai-docs/references/model-migration.md",
+    "skills/.system/openai-docs/references/model-selection.md",
+    "skills/.system/openai-docs/references/official-docs.md",
+    "skills/.system/openai-docs/references/prompting-guide.md",
+    "skills/.system/openai-docs/references/upgrade-guide.md",
+    "skills/.system/openai-docs/references/upgrading-to-gpt-6-astra.md",
+    "skills/.system/openai-docs/scripts/fetch-codex-manual.mjs",
+    "skills/.system/openai-docs/scripts/resolve-latest-model-info",
+    "skills/.system/openai-docs/scripts/resolve-latest-model-info.cjs",
+    "skills/.system/review-agent/SKILL.md",
+    "skills/.system/review-agent/agents/openai.yaml",
+    "skills/.system/skill-creator/SKILL.md",
+    "skills/.system/skill-creator/agents/openai.yaml",
+    "skills/.system/skill-creator/assets/skill-creator-small.svg",
+    "skills/.system/skill-creator/assets/skill-creator.png",
+    "skills/.system/skill-creator/license.txt",
+    "skills/.system/skill-creator/references/openai_yaml.md",
+    "skills/.system/skill-creator/scripts/generate_openai_yaml.py",
+    "skills/.system/skill-creator/scripts/init_skill.py",
+    "skills/.system/skill-creator/scripts/quick_validate.py",
+    "skills/.system/skill-installer/LICENSE.txt",
+    "skills/.system/skill-installer/SKILL.md",
+    "skills/.system/skill-installer/agents/openai.yaml",
+    "skills/.system/skill-installer/assets/skill-installer-small.svg",
+    "skills/.system/skill-installer/assets/skill-installer.png",
+    "skills/.system/skill-installer/scripts/github_utils.py",
+    "skills/.system/skill-installer/scripts/install-skill-from-github.py",
+    "skills/.system/skill-installer/scripts/list-skills.py",
+    "state_5.sqlite",
+    "state_5.sqlite-shm",
+    "state_5.sqlite-wal"
+  ],
+  "copy_after_has_refresh_token": false,
+  "home_after": [],
+  "owner_files_after": {
+    "~/.codex/auth.json": "ccaacd09a84a4b6a797aaa5d093b3db7d67aab88de6754163a6e2c122f2aad26"
+  },
+  "owner_files_unchanged": true
+}

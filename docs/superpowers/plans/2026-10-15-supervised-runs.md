@@ -20,8 +20,11 @@ Milestones, in order of payoff:
 - [x] **ACP compatibility spike** (#40). Both Go SDKs pass the 22-cell mock
   matrix, and both real adapters pass the handshake. Recommendation:
   Caelis. Neither SDK guarantees the process tree is gone. Fear: all.
-- [ ] **A0. Real-prompt run (needs the owner's go-ahead: it spends model
-  quota).** One small prompt per adapter in a scratch repository. Record:
+- [x] **A0. Real-prompt run (needs the owner's go-ahead: it spends model
+  quota).** **Done 8 Nov** at the owner's go-ahead:
+  `docs/research/2026-11-08-a0-real-prompt.md`, decided as D-077. Both
+  adapters run on a cut-down sign-in with no refresh token; refresh rotation
+  was answered by design, not tested. One small prompt per adapter in a scratch repository. Record:
   the tool-call `kind` and path fields (for policy classification),
   `usage_update` and `PromptResponse.usage`, how the turn ends on
   `session/cancel`, and whether an isolated `CLAUDE_CONFIG_DIR` /
@@ -36,6 +39,16 @@ Milestones, in order of payoff:
 
   Fear: ⚠ $ ■. Verify: transcripts redacted as in #40, and the spike's
   RESULTS updated.
+- [ ] **A0b. The run's sign-in (D-077).** `executor.Credentials` built for
+  Claude Code and Codex: the sources in order, the cut-down copies, the
+  expiry check against the run's limit, refusal `sign_in_unavailable`
+  (protocol `REASON_SIGN_IN_UNAVAILABLE = 7`), group-readable files under the
+  run user, `ro-worker sign-in claude-code`, Claude's connectors off
+  (`ENABLE_CLAUDEAI_MCP_SERVERS=false`, `strictMcpConfig`), wired in the
+  daemon. Docs: `docs/install.md` and the failure model's "not kept out".
+  Fear: ⚠. Verify: unit tests with fixture homes (never the real ones), a
+  dispatch refused for each missing or short-lived source, and the A0 probe
+  re-run once against a worker built from the branch.
 
 ## Milestone A: one run, end to end, host isolation
 

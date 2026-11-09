@@ -1,0 +1,441 @@
+{
+  "adapter": "claude",
+  "package": "@agentclientprotocol/claude-agent-acp@0.90.0",
+  "started": "2026-11-09T00:26:37Z",
+  "owner_files_before": {
+    "~/.claude/.credentials.json": "5e62f3c8fbc8746fe3c5f5b45502c04b6456f83b90867b5185bde8b50600a179"
+  },
+  "copy": {
+    "kept": [
+      "accessToken",
+      "expiresAt",
+      "rateLimitTier",
+      "scopes",
+      "subscriptionType"
+    ],
+    "dropped": [
+      "refreshToken",
+      "refreshTokenExpiresAt",
+      "mcpOAuth"
+    ],
+    "expires_in_min": 130
+  },
+  "extra_env": [
+    "ENABLE_CLAUDEAI_MCP_SERVERS=false"
+  ],
+  "initialize": {
+    "ok": true,
+    "authMethods": [],
+    "agentInfo": {
+      "name": "@agentclientprotocol/claude-agent-acp",
+      "title": "Claude Agent",
+      "version": "0.90.0"
+    },
+    "error": null
+  },
+  "config_options": [
+    {
+      "id": "mode",
+      "category": "mode",
+      "current": "default",
+      "values": [
+        "default",
+        "acceptEdits",
+        "plan",
+        "auto"
+      ]
+    },
+    {
+      "id": "model",
+      "category": "model",
+      "current": "default",
+      "values": [
+        "default",
+        "opus",
+        "fable",
+        "sonnet",
+        "haiku"
+      ]
+    },
+    {
+      "id": "effort",
+      "category": "thought_level",
+      "current": "default",
+      "values": [
+        "default",
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ]
+    },
+    {
+      "id": "fast",
+      "category": "model_config",
+      "current": "off",
+      "values": [
+        "on",
+        "off"
+      ]
+    }
+  ],
+  "mode_pin": {
+    "asked": "default",
+    "reported": "default",
+    "error": null
+  },
+  "tree_after_session_new": [
+    {
+      "pid": 1712643,
+      "ppid": 1712638,
+      "cmd": "npm exec @agentclientprotocol/claude-agent-acp@0.90.0"
+    },
+    {
+      "pid": 1712681,
+      "ppid": 1712643,
+      "cmd": "sh -c claude-agent-acp"
+    },
+    {
+      "pid": 1712682,
+      "ppid": 1712681,
+      "cmd": "node /home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/.bin/claude-agent-acp"
+    },
+    {
+      "pid": 1712712,
+      "ppid": 1712682,
+      "cmd": "/home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio -"
+    }
+  ],
+  "write_turn": {
+    "seconds": 2.9,
+    "result": {
+      "stopReason": "end_turn",
+      "usage": {
+        "inputTokens": 4,
+        "outputTokens": 102,
+        "cachedReadTokens": 29929,
+        "cachedWriteTokens": 7994,
+        "totalTokens": 38029
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 38029,
+            "inputTokens": 4,
+            "cachedInputTokens": 29929,
+            "cachedWriteTokens": 7994,
+            "outputTokens": 102,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "claude-haiku-5-5",
+              "token_count": {
+                "totalTokens": 1222,
+                "inputTokens": 1204,
+                "cachedInputTokens": 0,
+                "cachedWriteTokens": 0,
+                "outputTokens": 18,
+                "reasoningOutputTokens": 0
+              }
+            },
+            {
+              "model": "claude-opus-5-5",
+              "token_count": {
+                "totalTokens": 38029,
+                "inputTokens": 4,
+                "cachedInputTokens": 29929,
+                "cachedWriteTokens": 7994,
+                "outputTokens": 102,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "hello_txt": "hi\n"
+  },
+  "tree_during_session": [
+    {
+      "pid": 1712643,
+      "ppid": 1712638,
+      "cmd": "npm exec @agentclientprotocol/claude-agent-acp@0.90.0"
+    },
+    {
+      "pid": 1712681,
+      "ppid": 1712643,
+      "cmd": "sh -c claude-agent-acp"
+    },
+    {
+      "pid": 1712682,
+      "ppid": 1712681,
+      "cmd": "node /home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/.bin/claude-agent-acp"
+    },
+    {
+      "pid": 1712712,
+      "ppid": 1712682,
+      "cmd": "/home/ubuntu/.npm/_npx/d1e90496183f392e/node_modules/@anthropic-ai/claude-agent-sdk-linux-arm64/claude --output-format stream-json --verbose --input-format stream-json --permission-prompt-tool=stdio -"
+    }
+  ],
+  "cancel_turn": {
+    "sleep_seen": [
+      {
+        "pid": 1713165,
+        "ppid": 1713164,
+        "cmd": "sleep 120"
+      }
+    ],
+    "ended": true,
+    "seconds_to_end": 0.0,
+    "result": {
+      "stopReason": "cancelled",
+      "usage": {
+        "inputTokens": 2,
+        "outputTokens": 143,
+        "cachedReadTokens": 19050,
+        "cachedWriteTokens": 61,
+        "totalTokens": 19256
+      },
+      "_meta": {
+        "quota": {
+          "token_count": {
+            "totalTokens": 19256,
+            "inputTokens": 2,
+            "cachedInputTokens": 19050,
+            "cachedWriteTokens": 61,
+            "outputTokens": 143,
+            "reasoningOutputTokens": 0
+          },
+          "model_usage": [
+            {
+              "model": "claude-opus-5-5",
+              "token_count": {
+                "totalTokens": 19256,
+                "inputTokens": 2,
+                "cachedInputTokens": 19050,
+                "cachedWriteTokens": 61,
+                "outputTokens": 143,
+                "reasoningOutputTokens": 0
+              }
+            }
+          ]
+        }
+      }
+    },
+    "error": null,
+    "sleep_alive_3s_after_end": [
+      1713165
+    ]
+  },
+  "permissions": [
+    {
+      "kind": "edit",
+      "title": "Write hello.txt",
+      "locations": [
+        {
+          "path": "/tmp/a0-claude-e_kakt2w/repo/hello.txt"
+        }
+      ],
+      "rawInput_keys": [
+        "content",
+        "file_path"
+      ],
+      "options": [
+        [
+          "allow-once",
+          "allow_once"
+        ],
+        [
+          "allow-with-updates",
+          "allow_always"
+        ],
+        [
+          "reject",
+          "reject_once"
+        ]
+      ]
+    }
+  ],
+  "update_kinds": {
+    "_auth/status_update": 3,
+    "available_commands_update": 4,
+    "current_mode_update": 1,
+    "usage_update": 7,
+    "tool_call": 2,
+    "tool_call_update": 9,
+    "agent_message_chunk": 1,
+    "session_info_update": 1
+  },
+  "tool_calls": [
+    {
+      "kind": "edit",
+      "status": "pending",
+      "locations": [],
+      "title": "Preparing file\u2026"
+    },
+    {
+      "kind": null,
+      "status": null,
+      "locations": [
+        {
+          "path": "/tmp/a0-claude-e_kakt2w/repo/hello.txt"
+        }
+      ],
+      "title": "Write hello.txt"
+    },
+    {
+      "kind": "execute",
+      "status": "pending",
+      "locations": null,
+      "title": "Terminal"
+    }
+  ],
+  "usage_updates": [
+    {
+      "sessionUpdate": "usage_update",
+      "used": 18891,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-opus-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 18972,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-opus-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 19057,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-opus-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 19057,
+      "size": 1000000,
+      "cost": {
+        "amount": 0.0721232,
+        "currency": "USD"
+      },
+      "_meta": {
+        "_claude/origin": {
+          "kind": "human"
+        },
+        "_claude/model": "claude-opus-5-5"
+      }
+    },
+    {
+      "sessionUpdate": "usage_update",
+      "used": 19121,
+      "size": 1000000,
+      "_meta": {
+        "_claude/model": "claude-opus-5-5"
+      }
+    }
+  ],
+  "other_notifications": [
+    "_auth/status_update"
+  ],
+  "left_after_stop": [],
+  "stderr_tail": "[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=validate-cwd durationMs=1 totalMs=1\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=settings durationMs=6 totalMs=8\n[session/query] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 resume=none apiType=native baseUrl=native\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=prepare-query durationMs=15 totalMs=22\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=sdk-initialize durationMs=1043 totalMs=1066\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=models durationMs=2 totalMs=1068\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=modes durationMs=1 totalMs=1069\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=agents durationMs=0 totalMs=1069\n[session/create] sessionId=f57c19e2-5938-407f-bfd5-07562d0ab8d7 phase=register durationMs=2 totalMs=1070\n",
+  "config_dir_before": [
+    ".credentials.json"
+  ],
+  "config_dir_after": [
+    ".claude.json",
+    ".credentials.json",
+    ".last-cleanup",
+    "backups/.claude.json.backup.1794183998669",
+    "plugins/synced/.bucket-c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/.last-complete-round",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/.marketplaces.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering.meta.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/.claude-plugin/plugin.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/.mcp.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/CONNECTORS.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/README.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/architecture/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/code-review/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/debug/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/deploy-checklist/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/documentation/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/incident-response/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/standup/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/system-design/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/tech-debt/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/engineering/skills/testing-strategy/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken.meta.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken/.claude-plugin/plugin.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken/LICENSE",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken/NOTICE",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken/README.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/gitkraken/mcp.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/manifest.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo.meta.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/.claude-plugin/plugin.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/plugin.json",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-codebase-wisdom/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-codebase-wisdom/agents/openai.yaml",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-codebase-wisdom/references/skill-updates.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-codebase-wisdom/references/windows-launcher.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-codebase-wisdom/references/windows-shells.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-notes/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-notes/agents/openai.yaml",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-notes/references/windows-launcher.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-notes/references/windows-shells.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-resolver/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-resolver/agents/openai.yaml",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-resolver/references/skill-updates.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-resolver/references/windows-launcher.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review-resolver/references/windows-shells.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/agents/openai.yaml",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/references/connected-progress.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/references/local-triage.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/references/skill-updates.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/references/windows-launcher.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-review/references/windows-shells.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/SKILL.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/agents/openai.yaml",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/references/authentication.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/references/host-recovery.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/references/runtime.md",
+    "plugins/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/qodo/skills/qodo-setup/references/skill-updates.md",
+    "policy-limits.json",
+    "policy-limits.json.signature.json",
+    "policy-limits.json.stamp.json",
+    "projects/-tmp-a0-claude-e-kakt2w-repo/f57c19e2-5938-407f-bfd5-07562d0ab8d7.jsonl",
+    "remote-settings.json",
+    "remote-settings.json.signature.json",
+    "skills/synced/.bucket-c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/.last-complete-round",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/LICENSE.txt",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/SKILL.md",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/look-node.md",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/scripts/auto_look.py",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/scripts/auto_look_message.txt",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/scripts/bootstrap.py",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/artifact-emulator/scripts/type_files.py",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docs/SKILL.md",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docx/LICENSE.txt",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docx/SKILL.md",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docx/scripts/__init__.py",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docx/scripts/accept_changes.py",
+    "skills/synced/c1cdb5c0-6182-431f-8363-417f202495cf_25d6c28b-8b77-42a4-8094-a8e393a8fd27/docx/scripts/comment.py"
+  ],
+  "copy_after_has_refresh_token": false,
+  "home_after": [],
+  "owner_files_after": {
+    "~/.claude/.credentials.json": "5e62f3c8fbc8746fe3c5f5b45502c04b6456f83b90867b5185bde8b50600a179"
+  },
+  "owner_files_unchanged": true
+}
