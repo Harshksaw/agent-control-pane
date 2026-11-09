@@ -12,6 +12,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/connection"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/executor"
 	"github.com/Harshksaw/agent-control-pane/go/internal/worker/runbridge"
+	"github.com/Harshksaw/agent-control-pane/go/internal/worker/signin"
 )
 
 // Supervised runs (D-062): with RO_MANAGED_RUNS=on the worker builds the
@@ -83,7 +84,10 @@ func openRuns(ctx context.Context, cfg Config, instanceID string, log *slog.Logg
 		Agents:        executor.AdapterAgents,
 		Containment:   containment,
 		RunUser:       runUser,
-		Logger:        log,
+		// Each run's sign-in, found at dispatch (D-077): the worker's own
+		// environment and home, and a setup-token in its state directory.
+		Credentials: signin.Sources{StateDir: cfg.StateDir},
+		Logger:      log,
 	}, runbridge.Options{Log: log})
 }
 

@@ -39,7 +39,7 @@ Milestones, in order of payoff:
 
   Fear: ⚠ $ ■. Verify: transcripts redacted as in #40, and the spike's
   RESULTS updated.
-- [ ] **A0b. The run's sign-in (D-077).** `executor.Credentials` built for
+- [x] **A0b. The run's sign-in (D-077).** `executor.Credentials` built for
   Claude Code and Codex: the sources in order, the cut-down copies, the
   expiry check against the run's limit, refusal `sign_in_unavailable`
   (protocol `REASON_SIGN_IN_UNAVAILABLE = 7`), group-readable files under the
@@ -48,7 +48,10 @@ Milestones, in order of payoff:
   daemon. Docs: `docs/install.md` and the failure model's "not kept out".
   Fear: ⚠. Verify: unit tests with fixture homes (never the real ones), a
   dispatch refused for each missing or short-lived source, and the A0 probe
-  re-run once against a worker built from the branch.
+  re-run once against a worker built from the branch. Built and unit-tested
+  (`internal/worker/signin`, executor tests with the mock as Claude and
+  Codex); the probe re-run spends model quota and waits for the owner's
+  go-ahead.
 
 ## Milestone A: one run, end to end, host isolation
 

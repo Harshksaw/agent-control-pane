@@ -235,6 +235,7 @@ class ExecutionRefused(_message.Message):
         REASON_ISOLATION_UNAVAILABLE: _ClassVar[ExecutionRefused.Reason]
         REASON_LINGERING_UNAVAILABLE: _ClassVar[ExecutionRefused.Reason]
         REASON_AGENT_SETTINGS: _ClassVar[ExecutionRefused.Reason]
+        REASON_SIGN_IN_UNAVAILABLE: _ClassVar[ExecutionRefused.Reason]
     REASON_UNSPECIFIED: ExecutionRefused.Reason
     REASON_INVALID: ExecutionRefused.Reason
     REASON_UNKNOWN_AGENT: ExecutionRefused.Reason
@@ -242,6 +243,7 @@ class ExecutionRefused(_message.Message):
     REASON_ISOLATION_UNAVAILABLE: ExecutionRefused.Reason
     REASON_LINGERING_UNAVAILABLE: ExecutionRefused.Reason
     REASON_AGENT_SETTINGS: ExecutionRefused.Reason
+    REASON_SIGN_IN_UNAVAILABLE: ExecutionRefused.Reason
     EXECUTION_ID_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     DETAIL_FIELD_NUMBER: _ClassVar[int]

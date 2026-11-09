@@ -138,6 +138,8 @@ func refusedReason(r executor.RefusalReason) executionv1.ExecutionRefused_Reason
 		return executionv1.ExecutionRefused_REASON_LINGERING_UNAVAILABLE
 	case executor.RefusedAgentSettings:
 		return executionv1.ExecutionRefused_REASON_AGENT_SETTINGS
+	case executor.RefusedSignIn:
+		return executionv1.ExecutionRefused_REASON_SIGN_IN_UNAVAILABLE
 	}
 	return executionv1.ExecutionRefused_REASON_UNSPECIFIED
 }
