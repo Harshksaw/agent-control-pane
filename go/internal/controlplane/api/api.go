@@ -122,6 +122,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 	a.Handle("GET /api/v1/workers", need(h.listWorkers))
 	a.Handle("GET /api/v1/workers/{id}", need(h.getWorker))
 	a.Handle("PATCH /api/v1/workers/{id}", need(h.updateWorker))
+	a.Handle("PUT /api/v1/workers/{id}/view", need(h.putWorkerView))
 	a.Handle("POST /api/v1/join-codes", need(h.createJoinCode))
 	a.Handle("POST /api/v1/workers/{id}/revoke", need(h.revokeWorker))
 	a.Handle("DELETE /api/v1/workers/{id}", need(h.removeWorker))
@@ -136,6 +137,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/terminals", need(d.Terminals.StartAgent))
 		a.Handle("POST /api/v1/sessions/{id}/restart", need(d.Terminals.RestartSession))
 		a.Handle("POST /api/v1/sessions/{id}/end", need(d.Terminals.EndSession))
+		a.Handle("PATCH /api/v1/sessions/{id}", need(d.Terminals.RenameSession))
 		a.Handle("POST /api/v1/workers/{id}/terminals/end-all", need(d.Terminals.EndAll))
 		a.Handle("POST /api/v1/terminal-requests/{id}/allow", need(d.Terminals.AllowRequest))
 		a.Handle("POST /api/v1/terminal-requests/{id}/deny", need(d.Terminals.DenyRequest))
@@ -265,6 +267,7 @@ type workerJSON struct {
 	Icon            *iconJSON    `json:"icon"`
 	Tags            []string     `json:"tags"`
 	Notes           *string      `json:"notes"`
+	View            viewJSON     `json:"view"`
 	Status          string       `json:"status"`
 	OS              string       `json:"os"`
 	Architecture    string       `json:"architecture"`
@@ -317,6 +320,13 @@ type ContextSlotState struct {
 	ContextSlot *bool `json:"context_slot"`
 }
 
+// viewJSON is the owner's last selected tab and panel on the worker's page
+// (D-078); null when not set.
+type viewJSON struct {
+	Tab   *string `json:"tab"`
+	Panel *string `json:"panel"`
+}
+
 type iconJSON struct {
 	Glyph string `json:"glyph"`
 	Color string `json:"color"`
@@ -355,6 +365,12 @@ func toJSON(v workers.View) workerJSON {
 	out.Tags = nonNil(v.Worker.Tags)
 	if v.Worker.Notes != "" {
 		out.Notes = &v.Worker.Notes
+	}
+	if v.Worker.ViewTab != "" {
+		out.View.Tab = &v.Worker.ViewTab
+	}
+	if v.Worker.ViewPanel != "" {
+		out.View.Panel = &v.Worker.ViewPanel
 	}
 	if s := v.Session; s != nil {
 		out.Session = &sessionJSON{
@@ -501,6 +517,37 @@ func (h *handlers) updateWorker(w http.ResponseWriter, r *http.Request) {
 		h.internalError(w, "update worker", err)
 	default:
 		writeJSON(w, http.StatusOK, toJSON(v))
+	}
+}
+
+// maxViewBody bounds PUT /api/v1/workers/{id}/view: two short strings.
+const maxViewBody = 1 << 10
+
+// putWorkerView serves PUT /api/v1/workers/{id}/view (D-078): the owner's
+// last selected tab and panel, so any device opens the page there. A field
+// left out or null clears it. 204; not recorded in the ledger.
+func (h *handlers) putWorkerView(w http.ResponseWriter, r *http.Request) {
+	var req viewJSON
+	if !readJSONMax(w, r, &req, maxViewBody) {
+		return
+	}
+	var tab, panel string
+	if req.Tab != nil {
+		tab = *req.Tab
+	}
+	if req.Panel != nil {
+		panel = *req.Panel
+	}
+	err := h.Workers.SetView(r.Context(), r.PathValue("id"), accountID(r), tab, panel)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		problem(w, http.StatusNotFound, "Not Found", "no worker with that id")
+	case errors.Is(err, worker.ErrInvalidViewTab), errors.Is(err, worker.ErrInvalidViewPanel):
+		problem(w, http.StatusBadRequest, "Bad Request", err.Error())
+	case err != nil:
+		h.internalError(w, "set worker view", err)
+	default:
+		w.WriteHeader(http.StatusNoContent)
 	}
 }
 

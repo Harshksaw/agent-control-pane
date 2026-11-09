@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/store"
@@ -203,8 +204,10 @@ func (t *tx) UpsertWorker(_ context.Context, w worker.Worker) (bool, error) {
 	if ok {
 		w.FirstSeenAt, w.Name, w.Icon = existing.FirstSeenAt, existing.Name, existing.Icon
 		w.Tags, w.Notes = existing.Tags, existing.Notes
+		w.ViewTab, w.ViewPanel = existing.ViewTab, existing.ViewPanel
 	} else {
 		w.Tags, w.Notes = []string{}, "" // as the database's defaults: an insert writes neither
+		w.ViewTab, w.ViewPanel = "", ""
 	}
 	t.state.workers[w.ID] = w
 	return !ok, nil
@@ -283,6 +286,20 @@ func (t *tx) SetWorkerNotes(_ context.Context, workerID, notes string) (string, 
 	w.Notes = notes
 	t.state.workers[workerID] = w
 	return previous, nil
+}
+
+func (t *tx) SetWorkerView(_ context.Context, workerID, tab, panel string) error {
+	w, ok := t.state.workers[workerID]
+	if !ok {
+		return fmt.Errorf("set worker view %s: %w", workerID, store.ErrNotFound)
+	}
+	// Mirrors the CHECKs on workers.view_tab and view_panel (00011).
+	if err := worker.CheckView(tab, panel); err != nil {
+		return fmt.Errorf("set worker view %s: %w", workerID, err)
+	}
+	w.ViewTab, w.ViewPanel = tab, panel
+	t.state.workers[workerID] = w
+	return nil
 }
 
 func (t *tx) EndOpenSessions(_ context.Context, workerID string, reason worker.EndReason, at time.Time) ([]worker.Session, error) {
@@ -382,10 +399,31 @@ func (t *tx) EnsureTerminalSession(_ context.Context, cs store.TerminalSessionRe
 	if cs.Role != "" && cs.Role != store.RoleHome {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: unknown role %q", cs.ID, cs.Role)
 	}
+	// Mirrors the CHECK on terminal_sessions.title (00011).
+	if utf8.RuneCountInString(cs.Title) > MaxTitleRunes {
+		return store.TerminalSessionRecord{}, false, fmt.Errorf("ensure terminal session %s: title too long", cs.ID)
+	}
 	// Keep times as store/postgres does: UTC, truncated to the microsecond.
 	cs.StartedAt = pgTime(cs.StartedAt)
 	t.state.terms[cs.ID] = cs
 	return cs, true, nil
+}
+
+// MaxTitleRunes is the longest title migration 00011 allows.
+const MaxTitleRunes = 60
+
+func (t *tx) SetTerminalSessionTitle(_ context.Context, id, title string) (string, error) {
+	r, ok := t.state.terms[id]
+	if !ok {
+		return "", fmt.Errorf("set terminal session title %s: %w", id, store.ErrNotFound)
+	}
+	if utf8.RuneCountInString(title) > MaxTitleRunes {
+		return "", fmt.Errorf("set terminal session title %s: too long", id)
+	}
+	previous := r.Title
+	r.Title = title
+	t.state.terms[id] = r
+	return previous, nil
 }
 
 func (t *tx) EndTerminalSession(_ context.Context, id string, at time.Time) error {

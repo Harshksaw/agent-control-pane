@@ -99,6 +99,39 @@ describe("api client", () => {
     ]);
   });
 
+  it("renames a tab and remembers the worker page's view (D-078)", async () => {
+    const seen: { url: string; method: string | undefined; body: unknown }[] = [];
+    const session = { id: "tsess_x", title: "Auth refactor" };
+    const f: typeof fetch = async (input, init) => {
+      seen.push({
+        url: String(input),
+        method: init?.method,
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      });
+      return init?.method === "PUT"
+        ? new Response(null, { status: 204 })
+        : new Response(JSON.stringify(session), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+    };
+    const client = createApiClient({ baseUrl: "", fetch: f });
+    await expect(client.renameTerminal("tsess_x", "Auth refactor")).resolves.toEqual(session);
+    await client.renameTerminal("tsess_x", null);
+    await expect(
+      client.setWorkerView("worker_a/b", { tab: "ro-main", panel: "activity" }),
+    ).resolves.toBeUndefined();
+    expect(seen).toEqual([
+      { url: "/api/v1/sessions/tsess_x", method: "PATCH", body: { title: "Auth refactor" } },
+      { url: "/api/v1/sessions/tsess_x", method: "PATCH", body: { title: null } },
+      {
+        url: "/api/v1/workers/worker_a%2Fb/view",
+        method: "PUT",
+        body: { tab: "ro-main", panel: "activity" },
+      },
+    ]);
+  });
+
   it("exposes the problem code of a refused start", async () => {
     const problem = { type: "about:blank", title: "Conflict", status: 409, code: "folder_in_use" };
     const { f } = fakeFetch(409, problem, "application/problem+json");

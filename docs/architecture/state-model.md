@@ -37,6 +37,12 @@ by default), and `notes`, nullable plain text up to 4000 characters. There
 is no tag table: the tags in use are the union of an account's workers'
 tags.
 
+Two more owner columns, never written by the worker (approved 9 Nov,
+D-078; migration 00011): `view_tab`, the tmux name of the tab the owner
+last selected on the worker's page, and `view_panel`, the panel
+(`terminal`, `activity`, `sessions` or `details`). Null means "not set".
+They are a preference, written often, so the ledger does not record them.
+
 `removed_at`, nullable, is set when the owner removes an offline worker and
 cleared when it joins again (approved 2 Nov, D-060; migration 00009). A
 removed worker is hidden from every owner-scoped read and cannot connect,
@@ -103,6 +109,13 @@ apart. It is fixed when the row is created, from the worker's announce, and
 is set only on the tmux name `ro-home`. The Home agent's requests to open
 or end agents, and the owner's confirmations, are not stored: they are held
 in memory, and the ledger records them.
+
+Since D-078 the row also has `title`, the owner's name for its tab
+(nullable, at most 60 characters, no control characters; null shows the
+folder's name). Only the owner writes it, on a live or ended row. A row
+that replaces another in the same slot is created with the old row's
+title; a new start in a slot is not. The ledger records a rename's length,
+never its text.
 
 Terminal output is **not** state. It is never stored; tmux's scrollback is the
 only history, read on demand with `capture-pane`. Terminal input is not stored

@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"unicode/utf8"
 
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
@@ -89,7 +90,8 @@ func (s *Service) ensure(ctx context.Context, a Announced) (rec store.TerminalSe
 	candidate := store.TerminalSessionRecord{
 		ID: ids.NewAt(ids.TerminalSession, now), WorkerID: workerID, TmuxName: tmuxName,
 		AgentType: agentType, WorkspaceDir: workspaceDir, Status: statusRunning,
-		StartRequestID: storedRequestID(a.StartRequestID), Role: a.Role, StartedAt: now,
+		StartRequestID: storedRequestID(a.StartRequestID), Role: a.Role,
+		Title: s.carriedTitle(ctx, a), StartedAt: now,
 	}
 	var (
 		got     store.TerminalSessionRecord
@@ -171,6 +173,22 @@ func (s *Service) replaceable(ctx context.Context, a Announced) string {
 		return ""
 	}
 	return rec.ID
+}
+
+// carriedTitle is the owner's name for the tab (D-078) that a new row in
+// a's slot takes over: the title of the session a.ReplacesSessionID names,
+// if it is the same worker's and tmux name's, live or already ended (a
+// restart's exit report may arrive first). A new start in a slot names no
+// session it replaces, so it starts with none.
+func (s *Service) carriedTitle(ctx context.Context, a Announced) string {
+	if a.ReplacesSessionID == "" {
+		return ""
+	}
+	rec, err := s.store.GetTerminalSession(ctx, a.ReplacesSessionID)
+	if err != nil || rec.WorkerID != a.WorkerID || rec.TmuxName != a.TmuxName {
+		return ""
+	}
+	return rec.Title
 }
 
 // Announce answers a worker's SessionAnnounce. It returns no error because
@@ -281,6 +299,34 @@ func (s *Service) ListOwned(ctx context.Context, workerID, accountID string) ([]
 		return nil, err
 	}
 	return s.List(ctx, workerID)
+}
+
+// Rename sets the owner's name for a session's tab (D-078), or clears it
+// when title is empty, and returns the session as stored. A live or ended
+// session can be renamed. The ledger records the name's length, never its
+// text. Errors: ErrInvalidTitle, or store.ErrNotFound for a session the
+// account does not own.
+func (s *Service) Rename(ctx context.Context, sessionID, accountID, title string) (store.TerminalSessionRecord, error) {
+	title, err := NormalizeTitle(title)
+	if err != nil {
+		return store.TerminalSessionRecord{}, err
+	}
+	if _, err := s.GetOwned(ctx, sessionID, accountID); err != nil {
+		return store.TerminalSessionRecord{}, err
+	}
+	now := s.clock.Now()
+	err = s.store.InTx(ctx, func(tx store.Tx) error {
+		prev, err := tx.SetTerminalSessionTitle(ctx, sessionID, title)
+		if err != nil || prev == title {
+			return err
+		}
+		return tx.AppendEvents(ctx, events.New(events.TerminalSessionRenamed, events.SubjectTerminalSession, sessionID, now,
+			map[string]any{"account_id": accountID, "length": utf8.RuneCountInString(title)}))
+	})
+	if err != nil {
+		return store.TerminalSessionRecord{}, fmt.Errorf("rename terminal session %s: %w", sessionID, err)
+	}
+	return s.Get(ctx, sessionID)
 }
 
 // GetOwned is Get for a browser: the session's worker must belong to

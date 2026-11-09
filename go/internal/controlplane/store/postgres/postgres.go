@@ -124,7 +124,7 @@ func (s *Store) InTx(ctx context.Context, fn func(store.Tx) error) error {
 const sessionCols = `id, worker_id, protocol_version, worker_version, started_at,
 	last_heartbeat_at, last_sequence, ended_at, end_reason`
 
-const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.tags, coalesce(w.notes, ''), w.os,
+const workerCols = `w.id, w.display_name, coalesce(w.name, ''), coalesce(w.icon, ''), w.tags, coalesce(w.notes, ''), coalesce(w.view_tab, ''), coalesce(w.view_panel, ''), w.os,
 	w.architecture, w.worker_version, w.capabilities, w.first_seen_at, w.last_connected_at, w.account_id, w.removed_at`
 
 // latestSessionJoin attaches each worker's most recent session.
@@ -192,7 +192,7 @@ func scanEvent(r pgx.CollectableRow) (events.Event, error) {
 	return e, json.Unmarshal(payload, &e.Payload)
 }
 
-const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, started_at, ended_at`
+const terminalCols = `id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, coalesce(title, ''), started_at, ended_at`
 
 // GetTerminalSession implements store.Store.
 func (s *Store) GetTerminalSession(ctx context.Context, id string) (store.TerminalSessionRecord, error) {
@@ -220,7 +220,7 @@ func (s *Store) ListTerminalSessions(ctx context.Context, workerID string) ([]st
 
 func scanTerminalSession(row pgx.CollectableRow) (store.TerminalSessionRecord, error) {
 	var r store.TerminalSessionRecord
-	err := row.Scan(&r.ID, &r.WorkerID, &r.TmuxName, &r.AgentType, &r.WorkspaceDir, &r.Status, &r.StartRequestID, &r.Role, &r.StartedAt, &r.EndedAt)
+	err := row.Scan(&r.ID, &r.WorkerID, &r.TmuxName, &r.AgentType, &r.WorkspaceDir, &r.Status, &r.StartRequestID, &r.Role, &r.Title, &r.StartedAt, &r.EndedAt)
 	if err != nil {
 		return r, err
 	}
@@ -249,7 +249,7 @@ func scanWorkerRecord(row pgx.CollectableRow) (store.WorkerRecord, error) {
 		ns      nullableSession
 	)
 	w := &r.Worker
-	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.Tags, &w.Notes, &w.OS, &w.Architecture, &w.WorkerVersion,
+	err := row.Scan(&w.ID, &w.DisplayName, &w.Name, &w.Icon, &w.Tags, &w.Notes, &w.ViewTab, &w.ViewPanel, &w.OS, &w.Architecture, &w.WorkerVersion,
 		&caps, &w.FirstSeenAt, &w.LastConnectedAt, &account, &r.RemovedAt,
 		&ns.ID, &ns.WorkerID, &ns.ProtocolVersion, &ns.WorkerVersion, &ns.StartedAt,
 		&ns.LastHeartbeatAt, &ns.LastSequence, &ns.EndedAt, &ns.EndReason)
@@ -392,6 +392,15 @@ func (t *tx) SetWorkerNotes(ctx context.Context, workerID, notes string) (string
 	return previous, setWorkerErr("notes", workerID, err)
 }
 
+func (t *tx) SetWorkerView(ctx context.Context, workerID, tab, panel string) error {
+	tag, err := t.Exec(ctx, `UPDATE workers SET view_tab = NULLIF($2, ''), view_panel = NULLIF($3, '') WHERE id = $1`,
+		workerID, tab, panel)
+	if err == nil && tag.RowsAffected() == 0 {
+		err = pgx.ErrNoRows
+	}
+	return setWorkerErr("view", workerID, err)
+}
+
 func setWorkerErr(field, workerID string, err error) error {
 	switch {
 	case err == nil:
@@ -530,10 +539,10 @@ func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSession
 	// microsecond, and scanning normalises them to UTC, so a later Get
 	// returns exactly what this returns.
 	rows, err = t.Query(ctx, `
-		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, started_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		INSERT INTO terminal_sessions (id, worker_id, tmux_name, agent_type, workspace_dir, status, start_request_id, role, title, started_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULLIF($9, ''), $10)
 		RETURNING `+terminalCols,
-		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartRequestID, cs.Role, cs.StartedAt)
+		cs.ID, cs.WorkerID, cs.TmuxName, cs.AgentType, cs.WorkspaceDir, cs.Status, cs.StartRequestID, cs.Role, cs.Title, cs.StartedAt)
 	if err != nil {
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
 	}
@@ -542,6 +551,21 @@ func (t *tx) EnsureTerminalSession(ctx context.Context, cs store.TerminalSession
 		return store.TerminalSessionRecord{}, false, fmt.Errorf("insert terminal session: %w", err)
 	}
 	return created, true, nil
+}
+
+func (t *tx) SetTerminalSessionTitle(ctx context.Context, id, title string) (string, error) {
+	var previous string
+	err := t.QueryRow(ctx, `SELECT coalesce(title, '') FROM terminal_sessions WHERE id = $1 FOR UPDATE`, id).Scan(&previous)
+	if err == nil {
+		_, err = t.Exec(ctx, `UPDATE terminal_sessions SET title = NULLIF($2, '') WHERE id = $1`, id, title)
+	}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return "", fmt.Errorf("set terminal session title %s: %w", id, store.ErrNotFound)
+	case err != nil:
+		return "", fmt.Errorf("set terminal session title %s: %w", id, err)
+	}
+	return previous, nil
 }
 
 func (t *tx) EndTerminalSession(ctx context.Context, id string, at time.Time) error {

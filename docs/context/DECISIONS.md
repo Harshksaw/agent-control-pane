@@ -2172,3 +2172,37 @@ with the sign-in; the agent can read its own token and send it anywhere;
 stop does, D-026); Claude runs commands it judges safe without asking, so
 approvals never see them; Codex writes files through shell commands, so a
 path policy cannot see its writes.
+
+## D-078 · 2026-11-09 · The workspace remembers tab names and the last view, for every device
+
+Asked for by the owner on 9 Nov; design
+`docs/superpowers/specs/2026-11-09-workspace-memory-design.md`, approved by
+the owner the same day with its state-model change. Built by Claude Code at
+the owner's word (D-037), UI included.
+
+**Decision:**
+- **A tab's heading names it first, then its agent:** the owner's name for
+  it, else its folder's last segment ("website · Codex", "Auth refactor ·
+  Codex"). Home stays "Home · <agent>" and cannot be renamed.
+- **The name belongs to the owner and lives on the session row**
+  (`terminal_sessions.title`, nullable, at most 60 characters, no control
+  characters). A row that replaces another in its slot (restart, change of
+  agent or folder) is created with the old row's title, whether the old
+  row's exit was recorded first or not; a new start in a slot is not.
+  `PATCH /api/v1/sessions/{id}`; the ledger records
+  `terminal_session.renamed` with the account and the name's length, never
+  its text.
+- **The last selected tab and panel live on the worker row**
+  (`workers.view_tab`, `workers.view_panel`, nullable, owner columns like
+  `name`). `PUT /api/v1/workers/{id}/view`, saved a second after the
+  selection settles; not recorded in the ledger. The first load of a worker's
+  page selects them; a panel in the URL wins; a remembered tab that is gone
+  falls back to the first tab. A page already open elsewhere is not moved.
+
+**Why:** the owner works from more than one device and wanted names that
+say what each agent is doing, kept everywhere. A worker has one owner, so
+its columns are the owner's view of it.
+
+**Rules out:** browser-only storage for these (the owner chose every
+device); a preferences table; moving other devices' open pages live.
+

@@ -67,6 +67,7 @@ const session = (id: string, over: Partial<TerminalSession> = {}): TerminalSessi
   workspace_dir: `/home/u/projects/${id}`,
   status: "running",
   start_request_id: "",
+  title: null,
   started_at: "2026-10-30T09:00:00Z",
   ended_at: null,
   ...over,

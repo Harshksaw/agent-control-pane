@@ -7,6 +7,7 @@ import {
   FolderOpen,
   Menu,
   MenuItem,
+  Pencil,
   MenuSeparator,
   MenuSub,
   Play,
@@ -17,7 +18,7 @@ import {
 
 import type { AgentTab } from "@/lib/agent-tabs";
 import { agentChoices, formatAgentLabel } from "@/lib/agents";
-import { tabLabel } from "./agent-tab-strip";
+import { canRename, tabLabel } from "./agent-tab-strip";
 
 interface AgentTabMenuProps {
   tab: AgentTab;
@@ -34,10 +35,13 @@ interface AgentTabMenuProps {
   /** Start an ended tab with another agent or folder. */
   onChoose: () => void;
   onClose: () => void;
+  /** Edit the tab's name in place (D-078). */
+  onRename: () => void;
 }
 
 /**
- * The selected tab's menu (§4.9). A running agent: Change agent ▸, Change
+ * The selected tab's menu (§4.9). Rename tab (D-078) for any tab but
+ * Home. A running agent: Change agent ▸, Change
  * folder…, Restart, End; each asks first. An ended one: Start again, or
  * start it with another agent or folder; nothing is lost, so nothing asks.
  */
@@ -53,6 +57,7 @@ export function AgentTabMenu({
   onStartAgain,
   onChoose,
   onClose,
+  onRename,
 }: AgentTabMenuProps) {
   const busy = tab.pending ? "A request for this tab is in progress" : null;
   const live = tab.state === "live";
@@ -76,6 +81,14 @@ export function AgentTabMenu({
         </button>
       )}
     >
+      {canRename(tab) && (
+        <>
+          <MenuItem icon={<Pencil />} data-testid="agent-menu-rename" onSelect={onRename}>
+            Rename tab
+          </MenuItem>
+          <MenuSeparator />
+        </>
+      )}
       {live ? (
         <>
           <MenuSub

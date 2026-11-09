@@ -419,7 +419,7 @@ def check_desktop(browser):
                           state="awaiting_owner", end_reason="the site is deployed")
     banner = page.locator(f"[data-testid=home-end-request][data-request-id={ask['id']}]")
     banner.wait_for(timeout=POLL)
-    assert "Home wants to end Codex · website" in banner.inner_text(), banner.inner_text()
+    assert "Home wants to end website · Codex" in banner.inner_text(), banner.inner_text()
     assert "“the site is deployed”" in banner.inner_text()
     # It shows on the other tabs too.
     page.click("[data-testid=tab-sessions]")
