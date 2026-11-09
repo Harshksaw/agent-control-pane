@@ -171,3 +171,19 @@ func TestSignInListsWhereItLookedAndTheFlag(t *testing.T) {
 		t.Fatal("the refusal holds the token")
 	}
 }
+
+// Both candidates hold a worker's credential (a hand-run join once, then
+// install.sh): which one the running worker reads is not known here, so
+// it asks for --state-dir rather than guess (#187's re-check, LOW).
+func TestSignInRefusesTwoWorkerStateDirectories(t *testing.T) {
+	a, b := workerState(t), workerState(t)
+	err := signInWith([]string{"claude-code"}, strings.NewReader(token), false, &bytes.Buffer{}, stateDirIs(a, b))
+	if err == nil || !strings.Contains(err.Error(), "--state-dir") {
+		t.Fatalf("want a refusal naming --state-dir, got %v", err)
+	}
+	for _, d := range []string{a, b} {
+		if _, err := os.Stat(signin.SetupTokenPath(d)); !os.IsNotExist(err) {
+			t.Fatalf("a token was stored in %s: %v", d, err)
+		}
+	}
+}

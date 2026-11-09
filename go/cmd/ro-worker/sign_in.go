@@ -121,18 +121,21 @@ func signInWith(args []string, in io.Reader, terminal bool, out io.Writer, state
 // another.
 const asWorkerUser = "run it as the worker's user, where `ro-worker join` stored its credential (from root, for an install as ro-agent: `su - ro-agent -c 'ro-worker sign-in claude-code'`)"
 
-// findWorkerState returns the first of dirs that is this worker's state
-// directory. If none is, it says why for the one that holds a credential
-// (another user's), or else lists where it looked.
+// findWorkerState returns the one of dirs that is this worker's state
+// directory. If two are, it refuses and asks for --state-dir; if none is,
+// it says why for the one that holds a credential (another user's), or
+// else lists where it looked.
 func findWorkerState(dirs []string) (string, error) {
 	var first error
+	var found []string
 	for _, d := range dirs {
 		if !filepath.IsAbs(d) {
 			continue
 		}
 		err := checkWorkerState(d)
 		if err == nil {
-			return d, nil
+			found = append(found, d)
+			continue
 		}
 		if errors.Is(err, errOtherUser) {
 			return "", err
@@ -140,6 +143,15 @@ func findWorkerState(dirs []string) (string, error) {
 		if first == nil {
 			first = err
 		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+	default:
+		// Two joined workers' folders: only the owner knows which one the
+		// running worker reads (its worker.env says).
+		return "", fmt.Errorf("more than one worker state directory holds a %s (%s): pass --state-dir with the RO_WORKER_STATE_DIR in the running worker's worker.env", identity.CredentialFileName, strings.Join(found, " and "))
 	}
 	if len(dirs) <= 1 && first != nil {
 		return "", first
