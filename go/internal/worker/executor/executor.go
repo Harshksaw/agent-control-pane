@@ -120,8 +120,9 @@ type SignIn struct {
 	Env []string
 	// Files are written into the agent's config directory, by plain name:
 	// 0600 under IsolationHost, 0640 with the run's group under
-	// IsolationRunUser (credential boundary spec §5.3). They go with the
-	// directory when the execution ends.
+	// IsolationRunUser (credential boundary spec §5.3). Their names are
+	// recorded, and the worker deletes them at every end, a restarted
+	// worker's included, whatever becomes of the directory.
 	Files map[string][]byte
 }
 
@@ -342,6 +343,9 @@ func (e *Executor) load(id string) error {
 		e.foreign[id] = true
 		return nil
 	}
+	// Whatever its state, its sign-in goes now: an earlier process may
+	// have stopped before deleting it, or failed to.
+	e.removeSignIn(rec)
 	if (rec.BufferLost || e.bufferSetAside(id)) && !rec.Silent {
 		// Set aside at an earlier start, which stopped before the end
 		// (between any two of its steps).

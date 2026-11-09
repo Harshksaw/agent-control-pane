@@ -363,7 +363,7 @@ func TestCodexKeepsAnAPIKeyOnlyIfSet(t *testing.T) {
 	refused(t, err, signin.Codex)
 }
 
-// A copy's access token must expire after the run's limit plus 5 minutes.
+// A copy's access token must expire after the run's limit plus Margin.
 func TestCopyMustOutliveTheRun(t *testing.T) {
 	edge := now.Add(run + signin.Margin)
 	for _, tc := range []struct {

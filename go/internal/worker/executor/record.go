@@ -46,6 +46,11 @@ type Record struct {
 	// RunDir is the run's folder under the runs root (IsolationRunUser),
 	// recorded before it is made, so a restarted worker can collect it.
 	RunDir string `json:"run_dir,omitempty"`
+	// SignInFiles names the sign-in's files (SignIn.Files), recorded
+	// before they are written into the agent's config directory, so every
+	// end, a restarted worker's included, deletes them (D-077). Names
+	// only, never contents.
+	SignInFiles []string `json:"sign_in_files,omitempty"`
 
 	// Process is the agent's containment handle, once it started.
 	Process   *supervisor.Handle `json:"process,omitempty"`

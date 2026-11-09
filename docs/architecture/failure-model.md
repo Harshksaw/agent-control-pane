@@ -153,7 +153,16 @@ server, the worker user's systemd manager, the worker's
 - **The run's own sign-in and what comes with it (D-077).** The agent can
   read the provider token it runs on and send it anywhere. A copied sign-in
   has no refresh token, so it cannot outlive its access token or touch your
-  own sign-in, but it is a live token until then. Claude brings your
+  own sign-in, but it is a live token until then. A setup-token
+  (`ro-worker sign-in claude-code`) or an API key read by an agent is a
+  long-lived credential: a setup-token works for about a year, a key until
+  it is revoked, wherever it was sent. `ro-worker sign-in claude-code
+  --remove` only removes the token from the worker; to make a leaked one
+  useless, revoke it in your claude.ai account settings (a key, in its
+  provider's console). The worker deletes the copied sign-in file it wrote,
+  where it wrote it, at every end of its run, a restarted worker's
+  included, even when it keeps the run's folder; a copy the agent moved
+  elsewhere is not tracked (it could send the token anywhere anyway). Claude brings your
   account's synced plugins and skills into the run, and Codex its bundled
   skills; the claude.ai connectors are kept out.
 - **Commands the agent does not ask about.** Claude Code runs commands it
