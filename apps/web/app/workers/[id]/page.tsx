@@ -14,6 +14,7 @@ import {
   DialogTitle,
 } from "@ro/ui";
 
+import { ApiError } from "@ro/api-client";
 import { api } from "@/lib/api";
 import { agentActivity } from "@/lib/agent-activity";
 import {
@@ -110,6 +111,10 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
   // Revoke dialog state
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
   const [revoking, setRevoking] = useState(false);
+  // Remove dialog state (D-060): the refusal, when the server gave one.
+  const [showRemoveDialog, setShowRemoveDialog] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   const [showRenameDialog, setShowRenameDialog] = useState(false);
 
   // Layout (§11.2): the rail is kept per browser; focus mode lasts the visit.
@@ -323,6 +328,39 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
       setRevoking(false);
       setShowRevokeDialog(false);
     }
+  };
+
+  // Remove (D-060): 204, or 404 when it is already gone, ends on the fleet.
+  // A refusal stays in the dialog and says why.
+  const handleRemove = async () => {
+    if (!worker) return;
+    setRemoving(true);
+    setRemoveError(null);
+    try {
+      await api.removeWorker(worker.id);
+      router.push("/");
+      return;
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 404) {
+        router.push("/");
+        return;
+      }
+      const code = err instanceof ApiError ? err.problem?.code : undefined;
+      if (code === "worker_online") {
+        setRemoveError(
+          "This worker reconnected, so it can't be removed. Stop ro-worker on the machine, or revoke it, first.",
+        );
+        void loadWorkerData();
+      } else if (code === "executions_unended") {
+        setRemoveError(
+          "A run is still open on this worker. It can be removed once every run on it has ended.",
+        );
+      } else {
+        console.error("Failed to remove worker", err);
+        setRemoveError("The worker could not be removed. Try again.");
+      }
+    }
+    setRemoving(false);
   };
 
   // The dialog shows the server's error; the saved worker replaces ours.
@@ -628,6 +666,10 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
             worker={worker}
             onRename={() => setShowRenameDialog(true)}
             onRevoke={() => setShowRevokeDialog(true)}
+            onRemove={() => {
+              setRemoveError(null);
+              setShowRemoveDialog(true);
+            }}
             onUpdateChanged={updateChanged}
             controls={controls}
           />
@@ -669,6 +711,55 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
               disabled={revoking}
             >
               {revoking ? "Revoking…" : "Revoke worker"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Remove Confirmation Dialog (D-060) */}
+      <Dialog
+        open={showRemoveDialog}
+        onOpenChange={(open) => {
+          if (!removing) setShowRemoveDialog(open);
+        }}
+      >
+        <DialogContent data-testid="remove-confirm-dialog">
+          <DialogHeader>
+            <DialogTitle className="break-words">Remove {worker.display_name}?</DialogTitle>
+            <DialogDescription>
+              It disappears from your fleet and can no longer connect. Its history is kept. If the
+              machine joins again, it comes back with its history.
+            </DialogDescription>
+          </DialogHeader>
+
+          {removeError && (
+            <p
+              role="alert"
+              data-testid="remove-worker-error"
+              className="rounded-md border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
+            >
+              {removeError}
+            </p>
+          )}
+
+          <DialogFooter className="mt-4 gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="cancel-remove-button"
+              onClick={() => setShowRemoveDialog(false)}
+              disabled={removing}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              data-testid="confirm-remove-button"
+              onClick={handleRemove}
+              disabled={removing || worker.status !== "offline"}
+            >
+              {removing ? "Removing…" : "Remove"}
             </Button>
           </DialogFooter>
         </DialogContent>
