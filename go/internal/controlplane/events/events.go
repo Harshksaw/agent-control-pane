@@ -29,6 +29,7 @@ const (
 	TerminalSessionStarted   Type = "terminal_session.started"
 	TerminalSessionExited    Type = "terminal_session.exited"
 	TerminalSessionInputSent Type = "terminal_session.input_sent" // payload: byte count only, never the bytes
+	TerminalSessionRenamed   Type = "terminal_session.renamed"    // payload: account_id, length (0 = cleared); never the title (D-078)
 	// Parallel terminals (D-035). Who started, changed or ended an agent,
 	// and where; the worker's refusals.
 	// A request the Home agent made (D-046) adds requested_by "home" and

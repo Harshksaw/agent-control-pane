@@ -11,6 +11,9 @@ export type WorkerIconColor = components["schemas"]["WorkerIconColor"];
 export type WorkerTag = components["schemas"]["WorkerTag"];
 /** A field left out is unchanged; null clears it (D-032, D-034). */
 export type WorkerUpdate = components["schemas"]["WorkerUpdate"];
+/** The tab and panel the owner last selected on a worker's page (D-078). */
+export type WorkerView = components["schemas"]["WorkerView"];
+export type WorkerPanel = NonNullable<WorkerView["panel"]>;
 export type TerminalSession = components["schemas"]["TerminalSession"];
 export type TerminalSessionStatus = components["schemas"]["TerminalSessionStatus"];
 export type Problem = components["schemas"]["Problem"];
@@ -217,6 +220,18 @@ export interface ApiClient {
   ): Promise<TerminalRequest>;
   /** Ends a live agent. Its files stay. */
   endTerminal(sessionId: string, init?: RequestInit): Promise<TerminalRequest>;
+  /**
+   * Names a tab, live or ended (D-078), and returns the session as it is
+   * now; null or "" clears it. ApiError 400 with problem.code invalid_title
+   * past 60 characters or with control characters.
+   */
+  renameTerminal(
+    sessionId: string,
+    title: string | null,
+    init?: RequestInit,
+  ): Promise<TerminalSession>;
+  /** Remembers the tab and panel last selected on the worker's page, for every device (D-078). */
+  setWorkerView(workerId: string, view: WorkerView, init?: RequestInit): Promise<void>;
   /**
    * One folder's entries on the worker (D-047); no path lists its projects
    * root. Read-only, relayed, never stored. ApiError carries problem.code:
@@ -491,6 +506,13 @@ export function createApiClient({
           init,
         )
       ).request,
+    renameTerminal: async (sessionId, title, init) =>
+      (await (
+        await send("PATCH", `/api/v1/sessions/${encodeURIComponent(sessionId)}`, { title }, init)
+      ).json()) as TerminalSession,
+    setWorkerView: async (workerId, view, init) => {
+      await send("PUT", `/api/v1/workers/${encodeURIComponent(workerId)}/view`, view, init);
+    },
     endTerminal: async (sessionId, init) =>
       (
         await post<{ request: TerminalRequest }>(

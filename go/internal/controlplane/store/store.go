@@ -190,7 +190,11 @@ type TerminalSessionRecord struct {
 	StartRequestID string
 	// Role is RoleHome for the Home slot (D-046), else "": a main or extra
 	// slot, which TmuxName tells apart. Fixed when the row is created.
-	Role      string
+	Role string
+	// Title is the owner's name for the tab (D-078), or "" to show the
+	// folder's name. Only the owner writes it; a row that replaces another
+	// in its slot is created with the old row's title.
+	Title     string
 	StartedAt time.Time
 	EndedAt   *time.Time
 }
@@ -237,6 +241,10 @@ type Tx interface {
 	SetWorkerTags(ctx context.Context, workerID string, tags []string) (previous []string, err error)
 	// SetWorkerNotes is SetWorkerName for the notes.
 	SetWorkerNotes(ctx context.Context, workerID, notes string) (previous string, err error)
+	// SetWorkerView stores the owner's last selected tab and panel on the
+	// worker's page (D-078); empty clears each. An unknown worker is
+	// ErrNotFound. The worker is locked until the transaction ends.
+	SetWorkerView(ctx context.Context, workerID, tab, panel string) error
 
 	// EndOpenSessions ends every open session of the worker and returns them
 	// (as they were before ending).
@@ -263,6 +271,10 @@ type Tx interface {
 	// it. The worker must exist. Implementations must serialise concurrent
 	// calls for the same (worker, tmux name) until the transaction ends.
 	EnsureTerminalSession(ctx context.Context, cs TerminalSessionRecord) (TerminalSessionRecord, bool, error)
+	// SetTerminalSessionTitle sets the owner's name for a terminal
+	// session, live or ended, or clears it when title is empty (D-078), and
+	// returns the name it had. An unknown session is ErrNotFound.
+	SetTerminalSessionTitle(ctx context.Context, id, title string) (previous string, err error)
 	// EndTerminalSession marks a live terminal session ended. Ending an ended
 	// or unknown session is an error wrapping ErrNotFound.
 	EndTerminalSession(ctx context.Context, id string, at time.Time) error

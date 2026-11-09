@@ -109,7 +109,7 @@ func TestListForWorkerShape(t *testing.T) {
 	if first["id"] != newer.ID || second["id"] != older.ID {
 		t.Fatalf("order = %v, %v; want newest first", first["id"], second["id"])
 	}
-	wantKeys := []string{"id", "tmux_name", "slot", "agent_type", "workspace_dir", "status", "start_request_id", "started_at", "ended_at"}
+	wantKeys := []string{"id", "tmux_name", "slot", "agent_type", "workspace_dir", "status", "start_request_id", "title", "started_at", "ended_at"}
 	for _, k := range wantKeys {
 		if _, ok := first[k]; !ok {
 			t.Fatalf("session %v has no %q", first, k)

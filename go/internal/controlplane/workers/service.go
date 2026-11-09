@@ -435,6 +435,24 @@ func (s *Service) Update(ctx context.Context, workerID, accountID string, u Upda
 	return s.Get(ctx, workerID, accountID)
 }
 
+// SetView stores the owner's last selected tab and panel on the worker's
+// page (D-078); empty clears each. It is a preference written often, so it
+// is not recorded in the ledger. A worker the account does not own, or that
+// was removed, is store.ErrNotFound.
+func (s *Service) SetView(ctx context.Context, workerID, accountID, tab, panel string) error {
+	if err := worker.CheckView(tab, panel); err != nil {
+		return err
+	}
+	if _, err := s.Get(ctx, workerID, accountID); err != nil {
+		return err
+	}
+	err := s.store.InTx(ctx, func(tx store.Tx) error { return tx.SetWorkerView(ctx, workerID, tab, panel) })
+	if err != nil {
+		return fmt.Errorf("set worker view %s: %w", workerID, err)
+	}
+	return nil
+}
+
 // RecordWorkerControl appends the ledger event typ for a command the owner
 // gave a worker from the dashboard (D-056, D-057), such as
 // worker.update_requested, with the account, the request id and extra in

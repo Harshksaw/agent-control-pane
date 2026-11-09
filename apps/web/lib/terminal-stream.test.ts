@@ -88,6 +88,7 @@ function session(id: string, status: "running" | "exited", startedAt: string): T
     workspace_dir: "/home/u/project",
     status,
     start_request_id: "",
+    title: null,
     started_at: startedAt,
     ended_at: status === "exited" ? startedAt : null,
   };

@@ -1,6 +1,6 @@
 "use client";
 
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import type { Worker } from "@ro/api-client";
 import { House, LoaderCircle, Plus, SquareTerminal, TriangleAlert, X, cn } from "@ro/ui";
 
@@ -10,26 +10,53 @@ import { formatAgentLabel, homeLabel } from "@/lib/agents";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import { ActivityDot } from "../activity-dot";
 
+/** The fields a tab's name is made from. */
+type Nameable = Pick<AgentTab, "agentType" | "directory"> & {
+  slot?: AgentTab["slot"];
+  session?: { title?: string | null } | null;
+};
+
 /**
- * "Codex · website", or the agent alone when the folder is unknown. The
- * Home tab is "Home · Claude Code": its folder is always the projects root.
+ * A tab's name, shown first in its heading (D-078): the owner's name for
+ * it, else its folder's last segment, else the agent. The Home tab is
+ * "Home": its folder is always the projects root.
  */
-export function tabLabel(
-  tab: Pick<AgentTab, "agentType" | "directory"> & { slot?: AgentTab["slot"] },
-): string {
+export function tabName(tab: Nameable): string {
+  if (tab.slot === "home") return "Home";
+  return tab.session?.title || folderName(tab.directory) || formatAgentLabel(tab.agentType);
+}
+
+/**
+ * "website · Codex", "Auth refactor · Codex", or the agent alone when the
+ * folder is unknown. The Home tab is "Home · Claude Code".
+ */
+export function tabLabel(tab: Nameable): string {
   if (tab.slot === "home") return homeLabel(tab.agentType);
-  const folder = folderName(tab.directory);
-  return folder
-    ? `${formatAgentLabel(tab.agentType)} · ${folder}`
-    : formatAgentLabel(tab.agentType);
+  const agent = formatAgentLabel(tab.agentType);
+  const name = tabName(tab);
+  return name === agent && !tab.session?.title ? agent : `${name} · ${agent}`;
+}
+
+/** Whether the tab can be named: it has a session, and is not Home. */
+export function canRename(tab: AgentTab): boolean {
+  return tab.slot !== "home" && tab.session !== null;
+}
+
+/**
+ * Whether it can be named now: not while a request for it is in progress,
+ * since a restart moves the name to the session that replaces this one.
+ */
+function renamableNow(tab: AgentTab): boolean {
+  return canRename(tab) && tab.pending === null;
 }
 
 function tabTitle(tab: AgentTab): string {
   const agent = formatAgentLabel(tab.agentType);
+  const named = tab.session?.title ? `${tab.session.title}: ` : "";
   const where =
     tab.slot === "home"
       ? `Home: ${agent} with Run Control's tools${tab.directory ? `, in ${tab.directory}` : ""}`
-      : `${tab.directory ? `${agent} in ${tab.directory}` : agent}${tab.byHome ? ", opened by Home" : ""}`;
+      : `${named}${tab.directory ? `${agent} in ${tab.directory}` : agent}${tab.byHome ? ", opened by Home" : ""}`;
   switch (tab.state) {
     case "pending":
       return `${where}: starting`;
@@ -61,6 +88,69 @@ interface AgentTabStripProps {
   menu: ReactNode;
   /** "Start Home" (D-046), offered while the worker can run one and has none; else null. */
   startHome: { block: Block | null; onStart: () => void; hint: string } | null;
+  /** The tab whose name is being edited in place, or null (D-078). */
+  renamingKey: string | null;
+  /** Edit a tab's name: a double-click, or Rename tab in its menu. */
+  onRenameStart: (tab: AgentTab) => void;
+  /** Saves the name; null goes back to the folder's name. */
+  onRename: (tab: AgentTab, title: string | null) => void;
+  onRenameCancel: () => void;
+}
+
+/** Longest tab name the control plane takes (D-078). */
+const MAX_TITLE = 60;
+
+/**
+ * A tab's name as a text field, in the tab's place. Enter or leaving it
+ * saves; Esc cancels. Unchanged, or the folder's name when the tab has no
+ * name of its own, saves nothing; empty goes back to the folder's name.
+ */
+function RenameField({
+  tab,
+  onSave,
+  onCancel,
+}: {
+  tab: AgentTab;
+  onSave: (title: string | null) => void;
+  onCancel: () => void;
+}) {
+  const current = tab.session?.title ?? "";
+  const [value, setValue] = useState(current || tabName(tab));
+  const done = useRef(false);
+  const finish = (save: boolean) => {
+    if (done.current) return;
+    done.current = true;
+    const next = value.trim();
+    const unchanged = next === current || (!current && next === tabName(tab));
+    if (!save || unchanged) onCancel();
+    else onSave(next === "" ? null : next);
+  };
+  return (
+    <input
+      // The field replaces the tab while it is edited, so it takes the focus.
+      autoFocus
+      onFocus={(e) => e.currentTarget.select()}
+      data-testid="agent-tab-rename-input"
+      aria-label={`Name for ${tabLabel(tab)}`}
+      maxLength={MAX_TITLE}
+      value={value}
+      placeholder={folderName(tab.directory) || formatAgentLabel(tab.agentType)}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={(e) => {
+        // Kept from the tab list's arrow keys and the page's shortcuts.
+        e.stopPropagation();
+        if (e.key === "Enter") {
+          e.preventDefault();
+          finish(true);
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          finish(false);
+        }
+      }}
+      onBlur={() => finish(true)}
+      className="h-8 w-44 shrink-0 rounded-lg border border-blue-400 bg-white px-2.5 text-xs font-medium text-zinc-950 outline-none ring-2 ring-blue-500/40 dark:border-blue-500 dark:bg-zinc-900 dark:text-zinc-50"
+    />
+  );
 }
 
 /** A live agent whose activity this page does not see: its terminal is not open here. */
@@ -74,10 +164,11 @@ function RunningDot() {
 }
 
 /**
- * One tab per agent, over the terminal (spec §4.9): the agent and the
- * folder's last segment (the full path in the tooltip) and the agent's
- * activity. The main tab comes first, and "+ Agent" follows the last.
- * Below `sm` a tab shows only the folder; the header names the selected
+ * One tab per agent, over the terminal (spec §4.9): the tab's name (the
+ * owner's, else the folder's last segment; D-078), then the agent, quieter
+ * (the full path in the tooltip), and the agent's activity. A double-click
+ * edits the name in place. The main tab comes first, and "+ Agent" follows the last.
+ * Below `sm` a tab shows only its name; the header names the selected
  * tab's agent. The tablist holds only the tabs: the selected tab's actions
  * sit at the strip's end, as in an editor's tab bar. The Home tab (D-046)
  * is pinned first with a house; tabs the Home agent opened say "by Home".
@@ -94,6 +185,10 @@ export function AgentTabStrip({
   onClose,
   menu,
   startHome,
+  renamingKey,
+  onRenameStart,
+  onRename,
+  onRenameCancel,
 }: AgentTabStripProps) {
   const listRef = useRef<HTMLDivElement>(null);
 
@@ -152,8 +247,19 @@ export function AgentTabStrip({
             const frame = selected && tab.session ? frames[tab.session.id] : undefined;
             const home = tab.slot === "home";
             const agent = formatAgentLabel(tab.agentType);
-            const folder = home ? "" : folderName(tab.directory);
             const exited = tab.state === "exited" || frame?.state === "STATE_EXITED";
+            if (tab.key === renamingKey && canRename(tab)) {
+              return (
+                <RenameField
+                  key={tab.key}
+                  tab={tab}
+                  onSave={(title) => onRename(tab, title)}
+                  onCancel={onRenameCancel}
+                />
+              );
+            }
+            const name = tabName(tab);
+            const showAgent = home || name !== agent || Boolean(tab.session?.title);
             return (
               <button
                 key={tab.key}
@@ -167,6 +273,7 @@ export function AgentTabStrip({
                 data-state={tab.state}
                 title={tabTitle(tab)}
                 onClick={() => onSelect(tab.key)}
+                onDoubleClick={() => renamableNow(tab) && onRenameStart(tab)}
                 className={cn(
                   "flex h-8 min-w-[4.5rem] max-w-[16rem] shrink items-center gap-1.5 rounded-lg border pl-2.5 pr-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/60",
                   selected
@@ -203,23 +310,16 @@ export function AgentTabStrip({
                   />
                 )}
                 <span className="min-w-0 truncate">
-                  {home ? (
-                    <>
-                      Home
-                      {/* Read out at every width; shown from sm. */}
-                      <span data-testid="home-tab-agent" className="sr-only sm:not-sr-only">
-                        {" "}
-                        · {agent}
-                      </span>
-                    </>
-                  ) : folder ? (
-                    <>
-                      {/* Read out at every width; shown from sm. */}
-                      <span className="sr-only sm:not-sr-only">{agent} · </span>
-                      {folder}
-                    </>
-                  ) : (
-                    agent
+                  <span data-testid="agent-tab-name">{name}</span>
+                  {showAgent && (
+                    // Read out at every width; shown from sm, quieter than the name.
+                    <span
+                      data-testid={home ? "home-tab-agent" : "agent-tab-agent"}
+                      className="sr-only sm:not-sr-only sm:font-normal sm:text-zinc-500 sm:dark:text-zinc-400"
+                    >
+                      {" "}
+                      · {agent}
+                    </span>
                   )}
                   {tab.byHome && (
                     <span

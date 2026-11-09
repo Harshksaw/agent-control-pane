@@ -203,6 +203,29 @@ export interface paths {
         patch: operations["updateWorker"];
         trace?: never;
     };
+    "/api/v1/workers/{id}/view": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Remember the tab and panel last selected on the worker's page (D-078).
+         * @description For the owner only, so any device opens the worker's page where the
+         *     owner left it. A field left out or null clears it. The last write
+         *     wins; a page already open elsewhere is not moved. Not recorded in
+         *     the ledger.
+         */
+        put: operations["setWorkerView"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workers/{id}/sessions": {
         parameters: {
             query?: never;
@@ -505,6 +528,32 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Name a tab (D-078).
+         * @description For the owner only. Sets the tab's name, shown before the agent in
+         *     its heading; null or an empty name clears it, so the tab shows its
+         *     folder's name again. A live or ended session can be renamed. A
+         *     session that replaces this one in its tab (a restart, or a change
+         *     of agent or folder) keeps the name; a new start does not. The
+         *     ledger records terminal_session.renamed with the account and the
+         *     name's length, never its text.
+         */
+        patch: operations["renameTerminal"];
         trace?: never;
     };
     "/api/v1/sessions/{id}/restart": {
@@ -1131,6 +1180,7 @@ export interface components {
             tags: components["schemas"]["WorkerTag"][];
             /** @description The owner's notes (D-034): plain text, never Markdown or HTML; the first line is a short description. null when none. */
             notes: string | null;
+            view: components["schemas"]["WorkerView"];
             status: components["schemas"]["WorkerStatus"];
             os: string;
             architecture: string;
@@ -1348,6 +1398,16 @@ export interface components {
             /** @description Plain text. Line endings become \n and the whole is trimmed; empty or null clears it. At most 4000 characters, with no control characters other than newline and tab. */
             notes?: string | null;
         };
+        /** @description The tab and panel the owner last selected on the worker's page (D-078). */
+        WorkerView: {
+            /** @description The tab's tmux_name (TerminalSession.tmux_name). null when not set. */
+            tab: string | null;
+            /**
+             * @description null when not set.
+             * @enum {string|null}
+             */
+            panel: "terminal" | "activity" | "sessions" | "details" | null;
+        };
         /** @description A normalised tag, such as acme-api, gpu or client/acme. */
         WorkerTag: string;
         WorkerSession: {
@@ -1391,10 +1451,16 @@ export interface components {
              *     a worker reconnects, and sessions older than D-051.
              */
             start_request_id: string;
+            /** @description The owner's name for the tab (D-078); null shows the folder's name. */
+            title: string | null;
             /** Format: date-time */
             started_at: string;
             /** Format: date-time */
             ended_at: string | null;
+        };
+        TerminalRename: {
+            /** @description Trimmed; at most 60 characters with no control characters. null or empty clears it. */
+            title: string | null;
         };
         TerminalStart: {
             /** @description One of the worker's capabilities.agents. */
@@ -2763,6 +2829,50 @@ export interface operations {
             };
         };
     };
+    setWorkerView: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkerView"];
+            };
+        };
+        responses: {
+            /** @description Stored */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description A tab that is not a tmux session name, or an unknown panel */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such worker, or another account's */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     listWorkerSessions: {
         parameters: {
             query?: never;
@@ -3146,6 +3256,52 @@ export interface operations {
                 };
             };
             409: components["responses"]["TerminalConflict"];
+        };
+    };
+    renameTerminal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminalRename"];
+            };
+        };
+        responses: {
+            /** @description The session as it is now */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TerminalSession"];
+                };
+            };
+            /** @description The body has no title (code bad_request), or the title is longer than 60 characters or has control characters (code invalid_title) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            /** @description No such session, or one on another account's worker */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     restartTerminal: {

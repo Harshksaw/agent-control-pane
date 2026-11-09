@@ -113,6 +113,8 @@ interface TerminalTabProps {
   onDismiss: (requestId: string) => void;
   onClose: (tab: AgentTab) => void;
   onStatus: (sessionId: string, status: SessionStatus) => void;
+  /** Names a tab (D-078); null goes back to the folder's name. Rejects with a reason to show. */
+  onRename: (session: TerminalSession, title: string | null) => Promise<void>;
 }
 
 /**
@@ -139,12 +141,25 @@ export function TerminalTab({
   onDismiss,
   onClose,
   onStatus,
+  onRename,
 }: TerminalTabProps) {
   const panelId = useId();
   const [dialog, setDialog] = useState<StartDialogMode | null>(null);
   const [homeDialog, setHomeDialog] = useState(false);
   const [change, setChange] = useState<AgentChange | null>(null);
   const [actionError, setActionError] = useState<{ key: string; text: string } | null>(null);
+  // The tab whose name is being edited in place (D-078).
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const rename = (tab: AgentTab, title: string | null) => {
+    setRenamingKey(null);
+    if (!tab.session) return;
+    onRename(tab.session, title).catch((err: unknown) =>
+      setActionError({
+        key: tab.key,
+        text: err instanceof Error ? err.message : "The tab could not be renamed.",
+      }),
+    );
+  };
   // The files open beside the terminal, as tabs. Below 1024 px the active one
   // covers the terminal instead; the terminal stays mounted either way.
   const [files, dispatchFiles] = useReducer(fileTabsReducer, noFileTabs);
@@ -485,6 +500,7 @@ export function TerminalTab({
         onStartAgain={() => startAgain(session, selected.key)}
         onChoose={() => setDialog({ kind: "slot", session })}
         onClose={() => onClose(selected)}
+        onRename={() => setRenamingKey(selected.key)}
       />
     ) : null;
 
@@ -535,6 +551,13 @@ export function TerminalTab({
               onAdd={() => setDialog({ kind: "new" })}
               onClose={onClose}
               menu={menu}
+              renamingKey={renamingKey}
+              onRenameStart={(tab) => {
+                setActionError(null);
+                setRenamingKey(tab.key);
+              }}
+              onRename={rename}
+              onRenameCancel={() => setRenamingKey(null)}
               startHome={
                 homeOffer && {
                   block: homeOffer.block,

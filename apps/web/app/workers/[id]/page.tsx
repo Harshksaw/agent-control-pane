@@ -31,6 +31,13 @@ import { useContextSlot } from "@/lib/hooks/use-context-slot";
 import { useFileTree } from "@/lib/hooks/use-file-tree";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
+import {
+  VIEW_SAVE_MS,
+  restoredPanel,
+  restoredTab,
+  viewKey,
+  viewToSave,
+} from "@/lib/workspace-view";
 import type { SessionStatus } from "@/lib/terminal-wire";
 import type { RestartTrack } from "@/lib/worker-controls";
 import {
@@ -171,6 +178,14 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     };
   }, [router, workerId]);
 
+  // Workspace memory (D-078): the first answer selects the tab and panel the
+  // owner last chose, on any device; later changes are saved. A panel in the
+  // URL wins over the remembered one.
+  const initialPanel = useRef(searchParams.get("tab"));
+  const restored = useRef(false);
+  const savedView = useRef("");
+  const [viewReady, setViewReady] = useState(false);
+
   // Polls can overlap (the interval, a follow-up after a command); only the
   // newest answer counts, so an older one never undoes a newer one.
   const pollSeq = useRef(0);
@@ -220,6 +235,19 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
           requests: w.terminal_requests ?? [],
           nowMs: Date.now(),
         });
+        if (!restored.current) {
+          restored.current = true;
+          savedView.current = viewKey(w.view);
+          const tab = restoredTab(w.view, s);
+          if (tab) dispatch({ type: "select", key: tab });
+          const panel = restoredPanel(w.view, initialPanel.current);
+          if (panel) {
+            router.replace(`/workers/${encodeURIComponent(workerId)}?tab=${panel}`, {
+              scroll: false,
+            });
+          }
+          setViewReady(true);
+        }
       }
       setNotFound(false);
       setLoadFailed(false);
@@ -238,7 +266,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     } finally {
       setLoading(false);
     }
-  }, [dispatch, workerId]);
+  }, [dispatch, router, workerId]);
 
   // 5 s visible polling (§5.1)
   useEffect(() => {
@@ -309,6 +337,26 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     dispatch({ type: "sent", request, sessions, nowMs: Date.now(), select: false });
     refreshSoon();
   };
+  // Names a tab (D-078): shown at once, put back if the control plane refuses.
+  const renameAgent = async (session: TerminalSession, title: string | null) => {
+    const before = session.title ?? null;
+    const show = (t: string | null) =>
+      setSessions((prev) => prev.map((x) => (x.id === session.id ? { ...x, title: t } : x)));
+    show(title);
+    try {
+      const saved = await api.renameTerminal(session.id, title);
+      show(saved.title ?? null);
+      void loadWorkerData();
+    } catch (err) {
+      show(before);
+      const detail = err instanceof ApiError ? err.problem?.detail : undefined;
+      throw new Error(
+        detail
+          ? `The tab could not be renamed: ${detail}`
+          : "The tab could not be renamed. Try again.",
+      );
+    }
+  };
   const closeTab = (tab: AgentTab) => {
     if (tab.failed) dispatch({ type: "dismiss", requestId: tab.failed.request.id });
     dispatch({ type: "close", key: tab.key });
@@ -378,6 +426,21 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
   const selected = view.selected;
   const selectedSession = selected?.session ?? null;
   const liveSession = selected?.state === "live" ? selectedSession : null;
+
+  // Saves the selected tab and panel once they settle, for every device (D-078).
+  const selectedTmux = selected?.tmuxName ?? null;
+  useEffect(() => {
+    if (!viewReady) return;
+    const next = viewToSave(selectedTmux, activeTab);
+    if (!next || viewKey(next) === savedView.current) return;
+    const timer = setTimeout(() => {
+      savedView.current = viewKey(next);
+      api.setWorkerView(workerId, next).catch(() => {
+        savedView.current = "";
+      });
+    }, VIEW_SAVE_MS);
+    return () => clearTimeout(timer);
+  }, [viewReady, selectedTmux, activeTab, workerId]);
 
   // Only the selected tab's terminal is open. Frames from an earlier visit
   // to another tab are stale; its terminal sends a fresh one when it opens.
@@ -642,6 +705,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
             onDismiss={(requestId) => dispatch({ type: "dismiss", requestId })}
             onClose={closeTab}
             onStatus={onStatus}
+            onRename={renameAgent}
           />
         )}
 

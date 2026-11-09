@@ -30,8 +30,13 @@ type Worker struct {
 	Icon string // "glyph:colour"; see ParseIcon
 	// Tags and Notes belong to the owner too (D-034), and a new worker has
 	// none. See NormalizeTags and NormalizeNotes.
-	Tags          []string
-	Notes         string
+	Tags  []string
+	Notes string
+	// ViewTab and ViewPanel are the owner's last selected tab (a tmux name)
+	// and panel on the worker's page (D-078); see CheckView. Empty means
+	// not set.
+	ViewTab       string
+	ViewPanel     string
 	OS            string
 	Architecture  string
 	WorkerVersion string

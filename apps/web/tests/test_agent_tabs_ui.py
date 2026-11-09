@@ -527,7 +527,7 @@ def check_desktop(browser):
     page.goto(f"{BASE}/workers/worker_tabs")
     wait_mounted(page, main, ws_urls, 0)
     assert page.get_attribute("[data-testid=agent-tab][aria-selected=true]", "data-tab-key") == "ro-main"
-    assert "Claude Code · shop-api" in page.inner_text("[data-testid=agent-tab][aria-selected=true]")
+    assert "shop-api · Claude Code" in page.inner_text("[data-testid=agent-tab][aria-selected=true]")
     assert page.get_attribute("[data-testid=agent-tab][aria-selected=true]", "title") == f"Claude Code in {SHOP}"
     assert page.get_by_role("button", name="Start another agent", exact=True).count() == 1
     page.click("[data-testid=add-agent-button]")
@@ -722,7 +722,7 @@ def check_desktop(browser):
     print("  ✓ A menu with every item disabled takes focus, and Escape closes it")
     since = len(ws_urls)
     switched = complete(request_by(lambda r: r["kind"] == "restart" and r["session_id"] == codex["id"])["id"])
-    page.wait_for_selector("[data-testid=agent-tab][aria-selected=true]:has-text('Claude Code · website')", timeout=POLL)
+    page.wait_for_selector("[data-testid=agent-tab][aria-selected=true]:has-text('website · Claude Code')", timeout=POLL)
     wait_mounted(page, switched, ws_urls, since)
     assert page.locator("[data-testid=agent-pending]").count() == 0
     keys = page.eval_on_selector_all("[data-testid=agent-tab]", "els => els.map(e => e.dataset.tabKey)")

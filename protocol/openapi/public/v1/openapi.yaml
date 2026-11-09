@@ -333,6 +333,39 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
+  /api/v1/workers/{id}/view:
+    put:
+      operationId: setWorkerView
+      summary: Remember the tab and panel last selected on the worker's page (D-078).
+      description: |
+        For the owner only, so any device opens the worker's page where the
+        owner left it. A field left out or null clears it. The last write
+        wins; a page already open elsewhere is not moved. Not recorded in
+        the ledger.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/WorkerView" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "204": { description: Stored }
+        "400":
+          description: A tab that is not a tmux session name, or an unknown panel
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No such worker, or another account's
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /api/v1/workers/{id}/sessions:
     get:
       operationId: listWorkerSessions
@@ -741,6 +774,48 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "409": { $ref: "#/components/responses/TerminalConflict" }
+  /api/v1/sessions/{id}:
+    patch:
+      operationId: renameTerminal
+      summary: Name a tab (D-078).
+      description: |
+        For the owner only. Sets the tab's name, shown before the agent in
+        its heading; null or an empty name clears it, so the tab shows its
+        folder's name again. A live or ended session can be renamed. A
+        session that replaces this one in its tab (a restart, or a change
+        of agent or folder) keeps the name; a new start does not. The
+        ledger records terminal_session.renamed with the account and the
+        name's length, never its text.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^tsess_[0-9a-z]{26}$" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/TerminalRename" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "200":
+          description: The session as it is now
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TerminalSession" }
+        "400":
+          description: >-
+            The body has no title (code bad_request), or the title is longer
+            than 60 characters or has control characters (code invalid_title)
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
+        "404":
+          description: No such session, or one on another account's worker
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
   /api/v1/sessions/{id}/restart:
     post:
       operationId: restartTerminal
@@ -1811,7 +1886,7 @@ components:
     Worker:
       type: object
       required:
-        [id, display_name, host_name, name, icon, tags, notes, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
+        [id, display_name, host_name, name, icon, tags, notes, view, status, os, architecture, worker_version, capabilities, first_seen_at, last_connected_at, session]
       properties:
         id: { type: string, description: "Opaque, stable. Never a hostname." }
         display_name:
@@ -1838,6 +1913,7 @@ components:
           type: [string, "null"]
           maxLength: 4000
           description: "The owner's notes (D-034): plain text, never Markdown or HTML; the first line is a short description. null when none."
+        view: { $ref: "#/components/schemas/WorkerView" }
         status: { $ref: "#/components/schemas/WorkerStatus" }
         os: { type: string }
         architecture: { type: string }
@@ -2107,6 +2183,19 @@ components:
             Plain text. Line endings become \n and the whole is trimmed; empty
             or null clears it. At most 4000 characters, with no control
             characters other than newline and tab.
+    WorkerView:
+      type: object
+      required: [tab, panel]
+      description: The tab and panel the owner last selected on the worker's page (D-078).
+      properties:
+        tab:
+          type: [string, "null"]
+          pattern: "^[A-Za-z0-9_.-]{1,64}$"
+          description: "The tab's tmux_name (TerminalSession.tmux_name). null when not set."
+        panel:
+          type: [string, "null"]
+          enum: [terminal, activity, sessions, details, null]
+          description: "null when not set."
     WorkerTag:
       type: string
       minLength: 1
@@ -2133,7 +2222,7 @@ components:
         idle right now comes from the stream's status frames, not from here.
     TerminalSession:
       type: object
-      required: [id, tmux_name, slot, agent_type, workspace_dir, status, start_request_id, started_at, ended_at]
+      required: [id, tmux_name, slot, agent_type, workspace_dir, status, start_request_id, title, started_at, ended_at]
       properties:
         id: { type: string, pattern: "^tsess_[0-9a-z]{26}$" }
         tmux_name: { type: string, description: "The tmux session on the worker: the tab it runs in." }
@@ -2159,8 +2248,19 @@ components:
             created this session, fixed when it is created (D-051). Empty for
             a main session the worker started by itself, a session found when
             a worker reconnects, and sessions older than D-051.
+        title:
+          type: [string, "null"]
+          maxLength: 60
+          description: "The owner's name for the tab (D-078); null shows the folder's name."
         started_at: { type: string, format: date-time }
         ended_at: { type: [string, "null"], format: date-time }
+    TerminalRename:
+      type: object
+      required: [title]
+      properties:
+        title:
+          type: [string, "null"]
+          description: "Trimmed; at most 60 characters with no control characters. null or empty clears it."
     TerminalStart:
       type: object
       required: [agent_type]
