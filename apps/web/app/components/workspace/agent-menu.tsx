@@ -83,7 +83,12 @@ export function AgentTabMenu({
     >
       {canRename(tab) && (
         <>
-          <MenuItem icon={<Pencil />} data-testid="agent-menu-rename" onSelect={onRename}>
+          <MenuItem
+            icon={<Pencil />}
+            disabledReason={busy}
+            data-testid="agent-menu-rename"
+            onSelect={onRename}
+          >
             Rename tab
           </MenuItem>
           <MenuSeparator />

@@ -37,9 +37,17 @@ export function tabLabel(tab: Nameable): string {
   return name === agent && !tab.session?.title ? agent : `${name} · ${agent}`;
 }
 
-/** Whether the owner can name the tab: it has a session, and is not Home. */
+/** Whether the tab can be named: it has a session, and is not Home. */
 export function canRename(tab: AgentTab): boolean {
   return tab.slot !== "home" && tab.session !== null;
+}
+
+/**
+ * Whether it can be named now: not while a request for it is in progress,
+ * since a restart moves the name to the session that replaces this one.
+ */
+function renamableNow(tab: AgentTab): boolean {
+  return canRename(tab) && tab.pending === null;
 }
 
 function tabTitle(tab: AgentTab): string {
@@ -265,7 +273,7 @@ export function AgentTabStrip({
                 data-state={tab.state}
                 title={tabTitle(tab)}
                 onClick={() => onSelect(tab.key)}
-                onDoubleClick={() => canRename(tab) && onRenameStart(tab)}
+                onDoubleClick={() => renamableNow(tab) && onRenameStart(tab)}
                 className={cn(
                   "flex h-8 min-w-[4.5rem] max-w-[16rem] shrink items-center gap-1.5 rounded-lg border pl-2.5 pr-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/60",
                   selected
