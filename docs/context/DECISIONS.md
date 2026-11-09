@@ -2122,7 +2122,7 @@ real-prompt runs through claude-agent-acp 0.90.0 and codex-acp 2.2.2).
     else from those folders is copied.
 - **A copied access token must outlive the run.** Its expiry (`expiresAt`
   for Claude, the access token's `exp` for Codex) must come after the run's
-  wall-clock limit plus 5 minutes. A worker with no sign-in for the agent, or
+  wall-clock limit plus 15 minutes (amended 9 Nov, was 5). A worker with no sign-in for the agent, or
   only one that expires too soon, **refuses the dispatch** before anything
   starts, with the new reason `sign_in_unavailable` (protocol
   `REASON_SIGN_IN_UNAVAILABLE = 7`, additive). The detail says which agent,
@@ -2137,6 +2137,16 @@ real-prompt runs through claude-agent-acp 0.90.0 and codex-acp 2.2.2).
 - **Files:** 0600 under host isolation; 0640 with the run's group under the
   run user (credential boundary spec §5.3). They are deleted with the config
   directory when the execution ends, as today.
+- **Amended 9 Nov (#187, from #185's challenge):** the margin is 15
+  minutes, since setup runs before the wall clock starts and Claude Code
+  treats a token as expired early. Claude's copy is an allowlist
+  (`accessToken`, `expiresAt`, `scopes`, `subscriptionType`,
+  `rateLimitTier`). `ANTHROPIC_AUTH_TOKEN` and a truthy
+  `CLAUDE_CODE_USE_BEDROCK`, `_VERTEX` or `_FOUNDRY` also count as a sign-in
+  from the environment (nothing copied). A Codex `auth.json` in `apikey`
+  mode copies only the key. The worker deletes the copy itself at every end
+  and again at start-up, whatever happens to the run's folder.
+  `ro-worker sign-in` must run as the worker's user and refuses otherwise.
 - **Never** in a log, an event, the ledger or anything sent to the control
   plane: a token, or which file it came from beyond the source's name
   (`env`, `setup_token`, `copy`).
