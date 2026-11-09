@@ -2,8 +2,8 @@
 
 Date: 2026-11-02. Decision: D-060. Status: **approved 2 Nov**; the owner
 answered §8: soft delete, refuse for now when a run has not ended, offline
-only. R1–R3 and R5 built (backend, API, e2e, docs); R4 (the UI) is for
-Gemini or Codex.
+only. R1–R3 and R5 built (backend, API, e2e, docs); R4 (the UI) built by
+Claude Code at the owner's word (8 Nov, D-037).
 
 ## 1. Why
 
@@ -117,7 +117,7 @@ Under **Worker**, after the owner columns:
 Migration `00009_worker_removed_at.sql`: `ALTER TABLE workers ADD COLUMN
 removed_at timestamptz;`. No new table.
 
-## 7. UI (Gemini or Codex, D-017)
+## 7. UI (built by Claude Code under D-037)
 
 - The Details tab's danger zone gains **Remove this worker** below Revoke,
   `data-testid="remove-worker-button"`. It is enabled only while the worker
@@ -182,6 +182,23 @@ As built (R1–R3, R5), beyond the text above:
   401; and an e2e test with the real worker (refused while connected,
   removed once stopped, its old secret refused, back with its name after
   `ro-worker join`).
+
+As built (R4), beyond §7:
+
+- A refusal stays in the open dialog (`remove-worker-error`, `role=alert`)
+  and is cleared when the dialog opens again. `worker_online` reads "This
+  worker reconnected, so it can't be removed. Stop ro-worker on the machine,
+  or revoke it, first." and asks for the worker again at once; the message
+  hides once a poll sees the worker offline again. `executions_unended`
+  reads "A run is still open on this worker. It can be removed once every
+  run on it has ended." Any other failure: "The worker could not be
+  removed. Try again."
+- If the worker comes online while the dialog is open (the page polls every
+  5 s), Remove is disabled and the dialog says so
+  (`remove-worker-online-hint`).
+- Tests are Playwright only (`test_remove_worker_ui.py`, 1280×800 and
+  375×812): the Details tab has no vitest tests, and every behaviour here is
+  the page's, against the mocked API.
 
 ## 10. Out of scope
 
