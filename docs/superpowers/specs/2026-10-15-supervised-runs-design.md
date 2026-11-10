@@ -1,7 +1,12 @@
 # Supervised runs: design
 
-**Status: proposal for the owner's review (15 Oct).** Nothing here is
-approved or built. It answers the questions in
+**Status (updated 9 Nov): approved 17 Oct as D-021–D-028; the backend is
+built** (A0–A10, #48–#187) and off by default (`RO_MANAGED_RUNS`, D-062).
+The Run UI (plan B2–B4) is not built. Below is the original proposal text
+(15 Oct); where it differs, the decisions win.
+
+~~Status: proposal for the owner's review (15 Oct). Nothing here is
+approved or built.~~ It answers the questions in
 `docs/research/2026-10-13-managed-run-planning-brief.md`, under D-016's
 staging. It proposes the entities in `docs/architecture/state-model.md`
 ("Proposed: supervised runs") and relies on

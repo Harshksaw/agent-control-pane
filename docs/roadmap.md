@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-11-08** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases, `v0.7.0` out on 8 Nov; the file browser (F1–F6), the worker control panel (D-056), AI usage per worker (D-053) and the worker controls (D-057, W-8a–W-8g: #121, #122, #132) merged; the native usage reader (D-058) built, N0–N6 (#124–#131, #133, #134), with its UI (N7) for Gemini or Codex; supervised-run backend mostly built; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
+Snapshot: **2026-11-09** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases; `v0.7.0` is out (8 Nov) and `v0.8.0` is ready to tag; the supervised-run backend is complete, A0–A10 with the run's sign-in (D-077), and off by default (D-062); the Run UI is the next build; no open PRs; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -21,7 +21,7 @@ Legend, used in every diagram:
 
 ```mermaid
 flowchart LR
-    subgraph DONE["Built · Sep – 30 Oct"]
+    subgraph DONE["Built · Sep – 9 Nov"]
         direction TB
         f1["Foundation · protocol, Go control plane,<br/>worker, CLI (PR #2–#7)"]
         p1["Phase 1 · browser terminal over tmux,<br/>reconnect, snapshot (PR #8–#19, #34)"]
@@ -35,31 +35,32 @@ flowchart LR
         wc["Worker panel: check + update now<br/>(D-056, #118), AI usage (D-053, #120),<br/>controls W-8a–W-8g (D-057, #121, #122, #132)"]
         nur["Native usage reader N0–N6: agents' own<br/>files, price table, Codex plan windows,<br/>RO_USAGE_READER (D-058, #124–#134)"]
         cslot["Context slot C1–C8: upload,<br/>clipboard paste, caps, docs<br/>(D-069, PR #165–#178)"]
-        sr["Supervised-run backend A2–A6:<br/>runs tables, ACP executor, cgroups,<br/>stop + recovery, approvals (D-021–D-028)"]
+        sr["Supervised-run backend A0–A10:<br/>runs tables, ACP executor, cgroups,<br/>run user, service + API, approvals,<br/>diffs, sign-in (D-021–D-028, D-077)"]
+        hm["Home agent v1 (D-046, #136–#145),<br/>credential boundary (D-049, CB2–CB7),<br/>reconnect + backoff (A4a/A4b)"]
+        ws["Workspace: shell, Markdown pane,<br/>remove worker, tab names + last view<br/>(D-075, D-076, D-060, D-078)"]
         f1 --> p1 --> au --> dep --> ag --> fl
         dep --> par --> fbd --> cslot
         dep --> ops --> wc --> nur
         p1 --> sr
+        par --> hm --> sr
+        fl --> ws
     end
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#183 merged; no open PRs"]
-        ci["v0.7.0 out (8 Nov): workers get C2,<br/>W-8 and the plain shell; update<br/>workers; production's own<br/>Postgres (D-054); CI token"]
+        prs["#105–#188 merged; no open PRs"]
+        ci["Tag v0.8.0 (the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
         prs --> ci
     end
 
     subgraph NEXT["Next"]
         direction TB
-        n7["Usage UI N7: 'by the worker',<br/>cost incomplete, 'as of' (D-058)"]
-        home["Home agent v1: your agent +<br/>Run Control tools (D-046)"]
-        env["Credential boundary<br/>(#41-2, F-01; agent env #96 done)"]
-        a4["Reconnect + backoff (A4)"]
-        a8["Run service + routes (A7/A8)"]
-        rui["Run UI: approvals, diff,<br/>budget, five-second review"]
+        rui["Run UI: start a run, approvals,<br/>diff, timeline, five-second review"]
+        hard["Host hardening: deploy builds<br/>off ubuntu, signed installer,<br/>production Postgres alone (F-01, F-20)"]
         ui["Tags + notes UI (N3),<br/>rest of dashboard 1.5 (U14, U18 done)"]
         em["Email verification,<br/>password reset"]
-        n7 --> home --> env --> a4 --> a8 --> rui
+        rui --> ui --> em
+        hard
     end
 
     DONE --> NOW --> NEXT
@@ -68,10 +69,10 @@ flowchart LR
     classDef pr fill:#fbf0d6,stroke:#9a6a07,color:#17212b
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,ops,wc,nur,n7,home,env,a4 done
+    class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,hm,ws,ops,wc,nur done
     class prs,ci pr
-    class ui,a8 next
-    class rui,em later
+    class rui next
+    class ui,em,hard later
 ```
 
 Why this order: the protocol had to be right before anything could stand on
@@ -285,12 +286,14 @@ Done, in the order D-014 set (12 Oct):
 2. ✅ **Deployed on the owner's domain**, `https://cockpit.harshsaw.ca`
    (D-014, D-019): nginx and Let's Encrypt, systemd units, nightly backups.
 3. ✅ **Packaged:** release binaries for four platforms and a guided
-   `install.sh` (v0.1.0–v0.5.0); worker self-update (D-033). CI, releases
+   `install.sh` (v0.1.0–v0.7.0); worker self-update (D-033). CI, releases
    and deploys run on the VPS (D-036, D-040, D-041): `ro-ci` checks every
    PR and commit on `main`, signs releases (v0.4.0 29 Oct, v0.5.0 30 Oct),
    and every green commit on `main` deploys itself.
-4. 🟨 **The product** (`docs/product.md`): the supervised-run backend
-   (A2–A6) is on `main`; the service, routes and the review surface are not.
+4. 🟨 **The product** (`docs/product.md`): the whole supervised-run backend
+   (A0–A10: executor, run user, service, routes, approvals, diffs, the run's
+   sign-in) is on `main`, off by default (D-062); the review surface (Run UI)
+   is not built.
 
 Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/context/STATUS.md`):
 
@@ -301,15 +304,16 @@ Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/conte
 | 4a | ✅ P8: agent tabs and the project picker (#101, 27 Oct); D-051 `start_request_id` (#106, 29 Oct) | Claude Code (D-037) |
 | 4b | ✅ File browser, read-only (D-047, spec `2026-10-24-file-browser-design.md`): F1–F4 (#98, #100, #102, #105), F5 Explorer (#109), F6 docs (#119) | Claude Code |
 | 4b′ | Worker control from the dashboard: ✅ Check for update and Update now (D-056, #118); ✅ AI usage per worker (D-053, #120); worker controls (D-057): ✅ W-8a–W-8e (#121) and its follow-ups (#122), ✅ W-8f panel and W-8g docs (#132); v0.7.0 out (8 Nov), so update workers | Claude Code (D-056, D-057) |
-| 4b″ | Native usage reader in `ro-worker` (D-058, amends D-053): ✅ spec (#124, #128), N0 formats and fixtures (#125), N1 Claude Code (#126), N2 Codex and its plan windows (#127), N3 OpenCode (#129), N4 scanner (#130), N5 fields, prices and wiring (#131, #133), N6 e2e, installer and docs (#134); v0.7.0 out (8 Nov), so update workers. CodeBurn stays optional, for Claude Code's plan windows only. N7, its UI: Gemini or Codex | Claude Code; N7 Gemini or Codex |
+| 4b″ | Native usage reader in `ro-worker` (D-058, amends D-053): ✅ spec (#124, #128), N0 formats and fixtures (#125), N1 Claude Code (#126), N2 Codex and its plan windows (#127), N3 OpenCode (#129), N4 scanner (#130), N5 fields, prices and wiring (#131, #133), N6 e2e, installer and docs (#134); v0.7.0 out (8 Nov), so update workers. CodeBurn stays optional, for Claude Code's plan windows only. ✅ N7, its UI (#135) | Claude Code |
 | 4c | Home agent v1: the owner's agent in the projects root with Run Control tools (D-046): ✅ H0 spike (#136), H1 protocol (#137), H2 worker: the Home slot (#139) and its tools (#140), H3 control plane (#141), H4 API (#142), H5 browser (#143), H6 end-to-end (#144), H7 docs (#145); v0.7.0 out (8 Nov), so update workers. Linux only for now | Claude Code (H5 under D-037) |
 | 4d | Context slot (D-069, spec `2026-11-03-context-slot-design.md`): ✅ C1 protocol, ✅ C2 worker (#165), ✅ C3 control plane and API, ✅ C4 nginx (#174), ✅ C5 e2e (#176, #177), ✅ C6 browser Context section (#175), ✅ C7 clipboard paste and terminal drag-and-drop (#178), ✅ C8 docs and real PDF trials, follow-ups #180–#182; v0.7.0 out (8 Nov), so update workers | Claude Code |
 | 4e | ✅ Workspace, 8 Nov: Zustand for the agent-tab state (D-074, #183); a plain shell terminal beside the agents, `RO_SHELL=off` to turn it off (D-075, #172); Markdown preview and files in a pane beside the terminal (D-076, #171); the shell reaches workers with v0.7.0 | Claude Code (D-037) |
 | 5 | ✅ Agent environment (A5-4, #96); then the credential boundary (#41-2, F-01; D-049, CB1–CB7) before real-agent runs: CB1 spike done but for its real-`ro-run` repeat; CB2 the run user merged in #146; CB3 the executor merged in #147; CB4 the protocol merged in #148; CB5 merged in #149; the run user's backstop fix merged in #150; CB6 (production services under their own users) merged in #152, applied by the owner 3 Nov; CB7 (docs) on `main` | Claude Code |
 | 6 | ✅ Reconnect and backoff (A4, F-22): A4a refused hellos retried (#153), A4b the execution bridge (#154), merged 2 Nov | Claude Code |
-| 7 | Supervised-run service and routes (A7/A8) | Claude Code |
-| 8 | Run UI: start, approvals, diff, budget, five-second completion review | Claude Code (D-037) |
-| 9 | Alongside 5–7: tags and notes UI (N3), dashboard Phase 1.5 (U14 ✅ #97, U18 ✅ #104; the rest) | Claude Code (D-037) |
+| 7 | ✅ Supervised-run service and routes: A8 (#155), A9 API (#156), A7 approvals (#157), A10 diffs (#158, follow-ups #159, #161, #164, #166); A0 real prompts (8 Nov) and A0b the run's sign-in (D-077, #185, #187) | Claude Code |
+| 7a | Tag v0.8.0, then decide whether `RO_MANAGED_RUNS` turns on by default (D-062) | Owner |
+| 8 | **Next.** Run UI: start a run, approvals, diff, timeline, budget, five-second completion review (plan B2–B4) | Claude Code (D-037) |
+| 9 | After or alongside 8: tags and notes UI (dashboard spec §13 task N3, not the usage reader's N3), dashboard Phase 1.5 (U14 ✅ #97, U18 ✅ #104; the rest) | Claude Code (D-037) |
 | 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
 | 11 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
@@ -317,7 +321,7 @@ Against the four fears in `docs/product.md`:
 
 | Fear | Where it stands |
 |---|---|
-| "It is wedged and I cannot stop it" | Live terminal today; supervised stop and recovery mostly built |
+| "It is wedged and I cannot stop it" | Live terminal today; supervised stop, recovery and cancel built (no UI yet) |
 | "It will break something" | Worktree and path policy built; execution on the host is not a sandbox |
 | "It will burn money overnight" | Wall-clock limit enforced; no hard token or money limit yet |
 | "I won't know what happened" | Events and audit built; the five-second review surface is not |
@@ -335,7 +339,7 @@ Candidates are not installed dependencies, and no prototype has passed yet.
 | 1 | ✅ Second native terminal agent (PR #36, 15 Oct) | Codex CLI through `worker/agents` | Input, resize, reconnect and agent mismatch tested through existing tmux/browser flow |
 | 2 | ✅ Structured-agent compatibility spike (PR #40 merged 16 Oct; real prompts await quota approval) | ACP v1; Claude/Codex ACP; compare Coder and Caelis Go SDKs | Both agents tested for prompts, permissions, cancellation/child cleanup, file changes, usage gaps and recovery; exact versions and capability differences recorded |
 | 3 | ✅ Managed-run model (PR #41 merged; approved as D-021–D-028) | Our control plane and worker; study OpenHands boundaries | State model approved before tables/messages; ownership, idempotency, leases/fencing, approvals and event recovery defined |
-| 4 | First complete supervised run (backend A2–A6, the runs service, routes and API through #159; the diff follow-ups #161 and #164 merged, the challenge's fixes in #166; the run UI next) | Git worktree per execution, Moby client, react-diff-view | Local deadline survives control-plane loss, full execution can be stopped, partial work and Git diff are reviewable, unsupported budget limits are explicit |
+| 4 | First complete supervised run (backend A0–A10 merged through #187, with the run's sign-in; the run UI next) | Git worktree per execution, Moby client, react-diff-view | Local deadline survives control-plane loss, full execution can be stopped, partial work and Git diff are reviewable, unsupported budget limits are explicit |
 | Conditional | Durable asynchronous dispatch | River inside the control plane | Restart/retry cannot create a duplicate remote execution; execution leases remain authoritative |
 | Conditional | Untrusted execution / configurable policy | gVisor or VM; OPA if policy needs justify it | Isolation validated before admitting untrusted workloads; policy tied to the approved action and execution |
 

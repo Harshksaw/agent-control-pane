@@ -55,17 +55,17 @@ Milestones, in order of payoff:
 
 ## Milestone A: one run, end to end, host isolation
 
-- [ ] **A1. Approve the model.** The owner approves the state-model
+- [x] **A1. Approve the model.** (Done 17 Oct: D-021–D-028.) The owner approves the state-model
   section and the decisions in design §13. Record them as D-0xx entries.
   Fear: all. Verify: DECISIONS.md entries, and the state-model status line
   changed from "proposal".
-- [ ] **A2. Domain types.** `domain/execution`: AgentRun, Execution,
+- [x] **A2. Domain types.** (Merged 17 Oct in #48.) `domain/execution`: AgentRun, Execution,
   outcomes and stop reasons, with state transitions as pure functions.
   `domain/approval`: ApprovalRequest and the typed policy, with
   `Classify(toolCall) → allow | deny | ask`. Fear: ■ ⚠. Verify: table tests
   for every legal and illegal transition, and policy tests per tool kind,
   including an unknown kind going to a human.
-- [ ] **A3. Migration and store.** `00004_runs.sql`: agent_runs,
+- [x] **A3. Migration and store.** (Merged 17 Oct in #48; scoping fixed in #85, D-038.) `00004_runs.sql`: agent_runs,
   executions and approval_requests; `events.subject_seq` with a partial
   unique index. Store methods, with the memory and Postgres contract suite.
   Fear: ?. Verify: contract tests on both stores:
@@ -80,7 +80,7 @@ Milestones, in order of payoff:
   - one recovery end report from a restarted instance is accepted and
     recorded as the recovering instance; a second one, or any event from
     it, is refused (failure model F12).
-- [ ] **A4. Protocol.** `orchestrator.execution.v1` messages (design §4),
+- [x] **A4. Protocol.** (Merged 17 Oct in #48.) `orchestrator.execution.v1` messages (design §4),
   oneof fields in worker.v1, the `managed_runs` feature, and `instance_id`
   in `WorkerHello`. The gateway refuses a hello from a different instance
   while the current connection is live (failure model F12). Fear: all.
@@ -126,7 +126,7 @@ Milestones, in order of payoff:
     which go out with no kind (their seq kept), and ACP reports cost but
     no token counts, so `Usage`'s token fields stay zero.
 
-- [ ] **A5. Worker executor: workspace and ACP.**
+- [x] **A5. Worker executor: workspace and ACP.** (Merged 17 Oct in #48.)
   - A worktree and branch per execution.
   - An isolated agent config directory per execution (design §8).
   - The execution record written and fsynced before any process starts.
@@ -139,7 +139,7 @@ Milestones, in order of payoff:
   ?. Verify: against the spike's mock agent, the event order is preserved,
   the buffer bound degrades with a `gap` event, and the buffer survives a
   worker restart.
-- [ ] **A6. Worker executor: stopping.**
+- [x] **A6. Worker executor: stopping.** (Merged 17 Oct in #48 and #49.)
   - Every execution in its own systemd scope with `RuntimeMaxSec =
     duration + grace` and `TimeoutStopSec=5s` (process-group fallback,
     labelled, with an environment-tag check before any kill).
@@ -438,12 +438,12 @@ Milestones, in order of payoff:
   setup token. This is a *developer* path: it needs the repo's toolchains.
   Fear: (adoption). Verify: a fresh clone through `task dev` reaches a
   joined worker without manual steps.
-- [ ] **B2 (UI, Gemini/Codex). Runs list and New run form.** Contract: A9.
-- [ ] **B3 (UI, Gemini/Codex). The review page:** task, outcome, stop
+- [ ] **B2 (UI; Claude Code under D-037). Runs list and New run form.** Contract: A9.
+- [ ] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
   reason, termination, wall clock, usage, approvals, timeline, diff
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.
-- [ ] **B4 (UI, Gemini/Codex). Approvals inbox** with allow and deny. Contract: A9.
+- [ ] **B4 (UI; Claude Code under D-037). Approvals inbox** with allow and deny. Contract: A9.
 - [ ] **B5. Quickstart docs:** README opens with the pain, then the
   ten-minute path to a supervised run. Includes "What this does not protect
   you from" (failure model), the supported platforms, and enabling

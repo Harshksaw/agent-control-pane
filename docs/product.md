@@ -4,8 +4,9 @@ What this is for, who it is for, and the rule that decides what gets built.
 
 > Recovered from commit `c793312`, written before the Phase 1 hub was replaced
 > by the Go control plane. The strategy survived the rewrite; the vocabulary has
-> been updated (hub → control plane, device → worker). Nothing here describes
-> code that exists.
+> been updated (hub → control plane, device → worker). It describes the goal,
+> not the code. Where later decisions narrow it, see "Where the decisions
+> narrow this" at the end (added 9 Nov 2026).
 
 ## The job to be done
 
@@ -37,6 +38,11 @@ that would have been expensive to get wrong later. But it is the reason this
 repository is not yet a product. Nobody feels a worker turning green.
 
 The first feature that kills a fear is the one that ends the bootstrap.
+
+**Update, 9 Nov 2026:** the live browser terminal, cancel, wall-clock
+limits, the event ledger and the supervised-run backend (worktree per run,
+approvals, diffs) now exist. The one-page review of a finished run does not
+yet: it is the next step (roadmap §7, step 8).
 
 ## Where this sits
 
@@ -146,3 +152,21 @@ Not stars. Two numbers:
 
 The first measures whether the demo works. The second measures whether the
 product does.
+
+## Where the decisions narrow this
+
+Added 9 Nov 2026. The vision above stands; these decisions in
+`docs/context/DECISIONS.md` say how far v1 goes:
+
+- **Budgets:** wall clock is the only hard limit; a token limit is best
+  effort and there is no money limit yet (D-025).
+- **Liveness:** one writer per execution with fencing in the store, not a
+  lease table (D-022).
+- **The record:** append-only events, but not tamper-evident in v1 (D-028),
+  so "cannot be quietly edited, even by you" is not yet true.
+- **Isolation:** one cgroup per execution and a separate run user (D-026,
+  D-049); this is not a sandbox.
+- **Who runs the control plane:** hosted first at `cockpit.harshsaw.ca`
+  with open sign-up (D-029). The "single command brings up a control plane"
+  paragraph describes self-hosting, which is not the current goal; the
+  machines the agents run on are still the user's own.

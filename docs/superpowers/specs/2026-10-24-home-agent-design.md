@@ -1,7 +1,8 @@
 # Home agent — Design
 
 Date: 2026-10-24. Decision: D-046. Backend and UI by Claude Code (D-037).
-Status: proposal. It comes after P8 and the file browser (D-047), and reuses
+Status: v1 built (H0–H7, #136–#145; Linux only). The delegation tools are
+not built. Originally a proposal: it comes after P8 and the file browser (D-047), and reuses
 the file browser's git helpers.
 
 ## 1. Goal

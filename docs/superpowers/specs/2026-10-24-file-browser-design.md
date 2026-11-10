@@ -1,7 +1,9 @@
 # File browser in the workspace — Design
 
 Date: 2026-10-24. Decision: D-047. Backend and UI by Claude Code (D-037).
-Status: proposal; the owner chose read-only for v1 on 24 Oct.
+Status: built (F1–F6, #98–#119); the owner chose read-only for v1 on 24 Oct.
+Amended by D-069 (the context slot writes `.ro-context/`) and D-076 (files
+open in a pane beside the terminal).
 
 ## 1. Goal
 

@@ -1,6 +1,8 @@
 # Dashboard and Worker Workspace — Design
 
-Status: **proposed** (18 Oct 2026), at the owner's request ("revamp the
+Status (updated 9 Nov): Phase 1 (U1–U7), U14, U18, rename and icons (§12),
+and the tags and notes API (§13, N1–N2) are built; the tags and notes UI (N3)
+and U11–U13, U15–U17 are not. Originally: **proposed** (18 Oct 2026), at the owner's request ("revamp the
 dashboard, give each worker a workspace, better visibility"). Phase 1 needs
 no backend change and can start now. Phase 2 is API work inside Claude
 Code's area (D-017) and adds no table. Phase 3 needs the owner's yes (§9).

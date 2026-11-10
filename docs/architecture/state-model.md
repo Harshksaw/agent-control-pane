@@ -20,7 +20,7 @@ generated once and persisted by the worker itself. Hostnames are descriptive
 and never identifying.
 
 `account_id` names the owning account. Null for a worker that has never
-joined; such a worker cannot connect once Task 8 lands. The ownership chain
+joined; such a worker cannot connect (accounts, D-009). The ownership chain
 is account → worker → terminal session: a TerminalSession needs no owner
 column of its own.
 
