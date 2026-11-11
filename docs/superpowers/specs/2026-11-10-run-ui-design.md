@@ -4,6 +4,7 @@ Date: 2026-11-10. Plan tasks B2–B4 (`2026-10-15-supervised-runs.md`). Asked
 for by the owner on 10 Nov ("complete next steps"). The owner chose Claude
 Code to build it (D-081) and supervised runs on per worker first (D-080).
 The backend is done (A0–A10, D-066); the web app calls none of it yet.
+**Approved by the owner on 10 Nov** ("approved #190 build it").
 
 The bar is the product's (`docs/product.md`, "Where the craft budget goes"):
 coming back to a finished run and understanding it in five seconds: what it
