@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-09, after #188 (rewritten short; the full running
+Last updated: 2026-11-10, #189 and #190 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -16,9 +16,14 @@ goes in the log, reasons in `DECISIONS.md`.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
   five are green on `ce78d19`.
-- **Open PRs: none.** #184–#188 merged 9 Nov: Remove this worker (R4, #184,
-  #186), the run's sign-in (A0b, D-077, #185, #187), workspace memory
-  (D-078, #188).
+- **Open PRs:** #189 (Better Stack: Vector starts on this host; Postgres
+  statistics from the control plane, D-079) and #190 (Run UI design, D-080,
+  D-081), both waiting for the owner. #184–#188 merged 9 Nov.
+- **Monitoring:** Vector 0.61 installed on the VPS 10 Nov (Datadog's apt
+  repository, keys checked by fingerprint) and running; host and control
+  plane metrics reach `ro-metrics`. Traffic and app-log sources, the
+  Postgres charts and the app-log error alert are checked after #189 merges
+  and `install.sh` is re-run from `main`.
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -58,14 +63,12 @@ goes in the log, reasons in `DECISIONS.md`.
    `ro-worker sign-in claude-code` as the worker's user (don't pipe one into
    the other; it hides the sign-in link). Update each worker once on its
    machine.
-3. **Owner decides: turn supervised runs on by default?** D-062 said the
-   default flips when A0 and A7 are done; both are. The later condition "A0b
-   released" was added in STATUS without a decision. Record the answer as a
-   decision (on, or on per worker first).
-4. **Run UI** (plan `2026-10-15-supervised-runs.md` B2–B4; Claude Code under
-   D-037): runs list and New run, the review page (task, outcome, stop
-   reason, wall clock, usage, approvals, timeline, diff; "five seconds to
-   understand"), approvals inbox. Needs a short design first.
+3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
+   #190); Claude Code builds UI (D-081, in #190).
+4. **Run UI:** design in #190 (`2026-11-10-run-ui-design.md`), for the
+   owner's approval. Then four PRs: the pending-approvals route and
+   `ro-worker runs on|off|status`, the list and New run (B2), the review
+   page (B3), the approvals inbox (B4).
 5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
    a signed first install, production Postgres in its own container.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
@@ -73,7 +76,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1) and the decision in step 3.
+- Tag v0.8.0 (step 1). Review #189 and approve or change #190.
+- Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
   Delete the old GitHub secrets, variables and `downloads` environment.
@@ -84,20 +88,6 @@ goes in the log, reasons in `DECISIONS.md`.
   re-run as `ro-run` (spends model quota).
 - Install CodeBurn only on workers that should show Claude Code's plan
   windows (usage itself no longer needs it).
-- Local leftovers from 9 Nov's PRs, all merged: local branches
-  `runs/a0b-followup`, `runs/a0b-followup-wt`, `runs/a0b-sign-in`,
-  `ui/remove-worker` and four `worktree-agent-*`; worktrees `~/acp-a0bf`,
-  `~/acp-r4` and four under `.claude/worktrees/`; remote branches
-  `runs/a0b-followup`, `runs/a0b-sign-in`, `ui/remove-worker`,
-  `ui/remove-worker-followup`, `ui/workspace-memory`. Deleting them needs
-  the owner's word.
-
-## Questions for the owner
-
-- **Who builds UI?** D-037 suspended D-017 ("Claude Code builds UI until the
-  owner hands it back"); D-065 says D-017 "stands generally"; D-076 and
-  D-078 then had Claude Code build UI again. A one-line decision would settle
-  it before the Run UI starts.
 
 ## Known risks (checked 9 Nov)
 
