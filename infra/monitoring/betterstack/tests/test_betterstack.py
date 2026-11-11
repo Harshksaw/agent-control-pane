@@ -174,6 +174,12 @@ class WhatLeaves(unittest.TestCase):
         ):
             self.assertNotIn(banned, fmt, banned)
         self.assertIn('"path":"$uri"', fmt)
+        # D-082: no request header of any kind, the user agent included.
+        self.assertNotIn("$http_", fmt)
+        self.assertNotIn("$cookie_", fmt)
+        vec = (HERE / "vector.yaml").read_text()
+        self.assertNotIn('"agent"', vec)
+        self.assertNotIn("r.upgrade", vec)
 
     def test_vector_placeholders_are_the_env_files_names(self):
         placeholders = set(
