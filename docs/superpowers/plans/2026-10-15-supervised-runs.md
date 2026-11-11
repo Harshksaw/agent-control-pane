@@ -439,7 +439,7 @@ Milestones, in order of payoff:
   Fear: (adoption). Verify: a fresh clone through `task dev` reaches a
   joined worker without manual steps.
 - [ ] **B2 (UI; Claude Code under D-037). Runs list and New run form.** Contract: A9.
-- [ ] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
+- [x] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
   reason, termination, wall clock, usage, approvals, timeline, diff
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.
