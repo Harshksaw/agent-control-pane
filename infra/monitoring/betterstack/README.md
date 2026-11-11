@@ -12,7 +12,7 @@ in the product waits on it.
 | Error tracking | panics and `Error` log lines in the control plane; the dashboard's server and browser errors | `RO_ERROR_DSN`, `RO_WEB_ERROR_DSN` (Sentry SDK protocol) |
 | Traffic | requests, status codes, latency, WebSockets, logins, sign-ups, workers connecting, terminals opened | nginx `ro_traffic` log → Vector |
 | App log | the control plane's log, reduced to an allowlist | journald → Vector |
-| Metrics | the host; the control plane's routes, workers, product counts, DB pool and Go runtime; Postgres | Vector scrapes `127.0.0.1:9180/metrics` and `ro_monitor`, sends by Prometheus remote write |
+| Metrics | the host; the control plane's routes, workers, product counts, DB pool and Go runtime; Postgres's own statistics (D-079) | Vector scrapes `127.0.0.1:9180/metrics`, sends by Prometheus remote write |
 
 Free plan limits that matter (checked Nov 2026): 10 monitors and
 heartbeats, 100,000 exceptions a month, 3 GB of logs kept 3 days, 30 GB of
@@ -106,8 +106,8 @@ traffic log (checked with `nginx -t` first, removed again if refused), and
 Vector's config (rendered with the tokens, checked with `vector validate`
 before it replaces the running one). Undo: `install.sh uninstall`.
 
-Telemetry also creates the `ro_monitor` database role (pg_monitor only,
-read-only, password kept in `/etc/remote-orchestrator/monitor-db.env`) and
+Telemetry also drops the `ro_monitor` database role where an earlier install
+made it (D-079: the control plane now reports Postgres's statistics) and
 adds `RO_METRICS_ADDR=127.0.0.1:9180` to the control plane's env file if it
 is missing. Restart the control plane once so `/metrics` comes up:
 `sudo systemctl restart ro-control-plane`, then
@@ -173,8 +173,10 @@ From `ro-metrics`:
   `ro_http_request_duration_seconds{route}`, `ro_http_requests_in_flight`.
 - **Inside:** `ro_db_pool_*`, `go_goroutines`, `go_memstats_*`,
   `process_resident_memory_bytes`, `ro_build_info{version}`.
-- **Postgres:** `postgresql_pg_stat_database_*` (connections, commits,
-  rollbacks, cache hits, deadlocks), database size.
+- **Postgres** (D-079, from the control plane): `ro_pg_connections`,
+  `ro_pg_xact_commit_total`, `ro_pg_xact_rollback_total`,
+  `ro_pg_deadlocks_total`, `ro_pg_blocks_hit_total`, `ro_pg_blocks_read_total`,
+  `ro_pg_database_size_bytes`, `ro_pg_locks_waiting`, `ro_pg_stats_up`.
 - **Host:** CPU, load, memory, disk, network.
 
 From `ro-app`: `level = 'error'` a minute.

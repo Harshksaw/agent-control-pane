@@ -2206,3 +2206,25 @@ its columns are the owner's view of it.
 **Rules out:** browser-only storage for these (the owner chose every
 device); a preferences table; moving other devices' open pages live.
 
+
+## D-079 · 2026-11-10 · Postgres's statistics come from the control plane, not Vector (amends D-070)
+
+- **The control plane reports the database's own statistics** on its
+  loopback `/metrics`, read at scrape time with its own connection:
+  `ro_pg_connections`, `ro_pg_xact_commit_total`, `ro_pg_xact_rollback_total`,
+  `ro_pg_deadlocks_total`, `ro_pg_blocks_hit_total`, `ro_pg_blocks_read_total`,
+  `ro_pg_database_size_bytes`, `ro_pg_locks_waiting`, and `ro_pg_stats_up`.
+  Only `current_database()`'s row; no table is read.
+- **Vector no longer logs in to Postgres.** Its `postgresql_metrics` source
+  and the `ro_monitor` role are gone; `install.sh` drops the role where an
+  earlier install made it.
+
+**Why:** Vector 0.61's `postgresql_metrics` queries
+`pg_stat_bgwriter.checkpoints_timed`, which Postgres 17 moved, so every
+scrape failed and the Server dashboard's Postgres charts stayed empty. The
+control plane already holds a connection, and the hard rule says it is the
+only component that talks to Postgres; D-070's exception for Vector is no
+longer needed. One login fewer.
+
+**Rules out:** a separate Postgres exporter; waiting for Vector to support
+Postgres 17.

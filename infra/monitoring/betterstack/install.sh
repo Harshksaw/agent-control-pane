@@ -15,7 +15,8 @@
 #
 # Error reports are not set up here: they need only RO_ERROR_DSN in the
 # control plane's env file (infra/deploy/env/control-plane.env.example).
-# Nothing here touches Postgres, the product's units or nginx's site file.
+# Nothing here touches the product's units or nginx's site file, and Postgres
+# only to drop the retired ro_monitor role (D-079).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -94,34 +95,17 @@ install_heartbeats() {
   say "heartbeats sent once now; Better Stack should show them up within a minute"
 }
 
-# ensure_monitor_role: ro_monitor, for Vector's Postgres metrics. It has
-# pg_monitor (the statistics views) and CONNECT on ro_prod, nothing else: it
-# cannot read a table. Its password is made once and kept, root-only, in
-# monitor-db.env, so a failed run never leaves Vector with a stale one.
-ensure_monitor_role() {
-  local pw
-  if [ -f "$monitor_env" ]; then
-    pw=$(sed -n 's#^RO_MONITOR_DATABASE_URL=postgres://ro_monitor:\([0-9a-f]*\)@.*#\1#p' "$monitor_env")
-  fi
-  [ -n "${pw:-}" ] || pw=$(openssl rand -hex 24)
-  say "database role ro_monitor (pg_monitor only, read only)"
-  # On stdin, so the password never appears in a process list.
-  docker exec -i "$pg_container" psql -v ON_ERROR_STOP=1 -U ro -d postgres -q <<SQL
-SET client_min_messages = warning;
-DO \$\$ BEGIN
-  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'ro_monitor') THEN CREATE ROLE ro_monitor; END IF;
-END \$\$;
-ALTER ROLE ro_monitor LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
-  CONNECTION LIMIT 3 PASSWORD '$pw';
-ALTER ROLE ro_monitor SET default_transaction_read_only = on;
-GRANT pg_monitor TO ro_monitor;
-GRANT CONNECT ON DATABASE ro_prod TO ro_monitor;
+# retire_monitor_role: ro_monitor was Vector's Postgres login until D-079
+# (Vector's postgresql_metrics cannot read Postgres 17; the control plane
+# now reports the database's statistics itself). Dropped once, where an
+# earlier install made it; a no-op everywhere else.
+retire_monitor_role() {
+  [ -f "$monitor_env" ] || return 0
+  say "database role ro_monitor: no longer used (D-079), dropping it"
+  docker exec -i "$pg_container" psql -v ON_ERROR_STOP=1 -U ro -d postgres -q <<'SQL'
+DROP ROLE IF EXISTS ro_monitor;
 SQL
-  ( umask 077
-    printf 'RO_MONITOR_DATABASE_URL=postgres://ro_monitor:%s@127.0.0.1:5432/ro_prod?sslmode=disable\n' "$pw" >"$monitor_env.new" )
-  mv -f "$monitor_env.new" "$monitor_env"
-  RO_MONITOR_DATABASE_URL=$(sed -n 's/^RO_MONITOR_DATABASE_URL=//p' "$monitor_env")
-  unset pw
+  rm -f "$monitor_env"
 }
 
 # ensure_metrics_addr: the control plane serves /metrics only when
@@ -137,7 +121,7 @@ ensure_metrics_addr() {
 }
 
 install_telemetry() {
-  ensure_monitor_role
+  retire_monitor_role
   ensure_metrics_addr
   command -v vector >/dev/null || die "Vector is not installed. Install it from its apt repository (https://vector.dev/docs/setup/installation/package-managers/apt/), then run this again"
 
@@ -158,11 +142,12 @@ install_telemetry() {
   local v line
   cp "$here/vector.yaml" "$tmp"
   for v in RO_BETTERSTACK_TRAFFIC_TOKEN RO_BETTERSTACK_TRAFFIC_HOST RO_BETTERSTACK_APP_TOKEN \
-    RO_BETTERSTACK_APP_HOST RO_BETTERSTACK_METRICS_TOKEN RO_BETTERSTACK_METRICS_HOST RO_MONITOR_DATABASE_URL; do
+    RO_BETTERSTACK_APP_HOST RO_BETTERSTACK_METRICS_TOKEN RO_BETTERSTACK_METRICS_HOST; do
     # Values were checked to hold no sed metacharacter.
     sed -i "s|@@$v@@|${!v}|g" "$tmp"
   done
-  if line=$(grep -n '@@' "$tmp"); then
+  # Only a placeholder's shape: the file's own comments mention "@@...@@".
+  if line=$(grep -nE '@@[A-Z_]+@@' "$tmp"); then
     rm -f "$tmp"; die "unfilled placeholder in vector.yaml: $line"
   fi
   if id vector >/dev/null 2>&1; then
@@ -170,12 +155,14 @@ install_telemetry() {
     # The traffic log is root:adm and the journal needs systemd-journal.
     usermod -a -G adm,systemd-journal vector
   fi
-  if ! vector validate --no-environment "$tmp"; then
+  # --config-yaml: the temporary name has no .yaml ending to go by.
+  if ! vector validate --no-environment --config-yaml "$tmp"; then
     rm -f "$tmp"; die "vector refused the rendered config; the running one is unchanged"
   fi
   mv -f "$tmp" "$vector_conf"
   systemctl enable vector
-  systemctl restart vector
+  # A failed start is reported below with Vector's own log, not cut short here.
+  systemctl restart vector || true
   sleep 3
   systemctl is-active --quiet vector || { journalctl -u vector -n 30 --no-pager; die "vector did not stay up"; }
   say "vector is shipping traffic, the app log and host metrics"
@@ -198,7 +185,7 @@ do_check() {
   printf 'backup drop-in:     %s\n' "$([ -f "$dropin_dir/betterstack.conf" ] && echo present || echo absent)"
   printf 'nginx traffic log:  %s\n' "$([ -f "$nginx_conf" ] && echo present || echo absent)"
   printf 'vector:             %s\n' "$(systemctl is-active vector 2>/dev/null || echo absent)"
-  printf 'ro_monitor role:    %s\n' "$([ -f "$monitor_env" ] && echo present || echo absent)"
+  [ -f "$monitor_env" ] && printf 'ro_monitor role:    present (retired by D-079; the next install drops it)\n'
   printf 'control /metrics:   %s\n' "$(curl -fs -o /dev/null -m 3 "http://$metrics_addr/metrics" && echo serving || echo off)"
   printf 'error reports:      %s\n' "$(grep -qs '^RO_ERROR_DSN=.\+' /etc/remote-orchestrator/control-plane.env && echo configured || echo off)"
 }
@@ -219,12 +206,7 @@ do_uninstall() {
     systemctl disable --now vector 2>/dev/null || true
     rm -f "$vector_conf"
   fi
-  if [ -f "$monitor_env" ]; then
-    docker exec -i "$pg_container" psql -v ON_ERROR_STOP=1 -U ro -d postgres -q <<'SQL' || true
-DROP ROLE IF EXISTS ro_monitor;
-SQL
-    rm -f "$monitor_env"
-  fi
+  retire_monitor_role || true
   say "done. $env_file, RO_ERROR_DSN and RO_METRICS_ADDR are left for you to remove; the Vector package stays installed"
 }
 

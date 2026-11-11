@@ -4,7 +4,8 @@
 #   app      the control plane's JSON log, reduced to an allowlist.
 #   metrics  host CPU, memory, load, disk and network; the control plane's
 #            /metrics (product counts, routes, workers, the pool, Go
-#            runtime); Postgres (connections, cache hits, size, locks).
+#            runtime; Postgres's own statistics, read by the control plane:
+#            D-079).
 #
 # Rendered by install.sh into /etc/vector/vector.yaml: each @@...@@ name is replaced
 # by that variable from /etc/remote-orchestrator/betterstack.env. Vector 0.57 and
@@ -26,7 +27,10 @@ sources:
   app_journal:
     type: journald
     include_units: [ro-control-plane.service]
-    current_boot_only: false
+    # The first start begins now, not at the boot's first line; later starts
+    # resume from the checkpoint. (current_boot_only: false is refused on
+    # systemd 250-257, which this host runs.)
+    since_now: true
 
   host:
     type: host_metrics
@@ -36,7 +40,8 @@ sources:
       devices:
         excludes: [binfmt_misc]
       filesystems:
-        excludes: [tmpfs, devtmpfs, overlay, squashfs, proc, sysfs, cgroup2]
+        # nsfs: Docker's network namespaces, which Vector may not stat.
+        excludes: [tmpfs, devtmpfs, overlay, squashfs, proc, sysfs, cgroup2, nsfs]
     network:
       devices:
         excludes: ["veth*", "docker*", "br-*", "lo"]
@@ -48,20 +53,13 @@ sources:
     scrape_interval_secs: 30
     scrape_timeout_secs: 10
 
-  postgres:
-    type: postgresql_metrics
-    # ro_monitor: pg_monitor and nothing else, read-only (install.sh).
-    endpoints: ["@@RO_MONITOR_DATABASE_URL@@"]
-    include_databases: ["^ro_prod$"]
-    scrape_interval_secs: 30
-
 transforms:
   traffic:
     type: remap
     inputs: [traffic_log]
     drop_on_error: true
     source: |
-      r = parse_json!(string!(.message))
+      r = parse_json!(.message)
       path = to_string(r.path) ?? ""
 
       # Only route words survive; any other segment (an id, a connect
@@ -82,7 +80,7 @@ transforms:
         segs = map_values(segs) -> |s| {
           if s == "" || includes(words, s) { s } else { "{id}" }
         }
-        join!(segs, "/")
+        join(segs, "/")
       }
 
       status = to_int(r.status) ?? 0
@@ -132,7 +130,7 @@ transforms:
     source: |
       # Lines that are not the control plane's JSON (a Go runtime crash
       # dump, say) stay in the journal only.
-      r = parse_json!(string!(.message))
+      r = parse_json!(.message)
       if !is_object(r) { abort }
 
       message = to_string(r.message) ?? ""
@@ -200,7 +198,7 @@ sinks:
 
   metrics_out:
     type: prometheus_remote_write
-    inputs: [host, control_plane, postgres]
+    inputs: [host, control_plane]
     endpoint: "https://@@RO_BETTERSTACK_METRICS_HOST@@/metrics"
     auth:
       strategy: bearer

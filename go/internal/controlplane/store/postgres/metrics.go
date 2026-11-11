@@ -7,11 +7,12 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// Collectors returns the store's metrics (D-070): the connection pool, and
-// product counts read at scrape time. Every count is across the whole
-// service; nothing is labelled by account, worker, email or name.
+// Collectors returns the store's metrics (D-070): the connection pool,
+// product counts read at scrape time, and the database's own statistics.
+// Every count is across the whole service; nothing is labelled by account,
+// worker, email or name.
 func (s *Store) Collectors() []prometheus.Collector {
-	return []prometheus.Collector{&poolCollector{s: s}, &countsCollector{s: s}}
+	return []prometheus.Collector{&poolCollector{s: s}, &countsCollector{s: s}, &dbStatsCollector{s: s}}
 }
 
 var (
@@ -172,4 +173,57 @@ func (c *countsCollector) grouped(ctx context.Context, ch chan<- prometheus.Metr
 		ch <- prometheus.MustNewConstMetric(d, prometheus.GaugeValue, float64(other), labels...)
 	}
 	return nil
+}
+
+// The database's statistics, from its own connection (D-079): Vector's
+// postgresql_metrics source cannot read Postgres 17, and the control plane
+// stays the only component that talks to Postgres. pg_stat_database and
+// pg_locks need no extra grant for the database's own row.
+var (
+	pgConnections = prometheus.NewDesc("ro_pg_connections", "Connections to this database, from every client.", nil, nil)
+	pgCommits     = prometheus.NewDesc("ro_pg_xact_commit_total", "Transactions committed in this database.", nil, nil)
+	pgRollbacks   = prometheus.NewDesc("ro_pg_xact_rollback_total", "Transactions rolled back in this database.", nil, nil)
+	pgDeadlocks   = prometheus.NewDesc("ro_pg_deadlocks_total", "Deadlocks detected in this database.", nil, nil)
+	pgBlocksHit   = prometheus.NewDesc("ro_pg_blocks_hit_total", "Disk blocks found in Postgres's buffer cache.", nil, nil)
+	pgBlocksRead  = prometheus.NewDesc("ro_pg_blocks_read_total", "Disk blocks read because they were not in the cache.", nil, nil)
+	pgSize        = prometheus.NewDesc("ro_pg_database_size_bytes", "This database's size on disk.", nil, nil)
+	pgLocksWait   = prometheus.NewDesc("ro_pg_locks_waiting", "Lock requests in this database not yet granted.", nil, nil)
+	pgStatsUp     = prometheus.NewDesc("ro_pg_stats_up", "1 when the database's statistics could be read at this scrape.", nil, nil)
+)
+
+type dbStatsCollector struct{ s *Store }
+
+func (c *dbStatsCollector) Describe(ch chan<- *prometheus.Desc) {
+	for _, d := range []*prometheus.Desc{pgConnections, pgCommits, pgRollbacks, pgDeadlocks,
+		pgBlocksHit, pgBlocksRead, pgSize, pgLocksWait, pgStatsUp} {
+		ch <- d
+	}
+}
+
+func (c *dbStatsCollector) Collect(ch chan<- prometheus.Metric) {
+	ctx, cancel := context.WithTimeout(context.Background(), countsTimeout)
+	defer cancel()
+	var conns, commits, rollbacks, deadlocks, hit, read, size, waiting int64
+	err := c.s.pool.QueryRow(ctx, `
+		SELECT d.numbackends, d.xact_commit, d.xact_rollback, d.deadlocks, d.blks_hit, d.blks_read,
+			pg_database_size(d.datid),
+			(SELECT count(*) FROM pg_locks l WHERE l.database = d.datid AND NOT l.granted)
+		FROM pg_stat_database d WHERE d.datname = current_database()`).
+		Scan(&conns, &commits, &rollbacks, &deadlocks, &hit, &read, &size, &waiting)
+	if err != nil {
+		ch <- prometheus.MustNewConstMetric(pgStatsUp, prometheus.GaugeValue, 0)
+		return
+	}
+	emit := func(d *prometheus.Desc, t prometheus.ValueType, v int64) {
+		ch <- prometheus.MustNewConstMetric(d, t, float64(v))
+	}
+	emit(pgConnections, prometheus.GaugeValue, conns)
+	emit(pgCommits, prometheus.CounterValue, commits)
+	emit(pgRollbacks, prometheus.CounterValue, rollbacks)
+	emit(pgDeadlocks, prometheus.CounterValue, deadlocks)
+	emit(pgBlocksHit, prometheus.CounterValue, hit)
+	emit(pgBlocksRead, prometheus.CounterValue, read)
+	emit(pgSize, prometheus.GaugeValue, size)
+	emit(pgLocksWait, prometheus.GaugeValue, waiting)
+	emit(pgStatsUp, prometheus.GaugeValue, 1)
 }
