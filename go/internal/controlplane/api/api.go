@@ -15,11 +15,12 @@
 //	POST /api/v1/workers/join           ro-worker exchanges the code for its secret
 //	POST /api/v1/workers/{id}/revoke    revoke a worker's credential and disconnect it
 //	DELETE /api/v1/workers/{id}         remove an offline worker (join.go)
-//	/api/v1/runs/..., POST /api/v1/approvals/{id}   supervised runs (runs.Endpoints)
+//	/api/v1/runs/..., GET /api/v1/approvals?state=pending, POST /api/v1/approvals/{id}
+//	                            supervised runs (runs.Endpoints)
 //	POST, DELETE /api/v1/workers/{id}/context       a project's context slot (contextslot.Endpoints)
 //
 // Reserved (501 until implemented): projects, objectives, executions, and
-// approvals other than POST /api/v1/approvals/{id}. Versioning is by path prefix; a breaking change is /api/v2.
+// approvals other than GET /api/v1/approvals and POST /api/v1/approvals/{id}. Versioning is by path prefix; a breaking change is /api/v2.
 //
 // Every /api/ route needs a login session except setup, login, logout and the
 // worker's join exchange (middleware.go), and every state-changing /api/
@@ -155,6 +156,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("GET /api/v1/runs/{id}/events", need(d.Runs.Events))
 		a.Handle("GET /api/v1/runs/{id}/diff", need(d.Runs.Diff))
 		a.Handle("POST /api/v1/runs/{id}/cancel", need(d.Runs.Cancel))
+		a.Handle("GET /api/v1/approvals", need(d.Runs.PendingApprovals))
 		a.Handle("POST /api/v1/approvals/{id}", need(d.Runs.Decide))
 	}
 	if d.Files != nil {

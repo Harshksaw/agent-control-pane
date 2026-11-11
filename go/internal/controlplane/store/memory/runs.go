@@ -162,6 +162,34 @@ func (m *Store) ListApprovalRequests(_ context.Context, executionID, accountID s
 	return out, nil
 }
 
+// ListPendingApprovalRequests implements store.Store.
+func (m *Store) ListPendingApprovalRequests(_ context.Context, accountID string, now time.Time, limit int) ([]store.PendingApproval, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if accountID == "" || limit < 1 {
+		return nil, nil
+	}
+	var out []store.PendingApproval
+	for _, r := range m.state.approvals {
+		e, ok := m.state.execs[r.ExecutionID]
+		if !ok || e.EndedAt != nil || !r.Pending() || !r.ExpiresAt.After(pgTime(now)) || !m.ownedRun(e.RunID, accountID) {
+			continue
+		}
+		run := m.state.runs[e.RunID]
+		out = append(out, store.PendingApproval{Request: copyApproval(r), RunID: run.ID, RunTask: run.Task})
+	}
+	slices.SortFunc(out, func(a, b store.PendingApproval) int {
+		if c := a.Request.AskedAt.Compare(b.Request.AskedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Request.ID, b.Request.ID)
+	})
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // ListExecutionEvents implements store.Store.
 func (m *Store) ListExecutionEvents(_ context.Context, executionID, accountID string) ([]events.Event, error) {
 	m.mu.Lock()

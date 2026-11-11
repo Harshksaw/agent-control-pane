@@ -1018,6 +1018,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The caller's approval requests still waiting for an answer, across all its runs.
+         * @description The owner's inbox (Run UI design §5): every approval request of the
+         *     signed-in account's runs that is still pending, oldest first
+         *     (asked_at, then id), each with its run's id and task. Pending means
+         *     no outcome yet, before its expires_at on the control plane's
+         *     clock, and of an execution that has not ended: exactly the requests
+         *     POST /api/v1/approvals/{id} can still answer. Another account's are
+         *     never listed.
+         *
+         *     Capped at the oldest 200; has_more is true when there are more.
+         *     Answering one, its expiry, or its run ending removes it, so poll to
+         *     follow (the dashboard does every 5 seconds while it is visible). A
+         *     request a person has answered stays here until its worker applies
+         *     the answer (the worker's answer is the record).
+         *
+         *     state is required and pending is its only value; any other, or
+         *     none, answers 400 bad_request.
+         */
+        get: operations["listPendingApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/approvals/{id}": {
         parameters: {
             query?: never;
@@ -1915,6 +1950,18 @@ export interface components {
             decided_by: components["schemas"]["ApprovalDecider"] | null;
             /** Format: date-time */
             decided_at: string | null;
+        };
+        /** @description A pending ApprovalRequest (outcome, decided_by and decided_at null) with the run it belongs to. */
+        PendingApproval: components["schemas"]["ApprovalRequest"] & {
+            /** @description arun_… */
+            run_id: string;
+            /** @description The run's task, as the owner wrote it. */
+            run_task: string;
+        };
+        PendingApprovalList: {
+            approvals: components["schemas"]["PendingApproval"][];
+            /** @description true when more than 200 are pending: these are the oldest 200. */
+            has_more: boolean;
         };
         ApprovalDecider: {
             /** @enum {string} */
@@ -4010,6 +4057,38 @@ export interface operations {
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["ForbiddenOrigin"];
             404: components["responses"]["RunNotFound"];
+        };
+    };
+    listPendingApprovals: {
+        parameters: {
+            query: {
+                state: "pending";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The pending requests, oldest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PendingApprovalList"];
+                };
+            };
+            /** @description state is missing or not pending, or the query string cannot be parsed (code bad_request) */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
         };
     };
     decideApproval: {
