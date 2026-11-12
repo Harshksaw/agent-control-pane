@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-10, #189 and #190 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-12, #191 and #192 merged; #193–#195 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,19 +9,21 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `ce78d19`
-  (deployed 9 Nov 19:50Z; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `e0fd23e`
+  (deployed 12 Nov 06:59Z; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
-  five are green on `ce78d19`.
+  five are green on `e0fd23e`.
 - **Merged 10 Nov:** #189 (Vector starts on this host; Postgres statistics
   from the control plane, D-079; deployed `2ecdde8`), #190 (Run UI design,
   D-080, D-081).
-- **Open PRs, all green, waiting for the owner:** #191 (pending-approvals
-  route, `ro-worker runs`), #192 (runs list and New run, B2), #193 (review
-  page, B3), #194 (traffic log reads no header, D-082).
+- **Merged 12 Nov:** #191 (pending-approvals route, `ro-worker runs`),
+  #192 (runs list and New run, B2). Deployed `e0fd23e`.
+- **Open PRs, all green, waiting for the owner:** #193 (review page, B3;
+  until it merges a run's link from `/runs` has no page), #194 (traffic
+  log reads no header, D-082), #195 (approvals inbox, B4).
 - **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
   Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
   Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
@@ -49,9 +51,8 @@ goes in the log, reasons in `DECISIONS.md`.
     run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
     Claude Code and Codex only; OpenCode has no ACP adapter.
 - **Not built:**
-  - **The Run UI.** The web app calls none of the runs or approvals
-    endpoints, so the dashboard can't start a run, answer an approval or
-    show a diff. This is the product's core screen (`docs/product.md`).
+  - **The rest of the Run UI.** `/runs` and New run are live; the review
+    page (#193) and the approvals inbox (#195) are open.
   - Tags and notes UI (dashboard spec §13 N3; the API exists).
   - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
   - Email verification and password reset (before sign-up is advertised).
@@ -73,8 +74,8 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI** (design approved and merged, #190): #191, #192, #193 open;
-   then B4, the approvals inbox, on #191's route; then small contract
+4. **Run UI** (design approved and merged, #190): #191, #192 merged;
+   #193 (B3) and #195 (B4) open; then small contract
    follow-ups (approval counts on the runs list, the isolation label on
    `WorkerRuns`, the worker name and binary sizes on a run) and one shared
    outcome mapping for the list and the review page.
@@ -85,7 +86,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1). Merge #191–#194. Re-run the Better Stack installer (above).
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Merge #193–#195. Re-run the Better Stack installer (above).
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
