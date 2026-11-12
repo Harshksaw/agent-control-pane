@@ -11,6 +11,7 @@
 //	ro-worker mcp --state-dir <dir>                    the Home agent's tools, over stdio (D-046)
 //	sudo ro-worker setup-run-user [--worker-user NAME]  the user supervised agents run as (D-049)
 //	ro-worker sign-in claude-code [--remove] [--state-dir DIR]  store a `claude setup-token` token for supervised runs (D-077)
+//	ro-worker runs on|off|status [--env-file FILE]     turn supervised runs on or off here, or say what they need (D-080)
 //	ro-worker ui check|choose|confirm ...              install.sh's menus (ui.go)
 //
 // mcp is the MCP server the Home agent starts (D-046): the worker's Home
@@ -28,6 +29,13 @@
 // deletes it from the worker; it does not revoke it. It must run as the
 // worker's user: it refuses a state directory that does not hold the
 // worker's credential.json or is not that user's own.
+//
+// runs on and runs off set RO_MANAGED_RUNS in the worker's env file
+// (install.sh's worker.env, or --env-file), changing that line only, and
+// restart the worker's user service so it reads it; status says whether
+// the file turns runs on, whether the run user is ready, and which
+// sign-in each agent would use. None of them prints the file's other
+// lines or a token (D-080, runs.go).
 //
 // join without --code prints a link to approve this machine in the browser
 // and waits for it (D-029). With --code it exchanges a code from the
@@ -111,8 +119,10 @@ func run(args []string) error {
 			return setupRunUser(args[1:], os.Stdout)
 		case "sign-in":
 			return signIn(args[1:], os.Stdin, os.Stderr)
+		case "runs":
+			return runsCmd(args[1:], os.Stdout)
 		}
-		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|mcp|setup-run-user|sign-in|ui]", args[0])
+		return fmt.Errorf("unknown command %q; usage: ro-worker [join|version|rollback|mcp|setup-run-user|sign-in|runs|ui]", args[0])
 	}
 	// Before the secret is read: no agent of this user may read it from
 	// the worker's environment or memory.

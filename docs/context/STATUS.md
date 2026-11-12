@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-10, #189 and #190 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-12, #191 and #192 merged; #193–#195 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,21 +9,31 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `ce78d19`
-  (deployed 9 Nov 19:50Z; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `e0fd23e`
+  (deployed 12 Nov 06:59Z; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
-  five are green on `ce78d19`.
-- **Open PRs:** #189 (Better Stack: Vector starts on this host; Postgres
-  statistics from the control plane, D-079) and #190 (Run UI design, D-080,
-  D-081), both waiting for the owner. #184–#188 merged 9 Nov.
-- **Monitoring:** Vector 0.61 installed on the VPS 10 Nov (Datadog's apt
-  repository, keys checked by fingerprint) and running; host and control
-  plane metrics reach `ro-metrics`. Traffic and app-log sources, the
-  Postgres charts and the app-log error alert are checked after #189 merges
-  and `install.sh` is re-run from `main`.
+  five are green on `e0fd23e`.
+- **Merged 10 Nov:** #189 (Vector starts on this host; Postgres statistics
+  from the control plane, D-079; deployed `2ecdde8`), #190 (Run UI design,
+  D-080, D-081).
+- **Merged 12 Nov:** #191 (pending-approvals route, `ro-worker runs`),
+  #192 (runs list and New run, B2). Deployed `e0fd23e`.
+- **Open PRs, all green, waiting for the owner:** #193 (review page, B3;
+  until it merges a run's link from `/runs` has no page), #194 (traffic
+  log reads no header, D-082), #195 (approvals inbox, B4).
+- **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
+  Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
+  Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
+  `sudo bash infra/monitoring/betterstack/install.sh` from `main` (root;
+  drops `ro_monitor`, removes Vector's Postgres source), and again after
+  #194.
+- **CI bug:** a PR head pushed while its previous head is being checked is
+  marked superseded but never queued (#189's `17e6a20`, 10 Nov); run it by
+  hand with `sudo -u ro-ci /opt/ro-ci/bin/ro-ci run <sha> <pr>`. Fix in
+  `go/internal/ci`.
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -41,9 +51,8 @@ goes in the log, reasons in `DECISIONS.md`.
     run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
     Claude Code and Codex only; OpenCode has no ACP adapter.
 - **Not built:**
-  - **The Run UI.** The web app calls none of the runs or approvals
-    endpoints, so the dashboard can't start a run, answer an approval or
-    show a diff. This is the product's core screen (`docs/product.md`).
+  - **The rest of the Run UI.** `/runs` and New run are live; the review
+    page (#193) and the approvals inbox (#195) are open.
   - Tags and notes UI (dashboard spec §13 N3; the API exists).
   - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
   - Email verification and password reset (before sign-up is advertised).
@@ -65,10 +74,11 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI:** design in #190 (`2026-11-10-run-ui-design.md`), for the
-   owner's approval. Then four PRs: the pending-approvals route and
-   `ro-worker runs on|off|status`, the list and New run (B2), the review
-   page (B3), the approvals inbox (B4).
+4. **Run UI** (design approved and merged, #190): #191, #192 merged;
+   #193 (B3) and #195 (B4) open; then small contract
+   follow-ups (approval counts on the runs list, the isolation label on
+   `WorkerRuns`, the worker name and binary sizes on a run) and one shared
+   outcome mapping for the list and the review page.
 5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
    a signed first install, production Postgres in its own container.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
@@ -76,7 +86,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1). Review #189 and approve or change #190.
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Merge #193–#195. Re-run the Better Stack installer (above).
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).

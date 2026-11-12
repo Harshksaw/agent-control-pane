@@ -3,6 +3,7 @@ machine (D-070): nginx's traffic format and Vector's allowlists."""
 
 import json
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -185,11 +186,58 @@ class WhatLeaves(unittest.TestCase):
                 re.MULTILINE,
             )
         )
-        # install.sh makes the monitor role's URL itself (monitor-db.env).
-        self.assertEqual(placeholders - {"RO_MONITOR_DATABASE_URL"}, env_names)
+        self.assertEqual(placeholders, env_names)
         script = (HERE / "install.sh").read_text()
         for p in placeholders:
             self.assertIn(p, script)
+
+    def test_a_rendered_config_passes_the_installers_leftover_check(self):
+        # install.sh refuses a render that still holds a placeholder. Its
+        # check must not trip on vector.yaml's comments (it did on 10 Nov).
+        script = (HERE / "install.sh").read_text()
+        m = re.search(r"grep -nE '([^']+)' \"\$tmp\"", script)
+        self.assertIsNotNone(m, "install.sh's leftover check not found")
+        rendered = re.sub(r"@@[A-Z_]+@@", "value", (HERE / "vector.yaml").read_text())
+        found = subprocess.run(
+            ["grep", "-nE", m.group(1)], input=rendered, text=True, capture_output=True
+        )
+        self.assertEqual(found.returncode, 1, found.stdout)
+        unrendered = subprocess.run(
+            ["grep", "-nE", m.group(1)],
+            input=(HERE / "vector.yaml").read_text(),
+            text=True,
+            capture_output=True,
+        )
+        self.assertEqual(unrendered.returncode, 0)
+
+    @unittest.skipUnless(shutil.which("vector"), "Vector is not installed here")
+    def test_vector_accepts_the_rendered_config_as_the_installer_checks_it(self):
+        # Rendered with harmless values and validated with install.sh's own
+        # flags, under a name without a .yaml ending, as install.sh does.
+        script = (HERE / "install.sh").read_text()
+        m = re.search(r"vector validate ([^\"]+)\"\$tmp\"", script)
+        self.assertIsNotNone(m, "install.sh's vector validate not found")
+        rendered = re.sub(
+            r"@@([A-Z_]+)@@",
+            lambda v: "in.example.com" if v.group(1).endswith("_HOST") else "token",
+            (HERE / "vector.yaml").read_text(),
+        )
+        with tempfile.TemporaryDirectory() as d:
+            conf = Path(d) / ".vector.yaml.AbC123"
+            conf.write_text(rendered)
+            out = subprocess.run(
+                ["vector", "validate", *m.group(1).split(), str(conf)],
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+
+    def test_the_journal_source_starts_on_this_hosts_systemd(self):
+        # Vector refuses current_boot_only: false on systemd 250-257 (Ubuntu
+        # 24.04 has 255), and the unit then never starts (10 Nov).
+        vec = (HERE / "vector.yaml").read_text()
+        self.assertNotRegex(vec, r"(?m)^\s*current_boot_only:\s*false")
+        self.assertRegex(vec, r"(?m)^\s*since_now:\s*true")
 
     def test_the_app_allowlist_matches_the_error_reports(self):
         go = (REPO / "go/internal/platform/observability/observability.go").read_text()
@@ -212,21 +260,19 @@ class WhatLeaves(unittest.TestCase):
         vec_keys = set(re.findall(r'"(\w+)"', keep))
         self.assertEqual(go_keys, vec_keys)
 
-    def test_the_monitor_role_can_read_statistics_and_nothing_else(self):
+    def test_vector_no_longer_logs_in_to_postgres(self):
+        # D-079: the control plane reports Postgres's statistics; Vector has
+        # no database login, and install.sh only drops the old role.
+        vec = (HERE / "vector.yaml").read_text()
+        self.assertNotIn("postgresql_metrics", vec)
         script = (HERE / "install.sh").read_text()
-        sql = script[script.index("ensure_monitor_role() {") :]
-        sql = sql[: sql.index("\n}\n")]
-        self.assertIn("GRANT pg_monitor TO ro_monitor;", sql)
-        self.assertIn("default_transaction_read_only = on", sql)
-        self.assertNotIn("GRANT SELECT", sql)
-        self.assertNotIn("SUPERUSER PASSWORD", sql.replace("NOSUPERUSER", ""))
-        # The password goes on psql's stdin, never on a command line.
-        self.assertIn("<<SQL", sql)
+        self.assertNotIn("CREATE ROLE", script)
+        self.assertNotIn("GRANT", script)
 
     def test_metrics_are_scraped_from_loopback(self):
         vec = (HERE / "vector.yaml").read_text()
         self.assertIn('endpoints: ["http://127.0.0.1:9180/metrics"]', vec)
-        self.assertIn("inputs: [host, control_plane, postgres]", vec)
+        self.assertIn("inputs: [host, control_plane]", vec)
         self.assertIn("metrics_addr=127.0.0.1:9180", (HERE / "install.sh").read_text())
 
     def test_the_backup_dropin_cannot_fail_the_backup(self):

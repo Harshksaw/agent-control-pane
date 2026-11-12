@@ -28,6 +28,7 @@ import (
 //	GET  /api/v1/runs/{id}/events      its timeline, paged
 //	GET  /api/v1/runs/{id}/diff        its diff, from its worker (A10)
 //	POST /api/v1/runs/{id}/cancel      ask for it to stop (idempotent)
+//	GET  /api/v1/approvals?state=pending  the account's pending approvals, across runs
 //	POST /api/v1/approvals/{id}        a person's allow or deny
 //
 // Answers are never cached: a run changes until it ends.
@@ -595,6 +596,44 @@ func (e *Endpoints) Decide(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusAccepted, decidedJSON{ApprovalID: id, Decision: body.Decision, Delivered: sent})
+}
+
+// pendingApprovalJSON is PendingApproval in the OpenAPI document: an
+// ApprovalRequest with its run's id and task.
+type pendingApprovalJSON struct {
+	approvalJSON
+	RunID   string `json:"run_id"`
+	RunTask string `json:"run_task"`
+}
+
+type pendingApprovalsJSON struct {
+	Approvals []pendingApprovalJSON `json:"approvals"`
+	HasMore   bool                  `json:"has_more"`
+}
+
+// PendingApprovals serves GET /api/v1/approvals?state=pending: the
+// account's requests still waiting for an answer, across its runs, oldest
+// first, at most MaxPendingApprovals. state is required, and pending is
+// its only value.
+func (e *Endpoints) PendingApprovals(w http.ResponseWriter, r *http.Request) {
+	q, ok := query(w, r)
+	if !ok {
+		return
+	}
+	if q.Get("state") != "pending" {
+		problem(w, http.StatusBadRequest, "bad_request", "state must be pending")
+		return
+	}
+	list, more, err := e.svc.PendingApprovals(r.Context(), accountID(r))
+	if err != nil {
+		e.fail(w, "list pending approvals", "", err)
+		return
+	}
+	out := pendingApprovalsJSON{Approvals: make([]pendingApprovalJSON, len(list)), HasMore: more}
+	for i, p := range list {
+		out.Approvals[i] = pendingApprovalJSON{approvalJSON: toApprovalJSON(p.Request), RunID: p.RunID, RunTask: p.RunTask}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 const noRun = "no run with that id"

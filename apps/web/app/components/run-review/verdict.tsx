@@ -1,72 +1,12 @@
 "use client";
 
 import type { Run } from "@ro/api-client";
-import {
-  ArrowRight,
-  Ban,
-  CircleCheck,
-  CircleX,
-  Clock,
-  Hourglass,
-  LoaderCircle,
-  Timer,
-  TriangleAlert,
-  Unplug,
-  cn,
-  type LucideIcon,
-} from "@ro/ui";
+import { ArrowRight, TriangleAlert } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
-import {
-  formatDuration,
-  repoName,
-  runDurationMs,
-  stopReasonText,
-  type VerdictKey,
-  type VerdictTone,
-  verdictOf,
-} from "@/lib/run-review";
+import { formatDuration, repoName, runDurationMs, stopReasonText } from "@/lib/run-review";
 
-const ICON: Record<VerdictKey, LucideIcon> = {
-  queued: Clock,
-  running: LoaderCircle,
-  stopping: Hourglass,
-  succeeded: CircleCheck,
-  failed: CircleX,
-  cancelled: Ban,
-  limit_reached: Timer,
-  lost: Unplug,
-};
-
-const TONE: Record<VerdictTone, string> = {
-  ok: "text-emerald-700 dark:text-emerald-400",
-  bad: "text-red-700 dark:text-red-400",
-  warn: "text-amber-700 dark:text-amber-400",
-  lost: "text-zinc-700 dark:text-zinc-300",
-  active: "text-blue-700 dark:text-blue-400",
-};
-
-/** The outcome as an icon and a word: never colour alone. */
-export function OutcomeMark({
-  run,
-  className,
-}: {
-  run: Pick<Run, "state" | "outcome">;
-  className?: string;
-}) {
-  const v = verdictOf(run);
-  const Icon = ICON[v.key];
-  return (
-    <span
-      data-testid="run-outcome"
-      data-outcome={v.key}
-      className={cn("inline-flex items-center gap-1.5 font-semibold", TONE[v.tone], className)}
-    >
-      <Icon aria-hidden className={cn("size-5 shrink-0", v.key === "running" && "animate-spin")} />
-      {v.word}
-    </span>
-  );
-}
+import { RunOutcome } from "../runs/run-outcome";
 
 /** §4.1: outcome, why it stopped, then agent, worker, repo@base → branch, and the time it took. */
 export function VerdictLine({
@@ -83,7 +23,7 @@ export function VerdictLine({
   return (
     <div data-testid="run-verdict" aria-live={active ? "polite" : undefined}>
       <h1 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-lg">
-        <OutcomeMark run={run} />
+        <RunOutcome run={run} size="lg" />
         <span
           data-testid="run-stop-reason"
           className="text-base font-medium text-zinc-800 dark:text-zinc-200"

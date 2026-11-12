@@ -21,7 +21,6 @@ import {
   timelineItems,
   tokensText,
   tooLateIds,
-  verdictOf,
   wallClock,
   withGitHeaders,
 } from "./run-review";
@@ -86,22 +85,6 @@ const ev = (
   gap: null,
   data,
   ...over,
-});
-
-describe("verdictOf", () => {
-  it("names every outcome with a word", () => {
-    expect(verdictOf(run()).word).toBe("Succeeded");
-    expect(verdictOf(run({ outcome: "failed" })).word).toBe("Failed");
-    expect(verdictOf(run({ outcome: "cancelled" })).word).toBe("Cancelled");
-    expect(verdictOf(run({ outcome: "limit_reached" })).word).toBe("Limit reached");
-    expect(verdictOf(run({ outcome: "lost" })).word).toBe("Lost");
-  });
-
-  it("names the state while the run goes on", () => {
-    expect(verdictOf(run({ state: "queued", outcome: null })).word).toBe("Queued");
-    expect(verdictOf(run({ state: "running", outcome: null })).key).toBe("running");
-    expect(verdictOf(run({ state: "stopping", outcome: null })).tone).toBe("active");
-  });
 });
 
 describe("stopReasonText", () => {

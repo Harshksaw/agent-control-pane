@@ -438,12 +438,19 @@ Milestones, in order of payoff:
   setup token. This is a *developer* path: it needs the repo's toolchains.
   Fear: (adoption). Verify: a fresh clone through `task dev` reaches a
   joined worker without manual steps.
-- [ ] **B2 (UI; Claude Code under D-037). Runs list and New run form.** Contract: A9.
+- [x] **B2 (UI; Claude Code under D-037). Runs list and New run form.** Contract: A9.
+  Built to the Run UI design (§1–§3): `/runs`, `/runs/new`, the header's Runs link
+  and the worker's Supervised runs state; `apps/web/tests/test_runs_list_ui.py`.
 - [x] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
   reason, termination, wall clock, usage, approvals, timeline, diff
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.
 - [ ] **B4 (UI; Claude Code under D-037). Approvals inbox** with allow and deny. Contract: A9.
+  - Done (Run UI 1/4): the backend route A9 left out,
+    `GET /api/v1/approvals?state=pending` (`listPendingApprovals`): the
+    account's pending requests across its runs, oldest first, each with its
+    run's id and task, at most 200 (`has_more`); `@ro/api-client` has
+    `listPendingApprovals`. The inbox itself is still to build.
 - [ ] **B5. Quickstart docs:** README opens with the pain, then the
   ten-minute path to a supervised run. Includes "What this does not protect
   you from" (failure model), the supported platforms, and enabling

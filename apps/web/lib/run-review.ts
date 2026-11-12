@@ -14,6 +14,7 @@ import type {
   StopReason,
 } from "@ro/api-client";
 
+import { outcomeWord } from "./run-outcome";
 import { formatTokens } from "./usage";
 
 /** While a run is active the page asks again this often (§4). */
@@ -22,49 +23,6 @@ export const ACTIVE_POLL_MS = 2000;
 export const TIMELINE_FOLD = 50;
 /** Diff files shown before "Show all" (§4.3). */
 export const DIFF_FILE_FOLD = 20;
-
-export type VerdictKey = "queued" | "running" | "stopping" | RunOutcome;
-export type VerdictTone = "ok" | "bad" | "warn" | "lost" | "active";
-
-export interface Verdict {
-  key: VerdictKey;
-  word: string;
-  tone: VerdictTone;
-}
-
-const OUTCOME_WORD: Record<RunOutcome, string> = {
-  succeeded: "Succeeded",
-  failed: "Failed",
-  cancelled: "Cancelled",
-  limit_reached: "Limit reached",
-  lost: "Lost",
-};
-
-const OUTCOME_TONE: Record<RunOutcome, VerdictTone> = {
-  succeeded: "ok",
-  failed: "bad",
-  cancelled: "warn",
-  limit_reached: "warn",
-  lost: "lost",
-};
-
-export function isActive(run: Pick<Run, "state">): boolean {
-  return run.state !== "ended";
-}
-
-/** The outcome word, or the state's while the run goes on. */
-export function verdictOf(run: Pick<Run, "state" | "outcome">): Verdict {
-  if (run.state === "ended" && run.outcome) {
-    return { key: run.outcome, word: OUTCOME_WORD[run.outcome], tone: OUTCOME_TONE[run.outcome] };
-  }
-  if (run.state === "ended") return { key: "lost", word: "Ended", tone: "lost" };
-  const word = { queued: "Queued", running: "Running", stopping: "Stopping" }[run.state];
-  return { key: run.state, word, tone: "active" };
-}
-
-export function outcomeWord(outcome: string | null | undefined): string {
-  return outcome && outcome in OUTCOME_WORD ? OUTCOME_WORD[outcome as RunOutcome] : "Ended";
-}
 
 /** "30-minute", "1-hour", "90-second": a limit, as an adjective. */
 export function formatLimit(seconds: number): string {

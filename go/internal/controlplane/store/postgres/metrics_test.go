@@ -51,4 +51,32 @@ ro_workers{os="linux",version="0.1.0"} 1
 	if n, err := testutil.GatherAndCount(reg, "ro_db_pool_max_connections"); err != nil || n != 1 {
 		t.Fatalf("pool metrics missing: %d, %v", n, err)
 	}
+
+	// The database's own statistics (D-079), read with the store's own role.
+	if err := testutil.GatherAndCompare(reg, strings.NewReader(`
+# HELP ro_pg_stats_up 1 when the database's statistics could be read at this scrape.
+# TYPE ro_pg_stats_up gauge
+ro_pg_stats_up 1
+`), "ro_pg_stats_up"); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"ro_pg_connections", "ro_pg_xact_commit_total", "ro_pg_xact_rollback_total",
+		"ro_pg_deadlocks_total", "ro_pg_blocks_hit_total", "ro_pg_blocks_read_total",
+		"ro_pg_database_size_bytes", "ro_pg_locks_waiting"} {
+		if n, err := testutil.GatherAndCount(reg, name); err != nil || n != 1 {
+			t.Errorf("%s: %d series, %v; want 1", name, n, err)
+		}
+	}
+	mfs, err := reg.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mf := range mfs {
+		switch mf.GetName() {
+		case "ro_pg_connections", "ro_pg_database_size_bytes", "ro_pg_xact_commit_total":
+			if v := mf.GetMetric()[0]; v.GetGauge().GetValue()+v.GetCounter().GetValue() <= 0 {
+				t.Errorf("%s = 0; this test's own connection and commits should show", mf.GetName())
+			}
+		}
+	}
 }

@@ -9,6 +9,7 @@ import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status"
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
 import { UsageDetails } from "../usage";
+import { SupervisedRunsSection } from "./supervised-runs-section";
 import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
 
@@ -172,6 +173,18 @@ export function DetailsTab({
           </div>
         </dl>
       </CollapsibleSection>
+
+      {/* Supervised runs (Run UI §1, D-080): absent from a control plane that does not serve them. */}
+      {worker.supervised_runs !== undefined && (
+        <CollapsibleSection
+          data-testid="details-supervised-runs"
+          title={<span className={panelTitle}>Supervised Runs</span>}
+          className={panel}
+          bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
+        >
+          <SupervisedRunsSection worker={worker} />
+        </CollapsibleSection>
+      )}
 
       {/* Versions, the update controls (D-056), restart and end all (D-057), on every screen size. */}
       {worker.update !== undefined && (

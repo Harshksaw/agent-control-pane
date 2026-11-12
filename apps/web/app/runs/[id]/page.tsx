@@ -16,10 +16,10 @@ import {
 
 import { api } from "@/lib/api";
 import { type Account, getMe } from "@/lib/auth";
+import { isActiveRun } from "@/lib/run-outcome";
 import {
   ACTIVE_POLL_MS,
   POLICY_WORD,
-  isActive,
   reportedCost,
   timelineItems,
   tokenLimitText,
@@ -131,7 +131,7 @@ function RunReview({ runId }: { runId: string }) {
   const readOnce = useCallback(async () => {
     try {
       const r = await api.getRun(runId);
-      active.current = isActive(r);
+      active.current = isActiveRun(r);
       loadedOnce.current = true;
       setRun(r);
       setNotFound(false);
@@ -198,7 +198,7 @@ function RunReview({ runId }: { runId: string }) {
   }, [account, refresh]);
 
   const waiting = run?.approvals?.some((a) => a.outcome === null) ?? false;
-  const ticking = run !== null && (isActive(run) || waiting);
+  const ticking = run !== null && (isActiveRun(run) || waiting);
   useEffect(() => {
     if (!ticking) return;
     const t = setInterval(() => setNowMs(Date.now()), 1000);
