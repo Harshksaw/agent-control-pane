@@ -23,12 +23,13 @@ Then read the documents for the area you're touching:
 
 ## Who does what
 
-Decided by the owner (D-017). **Claude Code:** design, specs and plans, core
-logic and backend: control plane, worker, gateway, CLI, protocol, data,
-auth, and the API contract (OpenAPI, `@ro/api-client`). **Gemini or Codex:**
-UI in `apps/web` and `packages/ui`, meaning pages, components, styling and UI tests,
-built against that contract. If your work needs a change on the other side,
-write it up as a task in the plan or `STATUS.md` instead of doing it.
+Decided by the owner (D-017, amended by D-081 on 10 Nov). **Claude Code:**
+design, specs and plans, core logic and backend (control plane, worker,
+gateway, CLI, protocol, data, auth, the API contract: OpenAPI,
+`@ro/api-client`), and, until the owner hands it back, UI in `apps/web` and
+`packages/ui` too. **Gemini or Codex:** UI work only when the owner assigns
+it; then build against the contract, and write a needed backend change up
+as a task in the plan or `STATUS.md` instead of doing it.
 
 ## Keep the shared context current
 

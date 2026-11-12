@@ -44,6 +44,7 @@ var runTests = map[string]func(*testing.T, store.Store){
 	"ApprovalRequestsClosedAsCancelled":  testApprovalsClosed,
 	"ApprovalWritesInsideAnEventsTx":     testApprovalWritesInEventTx,
 	"ExecutionAndApprovalReadsByAccount": testRunReadsScoped,
+	"PendingApprovalsAcrossRuns":         testPendingApprovals,
 	"UnendedExecutionsOfAWorker":         testUnendedExecutions,
 	"ExecutionLockOrdersItsEvents":       testExecutionLockOrdersItsEvents,
 }
@@ -1138,6 +1139,118 @@ func testRunReadsScoped(t *testing.T, s store.Store) {
 	if got, err := s.GetExecutionUnscoped(ctx, other.exec.ID); err != nil || got.ID != other.exec.ID {
 		t.Errorf("unscoped get = %+v, %v", got, err)
 	}
+}
+
+// anotherRun is a second run of f's account on f's worker, with task, its
+// execution accepted and running.
+func anotherRun(t *testing.T, s store.Store, f runFixture, task string) runFixture {
+	t.Helper()
+	run, err := execution.NewAgentRun(execution.RunSpec{
+		AccountID: f.account.ID, WorkerID: f.worker, AgentType: "claude-code",
+		Workspace: execution.Workspace{RepoPath: "/srv/repo", BaseRef: "main"}, Task: task,
+		Limits: execution.Limits{WallClock: 30 * time.Minute, Policy: approval.PolicyAsk},
+	}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := f
+	g.run = run
+	if g.exec, err = execution.NewExecution(run, 1, t0); err != nil {
+		t.Fatal(err)
+	}
+	g.exec.Isolation = execution.IsolationRunUser
+	tx(t, s, func(tx store.Tx) error {
+		if err := tx.InsertAgentRun(context.Background(), g.run); err != nil {
+			return err
+		}
+		return tx.InsertExecution(context.Background(), g.exec)
+	})
+	acceptAndRun(t, s, g)
+	return g
+}
+
+// The owner's inbox lists, across all the account's runs, the requests
+// that still wait for an answer: not answered, not expired, and of an
+// execution that has not ended. Oldest first, ties by id, capped; another
+// account's are never listed, and an empty account sees none.
+func testPendingApprovals(t *testing.T, s store.Store) {
+	ctx := context.Background()
+	f := newRunFixture(t, s)
+	other := newRunFixture(t, s)
+	acceptAndRun(t, s, f)
+	acceptAndRun(t, s, other)
+	second := anotherRun(t, s, f, "update the changelog")
+	ended := anotherRun(t, s, f, "an ended run")
+
+	insert := func(g runFixture, r approval.Request) approval.Request {
+		t.Helper()
+		if err := insertApproval(s, g.rep(accepting), r); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.GetApprovalRequest(ctx, r.ID, g.account.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	oldest := insert(f, newApproval(t, f, t0))
+	answered := insert(f, newApproval(t, f, t0.Add(time.Minute)))
+	if _, err := decideApproval(s, f.rep(accepting), answered.ID, approval.OutcomeDenied, approval.ByPolicy()); err != nil {
+		t.Fatal(err)
+	}
+	expiring, err := approval.NewRequest(ids.New(ids.ApprovalRequest), f.exec.ID,
+		approval.ToolCall{Title: "curl example.com", Kind: approval.KindFetch}, t0.Add(2*time.Minute), t0.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	expiring = insert(f, expiring)
+	onSecond := insert(second, newApproval(t, second, t0.Add(3*time.Minute)))
+	// Asked at the same time: by id.
+	tieA := insert(second, newApproval(t, second, t0.Add(4*time.Minute)))
+	tieB := insert(f, newApproval(t, f, t0.Add(4*time.Minute)))
+	if tieB.ID < tieA.ID {
+		tieA, tieB = tieB, tieA
+	}
+	insert(ended, newApproval(t, ended, t0.Add(time.Minute)))
+	mustReport(t, s, ended.exec.ID, ended.rep(accepting), execution.EndReport{
+		Outcome: execution.OutcomeSucceeded, StopReason: execution.StopCompleted, Termination: execution.TerminationVerified})
+	elsewhere := insert(other, newApproval(t, other, t0))
+
+	runOf := map[string]execution.AgentRun{f.exec.ID: f.run, second.exec.ID: second.run, other.exec.ID: other.run}
+	check := func(name string, got []store.PendingApproval, err error, want ...approval.Request) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(got) != len(want) {
+			t.Fatalf("%s: %d requests %+v, want %d", name, len(got), got, len(want))
+		}
+		for i, w := range want {
+			run := runOf[w.ExecutionID]
+			if g := got[i]; !reflect.DeepEqual(g.Request, w) || g.RunID != run.ID || g.RunTask != run.Task {
+				t.Errorf("%s: [%d] = %+v, want %+v of run %s (%q)", name, i, g, w, run.ID, run.Task)
+			}
+		}
+	}
+
+	now := t0.Add(10 * time.Minute)
+	got, err := s.ListPendingApprovalRequests(ctx, f.account.ID, now, 200)
+	check("the account's", got, err, oldest, onSecond, tieA, tieB)
+	got, err = s.ListPendingApprovalRequests(ctx, f.account.ID, now, 2)
+	check("capped at 2", got, err, oldest, onSecond)
+	got, err = s.ListPendingApprovalRequests(ctx, f.account.ID, now, 0)
+	check("limit 0", got, err)
+	got, err = s.ListPendingApprovalRequests(ctx, f.account.ID, expiring.ExpiresAt.Add(-time.Second), 200)
+	check("before an expiry", got, err, oldest, expiring, onSecond, tieA, tieB)
+	// Expired at its expires_at: a decision then is refused too.
+	got, err = s.ListPendingApprovalRequests(ctx, f.account.ID, oldest.ExpiresAt, 200)
+	check("at the oldest's expiry", got, err, onSecond, tieA, tieB)
+	got, err = s.ListPendingApprovalRequests(ctx, other.account.ID, now, 200)
+	check("another account's", got, err, elsewhere)
+	got, err = s.ListPendingApprovalRequests(ctx, "", now, 200)
+	check("no account", got, err)
+	got, err = s.ListPendingApprovalRequests(ctx, ids.New(ids.Account), now, 200)
+	check("an unknown account", got, err)
 }
 
 // A worker with an execution that has not ended cannot be removed (D-060).

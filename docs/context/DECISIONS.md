@@ -2206,3 +2206,57 @@ its columns are the owner's view of it.
 **Rules out:** browser-only storage for these (the owner chose every
 device); a preferences table; moving other devices' open pages live.
 
+
+## D-079 · 2026-11-10 · Postgres's statistics come from the control plane, not Vector (amends D-070)
+
+- **The control plane reports the database's own statistics** on its
+  loopback `/metrics`, read at scrape time with its own connection:
+  `ro_pg_connections`, `ro_pg_xact_commit_total`, `ro_pg_xact_rollback_total`,
+  `ro_pg_deadlocks_total`, `ro_pg_blocks_hit_total`, `ro_pg_blocks_read_total`,
+  `ro_pg_database_size_bytes`, `ro_pg_locks_waiting`, and `ro_pg_stats_up`.
+  Only `current_database()`'s row; no table is read.
+- **Vector no longer logs in to Postgres.** Its `postgresql_metrics` source
+  and the `ro_monitor` role are gone; `install.sh` drops the role where an
+  earlier install made it.
+
+**Why:** Vector 0.61's `postgresql_metrics` queries
+`pg_stat_bgwriter.checkpoints_timed`, which Postgres 17 moved, so every
+scrape failed and the Server dashboard's Postgres charts stayed empty. The
+control plane already holds a connection, and the hard rule says it is the
+only component that talks to Postgres; D-070's exception for Vector is no
+longer needed. One login fewer.
+
+**Rules out:** a separate Postgres exporter; waiting for Vector to support
+Postgres 17.
+
+## D-080 · 2026-11-10 · Supervised runs: on per worker first (amends D-062)
+
+The owner chose, on 10 Nov, to turn supervised runs on worker by worker
+rather than by default, now that A0, A0b and A7 are done.
+
+- **The default stays off.** A worker offers supervised runs only once its
+  owner turns them on there; D-062's rule that the worker decides what it
+  offers stands.
+- **The switch is on the worker:** `ro-worker runs on|off|status` writes
+  `RO_MANAGED_RUNS` to the worker's env file and restarts it; `status` says
+  what is missing (run user, sign-in). The dashboard shows each worker's
+  state and, when off, the command (Run UI design §6).
+- Making it the default is a later decision, after runs have been used on
+  a few workers.
+
+**Why:** a worker turned on without a run user or a provider sign-in can
+only fail its runs; turning it on where the owner has signed in keeps the
+first runs real.
+**Rules out:** flipping the default now; a control-plane switch.
+
+## D-081 · 2026-11-10 · Claude Code builds UI, the Run UI included
+
+The owner chose, on 10 Nov, Claude Code to build the Run UI. This settles
+the conflict between D-017 (UI is Gemini's or Codex's), D-037 (suspended
+it), D-065 ("D-017 stands generally") and D-076/D-078 (Claude Code built
+UI): **Claude Code builds UI in `apps/web` and `packages/ui` until the owner
+hands it back.** `AGENTS.md`'s "Who does what" says so.
+
+**Why:** one builder for the contract and the screens that use it; the
+owner has had Claude Code build each recent UI.
+**Rules out:** splitting the Run UI between agents.

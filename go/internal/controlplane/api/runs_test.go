@@ -690,6 +690,94 @@ func TestDecideAnApproval(t *testing.T) {
 	}
 }
 
+// pendingJSON is PendingApprovalList as the tests read it.
+type pendingJSON struct {
+	Approvals []struct {
+		ID          string    `json:"id"`
+		ExecutionID string    `json:"execution_id"`
+		Title       string    `json:"title"`
+		Kind        string    `json:"kind"`
+		Paths       []string  `json:"paths"`
+		AskedAt     time.Time `json:"asked_at"`
+		ExpiresAt   time.Time `json:"expires_at"`
+		Outcome     *string   `json:"outcome"`
+		DecidedBy   *struct{} `json:"decided_by"`
+		RunID       string    `json:"run_id"`
+		RunTask     string    `json:"run_task"`
+	} `json:"approvals"`
+	HasMore *bool `json:"has_more"`
+}
+
+// The owner's inbox: every request still waiting for an answer, across
+// the account's runs, oldest first, each with its run's id and task. An
+// answered request, and one of a run that ended, leave it; another
+// account sees none of them.
+func TestPendingApprovals(t *testing.T) {
+	r := newRunsEnv(t)
+	b, _ := r.addAccount(t, "second@example.com")
+	const path = "/api/v1/approvals?state=pending"
+	var got pendingJSON
+	if code := r.call(r.token, "GET", path, nil, &got); code != 200 || got.Approvals == nil || len(got.Approvals) != 0 ||
+		got.HasMore == nil || *got.HasMore {
+		t.Fatalf("no runs: %d %+v, want 200 and an empty list", code, got)
+	}
+
+	first, second := r.create("fix it"), r.create("update the changelog")
+	asked := time.Now().Add(-time.Minute)
+	ask := func(run runJSON, seq uint64, title string, at time.Time) string {
+		id := ids.New(ids.ApprovalRequest)
+		r.report(r.worker, eventMsg(run.Execution.ID, seq, &executionv1.ApprovalAsked{ApprovalId: id, ExecutionId: run.Execution.ID,
+			ToolCall: toolEvent(title), AskedUnixMs: at.UnixMilli(), ExpiresAfterMs: 30 * 60 * 1000}))
+		return id
+	}
+	for _, run := range []runJSON{first, second} {
+		r.report(r.worker, acceptedMsg(run.Execution.ID), eventMsg(run.Execution.ID, 1, startedEvent()))
+	}
+	onSecond := ask(second, 2, "rm -rf build", asked)
+	onFirst := ask(first, 2, "go test ./...", asked.Add(time.Second))
+	answered := ask(first, 3, "curl example.com", asked.Add(2*time.Second))
+	r.report(r.worker, eventMsg(first.Execution.ID, 4, &executionv1.ApprovalAnswered{ApprovalId: answered,
+		Outcome: executionv1.ApprovalOutcome_APPROVAL_OUTCOME_DENIED, DecidedBy: r.ownerID}))
+	r.runConn.take(r.worker)
+
+	if code := r.call(r.token, "GET", path, nil, &got); code != 200 || len(got.Approvals) != 2 || got.HasMore == nil || *got.HasMore {
+		t.Fatalf("pending = %d %+v", code, got)
+	}
+	for i, want := range []struct {
+		id, title string
+		run       runJSON
+	}{{onSecond, "rm -rf build", second}, {onFirst, "go test ./...", first}} {
+		a := got.Approvals[i]
+		if a.ID != want.id || a.Title != want.title || a.ExecutionID != want.run.Execution.ID || a.RunID != want.run.ID ||
+			a.RunTask != want.run.Task || a.Outcome != nil || a.DecidedBy != nil || a.Paths == nil || !a.ExpiresAt.After(a.AskedAt) {
+			t.Errorf("[%d] = %+v, want %s on run %s (%q)", i, a, want.id, want.run.ID, want.run.Task)
+		}
+	}
+
+	// Another account's inbox is empty, not A's.
+	var other pendingJSON
+	if code := r.call(b, "GET", path, nil, &other); code != 200 || other.Approvals == nil || len(other.Approvals) != 0 {
+		t.Errorf("B's pending = %d %+v, want 200 and none", code, other)
+	}
+
+	// A run that ends closes its requests: they leave the inbox.
+	r.report(r.worker, endedMsg(second.Execution.ID, 2, executionv1.Outcome_OUTCOME_CANCELLED, executionv1.StopReason_STOP_REASON_CANCEL_REQUESTED))
+	if code := r.call(r.token, "GET", path, nil, &got); code != 200 || len(got.Approvals) != 1 || got.Approvals[0].ID != onFirst {
+		t.Errorf("after the second run ended = %d %+v, want only %s", code, got, onFirst)
+	}
+
+	for _, q := range []string{"", "?state=", "?state=answered", "?state=Pending", "?state=%zz"} {
+		var p problemJSON
+		if code := r.call(r.token, "GET", "/api/v1/approvals"+q, nil, &p); code != 400 || p.Code != "bad_request" {
+			t.Errorf("GET /api/v1/approvals%s = %d %+v, want 400 bad_request", q, code, p)
+		}
+	}
+	// Only GET is served; the rest of /api/v1/approvals stays reserved.
+	if code := r.call(r.token, "POST", path, nil, nil); code != http.StatusNotImplemented {
+		t.Errorf("POST %s = %d, want 501", path, code)
+	}
+}
+
 // Another account's run and approval request answer 404 on every route,
 // exactly like unknown ones, and nothing is recorded or sent for them.
 // Creating a run on another account's worker is a 404 whatever that
@@ -832,6 +920,7 @@ func TestRunsRoutesNeedASessionAndOrigin(t *testing.T) {
 		{"GET", "/api/v1/runs/" + run.ID},
 		{"GET", "/api/v1/runs/" + run.ID + "/events"},
 		{"POST", "/api/v1/runs/" + run.ID + "/cancel"},
+		{"GET", "/api/v1/approvals?state=pending"},
 		{"POST", "/api/v1/approvals/" + ids.New(ids.ApprovalRequest)},
 	}
 	for _, c := range routes {

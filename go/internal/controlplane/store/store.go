@@ -113,6 +113,12 @@ type Store interface {
 	// ListApprovalRequests returns the approval requests of one execution of
 	// accountID's runs, oldest first.
 	ListApprovalRequests(ctx context.Context, executionID, accountID string) ([]approval.Request, error)
+	// ListPendingApprovalRequests returns accountID's approval requests
+	// that still wait for an answer at now, across all its runs: no
+	// outcome, an expiry after now, and an execution that has not ended.
+	// Oldest first (asked_at, then id), at most limit (limit < 1 is none),
+	// each with its run's id and task.
+	ListPendingApprovalRequests(ctx context.Context, accountID string, now time.Time, limit int) ([]PendingApproval, error)
 	// ListExecutionEvents returns the ledger entries about one execution of
 	// accountID's runs, oldest first.
 	ListExecutionEvents(ctx context.Context, executionID, accountID string) ([]events.Event, error)

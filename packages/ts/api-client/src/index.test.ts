@@ -723,6 +723,45 @@ describe("supervised runs (A9)", () => {
     ]);
   });
 
+  it("lists the pending approvals across runs with a GET", async () => {
+    const list = {
+      approvals: [
+        {
+          id: "appr_a",
+          execution_id: "exec_a",
+          title: "rm -rf build",
+          kind: "delete",
+          paths: ["build"],
+          asked_at: "2026-11-10T09:00:00Z",
+          expires_at: "2026-11-10T09:30:00Z",
+          outcome: null,
+          decided_by: null,
+          decided_at: null,
+          run_id: "arun_a",
+          run_task: "fix it",
+        },
+      ],
+      has_more: false,
+    };
+    const { seen, client } = recording(200, list);
+    await expect(client.listPendingApprovals()).resolves.toEqual(list);
+    expect(seen).toEqual([
+      { url: "/api/v1/approvals?state=pending", method: "GET", body: undefined },
+    ]);
+  });
+
+  it("rejects a bad pending-approvals query with the problem's code", async () => {
+    const { client } = recording(
+      400,
+      { code: "bad_request", detail: "state must be pending" },
+      "application/problem+json",
+    );
+    await expect(client.listPendingApprovals()).rejects.toMatchObject({
+      status: 400,
+      problem: { code: "bad_request" },
+    });
+  });
+
   it("reads a run's diff as bytes and text, with its summary headers", async () => {
     const diff = "diff --git a/x b/x\n+caf\u00e9\n";
     const seen: { url: string; accept: string | null }[] = [];

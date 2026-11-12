@@ -446,6 +446,11 @@ Milestones, in order of payoff:
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.
 - [ ] **B4 (UI; Claude Code under D-037). Approvals inbox** with allow and deny. Contract: A9.
+  - Done (Run UI 1/4): the backend route A9 left out,
+    `GET /api/v1/approvals?state=pending` (`listPendingApprovals`): the
+    account's pending requests across its runs, oldest first, each with its
+    run's id and task, at most 200 (`has_more`); `@ro/api-client` has
+    `listPendingApprovals`. The inbox itself is still to build.
 - [ ] **B5. Quickstart docs:** README opens with the pain, then the
   ten-minute path to a supervised run. Includes "What this does not protect
   you from" (failure model), the supported platforms, and enabling

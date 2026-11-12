@@ -47,10 +47,9 @@ func signIn(args []string, stdin *os.File, out io.Writer) error {
 	})
 }
 
-// installStateDir is the worker's state directory as scripts/install.sh
-// writes it into worker.env on every OS:
-// ${XDG_CONFIG_HOME:-$HOME/.config}/remote-orchestrator/worker.
-func installStateDir() (string, bool) {
+// installDir is the folder scripts/install.sh keeps the worker's files in
+// on every OS: ${XDG_CONFIG_HOME:-$HOME/.config}/remote-orchestrator.
+func installDir() (string, bool) {
 	base := os.Getenv("XDG_CONFIG_HOME")
 	if base == "" {
 		home, err := os.UserHomeDir()
@@ -59,7 +58,21 @@ func installStateDir() (string, bool) {
 		}
 		base = filepath.Join(home, ".config")
 	}
-	return filepath.Join(base, "remote-orchestrator", "worker"), true
+	return filepath.Join(base, "remote-orchestrator"), true
+}
+
+// installStateDir is the worker's state directory as scripts/install.sh
+// writes it into worker.env: installDir's worker.
+func installStateDir() (string, bool) {
+	d, ok := installDir()
+	return filepath.Join(d, "worker"), ok
+}
+
+// installEnvFile is the env file scripts/install.sh writes and the worker's
+// service reads (its EnvironmentFile): installDir's worker.env.
+func installEnvFile() (string, bool) {
+	d, ok := installDir()
+	return filepath.Join(d, "worker.env"), ok
 }
 
 // signInWith is signIn with where the token comes from, whether that is
