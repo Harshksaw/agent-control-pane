@@ -15,6 +15,7 @@ import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
 import { SystemStatusPanel } from "../system-status";
 import { RunControlLockup } from "./run-control-icon";
+import { ApprovalsInbox } from "./runs/approvals-inbox";
 import { RunsNavLink } from "./runs/runs-nav-link";
 import { WorkerAvatar } from "./worker-avatar";
 
@@ -295,8 +296,9 @@ export function AppShell({
                 )}
               </div>
 
-              {/* Supervised runs (Run UI §1); the approvals badge (§5, B4) goes in its slot. */}
-              <RunsNavLink approvals={undefined} />
+              {/* Supervised runs (Run UI §1), and the approvals inbox beside it (§5, B4). */}
+              <RunsNavLink />
+              <ApprovalsInbox />
             </div>
 
             {/* Right: + Add Worker & Account Menu */}

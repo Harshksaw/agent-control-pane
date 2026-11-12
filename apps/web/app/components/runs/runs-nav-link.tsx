@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
 
 /**
- * "Runs" in the header (Run UI design §1), beside the fleet. `approvals` is
- * the slot for the count of approvals waiting for an answer (§5, plan B4):
- * nothing is fetched here, and nothing shows until that badge is passed in.
+ * "Runs" in the header (Run UI design §1), beside the fleet. The approvals
+ * inbox (§5) is its own button beside it (`approvals-inbox.tsx`): a button
+ * cannot sit inside a link.
  */
-export function RunsNavLink({ approvals }: { approvals?: ReactNode }) {
+export function RunsNavLink() {
   const pathname = usePathname();
   const current = pathname === "/runs" || pathname.startsWith("/runs/");
   return (
@@ -24,7 +23,6 @@ export function RunsNavLink({ approvals }: { approvals?: ReactNode }) {
       }`}
     >
       <span>Runs</span>
-      {approvals}
     </Link>
   );
 }
