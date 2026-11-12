@@ -33,6 +33,11 @@ const ENDED: Record<NonNullable<Run["outcome"]>, Omit<RunStatus, "key" | "active
   lost: { word: "Lost", tone: "bad" },
 };
 
+/** An ended run's outcome as its word ("Limit reached"), as runStatus says it. */
+export function outcomeWord(outcome: Run["outcome"] | string | null | undefined): string {
+  return runStatus({ state: "ended", outcome: (outcome || null) as Run["outcome"] }).word;
+}
+
 /** Whether the run has not ended: queued, running or stopping. */
 export function isActiveRun(run: Pick<Run, "state">): boolean {
   return run.state !== "ended";

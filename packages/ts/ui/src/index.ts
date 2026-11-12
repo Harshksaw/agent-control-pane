@@ -30,6 +30,7 @@ export { StatusIndicator, type StatusTone } from "./status-indicator";
 export {
   Anchor,
   ArrowLeftRight,
+  ArrowRight,
   Ban,
   Bird,
   Bot,

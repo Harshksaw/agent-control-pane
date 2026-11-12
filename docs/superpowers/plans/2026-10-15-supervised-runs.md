@@ -441,7 +441,7 @@ Milestones, in order of payoff:
 - [x] **B2 (UI; Claude Code under D-037). Runs list and New run form.** Contract: A9.
   Built to the Run UI design (§1–§3): `/runs`, `/runs/new`, the header's Runs link
   and the worker's Supervised runs state; `apps/web/tests/test_runs_list_ui.py`.
-- [ ] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
+- [x] **B3 (UI; Claude Code under D-037). The review page:** task, outcome, stop
   reason, termination, wall clock, usage, approvals, timeline, diff
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.

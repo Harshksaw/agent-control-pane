@@ -40,9 +40,12 @@ const TONE: Record<RunTone, string> = {
 /** A run's outcome, or its state while active: an icon and a word, never colour alone. */
 export function RunOutcome({
   run,
+  size = "sm",
   className,
 }: {
   run: Pick<Run, "state" | "outcome">;
+  /** "lg" for a page's heading (the review page), "sm" in lists. */
+  size?: "sm" | "lg";
   className?: string;
 }) {
   const s = runStatus(run);
@@ -52,14 +55,19 @@ export function RunOutcome({
       data-testid="run-outcome"
       data-outcome={s.key}
       className={cn(
-        "inline-flex items-center gap-1.5 font-medium whitespace-nowrap",
+        "inline-flex items-center gap-1.5 whitespace-nowrap",
+        size === "lg" ? "font-semibold" : "font-medium",
         TONE[s.tone],
         className,
       )}
     >
       <Icon
         aria-hidden="true"
-        className={cn("h-4 w-4 shrink-0", s.key === "running" && "motion-safe:animate-spin")}
+        className={cn(
+          size === "lg" ? "h-5 w-5" : "h-4 w-4",
+          "shrink-0",
+          s.key === "running" && "motion-safe:animate-spin",
+        )}
       />
       <span>{s.word}</span>
     </span>

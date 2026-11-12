@@ -151,3 +151,62 @@
     color: #fca5a5;
   }
 }
+
+/* A run's diff (react-diff-view, run review §4.3): the app's mono font and
+   tones, and a sign beside each changed line so colour never carries it alone. */
+.run-diff {
+  --diff-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --diff-text-color: #18181b;
+  --diff-gutter-insert-background-color: #d1fae5;
+  --diff-gutter-delete-background-color: #fee2e2;
+  --diff-code-insert-background-color: #ecfdf5;
+  --diff-code-delete-background-color: #fef2f2;
+  min-width: 32rem;
+}
+.run-diff .diff-gutter {
+  cursor: default;
+  color: #71717a;
+}
+.run-diff .diff-gutter-col {
+  width: 5ch;
+}
+.run-diff .diff-gutter-col + .diff-gutter-col {
+  width: 7ch;
+}
+.run-diff .diff-hunk + .diff-hunk {
+  border-top: 1px dashed #e4e4e7;
+}
+.run-diff-sign {
+  display: inline-block;
+  width: 1.5ch;
+  margin-left: 0.5ch;
+  text-align: center;
+  font-weight: 600;
+}
+.run-diff-sign[data-sign="insert"] {
+  color: #047857;
+}
+.run-diff-sign[data-sign="delete"] {
+  color: #b91c1c;
+}
+@media (prefers-color-scheme: dark) {
+  .run-diff {
+    --diff-text-color: #e4e4e7;
+    --diff-gutter-insert-background-color: rgb(6 78 59 / 0.6);
+    --diff-gutter-delete-background-color: rgb(127 29 29 / 0.6);
+    --diff-code-insert-background-color: rgb(6 78 59 / 0.35);
+    --diff-code-delete-background-color: rgb(127 29 29 / 0.35);
+  }
+  .run-diff .diff-gutter {
+    color: #a1a1aa;
+  }
+  .run-diff .diff-hunk + .diff-hunk {
+    border-top-color: #3f3f46;
+  }
+  .run-diff-sign[data-sign="insert"] {
+    color: #6ee7b7;
+  }
+  .run-diff-sign[data-sign="delete"] {
+    color: #fca5a5;
+  }
+}
