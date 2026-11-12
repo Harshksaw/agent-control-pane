@@ -22,7 +22,7 @@ func TestRESTClientSpeaksGitHubsAPI(t *testing.T) {
 		case "GET /repos/o/r/git/ref/heads/main":
 			_, _ = w.Write([]byte(`{"object":{"sha":"m1"}}`))
 		case "GET /repos/o/r/pulls":
-			if q := r.URL.Query(); q.Get("state") != "open" || q.Get("base") != "main" || q.Get("sort") != "updated" {
+			if q := r.URL.Query(); q.Get("state") != "open" || q.Get("base") != "main" || q.Get("sort") != "updated" || q.Get("direction") != "asc" {
 				http.Error(w, "bad query "+r.URL.RawQuery, http.StatusBadRequest)
 				return
 			}

@@ -174,6 +174,38 @@ func TestNextPicksMainThenPullRequestsAndSkipsCheckedCommits(t *testing.T) {
 	}
 }
 
+func TestAFinishedCommitIsNotCheckedAgainWhileGitHubLags(t *testing.T) {
+	ctx := context.Background()
+	g := newFakeGitHub("main1", ci.Pull{Number: 7, HeadSHA: "pr7"})
+	r := &fakeRunner{}
+	s := newService(t, g, r)
+
+	if passed, err := s.Run(ctx, ci.Job{SHA: "main1"}); err != nil || !passed {
+		t.Fatalf("Run = %v %v, want passed", passed, err)
+	}
+	// GitHub's combined status still reads pending a moment after the
+	// results were posted (10 Nov: main@8986c02 was checked twice).
+	g.setAll("main1", ci.StatePending)
+	if j, ok, err := s.Next(ctx); err != nil || !ok || j.SHA != "pr7" {
+		t.Fatalf("Next = %v %v %v, want pr7, not main1 again", j, ok, err)
+	}
+
+	// A run that stopped early (superseded) is not finished: its new head is
+	// another commit, and the old one is no longer offered.
+	g.push(7, "pr7b")
+	if j, ok, _ := s.Next(ctx); !ok || j.SHA != "pr7b" {
+		t.Errorf("Next = %v %v after a push, want pr7b", j, ok)
+	}
+
+	// Once main moves on, the old head is forgotten.
+	g.mu.Lock()
+	g.main = "main2"
+	g.mu.Unlock()
+	if j, ok, _ := s.Next(ctx); !ok || j.SHA != "main2" {
+		t.Errorf("Next = %v %v after main moved, want main2", j, ok)
+	}
+}
+
 func TestRunReportsEachCheckAndKeepsItsLog(t *testing.T) {
 	ctx := context.Background()
 	g := newFakeGitHub("main1")

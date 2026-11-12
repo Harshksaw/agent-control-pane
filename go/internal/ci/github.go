@@ -117,11 +117,13 @@ type pullJSON struct {
 	} `json:"head"`
 }
 
-// OpenPulls implements GitHub. One page of 100 is plenty for this
-// repository; more open pull requests than that is a problem of its own.
+// OpenPulls implements GitHub, least recently updated first, so a pull
+// request waiting for its check is not passed by ones pushed after it. One
+// page of 100 is plenty for this repository; more open pull requests than
+// that is a problem of its own.
 func (c *RESTClient) OpenPulls(ctx context.Context) ([]Pull, error) {
 	var pulls []pullJSON
-	q := url.Values{"state": {"open"}, "base": {"main"}, "sort": {"updated"}, "direction": {"desc"}, "per_page": {"100"}}
+	q := url.Values{"state": {"open"}, "base": {"main"}, "sort": {"updated"}, "direction": {"asc"}, "per_page": {"100"}}
 	if err := c.do(ctx, http.MethodGet, "/pulls?"+q.Encode(), nil, &pulls); err != nil {
 		return nil, err
 	}
