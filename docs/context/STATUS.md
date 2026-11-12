@@ -23,17 +23,20 @@ goes in the log, reasons in `DECISIONS.md`.
   #192 (runs list and New run, B2). Deployed `e0fd23e`.
 - **Open PRs, all green, waiting for the owner:** #193 (review page, B3;
   until it merges a run's link from `/runs` has no page), #194 (traffic
-  log reads no header, D-082), #195 (approvals inbox, B4).
+  log reads no header, D-082), #195 (approvals inbox, B4), #196 (CI
+  queue). #193 now uses #192's outcome mapping (one for list and review page).
 - **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
   Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
   Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
   `sudo bash infra/monitoring/betterstack/install.sh` from `main` (root;
   drops `ro_monitor`, removes Vector's Postgres source), and again after
   #194.
-- **CI bug:** a PR head pushed while its previous head is being checked is
-  marked superseded but never queued (#189's `17e6a20`, 10 Nov); run it by
-  hand with `sudo -u ro-ci /opt/ro-ci/bin/ro-ci run <sha> <pr>`. Fix in
-  `go/internal/ci`.
+- **CI queue (#196 open):** a pull request's new head can wait behind
+  pull requests updated after it, and a finished commit is sometimes
+  checked twice (GitHub's combined status lags). #196 fixes both; ro-ci
+  runs it only after the owner re-runs `infra/ci/install.sh` as root. Until
+  then, a waiting head can be run by hand:
+  `sudo -u ro-ci /opt/ro-ci/bin/ro-ci run <sha> <pr>`.
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -77,8 +80,7 @@ goes in the log, reasons in `DECISIONS.md`.
 4. **Run UI** (design approved and merged, #190): #191, #192 merged;
    #193 (B3) and #195 (B4) open; then small contract
    follow-ups (approval counts on the runs list, the isolation label on
-   `WorkerRuns`, the worker name and binary sizes on a run) and one shared
-   outcome mapping for the list and the review page.
+   `WorkerRuns`, the worker name and binary sizes on a run).
 5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
    a signed first install, production Postgres in its own container.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
@@ -86,7 +88,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1; ships `ro-worker runs`). Merge #193–#195. Re-run the Better Stack installer (above).
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Merge #193–#196. Re-run the Better Stack installer (above), and after
+  #196 the CI installer.
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
