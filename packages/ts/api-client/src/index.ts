@@ -86,6 +86,10 @@ export type RunIsolation = components["schemas"]["RunIsolation"];
 export type Execution = components["schemas"]["Execution"];
 export type ExecutionState = components["schemas"]["ExecutionState"];
 export type ApprovalRequest = components["schemas"]["ApprovalRequest"];
+/** A pending approval request with its run's id and task, for the inbox across runs. */
+export type PendingApproval = components["schemas"]["PendingApproval"];
+/** The pending approvals, oldest first, at most 200; has_more when there are others. */
+export type PendingApprovalList = components["schemas"]["PendingApprovalList"];
 /** A new run on a worker the owner names. */
 export type CreateRun = components["schemas"]["CreateRun"];
 /** One event of a run's timeline; kind gap carries gap, kind unknown an event of a newer kind. */
@@ -388,6 +392,14 @@ export interface ApiClient {
     decision: ApprovalChoice,
     init?: RequestInit,
   ): Promise<ApprovalDecisionAccepted>;
+  /**
+   * The account's approval requests still waiting for an answer, across all
+   * its runs, oldest first, each with its run's id and task: the ones
+   * decideApproval can still answer. At most the oldest 200 (has_more says
+   * there are others). A request a person answered stays until its worker
+   * applies the answer.
+   */
+  listPendingApprovals(init?: RequestInit): Promise<PendingApprovalList>;
 }
 
 export function createApiClient({
@@ -643,5 +655,7 @@ export function createApiClient({
         { decision },
         init,
       ),
+    listPendingApprovals: (init) =>
+      get<PendingApprovalList>("/api/v1/approvals?state=pending", init),
   };
 }

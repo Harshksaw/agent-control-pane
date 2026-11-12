@@ -583,9 +583,37 @@ loaded for a run. Codex cannot be told to ignore its project settings, so a
 Codex run in a repository whose base ref has a `.codex/` folder is refused
 (`agent_settings`).
 
-**Turn it on for a worker.** Add `RO_MANAGED_RUNS=on` to the worker's
-environment (usually `~/.config/remote-orchestrator/worker.env`) and
-restart the worker. A real agent also needs the run user (see
+**Turn it on for a worker.** Supervised runs are off until you turn them
+on, one worker at a time (D-080). On the worker, as the worker's user, run:
+
+```sh
+ro-worker runs on
+```
+
+It sets `RO_MANAGED_RUNS=on` in the worker's env file
+(`~/.config/remote-orchestrator/worker.env`, which `install.sh` wrote),
+changing only that line, and restarts the worker's user service
+(`systemctl --user restart ro-worker`) so it reads it. A restart stops any
+supervised run in progress. Without a running service it prints the command
+to restart the worker yourself. It then says what a run still needs, as
+`ro-worker runs status` does:
+
+```text
+supervised runs: on (RO_MANAGED_RUNS=on in /home/ana/.config/remote-orchestrator/worker.env)
+run user: ready (ro-run, runs folder /var/lib/remote-orchestrator/runs)
+sign-in claude-code: setup_token (stored with `ro-worker sign-in claude-code`)
+sign-in codex: none: no sign-in on this worker: ...
+```
+
+It names only where a sign-in would come from, never a token or another
+line of the file. `ro-worker runs off` turns them off the same way. From
+root, for an install as `ro-agent`: `su - ro-agent -c 'ro-worker runs on'`
+(the user service may not be reachable from `su`; then run the restart
+command it prints from a login as that user). If the worker reads another
+env file, pass it with `--env-file`. Editing `worker.env` by hand and
+restarting the worker does the same.
+
+A real agent also needs the run user (see
 [Running it as root](#running-it-as-root), or
 `sudo ro-worker setup-run-user`); without it only the test agent, `mock`,
 runs. The worker's page in the API says what it offers:

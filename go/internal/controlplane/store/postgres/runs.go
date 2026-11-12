@@ -106,6 +106,33 @@ func (s *Store) ListApprovalRequests(ctx context.Context, executionID, accountID
 	return pgx.CollectRows(rows, scanApproval)
 }
 
+// pendingCols are approvalCols of approval_requests a, then the run's id
+// and task.
+const pendingCols = `a.id, a.execution_id, a.tool_title, a.tool_kind, a.paths, a.asked_at, a.expires_at,
+	coalesce(a.outcome, ''), coalesce(a.decided_by, ''), coalesce(a.decided_by_account_id, ''), a.decided_at,
+	r.id, r.task`
+
+// ListPendingApprovalRequests implements store.Store.
+func (s *Store) ListPendingApprovalRequests(ctx context.Context, accountID string, now time.Time, limit int) ([]store.PendingApproval, error) {
+	if accountID == "" || limit < 1 {
+		return nil, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT `+pendingCols+` FROM approval_requests a
+		JOIN executions e ON e.id = a.execution_id
+		JOIN agent_runs r ON r.id = e.run_id
+		WHERE r.account_id = $1 AND a.outcome IS NULL AND a.expires_at > $2 AND e.ended_at IS NULL
+		ORDER BY a.asked_at, a.id LIMIT $3`, accountID, now, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list pending approval requests: %w", err)
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (store.PendingApproval, error) {
+		var p store.PendingApproval
+		var err error
+		p.Request, err = scanApprovalWith(row, &p.RunID, &p.RunTask)
+		return p, err
+	})
+}
+
 // ListExecutionEvents implements store.Store.
 func (s *Store) ListExecutionEvents(ctx context.Context, executionID, accountID string) ([]events.Event, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+eventCols+` FROM events
@@ -465,13 +492,19 @@ func scanExecution(row pgx.CollectableRow) (execution.Execution, error) {
 }
 
 func scanApproval(row pgx.CollectableRow) (approval.Request, error) {
+	return scanApprovalWith(row)
+}
+
+// scanApprovalWith scans approvalCols, then the row's further columns
+// into more.
+func scanApprovalWith(row pgx.CollectableRow, more ...any) (approval.Request, error) {
 	var (
 		r                 approval.Request
 		kind, outcome, by string
 		paths             []string
 	)
-	err := row.Scan(&r.ID, &r.ExecutionID, &r.Call.Title, &kind, &paths, &r.AskedAt, &r.ExpiresAt,
-		&outcome, &by, &r.DecidedBy.AccountID, &r.DecidedAt)
+	err := row.Scan(append([]any{&r.ID, &r.ExecutionID, &r.Call.Title, &kind, &paths, &r.AskedAt, &r.ExpiresAt,
+		&outcome, &by, &r.DecidedBy.AccountID, &r.DecidedAt}, more...)...)
 	if err != nil {
 		return r, err
 	}

@@ -5,11 +5,20 @@ import (
 	"maps"
 
 	"github.com/Harshksaw/agent-control-pane/go/internal/controlplane/events"
+	"github.com/Harshksaw/agent-control-pane/go/internal/domain/approval"
 	"github.com/Harshksaw/agent-control-pane/go/internal/domain/execution"
 )
 
 // Supervised runs (proposed in docs/architecture/state-model.md; tables in
 // migration 00004).
+
+// PendingApproval is an approval request still waiting for an answer,
+// with the run it belongs to, for the owner's inbox across runs.
+type PendingApproval struct {
+	Request approval.Request
+	RunID   string
+	RunTask string
+}
 
 // Reporter is who sent a report about an execution: the worker, the
 // connection it came on (its WorkerSession) and the worker process (the

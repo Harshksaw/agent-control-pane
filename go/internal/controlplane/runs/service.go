@@ -725,6 +725,26 @@ func (s *Service) Decide(ctx context.Context, approvalID, accountID, choice stri
 	return false, nil
 }
 
+// MaxPendingApprovals caps the owner's inbox (PendingApprovals): the
+// oldest this many, then more is true.
+const MaxPendingApprovals = 200
+
+// PendingApprovals returns the account's approval requests that still wait
+// for an answer, across all its runs, oldest first: no outcome yet, before
+// their expiry, of an execution that has not ended, each with its run's id
+// and task. At most MaxPendingApprovals; more reports that there are
+// others after them. Another account's are never listed.
+func (s *Service) PendingApprovals(ctx context.Context, accountID string) (list []store.PendingApproval, more bool, err error) {
+	list, err = s.store.ListPendingApprovalRequests(ctx, accountID, s.clock.Now(), MaxPendingApprovals+1)
+	if err != nil {
+		return nil, false, fmt.Errorf("list pending approvals: %w", err)
+	}
+	if len(list) > MaxPendingApprovals {
+		return list[:MaxPendingApprovals], true, nil
+	}
+	return list, false, nil
+}
+
 // RunView is a run as the API shows it.
 type RunView struct {
 	Run execution.AgentRun
