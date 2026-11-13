@@ -117,9 +117,8 @@ transforms:
         "bytes": r.bytes,
         "request_time": r.request_time,
         "upstream_time": r.upstream_time,
-        "websocket": r.upgrade == "websocket",
+        "websocket": r.status == 101,
         "client_net": net,
-        "agent": truncate(to_string(r.agent) ?? "", 200),
         "event": event,
       })
 

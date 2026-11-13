@@ -2260,3 +2260,17 @@ hands it back.** `AGENTS.md`'s "Who does what" says so.
 **Why:** one builder for the contract and the screens that use it; the
 owner has had Claude Code build each recent UI.
 **Rules out:** splitting the Run UI between agents.
+
+## D-082 · 2026-11-10 · The traffic log reads no request header (amends D-070)
+
+- **nginx's `ro_traffic` format names no `$http_` or `$cookie_` variable.**
+  The user agent and the `Upgrade` header that #169 logged are gone; a
+  WebSocket is recognised by its status, 101.
+- What leaves the machine for a request: time, host, method, the route
+  pattern, status, bytes, request and upstream time, the client's /24 (IPv6
+  /48), and whether it was a WebSocket.
+
+**Why:** the owner's rule for Better Stack (6 Nov) is that nothing reads
+request bodies, cookies or headers. The user agent was shipped, cut to 200
+characters, and no chart used it.
+**Rules out:** browser or bot breakdowns from the traffic stream.

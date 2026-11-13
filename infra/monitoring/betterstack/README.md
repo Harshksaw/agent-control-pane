@@ -35,8 +35,9 @@ everything shipped is an **allowlist**:
 - **Traffic** is written by nginx with `$uri`, so no query string ever
   reaches the file (`?path=`, `?directory=` and `?name=` carry names).
   Vector then turns every path segment that is not a route word into `{id}`
-  (connect codes included), keeps a /24 (IPv6: /48) instead of the address,
-  and cuts the user agent to 200 characters. No cookie, referer or header.
+  (connect codes included) and keeps a /24 (IPv6: /48) instead of the
+  address. No request header is logged at all (D-082): no cookie, referer,
+  user agent or upgrade; a WebSocket is recognised by its status, 101.
 - **Metrics** are labelled only by route pattern, method, status, agent
   type, state, OS and release: never an account, a worker, an email or a
   path. Product counts are service-wide totals read at scrape time.
