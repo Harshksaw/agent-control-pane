@@ -84,6 +84,12 @@ export type StopReason = components["schemas"]["StopReason"];
 /** The run's isolation and its label (D-049): boundary false is "not a sandbox". */
 export type RunIsolation = components["schemas"]["RunIsolation"];
 export type Execution = components["schemas"]["Execution"];
+/** How many approvals a run asked for, and how many still wait for a person. */
+export type ApprovalCounts = components["schemas"]["ApprovalCounts"];
+/** What an ended execution's branch changed, recorded when it ended. */
+export type DiffSummary = components["schemas"]["DiffSummary"];
+/** A file the diff summary lists as left out (over 64 MiB), with its size. */
+export type OmittedFile = components["schemas"]["OmittedFile"];
 export type ExecutionState = components["schemas"]["ExecutionState"];
 export type ApprovalRequest = components["schemas"]["ApprovalRequest"];
 /** A pending approval request with its run's id and task, for the inbox across runs. */

@@ -40,6 +40,7 @@ const execution = (over: Partial<Execution> = {}): Execution => ({
 const run = (over: Partial<Run> = {}): Run => ({
   id: "arun_a",
   worker_id: "worker_a",
+  worker_name: "laptop",
   agent_type: "claude-code",
   task: "Fix the date test",
   repo_path: "/home/me/projects/web",
@@ -56,6 +57,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   ended_at: null,
   isolation: null,
   execution: execution(),
+  approval_counts: { total: 0, waiting: 0 },
   ...over,
 });
 
@@ -133,7 +135,11 @@ describe("columns", () => {
   it("names the repository's folder and the worker", () => {
     const workers = [{ id: "worker_a", display_name: "laptop" }];
     expect(runWhere(run(), workers)).toEqual({ repo: "web", worker: "laptop" });
-    expect(runWhere(run({ worker_id: "worker_gone" }), workers).worker).toBe("worker_gone");
+    expect(runWhere(run({ worker_id: "worker_gone", worker_name: null }), workers).worker).toBe(
+      "worker_gone",
+    );
+    // The run's own worker_name wins: the workers list may not have loaded.
+    expect(runWhere(run({ worker_name: "build-box" }), []).worker).toBe("build-box");
   });
 
   it("times a run from its start to its end, or so far with …", () => {
@@ -179,15 +185,8 @@ describe("columns", () => {
   });
 
   it("counts approvals, saying how many wait", () => {
-    expect(askedText(undefined)).toBeNull();
-    expect(askedText([])).toEqual({ text: "None", waiting: 0 });
-    expect(askedText([{ outcome: "allowed" }, { outcome: "denied" }])).toEqual({
-      text: "2",
-      waiting: 0,
-    });
-    expect(askedText([{ outcome: "allowed" }, { outcome: null }])).toEqual({
-      text: "1 waiting",
-      waiting: 1,
-    });
+    expect(askedText({ total: 0, waiting: 0 })).toEqual({ text: "None", waiting: 0 });
+    expect(askedText({ total: 2, waiting: 0 })).toEqual({ text: "2", waiting: 0 });
+    expect(askedText({ total: 2, waiting: 1 })).toEqual({ text: "1 waiting", waiting: 1 });
   });
 });

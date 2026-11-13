@@ -113,6 +113,7 @@ def run(n, task, outcome, stop_reason, exec_over=None, **over):
     r = {
         "id": rid(n),
         "worker_id": WID,
+        "worker_name": "build-box",
         "agent_type": "claude-code",
         "task": task,
         "repo_path": "/home/ana/projects/web",
@@ -134,6 +135,7 @@ def run(n, task, outcome, stop_reason, exec_over=None, **over):
         },
         "execution": execution(n, outcome=outcome, stop_reason=stop_reason, **(exec_over or {})),
         "approvals": [POLICY_APPROVAL],
+        "approval_counts": {"total": 1, "waiting": 0},
     }
     r.update(over)
     return r
@@ -502,6 +504,8 @@ def check_verdicts(browser, width):
         meta = text(page, "run-meta")
         for part in ("Claude Code", "build-box", "web@main", f"ro/exec_{RUNS[run_id]['execution']['id'][5:]}", "took 4m 12s"):
             assert part in meta, (part, meta)
+        with lock:
+            assert hits.get(f"/api/v1/workers/{WID}", 0) == 0, "the worker's name comes with the run, not a read of the worker"
         assert text(page, "run-task").startswith(RUNS[run_id]["task"].split("\n")[0])
         # The sections in the order of the five questions.
         order = page.evaluate("""() => ['run-verdict','run-task','run-changed','run-cost','run-asked','run-timeline']

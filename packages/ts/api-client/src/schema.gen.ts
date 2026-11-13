@@ -1655,11 +1655,15 @@ export interface components {
          *     an agent as its run user (D-049), which every real agent needs;
          *     without it the New run form should say the worker needs
          *     `sudo ro-worker setup-run-user`. run_user is false whenever
-         *     available is false.
+         *     available is false. isolation is what a run started there now would
+         *     get, with the label to show above "Start run": run_user when the
+         *     worker has its run user, else host (the mock agent only); null
+         *     while available is false.
          */
         WorkerRuns: {
             available: boolean;
             run_user: boolean;
+            isolation: components["schemas"]["RunIsolation"] | null;
         };
         CreateRun: {
             /** @description The worker to run on, one of the caller's (v1: the owner names it). */
@@ -1723,9 +1727,19 @@ export interface components {
             label: string;
         };
         /**
+         * @description How many approvals the run's execution asked for (total), and how
+         *     many a person can still answer (waiting): not answered, not expired,
+         *     and the execution not ended, as in GET /api/v1/approvals?state=pending.
+         */
+        ApprovalCounts: {
+            total: number;
+            waiting: number;
+        };
+        /**
          * @example {
          *       "id": "arun_01jbx4a7c9e1g3h5j7k9m1n3p5",
          *       "worker_id": "worker_01jbx3k9q2m4n6p8r0s2t4v6w8",
+         *       "worker_name": "build-box",
          *       "agent_type": "claude-code",
          *       "task": "Fix the failing date test in lib/format.test.ts.",
          *       "repo_path": "/home/ana/projects/web",
@@ -1769,6 +1783,10 @@ export interface components {
          *           "unreachable": false
          *         }
          *       },
+         *       "approval_counts": {
+         *         "total": 1,
+         *         "waiting": 1
+         *       },
          *       "approvals": [
          *         {
          *           "id": "appr_01jbx4c2e4g6j8m0p2r4t6w8y0",
@@ -1789,6 +1807,8 @@ export interface components {
             /** @description arun_… */
             id: string;
             worker_id: string;
+            /** @description The worker's name as shown (Worker.display_name); null when the worker is no longer found. */
+            worker_name: string | null;
             agent_type: string;
             task: string;
             repo_path: string;
@@ -1815,6 +1835,7 @@ export interface components {
             isolation: components["schemas"]["RunIsolation"] | null;
             /** @description The run's one execution in v1: the attempt with a branch and processes. */
             execution: components["schemas"]["Execution"] | null;
+            approval_counts: components["schemas"]["ApprovalCounts"];
             /**
              * @description On GET /api/v1/runs/{id} and the answers of create and cancel, not
              *     on the list. The execution's approval requests, oldest first.

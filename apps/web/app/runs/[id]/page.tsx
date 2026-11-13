@@ -72,7 +72,6 @@ function RunReview({ runId }: { runId: string }) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [events, setEvents] = useState<RunEvent[]>([]);
   const [eventsLoaded, setEventsLoaded] = useState(false);
-  const [workerName, setWorkerName] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [cancelling, setCancelling] = useState(false);
@@ -83,7 +82,6 @@ function RunReview({ runId }: { runId: string }) {
   const active = useRef(true);
   const inflight = useRef<Promise<void> | null>(null);
   const again = useRef(false);
-  const workerAsked = useRef(false);
   const loadedOnce = useRef(false);
 
   useEffect(() => {
@@ -137,13 +135,6 @@ function RunReview({ runId }: { runId: string }) {
       setNotFound(false);
       setLoadFailed(false);
       setNowMs(Date.now());
-      if (!workerAsked.current) {
-        workerAsked.current = true;
-        api
-          .getWorker(r.worker_id)
-          .then((w) => setWorkerName(w.display_name))
-          .catch(() => {});
-      }
       // After the run: its end is stored with it, so this read sees the whole timeline.
       await readEvents();
     } catch (err) {
@@ -272,7 +263,7 @@ function RunReview({ runId }: { runId: string }) {
         <Card>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
-              <VerdictLine run={run} workerName={workerName ?? run.worker_id} nowMs={nowMs} />
+              <VerdictLine run={run} workerName={run.worker_name ?? run.worker_id} nowMs={nowMs} />
             </div>
             {cancellable && (
               <Button

@@ -543,7 +543,8 @@ func (s *Service) Create(ctx context.Context, accountID string, req CreateReques
 	if err != nil {
 		return RunView{}, fmt.Errorf("%w: %w", ErrInvalid, err)
 	}
-	if _, err := s.store.GetWorker(ctx, req.WorkerID, accountID); errors.Is(err, store.ErrNotFound) {
+	rec, err := s.store.GetWorker(ctx, req.WorkerID, accountID)
+	if errors.Is(err, store.ErrNotFound) {
 		return RunView{}, ErrNoSuchWorker
 	} else if err != nil {
 		return RunView{}, err
@@ -586,7 +587,7 @@ func (s *Service) Create(ctx context.Context, accountID string, req CreateReques
 	// The answer is built from what was just stored, not read back: the run
 	// exists and is dispatched now, and a failed read must not invite the
 	// owner to create it again.
-	v := RunView{Run: run, Execution: e, Approvals: []approval.Request{}}
+	v := RunView{Run: run, Execution: e, Approvals: []approval.Request{}, WorkerName: rec.Worker.ShownName()}
 	if r, ok := s.reachability(e.ID, s.clock.Now()); ok {
 		v.Reachability = &r
 	}
@@ -754,7 +755,17 @@ type RunView struct {
 	Reachability *Reachability
 	// Approvals are the execution's approval requests, oldest first.
 	Approvals []approval.Request
+	// Waiting counts the approvals a person can still answer: not
+	// answered, not expired, and the execution not ended (as in the
+	// pending-approvals list).
+	Waiting int
+	// WorkerName is the run's worker's name as shown (the owner's, else
+	// the machine's); empty when the worker is not found.
+	WorkerName string
 }
+
+// workerNames caches worker names for the runs of one answer.
+type workerNames map[string]string
 
 // Get returns one of the account's runs. Another account's run is
 // store.ErrNotFound.
@@ -763,18 +774,19 @@ func (s *Service) Get(ctx context.Context, runID, accountID string) (RunView, er
 	if err != nil {
 		return RunView{}, err
 	}
-	return s.view(ctx, run, true)
+	return s.view(ctx, run, workerNames{})
 }
 
-// List returns the account's runs, newest first, without their approvals.
+// List returns the account's runs, newest first.
 func (s *Service) List(ctx context.Context, accountID string) ([]RunView, error) {
 	runs, err := s.store.ListAgentRuns(ctx, accountID)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]RunView, len(runs))
+	names := workerNames{}
 	for i, r := range runs {
-		if out[i], err = s.view(ctx, r, false); err != nil {
+		if out[i], err = s.view(ctx, r, names); err != nil {
 			return nil, err
 		}
 	}
@@ -790,25 +802,53 @@ func (s *Service) Reachability(executionID string) (Reachability, bool) {
 	return s.reachability(executionID, s.clock.Now())
 }
 
-func (s *Service) view(ctx context.Context, run execution.AgentRun, approvals bool) (RunView, error) {
+func (s *Service) view(ctx context.Context, run execution.AgentRun, names workerNames) (RunView, error) {
+	name, err := s.workerName(ctx, run, names)
+	if err != nil {
+		return RunView{}, err
+	}
 	execs, err := s.store.ListExecutions(ctx, run.ID, run.AccountID)
 	if err != nil {
 		return RunView{}, err
 	}
-	v := RunView{Run: run}
+	v := RunView{Run: run, WorkerName: name}
 	if len(execs) == 0 {
 		return v, nil
 	}
+	now := s.clock.Now()
 	v.Execution = execs[len(execs)-1]
-	if r, ok := s.reachability(v.Execution.ID, s.clock.Now()); ok && v.Execution.State != execution.StateEnded {
+	if r, ok := s.reachability(v.Execution.ID, now); ok && v.Execution.State != execution.StateEnded {
 		v.Reachability = &r
 	}
-	if approvals {
-		if v.Approvals, err = s.store.ListApprovalRequests(ctx, v.Execution.ID, run.AccountID); err != nil {
-			return RunView{}, err
+	if v.Approvals, err = s.store.ListApprovalRequests(ctx, v.Execution.ID, run.AccountID); err != nil {
+		return RunView{}, err
+	}
+	if v.Execution.EndedAt == nil {
+		for _, a := range v.Approvals {
+			if a.Pending() && a.ExpiresAt.After(now) {
+				v.Waiting++
+			}
 		}
 	}
 	return v, nil
+}
+
+// workerName is the run's worker's shown name, read once per worker for
+// the runs of one answer. A worker no longer found has no name.
+func (s *Service) workerName(ctx context.Context, run execution.AgentRun, names workerNames) (string, error) {
+	if name, ok := names[run.WorkerID]; ok {
+		return name, nil
+	}
+	rec, err := s.store.GetWorker(ctx, run.WorkerID, run.AccountID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		rec = store.WorkerRecord{}
+	case err != nil:
+		return "", err
+	}
+	name := rec.Worker.ShownName()
+	names[run.WorkerID] = name
+	return name, nil
 }
 
 // Events returns a run's timeline from the ledger, oldest first: what the

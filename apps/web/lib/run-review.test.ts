@@ -53,6 +53,7 @@ const exec = (over: Partial<Exec> = {}): Exec => ({
 const run = (over: Partial<Run> = {}): Run => ({
   id: "arun_1",
   worker_id: "worker_1",
+  worker_name: "laptop",
   agent_type: "claude-code",
   task: "Fix the failing date test.",
   repo_path: "/home/ana/projects/web",
@@ -69,6 +70,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   ended_at: "2026-11-03T09:16:13Z",
   isolation: null,
   execution: exec(),
+  approval_counts: { total: 0, waiting: 0 },
   ...over,
 });
 

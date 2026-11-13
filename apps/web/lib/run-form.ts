@@ -30,6 +30,8 @@ export interface WorkerChoice {
   id: string;
   name: string;
   offer: RunsOffer;
+  /** The isolation a run started there now would get, as the API labels it. */
+  isolation: string | null;
   /** It can be chosen: online with supervised runs on. */
   selectable: boolean;
   /** Why it cannot be chosen, or what it lacks; null when nothing. */
@@ -60,6 +62,7 @@ export function workerChoices(
         id: w.id,
         name: w.display_name,
         offer,
+        isolation: w.supervised_runs?.isolation?.label ?? null,
         selectable: offer === "on" || offer === "no_run_user",
         note: NOTE[offer],
       };
@@ -162,11 +165,12 @@ export const ADVISORY_POLICY =
   "On this worker the agent runs as the worker's own user, so the permission is advisory: it governs what the agent asks about, not what it can reach.";
 
 /**
- * What the run will be isolated by, before it starts. The API writes the
- * exact label (RunIsolation.label) only on the run itself, so the review
- * page shows that one; this says which of the two it will be.
+ * What the run will be isolated by, before it starts: the API's own label
+ * (WorkerRuns.isolation), else which of the two it will be.
  */
-export function isolationPreview(offer: RunsOffer): string | null {
+export function isolationPreview(offer: RunsOffer, label: string | null = null): string | null {
+  if (offer !== "on" && offer !== "no_run_user") return null;
+  if (label) return label;
   if (offer === "on")
     return "Runs as the worker's run user (ro-run), in its own clone: out of reach of your and the worker's git, SSH and gh credentials. Not of the network.";
   if (offer === "no_run_user")

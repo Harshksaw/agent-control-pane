@@ -90,11 +90,23 @@ def worker(wid, name, runs, status="online"):
     }
 
 
+# The API's own isolation labels (WorkerRuns.isolation), as the control plane writes them.
+RUN_USER_ISO = {"mode": "run_user", "boundary": True,
+                "label": "Runs as the worker's run user (ro-run), in its own clone: out of reach of your and the worker's git, SSH and gh credentials, and the worker's secret. Not of the network."}
+HOST_ISO = {"mode": "host", "boundary": False,
+            "label": "Same user: not a boundary, stop not guaranteed. For tests and the mock agent only."}
+
+
+def offer(available, run_user):
+    iso = RUN_USER_ISO if run_user else (HOST_ISO if available else None)
+    return {"available": available, "run_user": run_user, "isolation": iso}
+
+
 ON, MOCKONLY, OFF, DOWN = "worker_on", "worker_mock", "worker_off", "worker_down"
 ALL_WORKERS = [
-    worker(ON, "laptop", {"available": True, "run_user": True}),
-    worker(MOCKONLY, "vps", {"available": True, "run_user": False}),
-    worker(OFF, "pi", {"available": False, "run_user": False}),
+    worker(ON, "laptop", offer(True, True)),
+    worker(MOCKONLY, "vps", offer(True, False)),
+    worker(OFF, "pi", offer(False, False)),
     worker(DOWN, "old-mac", None, status="offline"),
 ]
 WORKERS = copy.deepcopy(ALL_WORKERS)
@@ -217,8 +229,18 @@ post_mode = []  # "offline" answers the next POST 409 worker_offline
 POST_DELAY_S = 1.5
 
 
+run_reads = []  # the id of every GET /api/v1/runs/{id}
+
+
 def public(r, with_approvals):
     out = {k: v for k, v in r.items() if k != "_approvals"}
+    names = {w["id"]: w["display_name"] for w in ALL_WORKERS}
+    out["worker_name"] = names.get(r["worker_id"])
+    ended = r["state"] == "ended"
+    out["approval_counts"] = {
+        "total": len(r["_approvals"]),
+        "waiting": 0 if ended else sum(1 for a in r["_approvals"] if a["outcome"] is None),
+    }
     if with_approvals:
         out["approvals"] = r["_approvals"]
     return out
@@ -280,6 +302,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
                 return self.json(200, {"runs": [public(r, False) for r in page], "next_cursor": page[-1]["id"] if more else None})
             m = re.fullmatch(r"/api/v1/runs/(arun_[0-9a-z]+)", path)
             if m:
+                run_reads.append(m.group(1))
                 r = next((r for r in RUNS if r["id"] == m.group(1)), None)
                 if r is None:
                     return self.problem(404, "not_found", "no run with that id")
@@ -385,6 +408,7 @@ def list_count():
 def check_list(browser, width):
     with lock:
         RUNS[:] = seed_runs()
+        run_reads.clear()
         list_requests.clear()
     ctx, page = open_page(browser, width, "/runs", "[data-testid=run-row]")
 
@@ -425,7 +449,12 @@ def check_list(browser, width):
     waiting.wait_for(timeout=POLL)
     assert waiting.inner_text() == "1 waiting"
     assert waiting.get_attribute("href") == f"/runs/{RUNNING_ID}"
-    print(f"  ✓ {width}px: task, where, took, changed; 1 waiting links to the run")
+    # Ended runs show their count too, from the list alone: no run is read one by one.
+    assert row(page, "arun_succeeded0000000000000000").locator("[data-testid=run-asked]").inner_text().strip().endswith("2")
+    assert row(page, "arun_cancelled00000000000000").locator("[data-testid=run-asked]").inner_text().strip().endswith("None")
+    with lock:
+        assert run_reads == [], f"the list read runs one by one: {run_reads}"
+    print(f"  ✓ {width}px: task, where, took, changed; Asked from the list (1 waiting links to the run)")
 
     # Show more follows next_cursor, once.
     page.click("[data-testid=runs-show-more]")
@@ -535,7 +564,7 @@ def check_form(browser, width):
     assert agent_radio(page, "Codex").is_disabled()
     assert "sudo ro-worker setup-run-user" in page.inner_text("[data-testid=new-run-agent-fix]")
     assert "advisory" in page.inner_text("[data-testid=new-run-advisory]")
-    assert "not a sandbox" in page.inner_text("[data-testid=new-run-isolation]")
+    assert page.inner_text("[data-testid=new-run-isolation]") == HOST_ISO["label"]
     print(f"  ✓ {width}px: ?worker= chooses vps; pi and old-mac disabled with why; mock agent only")
 
     # laptop: a run user, Claude Code first, its latest folder filled in.

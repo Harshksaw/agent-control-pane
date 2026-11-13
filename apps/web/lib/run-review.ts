@@ -7,7 +7,8 @@
  */
 import type {
   ApprovalRequest,
-  Execution,
+  DiffSummary,
+  OmittedFile,
   Run,
   RunEvent,
   RunOutcome,
@@ -453,8 +454,7 @@ export function foldHead<T>(items: T[], showAll: boolean, limit = DIFF_FILE_FOLD
 // ---- diff --------------------------------------------------------------------
 
 /** The run's diff summary as recorded at its end (@ro/api-client does not name the type). */
-export type DiffSummary = NonNullable<Execution["diff"]>;
-export type OmittedFile = NonNullable<DiffSummary["omitted"]>[number];
+export type { DiffSummary, OmittedFile };
 
 /** "3 files changed, +41 −7", or what is known instead. */
 export function diffSummaryText(diff: DiffSummary | null): string {

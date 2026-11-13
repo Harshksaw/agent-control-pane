@@ -16,23 +16,36 @@ import {
 
 type W = Pick<Worker, "id" | "display_name" | "status" | "supervised_runs">;
 
+const RUN_USER = {
+  mode: "run_user" as const,
+  boundary: true,
+  label: "Runs as ro-run (the API's label).",
+};
+const HOST = {
+  mode: "host" as const,
+  boundary: false,
+  label: "Same user: not a boundary (the API's label).",
+};
+
 const worker = (over: Partial<W>): W => ({
   id: "worker_a",
   display_name: "laptop",
   status: "online",
-  supervised_runs: { available: true, run_user: true },
+  supervised_runs: { available: true, run_user: true, isolation: RUN_USER },
   ...over,
 });
 
 describe("runsOffer", () => {
   it("reads Worker.supervised_runs", () => {
     expect(runsOffer(worker({}))).toBe("on");
-    expect(runsOffer(worker({ supervised_runs: { available: true, run_user: false } }))).toBe(
-      "no_run_user",
-    );
-    expect(runsOffer(worker({ supervised_runs: { available: false, run_user: false } }))).toBe(
-      "off",
-    );
+    expect(
+      runsOffer(worker({ supervised_runs: { available: true, run_user: false, isolation: HOST } })),
+    ).toBe("no_run_user");
+    expect(
+      runsOffer(
+        worker({ supervised_runs: { available: false, run_user: false, isolation: null } }),
+      ),
+    ).toBe("off");
     expect(runsOffer(worker({ status: "offline", supervised_runs: null }))).toBe("offline");
     expect(runsOffer({ status: "online" })).toBe("unknown");
   });
@@ -43,13 +56,13 @@ describe("workerChoices", () => {
     worker({
       id: "w_off",
       display_name: "b-off",
-      supervised_runs: { available: false, run_user: false },
+      supervised_runs: { available: false, run_user: false, isolation: null },
     }),
     worker({ id: "w_down", display_name: "a-down", status: "offline", supervised_runs: null }),
     worker({
       id: "w_mock",
       display_name: "c-mock",
-      supervised_runs: { available: true, run_user: false },
+      supervised_runs: { available: true, run_user: false, isolation: HOST },
     }),
     worker({ id: "w_on", display_name: "d-on" }),
   ];
@@ -89,6 +102,20 @@ describe("agents", () => {
     expect(isolationPreview("on")).toContain("run user");
     expect(isolationPreview("no_run_user")).toContain("not a sandbox");
     expect(isolationPreview("off")).toBeNull();
+  });
+
+  it("shows the API's own label when the worker sends one", () => {
+    expect(isolationPreview("on", RUN_USER.label)).toBe(RUN_USER.label);
+    expect(isolationPreview("no_run_user", HOST.label)).toBe(HOST.label);
+    expect(isolationPreview("off", HOST.label)).toBeNull();
+    const c = workerChoices([
+      worker({}),
+      worker({
+        id: "w_mock",
+        supervised_runs: { available: true, run_user: false, isolation: HOST },
+      }),
+    ]);
+    expect(c.map((x) => x.isolation)).toEqual([RUN_USER.label, HOST.label]);
   });
 });
 
