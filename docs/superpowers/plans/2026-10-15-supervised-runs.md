@@ -445,7 +445,7 @@ Milestones, in order of payoff:
   reason, termination, wall clock, usage, approvals, timeline, diff
   (react-diff-view, with a React 19 smoke test first). Contract: A9, A10.
   "Five seconds to understand" is the bar.
-- [ ] **B4 (UI; Claude Code under D-037). Approvals inbox** with allow and deny. Contract: A9.
+- [x] **B4 (UI; Claude Code under D-037). Approvals inbox** with allow and deny. Contract: A9.
   - Done (Run UI 1/4): the backend route A9 left out,
     `GET /api/v1/approvals?state=pending` (`listPendingApprovals`): the
     account's pending requests across its runs, oldest first, each with its
