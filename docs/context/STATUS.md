@@ -133,6 +133,12 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Cleanup backlog (code; small, for the next code PR in each area)
 
+- Go test flake: `TestAMalformedReplyFailsTheUpload/an_acknowledgement_of_chunks_not_sent`
+  (`api/context_slot_test.go`). The fake worker acks chunk 1 right after
+  ready; if chunk 0 was already sent, that ack is valid, the upload stalls
+  and answers 504 instead of 502 (failed #197's Go check, 13 Nov). Make the
+  fake ack an index past anything sent, or wait for chunk 0 first.
+
 - Go: 12 doc-only stub packages nothing imports (`controlplane/approvals`,
   `leases`, `objectives`, `checkpoints`, `realtime`, `scheduler`,
   `worker/artifacts`, `worker/filesystem`, `domain/artifact`, `knowledge`,
