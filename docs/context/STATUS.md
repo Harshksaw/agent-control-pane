@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-12, #191 and #192 merged; #193–#195 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-13, #193–#196 merged; the Run UI is live (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,34 +9,29 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `e0fd23e`
-  (deployed 12 Nov 06:59Z; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `151cec1`
+  (deployed 13 Nov 00:13Z; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
-  five are green on `e0fd23e`.
+  five are green on `151cec1`.
 - **Merged 10 Nov:** #189 (Vector starts on this host; Postgres statistics
   from the control plane, D-079; deployed `2ecdde8`), #190 (Run UI design,
   D-080, D-081).
 - **Merged 12 Nov:** #191 (pending-approvals route, `ro-worker runs`),
   #192 (runs list and New run, B2). Deployed `e0fd23e`.
-- **Open PRs, all green, waiting for the owner:** #193 (review page, B3;
-  until it merges a run's link from `/runs` has no page), #194 (traffic
-  log reads no header, D-082), #195 (approvals inbox, B4), #196 (CI
-  queue). #193 now uses #192's outcome mapping (one for list and review page).
+- **Merged 12–13 Nov (owner):** #193 (review page, B3), #194 (traffic log
+  reads no header, D-082), #195 (approvals inbox, B4), #196 (CI queue).
+  Deployed `151cec1`. No open PRs.
 - **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
   Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
   Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
   `sudo bash infra/monitoring/betterstack/install.sh` from `main` (root;
   drops `ro_monitor`, removes Vector's Postgres source), and again after
   #194.
-- **CI queue (#196 open):** a pull request's new head can wait behind
-  pull requests updated after it, and a finished commit is sometimes
-  checked twice (GitHub's combined status lags). #196 fixes both; ro-ci
-  runs it only after the owner re-runs `infra/ci/install.sh` as root. Until
-  then, a waiting head can be run by hand:
-  `sudo -u ro-ci /opt/ro-ci/bin/ro-ci run <sha> <pr>`.
+- **CI queue:** #196 is on `main`, but ro-ci runs it only after the owner
+  re-runs `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh`.
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -54,8 +49,6 @@ goes in the log, reasons in `DECISIONS.md`.
     run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
     Claude Code and Codex only; OpenCode has no ACP adapter.
 - **Not built:**
-  - **The rest of the Run UI.** `/runs` and New run are live; the review
-    page (#193) and the approvals inbox (#195) are open.
   - Tags and notes UI (dashboard spec §13 N3; the API exists).
   - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
   - Email verification and password reset (before sign-up is advertised).
@@ -77,8 +70,7 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI** (design approved and merged, #190): #191, #192 merged;
-   #193 (B3) and #195 (B4) open; then small contract
+4. **Run UI** done (#191–#195, live). Next: small contract
    follow-ups (approval counts on the runs list, the isolation label on
    `WorkerRuns`, the worker name and binary sizes on a run).
 5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
@@ -88,8 +80,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1; ships `ro-worker runs`). Merge #193–#196. Re-run the Better Stack installer (above), and after
-  #196 the CI installer.
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
