@@ -26,7 +26,9 @@ goes in the log, reasons in `DECISIONS.md`.
   Deployed `151cec1`.
 - **Open, green when CI finishes, waiting for the owner:** #197 (README
   row for the new app-log error alert), #198 (Run UI contract follow-ups:
-  `Run.approval_counts`, `Run.worker_name`, `WorkerRuns.isolation`).
+  `Run.approval_counts`, `Run.worker_name`, `WorkerRuns.isolation`),
+  #199 (design for approval: host hardening, build user and first-install
+  signature).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -79,8 +81,10 @@ goes in the log, reasons in `DECISIONS.md`.
 4. **Run UI** done (#191–#195, live); contract follow-ups in #198.
    Left: binary file sizes in the diff (needs a worker protocol field and
    a worker release).
-5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
-   a signed first install, production Postgres in its own container.
+5. **Host hardening** (see Known risks): design in #199, waiting for the
+   owner's approval (build user `ro-build`; first install checks the
+   signature); production Postgres keeps its `containers.md` plan and
+   needs the owner's time.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
 7. Email verification and password reset.
 
