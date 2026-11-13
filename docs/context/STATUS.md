@@ -23,7 +23,13 @@ goes in the log, reasons in `DECISIONS.md`.
   #192 (runs list and New run, B2). Deployed `e0fd23e`.
 - **Merged 12–13 Nov (owner):** #193 (review page, B3), #194 (traffic log
   reads no header, D-082), #195 (approvals inbox, B4), #196 (CI queue).
-  Deployed `151cec1`. No open PRs.
+  Deployed `151cec1`.
+- **Open, green when CI finishes, waiting for the owner:** #197 (README
+  row for the new app-log error alert), #198 (Run UI contract follow-ups:
+  `Run.approval_counts`, `Run.worker_name`, `WorkerRuns.isolation`).
+- **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
+  on App log → Errors per minute; error, fatal and panic lines, held 2 min,
+  email.
 - **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
   Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
   Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
@@ -70,9 +76,9 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI** done (#191–#195, live). Next: small contract
-   follow-ups (approval counts on the runs list, the isolation label on
-   `WorkerRuns`, the worker name and binary sizes on a run).
+4. **Run UI** done (#191–#195, live); contract follow-ups in #198.
+   Left: binary file sizes in the diff (needs a worker protocol field and
+   a worker release).
 5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
    a signed first install, production Postgres in its own container.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
