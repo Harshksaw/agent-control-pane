@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -93,6 +94,12 @@ type Service struct {
 	Recheck time.Duration
 	Log     *slog.Logger
 	Now     func() time.Time
+
+	// finished holds the commits this process checked to the end. GitHub's
+	// combined status can lag a moment behind the statuses just posted, and
+	// read as pending it would send the same commit round again.
+	mu       sync.Mutex
+	finished map[string]bool
 }
 
 func (s *Service) now() time.Time {
@@ -103,10 +110,12 @@ func (s *Service) now() time.Time {
 }
 
 // Next returns the next commit to check: the head of main first, then each
-// open pull request, most recently updated first. A commit needs checking
-// while any of the five statuses is missing or pending: ro-ci runs one
-// commit at a time, so a pending status found here was left by a run that
-// did not finish (ro-ci restarted). ok is false when nothing needs checking.
+// open pull request, least recently updated first (the one waiting longest).
+// A commit needs checking while any of the five statuses is missing or
+// pending: ro-ci runs one commit at a time, so a pending status found here
+// was left by a run that did not finish (ro-ci restarted). A commit this
+// process checked to the end is not checked again, whatever GitHub reads
+// back. ok is false when nothing needs checking.
 func (s *Service) Next(ctx context.Context) (Job, bool, error) {
 	main, err := s.GitHub.MainHead(ctx)
 	if err != nil {
@@ -120,7 +129,11 @@ func (s *Service) Next(ctx context.Context) (Job, bool, error) {
 	for _, p := range pulls {
 		jobs = append(jobs, Job{SHA: p.HeadSHA, PR: p.Number})
 	}
+	s.forgetFinishedExcept(jobs)
 	for _, j := range jobs {
+		if s.isFinished(j.SHA) {
+			continue
+		}
 		st, err := s.GitHub.Statuses(ctx, j.SHA)
 		if err != nil {
 			return Job{}, false, err
@@ -132,6 +145,35 @@ func (s *Service) Next(ctx context.Context) (Job, bool, error) {
 		}
 	}
 	return Job{}, false, nil
+}
+
+func (s *Service) isFinished(sha string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.finished[sha]
+}
+
+func (s *Service) markFinished(sha string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.finished == nil {
+		s.finished = map[string]bool{}
+	}
+	s.finished[sha] = true
+}
+
+// forgetFinishedExcept keeps only the commits still to be looked at, so the
+// set stays as small as the list of open pull requests.
+func (s *Service) forgetFinishedExcept(jobs []Job) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keep := make(map[string]bool, len(jobs))
+	for _, j := range jobs {
+		if s.finished[j.SHA] {
+			keep[j.SHA] = true
+		}
+	}
+	s.finished = keep
 }
 
 // errSuperseded stops a run whose pull request moved on or closed.
@@ -182,6 +224,7 @@ func (s *Service) Run(ctx context.Context, j Job) (bool, error) {
 		s.Log.Info("check done", "job", j.String(), "check", c.Name, "state", state, "description", desc)
 		passed = passed && state == StateSuccess
 	}
+	s.markFinished(j.SHA)
 	return passed, nil
 }
 
