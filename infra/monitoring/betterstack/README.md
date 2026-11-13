@@ -148,6 +148,7 @@ monitors and heartbeats. For metrics, add an alert to each of these charts in
 | Disk | filesystem free (host metrics) | below 10 % |
 | Memory | memory available (host metrics) | below 10 % for 10 min |
 | Failed logins | `ro-traffic`: `route = '/api/v1/auth/login' and status = 401`, a minute | above 20 |
+| App errors | `ro-app`: lines with `level` `error`, `fatal` or `panic`, a minute (App log → Errors per minute) | above 5 for 2 min |
 
 ## Dashboards to build
 
