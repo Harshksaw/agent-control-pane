@@ -23,7 +23,15 @@ goes in the log, reasons in `DECISIONS.md`.
   #192 (runs list and New run, B2). Deployed `e0fd23e`.
 - **Merged 12–13 Nov (owner):** #193 (review page, B3), #194 (traffic log
   reads no header, D-082), #195 (approvals inbox, B4), #196 (CI queue).
-  Deployed `151cec1`. No open PRs.
+  Deployed `151cec1`.
+- **Open, green when CI finishes, waiting for the owner:** #197 (README
+  row for the new app-log error alert), #198 (Run UI contract follow-ups:
+  `Run.approval_counts`, `Run.worker_name`, `WorkerRuns.isolation`),
+  #199 (design for approval: host hardening, build user and first-install
+  signature).
+- **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
+  on App log → Errors per minute; error, fatal and panic lines, held 2 min,
+  email.
 - **Monitoring:** Vector 0.61 runs on the VPS; host, control plane,
   Postgres (`ro_pg_*`), traffic and app log all reach Better Stack, and the
   Server dashboard's Postgres charts read `ro_pg_*`. **Owner:** re-run
@@ -70,11 +78,13 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI** done (#191–#195, live). Next: small contract
-   follow-ups (approval counts on the runs list, the isolation label on
-   `WorkerRuns`, the worker name and binary sizes on a run).
-5. **Host hardening** (see Known risks): deploy builds off `ubuntu`,
-   a signed first install, production Postgres in its own container.
+4. **Run UI** done (#191–#195, live); contract follow-ups in #198.
+   Left: binary file sizes in the diff (needs a worker protocol field and
+   a worker release).
+5. **Host hardening** (see Known risks): design in #199, waiting for the
+   owner's approval (build user `ro-build`; first install checks the
+   signature); production Postgres keeps its `containers.md` plan and
+   needs the owner's time.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
 7. Email verification and password reset.
 
@@ -122,6 +132,12 @@ goes in the log, reasons in `DECISIONS.md`.
   connects.
 
 ## Cleanup backlog (code; small, for the next code PR in each area)
+
+- Go test flake: `TestAMalformedReplyFailsTheUpload/an_acknowledgement_of_chunks_not_sent`
+  (`api/context_slot_test.go`). The fake worker acks chunk 1 right after
+  ready; if chunk 0 was already sent, that ack is valid, the upload stalls
+  and answers 504 instead of 502 (failed #197's Go check, 13 Nov). Make the
+  fake ack an index past anything sent, or wait for chunk 0 first.
 
 - Go: 12 doc-only stub packages nothing imports (`controlplane/approvals`,
   `leases`, `objectives`, `checkpoints`, `realtime`, `scheduler`,
