@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { ApprovalRequest, Run, RunState, Worker } from "@ro/api-client";
+import type { Run, Worker } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
@@ -28,19 +28,11 @@ import {
 import { RunOutcome } from "../components/runs/run-outcome";
 import { CopyCommand } from "../components/workspace/supervised-runs-section";
 
-/** At most this many active runs are read one by one, for their approvals. */
-const DETAIL_MAX = 20;
-
 const STATES: { value: StateFilter; label: string }[] = [
   { value: "all", label: "All" },
   { value: "active", label: "Active" },
   { value: "ended", label: "Ended" },
 ];
-
-interface Detail {
-  approvals: ApprovalRequest[];
-  state: RunState;
-}
 
 interface ListState {
   runs: Run[];
@@ -67,7 +59,6 @@ export function RunsList() {
   const [loaded, setLoaded] = useState<(ListState & { key: string }) | null>(null);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [details, setDetails] = useState<Record<string, Detail>>({});
   const [now, setNow] = useState(() => Date.now());
   const list = loaded && loaded.key === filterKey ? loaded : null;
   const failed = failedKey === filterKey;
@@ -75,52 +66,27 @@ export function RunsList() {
   // Answers for filters no longer shown are dropped.
   const generation = useRef(0);
   const listRef = useRef<(ListState & { key: string }) | null>(null);
-  const detailsRef = useRef(details);
   useEffect(() => {
     listRef.current = list;
-    detailsRef.current = details;
   });
 
-  // Approvals are not on the list: an active run (and one that just ended)
-  // is read on its own, so Asked can say "1 waiting".
-  const loadDetails = useCallback(async (runs: Run[], gen: number) => {
-    const known = detailsRef.current;
-    const wanted = runs
-      .filter(
-        (r) => isActiveRun(r) || (known[r.id] !== undefined && known[r.id]?.state !== "ended"),
-      )
-      .slice(0, DETAIL_MAX);
-    if (wanted.length === 0) return;
-    const got = await Promise.all(wanted.map((r) => api.getRun(r.id).catch(() => null)));
-    if (gen !== generation.current) return;
-    setDetails((prev) => {
-      const next = { ...prev };
-      for (const r of got) if (r) next[r.id] = { approvals: r.approvals ?? [], state: r.state };
-      return next;
-    });
+  const loadFirst = useCallback(async (f: RunFilters) => {
+    const gen = ++generation.current;
+    const key = runsHref(f);
+    try {
+      const pages = await Promise.all(
+        runQueries(f).map((q) => api.listRuns({ ...q, limit: RUNS_PAGE })),
+      );
+      if (gen !== generation.current) return;
+      const runs = mergeRuns(...pages.map((p) => p.runs));
+      listRef.current = { key, runs, cursors: pages.map((p) => p.next_cursor) };
+      setLoaded(listRef.current);
+      setNow(Date.now());
+      setFailedKey(null);
+    } catch {
+      if (gen === generation.current) setFailedKey(key);
+    }
   }, []);
-
-  const loadFirst = useCallback(
-    async (f: RunFilters) => {
-      const gen = ++generation.current;
-      const key = runsHref(f);
-      try {
-        const pages = await Promise.all(
-          runQueries(f).map((q) => api.listRuns({ ...q, limit: RUNS_PAGE })),
-        );
-        if (gen !== generation.current) return;
-        const runs = mergeRuns(...pages.map((p) => p.runs));
-        listRef.current = { key, runs, cursors: pages.map((p) => p.next_cursor) };
-        setLoaded(listRef.current);
-        setNow(Date.now());
-        setFailedKey(null);
-        void loadDetails(runs, gen);
-      } catch {
-        if (gen === generation.current) setFailedKey(key);
-      }
-    },
-    [loadDetails],
-  );
 
   // Reads what is on screen again, newest first. Runs further down than one
   // refresh reads stay as they were, and so does where Show more goes on.
@@ -153,11 +119,10 @@ export function RunsList() {
       listRef.current = { key: shown.key, runs, cursors };
       setLoaded(listRef.current);
       setNow(Date.now());
-      void loadDetails(runs, gen);
     } catch {
       // The next refresh tries again; what is shown stays.
     }
-  }, [loadDetails]);
+  }, []);
 
   const showMore = async () => {
     const current = listRef.current;
@@ -340,13 +305,7 @@ export function RunsList() {
           </div>
           <ul data-testid="runs-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {list.runs.map((run) => (
-              <RunRow
-                key={run.id}
-                run={run}
-                workers={workers ?? []}
-                detail={details[run.id]}
-                now={now}
-              />
+              <RunRow key={run.id} run={run} workers={workers ?? []} now={now} />
             ))}
           </ul>
         </div>
@@ -375,22 +334,12 @@ export function RunsList() {
   );
 }
 
-function RunRow({
-  run,
-  workers,
-  detail,
-  now,
-}: {
-  run: Run;
-  workers: Worker[];
-  detail: Detail | undefined;
-  now: number;
-}) {
+function RunRow({ run, workers, now }: { run: Run; workers: Worker[]; now: number }) {
   const href = `/runs/${encodeURIComponent(run.id)}`;
   const where = runWhere(run, workers);
   const took = runTook(run, now);
   const changed = runChanged(run);
-  const asked = askedText(detail?.approvals);
+  const asked = askedText(run.approval_counts);
   const label = "font-sans text-zinc-400 md:sr-only";
   return (
     <li
@@ -440,9 +389,7 @@ function RunRow({
         className="order-6 text-right text-zinc-600 md:order-none md:text-left dark:text-zinc-400"
       >
         <span className={label}>Asked </span>
-        {asked === null ? (
-          <span title="The run's page lists what it asked">—</span>
-        ) : asked.waiting > 0 ? (
+        {asked.waiting > 0 ? (
           <Link
             href={href}
             data-testid="run-asked-waiting"

@@ -46,8 +46,8 @@ type RunPage struct {
 	Next string
 }
 
-// ListPage returns one page of the account's runs, newest first, without
-// their approvals. Paging is over all of the account's runs, so a run whose
+// ListPage returns one page of the account's runs, newest first; the
+// answer carries their approval counts, not the approvals. Paging is over all of the account's runs, so a run whose
 // state changed between pages is neither repeated nor skipped: the filter
 // applies to each page as it is read.
 func (s *Service) ListPage(ctx context.Context, accountID string, q ListQuery) (RunPage, error) {
@@ -68,6 +68,7 @@ func (s *Service) ListPage(ctx context.Context, accountID string, q ListQuery) (
 		start = i + 1
 	}
 	var page RunPage
+	names := workerNames{}
 	for i := start; i < len(all); i++ {
 		r := all[i]
 		if (q.State != "" && r.State != q.State) || (q.WorkerID != "" && r.WorkerID != q.WorkerID) {
@@ -77,7 +78,7 @@ func (s *Service) ListPage(ctx context.Context, accountID string, q ListQuery) (
 			page.Next = page.Runs[limit-1].Run.ID
 			break
 		}
-		v, err := s.view(ctx, r, false)
+		v, err := s.view(ctx, r, names)
 		if err != nil {
 			return RunPage{}, err
 		}

@@ -56,6 +56,10 @@ func (e *Endpoints) WithDiffs(d *Diffs) *Endpoints {
 type WorkerRunsJSON struct {
 	Available bool `json:"available"`
 	RunUser   bool `json:"run_user"`
+	// Isolation is what a run started there now would get: the run user
+	// when the worker has one, else the host (the mock agent only). Nil
+	// while the worker does not take runs.
+	Isolation *isolationJSON `json:"isolation"`
 }
 
 // WorkerRuns is the worker read model's supervised_runs: nil while the
@@ -65,7 +69,14 @@ func (e *Endpoints) WorkerRuns(workerID string) *WorkerRunsJSON {
 	if !w.Connected {
 		return nil
 	}
-	return &WorkerRunsJSON{Available: w.Available, RunUser: w.RunUser}
+	out := &WorkerRunsJSON{Available: w.Available, RunUser: w.RunUser}
+	switch {
+	case w.RunUser:
+		out.Isolation = toIsolationJSON(execution.IsolationRunUser)
+	case w.Available:
+		out.Isolation = toIsolationJSON(execution.IsolationHost)
+	}
+	return out
 }
 
 // isolationJSON is RunIsolation: the mode and what it means, for the label.
@@ -167,25 +178,34 @@ type approvalJSON struct {
 	DecidedAt   *time.Time   `json:"decided_at"`
 }
 
+// approvalCountsJSON is ApprovalCounts: how many approvals the run asked
+// for, and how many a person can still answer.
+type approvalCountsJSON struct {
+	Total   int `json:"total"`
+	Waiting int `json:"waiting"`
+}
+
 type runJSON struct {
-	ID                string         `json:"id"`
-	WorkerID          string         `json:"worker_id"`
-	AgentType         string         `json:"agent_type"`
-	Task              string         `json:"task"`
-	RepoPath          string         `json:"repo_path"`
-	BaseRef           string         `json:"base_ref"`
-	Policy            string         `json:"policy"`
-	WallClockSeconds  int64          `json:"wall_clock_seconds"`
-	TokenLimit        *int64         `json:"token_limit"`
-	State             string         `json:"state"`
-	Outcome           *string        `json:"outcome"`
-	StopReason        *string        `json:"stop_reason"`
-	CreatedAt         time.Time      `json:"created_at"`
-	CancelRequested   bool           `json:"cancel_requested"`
-	CancelRequestedAt *time.Time     `json:"cancel_requested_at"`
-	EndedAt           *time.Time     `json:"ended_at"`
-	Isolation         *isolationJSON `json:"isolation"`
-	Execution         *executionJSON `json:"execution"`
+	ID                string             `json:"id"`
+	WorkerID          string             `json:"worker_id"`
+	WorkerName        *string            `json:"worker_name"`
+	AgentType         string             `json:"agent_type"`
+	Task              string             `json:"task"`
+	RepoPath          string             `json:"repo_path"`
+	BaseRef           string             `json:"base_ref"`
+	Policy            string             `json:"policy"`
+	WallClockSeconds  int64              `json:"wall_clock_seconds"`
+	TokenLimit        *int64             `json:"token_limit"`
+	State             string             `json:"state"`
+	Outcome           *string            `json:"outcome"`
+	StopReason        *string            `json:"stop_reason"`
+	CreatedAt         time.Time          `json:"created_at"`
+	CancelRequested   bool               `json:"cancel_requested"`
+	CancelRequestedAt *time.Time         `json:"cancel_requested_at"`
+	EndedAt           *time.Time         `json:"ended_at"`
+	Isolation         *isolationJSON     `json:"isolation"`
+	Execution         *executionJSON     `json:"execution"`
+	ApprovalCounts    approvalCountsJSON `json:"approval_counts"`
 	// Only on GET /api/v1/runs/{id} (and the create and cancel answers).
 	Approvals *[]approvalJSON `json:"approvals,omitempty"`
 }
@@ -214,6 +234,8 @@ func toRunJSON(v RunView, withApprovals bool) runJSON {
 		WallClockSeconds: int64(r.Limits.WallClock / time.Second), State: string(r.State),
 		Outcome: optString(r.Outcome), StopReason: optString(r.StopReason), CreatedAt: r.CreatedAt.UTC(),
 		CancelRequested: r.CancelRequestedAt != nil, CancelRequestedAt: utc(r.CancelRequestedAt), EndedAt: utc(r.EndedAt),
+		WorkerName:     optString(v.WorkerName),
+		ApprovalCounts: approvalCountsJSON{Total: len(v.Approvals), Waiting: v.Waiting},
 	}
 	if r.Limits.TokenLimit > 0 {
 		out.TokenLimit = &r.Limits.TokenLimit

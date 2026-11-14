@@ -2466,11 +2466,18 @@ components:
         an agent as its run user (D-049), which every real agent needs;
         without it the New run form should say the worker needs
         `sudo ro-worker setup-run-user`. run_user is false whenever
-        available is false.
-      required: [available, run_user]
+        available is false. isolation is what a run started there now would
+        get, with the label to show above "Start run": run_user when the
+        worker has its run user, else host (the mock agent only); null
+        while available is false.
+      required: [available, run_user, isolation]
       properties:
         available: { type: boolean }
         run_user: { type: boolean }
+        isolation:
+          oneOf:
+            - $ref: "#/components/schemas/RunIsolation"
+            - type: "null"
     CreateRun:
       type: object
       required: [worker_id, agent_type, repo_path, base_ref, task]
@@ -2535,13 +2542,26 @@ components:
         mode: { type: string, enum: [run_user, host] }
         boundary: { type: boolean }
         label: { type: string }
+    ApprovalCounts:
+      type: object
+      description: |
+        How many approvals the run's execution asked for (total), and how
+        many a person can still answer (waiting): not answered, not expired,
+        and the execution not ended, as in GET /api/v1/approvals?state=pending.
+      required: [total, waiting]
+      properties:
+        total: { type: integer, minimum: 0 }
+        waiting: { type: integer, minimum: 0 }
     Run:
       type: object
       required:
-        [id, worker_id, agent_type, task, repo_path, base_ref, policy, wall_clock_seconds, token_limit, state, outcome, stop_reason, created_at, cancel_requested, cancel_requested_at, ended_at, isolation, execution]
+        [id, worker_id, worker_name, agent_type, task, repo_path, base_ref, policy, wall_clock_seconds, token_limit, state, outcome, stop_reason, created_at, cancel_requested, cancel_requested_at, ended_at, isolation, execution, approval_counts]
       properties:
         id: { type: string, description: "arun_…" }
         worker_id: { type: string }
+        worker_name:
+          type: [string, "null"]
+          description: "The worker's name as shown (Worker.display_name); null when the worker is no longer found."
         agent_type: { type: string }
         task: { type: string }
         repo_path: { type: string }
@@ -2572,6 +2592,8 @@ components:
           oneOf:
             - $ref: "#/components/schemas/Execution"
             - type: "null"
+        approval_counts:
+          $ref: "#/components/schemas/ApprovalCounts"
         approvals:
           type: array
           description: |
@@ -2581,6 +2603,7 @@ components:
       example:
         id: arun_01jbx4a7c9e1g3h5j7k9m1n3p5
         worker_id: worker_01jbx3k9q2m4n6p8r0s2t4v6w8
+        worker_name: build-box
         agent_type: claude-code
         task: Fix the failing date test in lib/format.test.ts.
         repo_path: /home/ana/projects/web
@@ -2619,6 +2642,7 @@ components:
           integrity_errors: 0
           last_seq: 7
           reachability: { last_heard_at: "2026-11-03T09:14:10Z", unreachable: false }
+        approval_counts: { total: 1, waiting: 1 }
         approvals:
           - id: appr_01jbx4c2e4g6j8m0p2r4t6w8y0
             execution_id: exec_01jbx4a7d1f3h5k7m9p1r3t5v7

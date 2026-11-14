@@ -208,7 +208,7 @@ export function NewRunForm() {
   }
 
   const anySelectable = choices.some((c) => c.selectable);
-  const isolation = isolationPreview(offer);
+  const isolation = isolationPreview(offer, choice?.isolation ?? null);
   // A blank task is said under the field on Start, rather than a silent disabled button.
   const canStart = Boolean(choice?.selectable) && !submitting;
 

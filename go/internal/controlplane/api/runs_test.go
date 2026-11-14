@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync"
@@ -131,6 +132,11 @@ type runJSON struct {
 		Title   string  `json:"title"`
 		Outcome *string `json:"outcome"`
 	} `json:"approvals"`
+	WorkerName     *string `json:"worker_name"`
+	ApprovalCounts *struct {
+		Total   int `json:"total"`
+		Waiting int `json:"waiting"`
+	} `json:"approval_counts"`
 }
 
 type problemJSON struct {
@@ -690,6 +696,66 @@ func TestDecideAnApproval(t *testing.T) {
 	}
 }
 
+// A run carries its worker's name and its approval counts, on the list
+// too, so the runs page needs no read per run (Run UI follow-ups).
+func TestRunCarriesWorkerNameAndApprovalCounts(t *testing.T) {
+	r := newRunsEnv(t)
+	if code := r.call(r.token, "PATCH", "/api/v1/workers/"+r.worker, map[string]any{"name": "build-box"}, nil); code != 200 {
+		t.Fatalf("rename the worker = %d", code)
+	}
+	run := r.create("fix it")
+	execID := run.Execution.ID
+
+	var w struct {
+		DisplayName string `json:"display_name"`
+	}
+	r.call(r.token, "GET", "/api/v1/workers/"+r.worker, nil, &w)
+	if w.DisplayName != "build-box" || run.WorkerName == nil || *run.WorkerName != w.DisplayName {
+		t.Fatalf("worker_name %v, want the worker's shown name %q", run.WorkerName, w.DisplayName)
+	}
+	if c := run.ApprovalCounts; c == nil || c.Total != 0 || c.Waiting != 0 {
+		t.Fatalf("a new run's approval_counts %+v, want 0 and 0", c)
+	}
+
+	waitingID, expiredID := ids.New(ids.ApprovalRequest), ids.New(ids.ApprovalRequest)
+	ask := func(id string, expires uint64) *executionv1.ApprovalAsked {
+		return &executionv1.ApprovalAsked{ApprovalId: id, ExecutionId: execID, ToolCall: toolEvent("npm test"),
+			AskedUnixMs: time.Now().UnixMilli(), ExpiresAfterMs: expires,
+			Options: []executionv1.Decision{executionv1.Decision_DECISION_ALLOW_ONCE, executionv1.Decision_DECISION_DENY}}
+	}
+	r.report(r.worker, acceptedMsg(execID), eventMsg(execID, 1, startedEvent()),
+		eventMsg(execID, 2, ask(waitingID, 30*60*1000)), eventMsg(execID, 3, ask(expiredID, 1)))
+	r.runConn.take(r.worker)
+	time.Sleep(5 * time.Millisecond) // the second one's expiry passes
+
+	counts := func(want string) {
+		t.Helper()
+		var page struct {
+			Runs []runJSON `json:"runs"`
+		}
+		r.call(r.token, "GET", "/api/v1/runs", nil, &page)
+		var one runJSON
+		r.call(r.token, "GET", "/api/v1/runs/"+run.ID, nil, &one)
+		for name, got := range map[string]runJSON{"list": page.Runs[0], "get": one} {
+			c := got.ApprovalCounts
+			if c == nil || fmt.Sprintf("%d/%d", c.Waiting, c.Total) != want {
+				t.Errorf("%s: approval_counts %+v, want waiting/total %s", name, c, want)
+			}
+			if got.WorkerName == nil || *got.WorkerName != w.DisplayName {
+				t.Errorf("%s: worker_name %v", name, got.WorkerName)
+			}
+		}
+		if page.Runs[0].Approvals != nil {
+			t.Error("the list carries approvals; it carries only their counts")
+		}
+	}
+	counts("1/2") // the expired one is asked, not waiting
+
+	r.report(r.worker, eventMsg(execID, 4, &executionv1.ApprovalAnswered{ApprovalId: waitingID,
+		Outcome: executionv1.ApprovalOutcome_APPROVAL_OUTCOME_ALLOWED, DecidedBy: r.ownerID}))
+	counts("0/2")
+}
+
 // pendingJSON is PendingApprovalList as the tests read it.
 type pendingJSON struct {
 	Approvals []struct {
@@ -880,10 +946,11 @@ func TestWorkerSupervisedRuns(t *testing.T) {
 	r.runConn.set(offline, connOffer{})
 
 	type sr struct {
-		Available bool `json:"available"`
-		RunUser   bool `json:"run_user"`
+		Available bool   `json:"available"`
+		RunUser   bool   `json:"run_user"`
+		Isolation string `json:"-"`
 	}
-	want := map[string]*sr{full: {true, true}, hostOnly: {true, false}, off: {false, false}, offline: nil}
+	want := map[string]*sr{full: {true, true, "run_user"}, hostOnly: {true, false, "host"}, off: {false, false, ""}, offline: nil}
 	var list struct {
 		Workers []map[string]any `json:"workers"`
 	}
@@ -893,13 +960,35 @@ func TestWorkerSupervisedRuns(t *testing.T) {
 	}
 	for id, w := range want {
 		var one struct {
-			SupervisedRuns *sr `json:"supervised_runs"`
+			SupervisedRuns *struct {
+				sr
+				Isolation *struct {
+					Mode     string `json:"mode"`
+					Boundary bool   `json:"boundary"`
+					Label    string `json:"label"`
+				} `json:"isolation"`
+			} `json:"supervised_runs"`
 		}
 		if code := r.call(r.token, "GET", "/api/v1/workers/"+id, nil, &one); code != 200 {
 			t.Fatalf("GET worker = %d", code)
 		}
-		if (one.SupervisedRuns == nil) != (w == nil) || (w != nil && *one.SupervisedRuns != *w) {
-			t.Errorf("%s: supervised_runs %+v, want %+v", id, one.SupervisedRuns, w)
+		got := one.SupervisedRuns
+		if (got == nil) != (w == nil) {
+			t.Fatalf("%s: supervised_runs %+v, want %+v", id, got, w)
+		}
+		if w == nil {
+			continue
+		}
+		if got.Available != w.Available || got.RunUser != w.RunUser {
+			t.Errorf("%s: supervised_runs %+v, want %+v", id, got.sr, *w)
+		}
+		// The isolation a run started now would get, with the API's label.
+		switch {
+		case w.Isolation == "" && got.Isolation != nil:
+			t.Errorf("%s: isolation %+v on a worker that takes no runs", id, got.Isolation)
+		case w.Isolation != "" && (got.Isolation == nil || got.Isolation.Mode != w.Isolation ||
+			got.Isolation.Boundary != (w.Isolation == "run_user") || got.Isolation.Label == ""):
+			t.Errorf("%s: isolation %+v, want %s", id, got.Isolation, w.Isolation)
 		}
 	}
 	for _, w := range list.Workers {

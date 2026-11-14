@@ -1,7 +1,7 @@
 // The runs list (Run UI design §2): its filters, kept in the URL, and what
 // each column says. Pure, so it is tested without a browser.
 
-import type { ApprovalRequest, ListRunsQuery, Run, RunState, Worker } from "@ro/api-client";
+import type { ApprovalCounts, ListRunsQuery, Run, RunState, Worker } from "@ro/api-client";
 
 import { folderName } from "./agent-folders";
 import { formatDuration } from "./status";
@@ -96,13 +96,13 @@ export function taskFirstLine(task: string): string {
 
 /** "web" and "laptop": the repository's folder name and the worker's name. */
 export function runWhere(
-  run: Pick<Run, "repo_path" | "worker_id">,
+  run: Pick<Run, "repo_path" | "worker_id" | "worker_name">,
   workers: Pick<Worker, "id" | "display_name">[],
 ): { repo: string; worker: string } {
   const w = workers.find((x) => x.id === run.worker_id);
   return {
     repo: folderName(run.repo_path) || run.repo_path,
-    worker: w ? w.display_name : run.worker_id,
+    worker: run.worker_name ?? w?.display_name ?? run.worker_id,
   };
 }
 
@@ -136,15 +136,10 @@ export function runChanged(run: Pick<Run, "execution">): string | null {
 }
 
 /**
- * What the Asked column says, from a run's approvals: "2 waiting" while any
- * waits for an answer, else how many it asked. null when unknown: the list
- * carries no approvals, so only runs read one by one have them.
+ * What the Asked column says, from the run's approval counts: "2 waiting"
+ * while any waits for an answer, else how many it asked.
  */
-export function askedText(
-  approvals: Pick<ApprovalRequest, "outcome">[] | undefined,
-): { text: string; waiting: number } | null {
-  if (!approvals) return null;
-  const waiting = approvals.filter((a) => a.outcome === null).length;
-  if (waiting > 0) return { text: `${waiting} waiting`, waiting };
-  return { text: approvals.length === 0 ? "None" : String(approvals.length), waiting: 0 };
+export function askedText(counts: ApprovalCounts): { text: string; waiting: number } {
+  if (counts.waiting > 0) return { text: `${counts.waiting} waiting`, waiting: counts.waiting };
+  return { text: counts.total === 0 ? "None" : String(counts.total), waiting: 0 };
 }
