@@ -2274,3 +2274,56 @@ owner has had Claude Code build each recent UI.
 request bodies, cookies or headers. The user agent was shipped, cut to 200
 characters, and no chart used it.
 **Rules out:** browser or bot breakdowns from the traffic stream.
+
+## D-083 · 2026-11-15 · Production is built by `ro-build` and installed root-owned
+
+The owner approved the host-hardening design on 15 Nov
+(`docs/superpowers/specs/2026-11-13-host-hardening-design.md` §1).
+
+- **A system user `ro-build`** builds production. It has no login and is in
+  none of `sudo`, `docker` or `adm`. Its home `/var/lib/ro-build` holds the
+  Go and pnpm caches.
+- `ubuntu` still fetches. Root exports the commit with `git archive` into
+  `ro-build`'s work folder, and `ro-build` builds there.
+- **Root installs the outputs root-owned:** binaries into
+  `/opt/remote-orchestrator/bin` (root, 0755); the dashboard as a Next
+  standalone server in `/opt/remote-orchestrator/web/<commit>`, with
+  `web/current` pointing at it and the last three kept.
+- **`migrate` runs as `ro-control-plane`**, not root.
+- It is off until the owner runs `install.sh build-user`, which writes
+  `/etc/remote-orchestrator/build-user`. Without that file, `update` builds
+  as today. Deleting it and running `update` rolls back.
+
+**Why:** `ubuntu` has passwordless sudo and docker, so any install script
+in the dependency tree ran as root in effect, and `migrate` ran a binary
+`ubuntu` could replace as root (review F-01).
+**Rules out:** building as root; building in a container (for now);
+`next start` from a checkout chowned after the build. It does not stop a
+poisoned dependency reaching the app, only reaching root. `ubuntu` keeps
+its sudo.
+
+## D-084 · 2026-11-15 · The first install verifies the release signature
+
+The owner approved §2 of the same design on 15 Nov.
+
+- `scripts/install.sh` checks `SHA256SUMS.sig` before it trusts
+  `SHA256SUMS`, with `openssl pkeyutl -verify -rawin` against the release
+  keys written in the script. The signed message is the one
+  `release.Verify` checks (`ro-release-v1\n<version>\n` + the sums).
+- The keys live in `scripts/install.sh` itself, not baked in at publish
+  time; a Go test fails when they differ from
+  `go/internal/worker/update/keys.go`. Same effect, one less build step.
+- **A bad or missing signature stops the install.** When it can't be
+  checked (no OpenSSL 3, as on macOS's LibreSSL), a non-root install warns
+  and goes on with the checksum; a root install stops.
+  `RO_SKIP_SIGNATURE=1` skips the check, with a warning (for releases
+  before v0.4.0, which have no signature).
+- `docs/install.md` documents a verified install: `install.sh` from GitHub
+  at the tag, checked against the signed sums.
+
+**Why:** self-update already checks the signature (D-033); the first
+install, which runs `ro-worker` as root, did not.
+**Rules out:** checking with the downloaded `ro-worker` (circular);
+minisign or cosign on the user's machine. It does not protect the default
+`curl … | sh` from a compromised download folder, which serves the script
+too; the docs say so.

@@ -81,10 +81,9 @@ goes in the log, reasons in `DECISIONS.md`.
 4. **Run UI** done (#191–#195, live); contract follow-ups merged (#198).
    Left: binary file sizes in the diff (needs a worker protocol field and
    a worker release).
-5. **Host hardening** (see Known risks): design merged in #199 (build user
-   `ro-build`; first install checks the signature). Its D-083 and D-084
-   are recorded only once the owner confirms the merge means approval;
-   then a plan and the code PRs; production Postgres keeps its `containers.md` plan and
+5. **Host hardening** (see Known risks): approved 15 Nov (D-083, D-084);
+   plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. PR 1
+   (first install checks the signature) in progress, then PR 2 (`ro-build`); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
 7. Email verification and password reset.
