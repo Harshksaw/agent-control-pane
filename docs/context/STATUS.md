@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-13, #193–#196 merged; the Run UI is live (rewritten short 9 Nov; the full running
+Last updated: 2026-11-15, #197–#199 merged and deployed; no PRs open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,13 +9,13 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `151cec1`
-  (deployed 13 Nov 00:13Z; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `f821f3a`
+  (deployed 14 Nov 01:17Z; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
-  five are green on `151cec1`.
+  five are green on `f821f3a`.
 - **Merged 10 Nov:** #189 (Vector starts on this host; Postgres statistics
   from the control plane, D-079; deployed `2ecdde8`), #190 (Run UI design,
   D-080, D-081).
@@ -24,11 +24,11 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 12–13 Nov (owner):** #193 (review page, B3), #194 (traffic log
   reads no header, D-082), #195 (approvals inbox, B4), #196 (CI queue).
   Deployed `151cec1`.
-- **Open, green when CI finishes, waiting for the owner:** #197 (README
-  row for the new app-log error alert), #198 (Run UI contract follow-ups:
-  `Run.approval_counts`, `Run.worker_name`, `WorkerRuns.isolation`),
-  #199 (design for approval: host hardening, build user and first-install
-  signature).
+- **Merged 14 Nov (owner):** #197 (README row for the app-log error
+  alert), #198 (Run UI contract follow-ups: `Run.approval_counts`,
+  `Run.worker_name`, `WorkerRuns.isolation`), #199 (host hardening design,
+  `docs/superpowers/specs/2026-11-13-host-hardening-design.md`). Deployed
+  `f821f3a`. No pull requests are open.
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -78,12 +78,13 @@ goes in the log, reasons in `DECISIONS.md`.
    machine.
 3. **Decided 10 Nov:** supervised runs on per worker first (D-080, in
    #190); Claude Code builds UI (D-081, in #190).
-4. **Run UI** done (#191–#195, live); contract follow-ups in #198.
+4. **Run UI** done (#191–#195, live); contract follow-ups merged (#198).
    Left: binary file sizes in the diff (needs a worker protocol field and
    a worker release).
-5. **Host hardening** (see Known risks): design in #199, waiting for the
-   owner's approval (build user `ro-build`; first install checks the
-   signature); production Postgres keeps its `containers.md` plan and
+5. **Host hardening** (see Known risks): design merged in #199 (build user
+   `ro-build`; first install checks the signature). Its D-083 and D-084
+   are recorded only once the owner confirms the merge means approval;
+   then a plan and the code PRs; production Postgres keeps its `containers.md` plan and
    needs the owner's time.
 6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
 7. Email verification and password reset.
