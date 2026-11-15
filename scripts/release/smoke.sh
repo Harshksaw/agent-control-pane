@@ -20,6 +20,16 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >/dev/nu
 pid=$!
 for _ in $(seq 50); do curl -fs "http://127.0.0.1:$port/LATEST" >/dev/null && break; sleep 0.1; done
 
+# A signed release is installed with its signature checked (D-084); an
+# unsigned build (smoke.sh run by hand) skips the check.
+if [ -e "$out/$version/SHA256SUMS.sig" ]; then
+	signed=1
+else
+	signed=
+	export RO_SKIP_SIGNATURE=1
+	echo "note: $version is not signed yet; installing without the signature check"
+fi
+
 RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin sh "$out/install.sh" --no-join >"$work/install.log"
 for b in ro ro-worker; do
 	got=$("$work/bin/$b" version)
@@ -33,4 +43,17 @@ if RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin2 sh "$out/ins
 	echo "FAIL: install.sh accepted a tampered tarball" >&2
 	exit 1
 fi
-grep -q "checksum mismatch" "$work/bad.log" && echo "ok: tampered tarball refused"
+grep -q "checksum mismatch" "$work/bad.log" || { echo "FAIL: tampered tarball refused for another reason:" >&2; cat "$work/bad.log" >&2; exit 1; }
+echo "ok: tampered tarball refused"
+
+# A tampered tarball with SHA256SUMS rewritten to match must be refused by
+# the signature.
+if [ -n "$signed" ]; then
+	(cd "$work/www/$version" && sha256sum -- *.tar.gz >SHA256SUMS)
+	if RO_DOWNLOAD_URL=http://127.0.0.1:$port RO_INSTALL_DIR=$work/bin3 sh "$out/install.sh" --no-join >"$work/resummed.log" 2>&1; then
+		echo "FAIL: install.sh accepted SHA256SUMS that the release key did not sign" >&2
+		exit 1
+	fi
+	grep -q "signature check failed" "$work/resummed.log" || { echo "FAIL: re-summed release refused for another reason:" >&2; cat "$work/resummed.log" >&2; exit 1; }
+	echo "ok: re-summed release refused by its signature"
+fi

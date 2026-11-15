@@ -117,9 +117,10 @@ Remote Orchestrator worker is ready.
   Dashboard:  https://cockpit.harshsaw.ca  -> sign in -> Workers -> open its terminal
 ```
 
-1. **Download.** It fetches `ro` and `ro-worker` for your OS and CPU, checks
-   them against the release's SHA256 checksums, and installs them into
-   `~/.local/bin`.
+1. **Download.** It fetches `ro` and `ro-worker` for your OS and CPU,
+   checks the release's signature and then the SHA256 checksums (see
+   [Checking what you install](#checking-what-you-install)), and installs
+   them into `~/.local/bin`.
 2. **Set up the machine.**
    - It installs `tmux` if it is missing.
    - It asks which agent to run, in a menu that shows which ones are
@@ -149,6 +150,52 @@ Remote Orchestrator worker is ready.
      ```sh
      nohup sh -c 'set -a; . ~/.config/remote-orchestrator/worker.env; set +a; exec ~/.local/bin/ro-worker' >~/ro-worker.log 2>&1 &
      ```
+
+## Checking what you install
+
+Before it installs anything, the installer checks the release (D-084):
+
+- **The signature.** The release's `SHA256SUMS` is signed with the
+  release key. The installer checks that signature with OpenSSL 3 against
+  the keys written in it, the same keys a worker checks before it updates
+  itself. A bad or missing signature stops the install.
+- **The checksums.** The downloaded tarball must match `SHA256SUMS`.
+
+Without OpenSSL 3 (macOS ships LibreSSL), the signature can't be checked.
+Run as your own user, the installer then warns and relies on the
+checksum. Run as root, it stops, since a bad binary costs most there.
+`RO_SKIP_SIGNATURE=1` skips the check; releases before v0.4.0 have no
+signature and need it.
+
+**What this does and does not protect.** `curl … | sh` downloads the
+installer from the same server as the release. Someone who could change
+the release on that server could change the installer too, and a changed
+installer can skip any check. So the check guards against a copy served
+from elsewhere, and makes a verified install possible. For the default
+command, you are trusting the server and its HTTPS certificate.
+
+**A verified install** checks the installer itself before running it. From
+v0.8.0, each release lists its own `install.sh` in its signed
+`SHA256SUMS`. You need the release key from somewhere other than the
+download server, for example this page or your operator. Today's key is
+`RTcvpj1c1pKuFi6EanZ4y1cbpRrYYjmCkUBvy7WM6ws=`. Needs OpenSSL 3.
+
+```sh
+key=RTcvpj1c1pKuFi6EanZ4y1cbpRrYYjmCkUBvy7WM6ws=
+base=https://cockpit.harshsaw.ca/downloads
+v=$(curl -fsSL $base/LATEST)
+mkdir ro-verify && cd ro-verify
+curl -fsSL -O $base/$v/install.sh -O $base/$v/SHA256SUMS -O $base/$v/SHA256SUMS.sig
+printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$key" >key.pem
+{ printf 'ro-release-v1\n%s\n' "$v"; cat SHA256SUMS; } >signed
+openssl base64 -d -A -in SHA256SUMS.sig -out sig.bin
+openssl pkeyutl -verify -pubin -inkey key.pem -rawin -in signed -sigfile sig.bin   # Signature Verified Successfully
+grep ' install.sh$' SHA256SUMS | sha256sum -c -                                    # install.sh: OK
+RO_VERSION=$v sh install.sh
+```
+
+Stop if either check fails. On macOS, use `shasum -a 256 -c -` and a
+Homebrew `openssl@3`.
 
 ## Signing in: two separate logins
 
@@ -705,6 +752,9 @@ runs.
 |---|---|---|
 | `download failed` | The download server is unreachable, or no release is published | Check `curl -I https://cockpit.harshsaw.ca/downloads/LATEST` |
 | `checksum mismatch` | The download was corrupted or altered | Run the command again; nothing was installed |
+| `signature check failed` | The release's `SHA256SUMS` is not signed by a release key: altered, or from somewhere else | Don't override it. Check `RO_DOWNLOAD_URL` and tell the operator; nothing was installed |
+| `cannot read …'s signature` | The release has no `SHA256SUMS.sig` (releases before v0.4.0), or it could not be downloaded | Install a newer release, or set `RO_SKIP_SIGNATURE=1` if you trust this one |
+| `cannot check the release's signature` | No OpenSSL 3. As root this stops the install; as a user it is a warning | Install OpenSSL 3 (`apt install openssl`), or run as your own user |
 | `do not run this as root on macOS` | You ran it with `sudo` on a Mac | Run it as your own user |
 | `tmux is needed` | tmux could not be installed (no sudo) | `sudo apt install tmux` (or your distribution's equivalent), then rerun |
 | `install an agent CLI first` | No `claude`, `codex` or `opencode`, and no terminal to choose one on | Rerun on a terminal, or pass `--agent NAME --yes` to install one |

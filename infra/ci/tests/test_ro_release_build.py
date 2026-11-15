@@ -21,7 +21,10 @@ echo "tarball for $1" >"$3/$1/remote-orchestrator_$1_linux_arm64.tar.gz"
 echo "installer for $2" >"$3/install.sh"
 echo "$1" >>"$HOME/builds"
 """
+# The smoke test runs on the signed release, so install.sh checks the real
+# signature (D-084).
 SMOKE = """#!/bin/sh
+[ -e "$2/$1/SHA256SUMS.sig" ] || { echo "smoke test before signing" >&2; exit 1; }
 [ ! -e "$HOME/smoke-fails" ]
 """
 
