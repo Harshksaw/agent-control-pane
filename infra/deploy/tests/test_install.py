@@ -103,6 +103,7 @@ class InstallerTests(unittest.TestCase):
             "runuser", "sleep", "journalctl", "certbot",
             "useradd", "passwd", "visudo",
             "getent", "docker", "apt-get", "chown", "ps",
+            "systemd-run", "pkill",
         ):
             (self.bin / command).symlink_to(stub)
         self.calls = self.root / "calls.jsonl"
@@ -118,9 +119,12 @@ class InstallerTests(unittest.TestCase):
         self.units = self.etc / "systemd/system"
         self.units.mkdir(parents=True)
         (self.etc / "os-release").write_text("VERSION_CODENAME=noble\n")
+        self.build_home = self.root / "var/lib/ro-build"
+        self.nvm = self.root / "nvm"
 
-    def run_stage(self, stage, *args, host="app.review.invalid", extra="", parent_fd9=None, **settings):
-        """Runs a stage. parent_fd9 "lock" runs it as every ro-deploy does:
+    def run_stage(self, stage, *args, host="app.review.invalid", extra="", parent_fd9=None, stub_build=True, **settings):
+        """Runs a stage. stub_build False keeps the real fetch_and_build and
+        migrate, for extra to call pieces of. parent_fd9 "lock" runs it as every ro-deploy does:
         from a parent that holds the deploy lock on fd 9 and passes no
         setting; "lockfile" has fd 9 on the lock file without holding it;
         "other" opens fd 9 on another file."""
@@ -147,13 +151,21 @@ class InstallerTests(unittest.TestCase):
             ("PG_BIN=/usr/lib/postgresql/$PG_MAJOR/bin", f"PG_BIN={self.pg_bin}"),
             ("PGDG_KEY=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc",
              f"PGDG_KEY={self.root}/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc"),
+            ("BUILD_HOME=/var/lib/ro-build", f"BUILD_HOME={self.build_home}"),
+            ("NODEBIN=/home/ubuntu/.nvm/versions/node/v22.23.3/bin", f"NODEBIN={self.nvm}/bin"),
         ):
             self.assertIn(old, script)
             script = script.replace(old, new)
+        if stub_build:
+            script += (
+                "\nfetch_and_build() { DEPLOY_COMMIT=" + "a" * 40
+                + " DEPLOY_VERSION=0.0.0-dev+aaaaaaaaaaaa WORKER_RELEASE=v1.0.0;"
+                # TEST_BUILD_FAILS_WITH_MARK: a build as ro-build fails.
+                + ' if [ -n "${TEST_BUILD_FAILS_WITH_MARK:-}" ] && [ -f $BUILD_MARK ]; then echo "build failed" >&2; return 1; fi;'
+                + ' if [ -f $BUILD_MARK ]; then echo ro-build; else echo ubuntu; fi >>"$TEST_CALLS.builds"; }'
+                "\nmigrate() { :; }\n"
+            )
         script += (
-            "\nfetch_and_build() { DEPLOY_COMMIT=" + "a" * 40
-            + " DEPLOY_VERSION=0.0.0-dev+aaaaaaaaaaaa WORKER_RELEASE=v1.0.0; }"
-            "\nmigrate() { :; }\n"
             # install(1) without owners: directories and copies.
             "\ninstall() { local d=0 a=(); while [ $# -gt 0 ]; do case $1 in -d) d=1 ;;"
             " -m|-o|-g) shift ;; *) a+=(\"$1\") ;; esac; shift; done;"
@@ -276,6 +288,176 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("User=ro-web\n", (self.units / "ro-web.service").read_text())
         self.assertIn(["systemctl", "daemon-reload"], self.commands())
+
+    # ---- the build user (D-083) ------------------------------------------
+
+    def users_done(self, mark=False):
+        etc = self.etc / "remote-orchestrator"
+        etc.mkdir(exist_ok=True)
+        (etc / "service-users").touch()
+        if mark:
+            (etc / "build-user").touch()
+        return etc
+
+    def test_update_with_the_build_mark_runs_the_dashboard_standalone(self):
+        self.users_done(mark=True)
+        result = self.run_stage("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        dropin = self.units / "ro-web.service.d/standalone.conf"
+        self.assertIn("node apps/web/server.js", dropin.read_text())
+        self.assertIn("WorkingDirectory=/opt/remote-orchestrator/web/current", dropin.read_text())
+
+    def test_update_without_the_build_mark_removes_the_standalone_unit(self):
+        self.users_done()
+        dropin = self.units / "ro-web.service.d/standalone.conf"
+        dropin.parent.mkdir()
+        dropin.write_text("old\n")
+        result = self.run_stage("update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(dropin.exists())
+        self.assertIn("next start", (self.units / "ro-web.service").read_text())
+
+    def test_build_user_needs_the_users_stage(self):
+        result = self.run_stage("build-user")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("run the users stage first", result.stderr)
+        self.assertFalse((self.etc / "remote-orchestrator/build-user").exists())
+
+    def test_build_user_creates_the_user_and_deploys_what_runs_built_by_it(self):
+        etc = self.users_done()
+        (self.opt / "DEPLOYED").write_text("b" * 40 + "\n")
+        result = self.run_stage("build-user")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(["useradd", "--system", "--user-group", "--home-dir", str(self.build_home),
+                       "--no-create-home", "--shell", "/usr/sbin/nologin", "ro-build"], self.commands())
+        self.assertTrue((etc / "build-user").exists())
+        self.assertEqual(Path(f"{self.calls}.builds").read_text(), "ro-build\n")
+        self.assertIn("deploy " + "b" * 40 + " built by ro-build", result.stdout)
+        self.assertTrue((self.units / "ro-web.service.d/standalone.conf").exists())
+
+    def test_build_user_refuses_a_build_user_that_reaches_root(self):
+        etc = self.users_done()
+        result = self.run_stage("build-user", TEST_GROUPS_ro_build="ro-build docker")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("ro-build is in the group docker", result.stderr)
+        self.assertFalse((etc / "build-user").exists())
+
+    def test_build_user_goes_back_to_building_as_ubuntu_when_its_deploy_fails(self):
+        etc = self.users_done()
+        result = self.run_stage("build-user", TEST_BUILD_FAILS_WITH_MARK="1")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertIn("building as ubuntu and deploying again", result.stderr)
+        self.assertFalse((etc / "build-user").exists())
+        # The failed build as ro-build is not recorded; the one as ubuntu is.
+        self.assertEqual(Path(f"{self.calls}.builds").read_text(), "ubuntu\n")
+        self.assertFalse((self.units / "ro-web.service.d/standalone.conf").exists())
+        self.assertEqual((self.opt / "DEPLOYED").read_text(), "a" * 40 + "\n")
+
+    def test_as_build_runs_in_a_sandboxed_unit_as_ro_build(self):
+        result = self.run_stage("probe", extra="stage_probe() { as_build true; }\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        run = next(c for c in self.commands() if c[0] == "systemd-run")
+        for want in ("--uid=ro-build", "--wait", "ProtectSystem=strict", f"ReadWritePaths={self.build_home}",
+                     "NoNewPrivileges=yes", "PrivateTmp=yes", f"HOME={self.build_home}"):
+            self.assertTrue(any(want in a for a in run), f"{want} not in {run}")
+        self.assertEqual(run[-2:], ["--", "true"])
+
+    def test_migrate_runs_as_the_control_planes_user_with_the_build_mark(self):
+        for mark, want in ((False, None), (True, "ro-control-plane")):
+            with self.subTest(mark=mark):
+                etc = self.users_done(mark=mark)
+                (etc / "control-plane.env").write_text("RO_DATABASE_URL=postgres://x\n")
+                if not mark:
+                    (etc / "build-user").unlink(missing_ok=True)
+                fake = self.opt / "bin/control-plane"
+                fake.parent.mkdir(parents=True, exist_ok=True)
+                fake.write_text('#!/bin/sh\necho "control-plane $* $RO_DATABASE_URL" >>"$TEST_CALLS.cp"\n')
+                fake.chmod(0o755)
+                self.calls.unlink(missing_ok=True)
+                result = self.run_stage("probe", stub_build=False, extra="stage_probe() { migrate; }\n")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                runusers = [c for c in self.commands() if c[0] == "runuser"]
+                if want:
+                    self.assertEqual(runusers, [["runuser", "-u", want, "--", str(fake), "migrate", "up"]])
+                else:
+                    self.assertEqual(runusers, [])
+                    self.assertEqual(Path(f"{self.calls}.cp").read_text(), "control-plane migrate up postgres://x\n")
+
+    def fake_build(self, out_bin_link=False, web_link_out=False):
+        """go and pnpm that write what the real ones would, a source tree
+        for git archive, and nvm's corepack."""
+        (self.nvm / "bin").mkdir(parents=True)
+        (self.nvm / "lib/node_modules/corepack/dist").mkdir(parents=True)
+        (self.nvm / "lib/node_modules/corepack/dist/pnpm.js").write_text("// pnpm\n")
+        src = self.root / "src-tree"
+        (src / "go").mkdir(parents=True)
+        (src / "apps/web/public").mkdir(parents=True)
+        (src / "apps/web/public/logo.svg").write_text("<svg/>")
+        link = 'ln -s /etc/shadow out/bin/shadow' if out_bin_link else ':'
+        (self.bin / "go").write_text(
+            "#!/bin/sh\nmkdir -p ../out/bin && cd .. && for b in control-plane ro ro-worker; do"
+            f' echo "$*" >out/bin/$b; done; {link}\n')
+        escape = "ln -s /etc/passwd $s/node_modules/next/escape" if web_link_out else ":"
+        (self.bin / "pnpm").write_text(
+            '#!/bin/sh\ncase "$*" in *build*) ;; *) exit 0 ;; esac\n'
+            "w=apps/web/.next; s=$w/standalone\n"
+            "mkdir -p $s/apps/web/.next $s/node_modules/.pnpm/next@16/node_modules/next $w/static/chunks\n"
+            "echo server >$s/apps/web/server.js; echo chunk >$w/static/chunks/a.js\n"
+            "ln -s .pnpm/next@16/node_modules/next $s/node_modules/next\n"
+            f"{escape}\n")
+        for f in ("go", "pnpm"):
+            (self.bin / f).chmod(0o755)
+        return (
+            f'as_u() {{ tar -c -C {src} .; }}\n'
+            'as_build() { "$@"; }\n'
+            "stage_probe() { DEPLOY_COMMIT=$1 DEPLOY_VERSION=0.0.0-dev+$1 WORKER_RELEASE=;"
+            " install -d $ROOT/bin $ROOT/node/bin; echo old >$ROOT/bin/ro-ci; build_as_build_user '-X v=1' ''; }\n"
+        )
+
+    def test_build_as_ro_build_installs_binaries_and_the_dashboard_root_owned(self):
+        extra = self.fake_build()
+        result = self.run_stage("probe", "c1", extra=extra)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bin_ = self.opt / "bin"
+        self.assertEqual(sorted(p.name for p in bin_.iterdir()), ["control-plane", "ro", "ro-ci", "ro-worker"])
+        self.assertIn("-ldflags -X v=1", (bin_ / "control-plane").read_text())
+        self.assertIn(["chown", "-R", "root:root", str(bin_)], self.commands())
+        web = self.opt / "web"
+        self.assertEqual(os.readlink(web / "current"), "c1")
+        self.assertEqual((web / "current/apps/web/server.js").read_text(), "server\n")
+        self.assertEqual((web / "c1/apps/web/.next/static/chunks/a.js").read_text(), "chunk\n")
+        self.assertEqual((web / "c1/apps/web/public/logo.svg").read_text(), "<svg/>")
+        self.assertTrue((web / "c1/node_modules/next").is_symlink())
+        self.assertIn(["chown", "-R", "root:root", f"{web}/c1.new"], self.commands())
+        # pnpm runs from corepack, copied out of nvm's, root-owned.
+        self.assertEqual(os.readlink(self.opt / "node/bin/pnpm"), "../lib/corepack/dist/pnpm.js")
+        self.assertTrue((self.opt / "node/lib/corepack/dist/pnpm.js").exists())
+        self.assertFalse((self.build_home / "work/c1").exists(), "the work folder is left behind")
+        self.assertIn(["pkill", "-KILL", "-u", "ro-build"], self.commands())
+
+    def test_build_as_ro_build_keeps_the_newest_three_dashboards(self):
+        extra = self.fake_build()
+        for i, commit in enumerate(("c1", "c2", "c3", "c4", "c5")):
+            result = self.run_stage("probe", commit, extra=extra)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            stamp = 1_700_000_000 + i
+            os.utime(self.opt / "web" / commit, (stamp, stamp))
+        self.assertEqual(sorted(os.listdir(self.opt / "web")), ["c3", "c4", "c5", "current"])
+        self.assertEqual(os.readlink(self.opt / "web/current"), "c5")
+
+    def test_build_as_ro_build_refuses_a_link_among_the_binaries(self):
+        extra = self.fake_build(out_bin_link=True)
+        result = self.run_stage("probe", "c1", extra=extra)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("shadow is not a plain file", result.stderr)
+
+    def test_build_as_ro_build_refuses_a_dashboard_link_out_of_the_build(self):
+        extra = self.fake_build(web_link_out=True)
+        result = self.run_stage("probe", "c1", extra=extra)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("links out of the dashboard build", result.stderr)
+        self.assertFalse((self.opt / "web/current").exists())
+        self.assertEqual(os.listdir(self.opt / "web"), [])
 
     def pre_cb6_host(self):
         """A host as installed before CB6: everything as ubuntu."""

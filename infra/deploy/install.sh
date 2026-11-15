@@ -16,6 +16,10 @@
 #   users      once, on a host installed before CB6: move the services from
 #              ubuntu to their own users (D-061). Run by the owner; update
 #              never does it
+#   build-user once, after users: build production as ro-build, a user
+#              without sudo, install it root-owned and run the dashboard
+#              standalone (D-083), then deploy what runs now that way. Run
+#              by the owner; undo: delete $ETC/build-user, run update
 set -euo pipefail
 
 HOST=${RO_HOST:?set RO_HOST to the dashboard host name, e.g. cockpit.harshsaw.ca}
@@ -39,6 +43,19 @@ SERVICE_USERS="ro-control-plane ro-web ro-backup"
 # Written when the services have moved to those users. Until then update
 # leaves the installed units alone, so a deploy never switches users.
 SERVICE_USERS_DONE=$ETC/service-users
+# The build user (D-083): a system user with no login, in none of sudo,
+# docker or adm, whose home holds its Go and pnpm caches. With BUILD_MARK
+# present, update builds as it in a transient unit and root installs the
+# output root-owned; without it, update builds as $U, as before.
+BUILD_USER=ro-build
+BUILD_HOME=/var/lib/ro-build
+BUILD_MARK=$ETC/build-user
+# The dashboard's standalone builds, one folder per commit, and current.
+WEB=$ROOT/web
+WEB_KEEP=3
+# Corepack, which runs the pnpm package.json names, copied root-owned from
+# nvm's, like node: ro-build cannot read /home/$U.
+COREPACK=$ROOT/node/lib/corepack
 BEFORE=$ETC/before-service-users
 # The dashboard's own node, outside /home: ro-web cannot read nvm's.
 NODE=$ROOT/node/bin/node
@@ -80,7 +97,14 @@ expect_worker() {
 
 fetch_and_build() {
 	say "source: $DEPLOY_REF at $SRC"
-	install -d -o $U -g $U $ROOT $ROOT/bin
+	install -d -o $U -g $U $ROOT
+	if [ -f $BUILD_MARK ]; then
+		install -d -m 0755 -o root -g root $ROOT/bin
+	else
+		install -d -o $U -g $U $ROOT/bin
+		# Back from building as ro-build: $U's go build must replace them.
+		find $ROOT/bin -maxdepth 1 -type f ! -name ro-backup.sh ! -user $U -exec chown $U:$U {} +
+	fi
 	if [ ! -d $SRC/.git ]; then
 		as_u git -c credential.helper='!gh auth git-credential' clone -q $REPO $SRC
 		as_u git -C $SRC config credential.helper '!gh auth git-credential'
@@ -92,8 +116,14 @@ fetch_and_build() {
 	as_u git -C $SRC log --oneline -1
 
 	say "deploy files from $DEPLOY_REF"
-	rm -rf $DEP && install -d -o $U -g $U $DEP
-	as_u sh -c "git -C $SRC archive $DEPLOY_REF infra/deploy | tar -x -C $DEP --strip-components=2"
+	if [ -f $BUILD_MARK ]; then
+		# Root-owned: root runs them, and ro-build never sees them.
+		rm -rf $DEP && install -d -m 0755 -o root -g root $DEP
+		as_u git -C $SRC archive "$DEPLOY_REF" infra/deploy | tar -x -C $DEP --strip-components=2 --no-same-owner
+	else
+		rm -rf $DEP && install -d -o $U -g $U $DEP
+		as_u sh -c "git -C $SRC archive $DEPLOY_REF infra/deploy | tar -x -C $DEP --strip-components=2"
+	fi
 
 	# The version the binaries report: the release tag when the ref is
 	# one, otherwise a dev version workers never follow. The control plane
@@ -107,20 +137,103 @@ fetch_and_build() {
 	case $DEPLOY_VERSION in v[0-9]*.[0-9]*.[0-9]*) ;; *) DEPLOY_VERSION=0.0.0-dev+$commit ;; esac
 	WORKER_RELEASE=$(offered_release)
 	local vpkg=github.com/Harshksaw/agent-control-pane/go/internal/platform/version
-	say "build $DEPLOY_VERSION, offering workers ${WORKER_RELEASE:-no release} (Go binaries, then the dashboard)"
-	as_u bash -c "cd $SRC/go && go build -ldflags '-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit -X $vpkg.WorkerRelease=$WORKER_RELEASE' -o $ROOT/bin/ ./cmd/..."
+	local ldflags="-X $vpkg.Version=$DEPLOY_VERSION -X $vpkg.Commit=$commit -X $vpkg.WorkerRelease=$WORKER_RELEASE"
 	# The browser's error-report DSN is built in (D-070): public by design,
 	# read here because web.env is root-only.
 	local web_dsn
 	web_dsn=$(sed -n 's/^RO_WEB_ERROR_DSN=//p' $ETC/web.env 2>/dev/null | head -n 1)
 	case $web_dsn in ''|https://*) ;; *) echo "FAIL: RO_WEB_ERROR_DSN in $ETC/web.env must be an https DSN" >&2; return 1 ;; esac
-	as_u env NEXT_PUBLIC_RO_ERROR_DSN="$web_dsn" bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
-	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
 	install -d -m 0755 -o root -g root $ROOT/node $ROOT/node/bin
 	install -m 0755 -o root -g root $NODEBIN/node $NODE
+	if [ -f $BUILD_MARK ]; then
+		build_as_build_user "$ldflags" "$web_dsn"
+	else
+		say "build $DEPLOY_VERSION, offering workers ${WORKER_RELEASE:-no release} (Go binaries, then the dashboard)"
+		as_u bash -c "cd $SRC/go && go build -ldflags '$ldflags' -o $ROOT/bin/ ./cmd/..."
+		as_u env NEXT_PUBLIC_RO_ERROR_DSN="$web_dsn" bash -c "cd $SRC && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
+	fi
+	install -m 0755 $DEP/ro-backup.sh $ROOT/bin/ro-backup.sh
 	# Root-owned: ro-deploy-request runs it as root for ro-release (D-036).
 	install -m 0755 -o root -g root $DEP/ro-deploy /usr/local/sbin/ro-deploy
 	ls -l $ROOT/bin
+}
+
+# as_build CMD…: CMD as $BUILD_USER, in a transient unit (D-083). It cannot
+# gain privileges, sees the system read only but for its home, has its own
+# /tmp, and no process it started outlives it: by the time root copies the
+# output, nothing of the build is running.
+as_build() {
+	systemd-run --quiet --pipe --wait --collect --service-type=exec \
+		--uid=$BUILD_USER --gid=$BUILD_USER \
+		-p WorkingDirectory=$BUILD_HOME -p NoNewPrivileges=yes -p ProtectSystem=strict \
+		-p ReadWritePaths=$BUILD_HOME -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes \
+		-p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes \
+		-p RestrictSUIDSGID=yes -p UMask=0022 \
+		--setenv=HOME=$BUILD_HOME --setenv=PATH=$BUILD_HOME/bin:$(dirname $NODE):/usr/local/bin:/usr/bin:/bin \
+		--setenv=NEXT_TELEMETRY_DISABLED=1 --setenv=COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+		-- "$@"
+}
+
+# build_as_build_user LDFLAGS WEB_DSN: the commit as files in ro-build's
+# work folder, built there by ro-build, and installed by root: binaries
+# root-owned into $ROOT/bin, the dashboard as a standalone server in
+# $WEB/<commit> (D-083). Nothing ro-build can write is run by a service.
+build_as_build_user() {
+	local ldflags=$1 web_dsn=$2 work=$BUILD_HOME/work/$DEPLOY_COMMIT f
+	unprivileged $BUILD_USER
+	say "build $DEPLOY_VERSION as $BUILD_USER in $work, offering workers ${WORKER_RELEASE:-no release}"
+	# pnpm through corepack (package.json's packageManager), root-owned.
+	install -d -m 0755 -o root -g root $(dirname $COREPACK)
+	rm -rf $COREPACK.new && cp -R "$(dirname $NODEBIN)/lib/node_modules/corepack" $COREPACK.new
+	chown -R root:root $COREPACK.new && chmod -R u=rwX,go=rX $COREPACK.new
+	rm -rf $COREPACK && mv -T $COREPACK.new $COREPACK
+	ln -sfn ../lib/corepack/dist/pnpm.js $ROOT/node/bin/pnpm
+	rm -rf $BUILD_HOME/work
+	install -d -m 0750 -o $BUILD_USER -g $BUILD_USER $BUILD_HOME/work $work
+	# $U reads its checkout (a fetch runs no code); ro-build writes the files.
+	as_u git -C $SRC archive --format=tar "$DEPLOY_COMMIT" | as_build tar -x -C $work
+	as_build bash -c "cd $work/go && go build -ldflags '$ldflags' -o $work/out/bin/ ./cmd/..."
+	as_build env NEXT_PUBLIC_RO_ERROR_DSN="$web_dsn" RO_WEB_STANDALONE=1 \
+		bash -c "cd $work && pnpm install --frozen-lockfile --silent && RO_CONTROL_PLANE_URL=http://127.0.0.1:8180 pnpm --filter web build >/dev/null"
+
+	say "install the build root-owned"
+	# Belt and braces: the unit ended, so should every ro-build process.
+	pkill -KILL -u $BUILD_USER 2>/dev/null || true
+	for f in $work/out/bin/*; do
+		[ -f "$f" ] && [ ! -L "$f" ] || { echo "FAIL: $f is not a plain file" >&2; return 1; }
+		install -m 0755 -o root -g root "$f" $ROOT/bin/
+	done
+	# Earlier builds' files were $U's.
+	chown -R root:root $ROOT/bin
+	install_web $work/apps/web
+	rm -rf $work
+	ls -l $ROOT/bin
+}
+
+# install_web SRC: SRC's standalone build, root-owned, as $WEB/<commit>;
+# $WEB/current points at it, and the newest $WEB_KEEP builds are kept, so
+# going back is a symlink (and a restart).
+install_web() {
+	local src=$1 dst=$WEB/$DEPLOY_COMMIT bad d n=0
+	[ -f $src/.next/standalone/apps/web/server.js ] || { echo "FAIL: no standalone server in $src/.next/standalone" >&2; return 1; }
+	install -d -m 0755 -o root -g root $WEB
+	rm -rf $dst.new && mkdir -m 0755 $dst.new
+	cp -R $src/.next/standalone/. $dst.new/
+	cp -R $src/.next/static $dst.new/apps/web/.next/static
+	[ ! -d $src/public ] || cp -R $src/public $dst.new/apps/web/public
+	chown -R root:root $dst.new
+	chmod -R u=rwX,go=rX $dst.new
+	# Symlinks (pnpm's node_modules) must stay inside the build.
+	bad=$(find $dst.new -type l -exec sh -c 'for l; do t=$(realpath -m "$l"); case $t in "$0"/*) ;; *) echo "$l -> $t" ;; esac; done' "$dst.new" {} +)
+	[ -z "$bad" ] || { printf 'FAIL: links out of the dashboard build:\n%s\n' "$bad" >&2; rm -rf $dst.new; return 1; }
+	rm -rf $dst && mv -T $dst.new $dst
+	ln -sfn $DEPLOY_COMMIT $WEB/current.new && mv -T $WEB/current.new $WEB/current
+	echo "dashboard: $dst (current)"
+	for d in $(ls -1t $WEB); do
+		case $d in current | *.new) continue ;; esac
+		n=$((n + 1))
+		[ $n -le $WEB_KEEP ] || [ "$d" = "$DEPLOY_COMMIT" ] || { rm -rf "${WEB:?}/$d" && echo "removed the old dashboard build $d"; }
+	done
 }
 
 # lock_deploys: one deploy at a time (D-040, D-041). An update by hand waits
@@ -167,9 +280,15 @@ record_deployed() {
 		>$ROOT/DEPLOYED_INFO.new && mv -f $ROOT/DEPLOYED_INFO.new $ROOT/DEPLOYED_INFO
 }
 
+# migrate: as ro-control-plane once production is built by ro-build
+# (D-083), so a bad binary holds only the database role it has anyway.
 migrate() {
 	say "database migrations"
-	( set -a; . $ETC/control-plane.env; set +a; $ROOT/bin/control-plane migrate up )
+	if [ -f $BUILD_MARK ]; then
+		( set -a; . $ETC/control-plane.env; set +a; runuser -u ro-control-plane -- $ROOT/bin/control-plane migrate up )
+	else
+		( set -a; . $ETC/control-plane.env; set +a; $ROOT/bin/control-plane migrate up )
+	fi
 }
 
 stage_app() {
@@ -296,6 +415,10 @@ stage_worker() {
 
 stage_update() {
 	lock_deploys
+	update
+}
+
+update() {
 	fetch_and_build
 	migrate
 	install_units
@@ -323,6 +446,13 @@ install_units() {
 		return 0
 	fi
 	install -m 0644 $DEP/systemd/*.service $DEP/systemd/*.timer /etc/systemd/system/
+	# Built by ro-build, the dashboard runs standalone from $WEB/current.
+	if [ -f $BUILD_MARK ]; then
+		install -d -m 0755 /etc/systemd/system/ro-web.service.d
+		install -m 0644 $DEP/systemd/ro-web-standalone.conf /etc/systemd/system/ro-web.service.d/standalone.conf
+	else
+		rm -f /etc/systemd/system/ro-web.service.d/standalone.conf
+	fi
 	systemctl daemon-reload
 }
 
@@ -559,6 +689,40 @@ stage_users_undo() {
 	say "done. The services run as $U again; the users, ro_backup and $BACKUPS stay"
 }
 
+# build_user_failed: the EXIT trap while build-user deploys. On failure,
+# build as $U again and deploy that, still under the deploy lock.
+build_user_failed() {
+	local rc=$?
+	[ $rc != 0 ] || return 0
+	trap - EXIT
+	rm -f $BUILD_MARK
+	echo "FAIL: the deploy built by $BUILD_USER failed; building as $U and deploying again" >&2
+	update
+	exit $rc
+}
+
+# build-user: production built by ro-build from now on (D-083). It
+# deploys what runs now (DEPLOYED) that way, and goes back to building as
+# $U, and deploys again, if that fails.
+stage_build_user() {
+	lock_deploys
+	[ -f $SERVICE_USERS_DONE ] || { echo "the services still run as $U: run the users stage first" >&2; exit 1; }
+	DEPLOY_REF=${RO_DEPLOY_REF:-$(head -n 1 $ROOT/DEPLOYED 2>/dev/null || echo origin/main)}
+	say "build user $BUILD_USER (no login, home $BUILD_HOME, not in sudo, docker or adm)"
+	getent passwd $BUILD_USER >/dev/null ||
+		useradd --system --user-group --home-dir $BUILD_HOME --no-create-home --shell /usr/sbin/nologin $BUILD_USER
+	unprivileged $BUILD_USER
+	echo "$BUILD_USER: $(id $BUILD_USER)"
+	install -d -m 0750 -o $BUILD_USER -g $BUILD_USER $BUILD_HOME
+	touch $BUILD_MARK
+	say "deploy $DEPLOY_REF built by $BUILD_USER"
+	# A trap, not `if ! update`: that would turn set -e off inside it.
+	trap build_user_failed EXIT
+	update
+	trap - EXIT
+	say "done. $BUILD_USER builds production, installed root-owned; the dashboard runs from $WEB/current. To go back: sudo rm $BUILD_MARK, then update"
+}
+
 case "${1:-}" in
 app) stage_app ;;
 tls) stage_tls ;;
@@ -566,5 +730,6 @@ worker) shift; stage_worker "$@" ;;
 update) stage_update ;;
 users) stage_users ;;
 users-undo) stage_users_undo ;;
-*) sed -n '2,16p' "$0"; exit 1 ;;
+build-user) stage_build_user ;;
+*) sed -n '2,20p' "$0"; exit 1 ;;
 esac

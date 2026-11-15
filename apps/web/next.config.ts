@@ -1,3 +1,4 @@
+import path from "node:path";
 import type { NextConfig } from "next";
 
 // The browser only ever talks to this origin. Requests to /api/v1/* are
@@ -14,7 +15,18 @@ import type { NextConfig } from "next";
 // RO_CONTROL_PLANE_URL that `next build` saw, whatever is set at start.
 const controlPlaneUrl = process.env.RO_CONTROL_PLANE_URL ?? "http://127.0.0.1:8080";
 
+// RO_WEB_STANDALONE=1 (production built by ro-build, D-083) builds Next's
+// standalone server: .next/standalone holds server.js and only the
+// node_modules it uses, so a root-owned copy of it runs without the
+// checkout. Traced from the repository root, for the workspace packages.
+// `pnpm --filter web build` runs in apps/web.
+const standalone: Partial<NextConfig> =
+  process.env.RO_WEB_STANDALONE === "1"
+    ? { output: "standalone", outputFileTracingRoot: path.resolve(process.cwd(), "../..") }
+    : {};
+
 const config: NextConfig = {
+  ...standalone,
   // Workspace packages ship TypeScript source.
   transpilePackages: ["@ro/api-client", "@ro/ui"],
   experimental: {
