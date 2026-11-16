@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-15, host hardening approved (D-083, D-084); #200 and #201 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-16, #200 merged; #201 and #202 (tags and notes UI) open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -29,10 +29,14 @@ goes in the log, reasons in `DECISIONS.md`.
   `Run.worker_name`, `WorkerRuns.isolation`), #199 (host hardening design,
   `docs/superpowers/specs/2026-11-13-host-hardening-design.md`). Deployed
   `f821f3a`.
-- **Open, waiting for the owner:** #200 (first install checks the release
-  signature, D-084; green; **merge before tagging v0.8.0**, so v0.8.0's
-  signed sums cover its `install.sh`), #201 (production built by
-  `ro-build`, D-083; changes nothing until the owner runs `build-user`).
+- **Merged 16 Nov:** #200 (first install checks the release signature,
+  D-084; `5086c64`). v0.8.0 can now be tagged; its signed sums cover its
+  `install.sh`.
+- **Open, waiting for the owner:** #201 (production built by `ro-build`,
+  D-083; changes nothing until the owner runs `build-user`), #202 (tags
+  and notes UI, N3: card subtitle and chips, `?tag=` fleet filter, the
+  Notes section in the rail and Details; the two Activity lines wait for
+  a worker timeline API).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -61,7 +65,8 @@ goes in the log, reasons in `DECISIONS.md`.
     run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
     Claude Code and Codex only; OpenCode has no ACP adapter.
 - **Not built:**
-  - Tags and notes UI (dashboard spec §13 N3; the API exists).
+  - Tags and notes Activity lines ("Tags changed", "Notes edited"): need
+    an API for a worker's ledger events (renames are not shown either).
   - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
   - Email verification and password reset (before sign-up is advertised).
   - The Home agent's delegation tools.
@@ -72,7 +77,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Next steps, in order
 
-1. **Owner: merge #200, then tag v0.8.0** on `main` (34 commits since v0.7.0, including the
+1. **Owner: tag v0.8.0** on `main` (#200 is in; 35+ commits since v0.7.0, including the
    run's sign-in, remove worker, workspace memory). The tag push is refused
    to Claude Code here.
 2. **Owner, after v0.8.0, on each worker that should run Claude
@@ -87,16 +92,17 @@ goes in the log, reasons in `DECISIONS.md`.
    a worker release).
 5. **Host hardening** (see Known risks): approved 15 Nov (D-083, D-084);
    plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. #200
-   (signature) and #201 (`ro-build`) open. After #201 merges, the owner
+   (signature) merged; #201 (`ro-build`) open. After #201 merges, the owner
    runs `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`
    and checks (H11); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
-6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
+6. Tags and notes UI (N3): #202 open. Then the rest of Dashboard
+   Phase 1.5 (U11–U13, U15–U17).
 7. Email verification and password reset.
 
 ## Owner actions still open
 
-- Merge #200 before v0.8.0; merge #201, then run `install.sh build-user` (H11).
+- Merge #201, then run `install.sh build-user` (H11). Review and merge #202.
 
 - Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
