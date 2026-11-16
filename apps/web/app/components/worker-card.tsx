@@ -7,7 +7,9 @@ import { Badge, Pencil } from "@ro/ui";
 import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatTimeAgo } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
+import { CARD_TAGS, notesSummary } from "@/lib/worker-notes";
 import { ActivityDot } from "./activity-dot";
+import { TagChip } from "./tag-chip";
 import { UsageSummary } from "./usage";
 import { WorkerAvatar } from "./worker-avatar";
 
@@ -15,9 +17,19 @@ interface WorkerCardProps {
   worker: Worker;
   liveSession?: TerminalSession | null | undefined;
   onRename?: (() => void) | undefined;
+  /** The fleet's tag filter: the chip that matches it shows selected. */
+  activeTag?: string | null | undefined;
+  /** Filters the fleet by a tag (§13.3); without it the chips are plain. */
+  onTagClick?: ((tag: string) => void) | undefined;
 }
 
-export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
+export function WorkerCard({
+  worker,
+  liveSession,
+  onRename,
+  activeTag,
+  onTagClick,
+}: WorkerCardProps) {
   const isOnline = worker.status === "online";
   const agentLabel = liveSession
     ? formatAgentLabel(liveSession.agent_type)
@@ -26,6 +38,10 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
       : "No agent";
 
   const endReasonText = formatEndReason(worker.session?.end_reason);
+  const summary = notesSummary(worker.notes);
+  const tags = worker.tags ?? [];
+  const shownTags = tags.slice(0, CARD_TAGS);
+  const moreTags = tags.slice(CARD_TAGS);
 
   return (
     <div
@@ -67,6 +83,47 @@ export function WorkerCard({ worker, liveSession, onRename }: WorkerCardProps) {
             <span>{isOnline ? "online" : "offline"}</span>
           </Badge>
         </div>
+
+        {/* The owner's description and tags (D-034, §13.3): the notes' first line, the first 3 tags. */}
+        {(summary || tags.length > 0) && (
+          <div className="mt-2.5 space-y-1.5">
+            {summary && (
+              <p
+                data-testid={`worker-summary-${worker.id}`}
+                className="truncate text-xs text-zinc-500 dark:text-zinc-400"
+                title={summary}
+              >
+                {summary}
+              </p>
+            )}
+            {tags.length > 0 && (
+              <div
+                data-testid={`worker-tags-${worker.id}`}
+                className="flex min-w-0 items-center gap-1"
+              >
+                {shownTags.map((t) => (
+                  <TagChip
+                    key={t}
+                    tag={t}
+                    active={t === activeTag}
+                    onClick={onTagClick ? () => onTagClick(t) : undefined}
+                    title={onTagClick ? `Show workers tagged ${t}` : undefined}
+                    className="min-w-0"
+                  />
+                ))}
+                {moreTags.length > 0 && (
+                  <span
+                    data-testid={`worker-more-tags-${worker.id}`}
+                    className="shrink-0 font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
+                    title={moreTags.join(", ")}
+                  >
+                    +{moreTags.length}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Middle: Agent and Activity Status */}
         <div className="mt-3 sm:mt-4 space-y-1 border-t border-zinc-100 pt-2.5 sm:pt-3 dark:border-zinc-800">
