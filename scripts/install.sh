@@ -44,11 +44,24 @@
 #   RO_SERVER       the dashboard URL to join (default: this server)
 #   RO_AGENT_USER   the user to set up when run as root (default: ro-agent)
 #   RO_ALLOW_ROOT   set to 1 to run the agent as root anyway (not advised)
+#   RO_SKIP_SIGNATURE  set to 1 to skip the signature check (releases before
+#                   v0.4.0 have none)
 #
-# The tarball is checked against the release's SHA256SUMS before anything is
-# installed. Both come from the same server, so this catches a broken or
-# altered download in transit, not a compromised server.
+# Before anything is installed, the release's SHA256SUMS is checked against
+# its signature (SHA256SUMS.sig) and the release keys below, with OpenSSL 3
+# (D-084), and the tarball against SHA256SUMS. A bad or missing signature
+# stops the install. Without OpenSSL 3 (macOS ships LibreSSL) the signature
+# can't be checked: run as a user, the install warns and relies on the
+# checksum; run as root, it stops.
+# This script comes from the same server as the release, so it guards a
+# script taken from GitHub at the release's tag, or a mirror, not a
+# compromised server; docs/install.md shows a verified install.
 set -eu
+
+# The base64 ed25519 public keys whose signature on a release is accepted,
+# separated by spaces. They must equal go/internal/worker/update/keys.go's
+# (a Go test checks).
+release_keys="RTcvpj1c1pKuFi6EanZ4y1cbpRrYYjmCkUBvy7WM6ws="
 
 base=${RO_DOWNLOAD_URL:-__RO_DOWNLOAD_URL__}
 server=${RO_SERVER:-${base%/downloads}}
@@ -157,15 +170,52 @@ pkg_install() {
 	fi
 }
 
-# fetch_release DIR: download this release into DIR, check it against
-# SHA256SUMS and unpack it. Sets version and pkg; the binaries are then in
-# DIR/$pkg.
+# verify_signature DIR: check DIR/SHA256SUMS.sig, the base64 ed25519
+# signature over "ro-release-v1\n<version>\n" and the exact bytes of
+# DIR/SHA256SUMS (release.Verify's message), against release_keys. Returns
+# 0 when a key verifies it, 1 when none does, and 2 when it can't be checked
+# here (no OpenSSL 3).
+verify_signature() {
+	has openssl || return 2
+	case $(openssl version 2>/dev/null) in "OpenSSL "[3-9]*) ;; *) return 2 ;; esac
+	{ printf 'ro-release-v1\n%s\n' "$version" && cat "$1/SHA256SUMS"; } >"$1/signed" || return 1
+	openssl base64 -d -A -in "$1/SHA256SUMS.sig" -out "$1/sig.bin" 2>/dev/null || return 1
+	for k in $release_keys; do
+		# A PEM public key is a fixed 12-byte header and the 32-byte key; the
+		# header is a whole number of base64 groups, so its base64 is a prefix.
+		printf -- '-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA%s\n-----END PUBLIC KEY-----\n' "$k" >"$1/key.pem"
+		if openssl pkeyutl -verify -pubin -inkey "$1/key.pem" -rawin -in "$1/signed" -sigfile "$1/sig.bin" >/dev/null 2>&1; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+# fetch_release DIR: download this release into DIR, check SHA256SUMS
+# against its signature and the tarball against SHA256SUMS, and unpack it.
+# Sets version and pkg; the binaries are then in DIR/$pkg.
 fetch_release() {
 	version=${RO_VERSION:-$(curl -fsSL "$base/LATEST")} || fail "cannot read $base/LATEST"
 	case $version in v[0-9]*) ;; *) fail "unexpected version '$version'" ;; esac
 	pkg=remote-orchestrator_${version}_${os}_${arch}
 	curl -fsSL -o "$1/$pkg.tar.gz" "$base/$version/$pkg.tar.gz" || fail "download failed: $base/$version/$pkg.tar.gz"
 	curl -fsSL -o "$1/SHA256SUMS" "$base/$version/SHA256SUMS" || fail "cannot read SHA256SUMS"
+	if [ "${RO_SKIP_SIGNATURE:-}" = 1 ]; then
+		warn "RO_SKIP_SIGNATURE=1: the release's signature is not checked"
+	else
+		curl -fsSL -o "$1/SHA256SUMS.sig" "$base/$version/SHA256SUMS.sig" ||
+			fail "cannot read $version's signature (SHA256SUMS.sig); RO_SKIP_SIGNATURE=1 installs without it"
+		rc=0
+		verify_signature "$1" || rc=$?
+		case $rc in
+		0) ;;
+		2)
+			[ "$(id -u)" != 0 ] || fail "cannot check the release's signature: it needs OpenSSL 3, and as root the install stops without it (RO_SKIP_SIGNATURE=1 overrides)"
+			warn "cannot check the release's signature (it needs OpenSSL 3); relying on the checksum alone"
+			;;
+		*) fail "signature check failed: $version's SHA256SUMS is not signed by a release key" ;;
+		esac
+	fi
 	want=$(awk -v f="$pkg.tar.gz" '$2 == f { print $1 }' "$1/SHA256SUMS")
 	[ -n "$want" ] || fail "$pkg.tar.gz is not in SHA256SUMS"
 	if has sha256sum; then
