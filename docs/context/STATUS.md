@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-16, #200 merged; #201 and #202 (tags and notes UI) open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-16, #200 merged; #201, #202 (tags and notes UI), #203 (U11a) open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -36,7 +36,10 @@ goes in the log, reasons in `DECISIONS.md`.
   D-083; changes nothing until the owner runs `build-user`), #202 (tags
   and notes UI, N3: card subtitle and chips, `?tag=` fleet filter, the
   Notes section in the rail and Details; the two Activity lines wait for
-  a worker timeline API).
+  a worker timeline API), #203 (U11a: `SessionTerminal` deleted, one
+  shared `listWorkers` poll in the shell, `useVisibleInterval`; no visible
+  change). #202 and #203 both touch `fleet-dashboard.tsx`: the second to
+  merge needs a rebase (Claude Code does it).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -96,13 +99,14 @@ goes in the log, reasons in `DECISIONS.md`.
    runs `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`
    and checks (H11); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
-6. Tags and notes UI (N3): #202 open. Then the rest of Dashboard
-   Phase 1.5 (U11–U13, U15–U17).
+6. Tags and notes UI (N3): #202 open. Dashboard Phase 1.5: U11a #203
+   open; then U15 (one time formatter, one activity rule), U12 (top bar),
+   U13 (sidebar), U11b (remaining splits), U16, U17.
 7. Email verification and password reset.
 
 ## Owner actions still open
 
-- Merge #201, then run `install.sh build-user` (H11). Review and merge #202.
+- Merge #201, then run `install.sh build-user` (H11). Review and merge #202, #203.
 
 - Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
@@ -162,11 +166,9 @@ goes in the log, reasons in `DECISIONS.md`.
   (`worker/git/doc.go:6`, `domain/approval/policy.go:40`, `app.go:302`,
   `executor/acpclient.go:139`, the route list atop `api.go`); `cmd/ro` links
   the whole worker through `daemon.LoadConfig`.
-- Web: `SessionTerminal`/`useSession` in `app/session-terminal.tsx` are
-  unused; `lib/auth.ts:104` fetches join codes by hand though
-  `api.createJoinCode` exists; `/` polls `listWorkers` twice and every
-  worker's sessions on each poll; the Playwright suites are not part of
-  `task test`.
+- Web: `lib/auth.ts:104` fetches join codes by hand though
+  `api.createJoinCode` exists; the Playwright suites are not part of
+  `task test`. (`SessionTerminal` and the doubled `listWorkers` poll: #203.)
 - Names: the OpenAPI title and the root `package.json` still say "Remote
   Orchestrator".
 
