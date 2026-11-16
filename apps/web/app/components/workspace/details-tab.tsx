@@ -5,7 +5,8 @@ import type { Worker } from "@ro/api-client";
 import { Badge, Button, CollapsibleSection } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
-import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
+import { formatEndReason, formatMemoryBytes } from "@/lib/status";
+import { formatFullTime, formatTimeAgo, parseTime } from "@/lib/time";
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
 import { UsageDetails } from "../usage";
@@ -168,7 +169,7 @@ export function DetailsTab({
           <div>
             <dt className="font-mono text-zinc-400">First Seen</dt>
             <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {new Date(worker.first_seen_at).toLocaleString()}
+              {formatFullTime(parseTime(worker.first_seen_at))}
             </dd>
           </div>
         </dl>
@@ -237,7 +238,7 @@ export function DetailsTab({
             <div>
               <dt className="text-zinc-400">Started</dt>
               <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
-                {new Date(worker.session.started_at).toLocaleString()}
+                {formatFullTime(parseTime(worker.session.started_at))}
               </dd>
             </div>
             <div>

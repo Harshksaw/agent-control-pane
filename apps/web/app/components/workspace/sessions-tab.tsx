@@ -6,7 +6,8 @@ import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
 import { folderName } from "@/lib/agent-folders";
 import { latestInSlot, startAgainBlock } from "@/lib/agent-tabs";
 import { formatAgentLabel, homeLabel } from "@/lib/agents";
-import { formatDuration, formatTimeAgo } from "@/lib/status";
+import { formatDuration } from "@/lib/status";
+import { formatTimeAgo, formatWhen, parseTime } from "@/lib/time";
 import { commandErrorText } from "@/lib/terminal-commands";
 
 interface SessionsTabProps {
@@ -20,8 +21,7 @@ interface SessionsTabProps {
   onStartAgain: (session: TerminalSession) => Promise<void>;
 }
 
-const startedAt = (s: TerminalSession) =>
-  new Date(s.started_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const startedAt = (s: TerminalSession) => formatWhen(parseTime(s.started_at));
 
 function Running() {
   return (

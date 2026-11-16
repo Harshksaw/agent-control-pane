@@ -5,7 +5,8 @@ import type { TerminalSession, Worker } from "@ro/api-client";
 import { Badge, Pencil } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
-import { formatEndReason, formatTimeAgo } from "@/lib/status";
+import { formatEndReason } from "@/lib/status";
+import { formatTimeAgo } from "@/lib/time";
 import { iconOf } from "@/lib/worker-appearance";
 import { ActivityDot } from "./activity-dot";
 import { UsageSummary } from "./usage";

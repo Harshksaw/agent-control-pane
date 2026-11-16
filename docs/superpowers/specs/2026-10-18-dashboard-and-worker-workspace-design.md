@@ -528,8 +528,16 @@ Rules:
       in practice the exit is the bar's button. Focus mode ends, rather than
       pauses, when the live terminal goes. Also the workspace parts of U18
       (full width, rail `clamp(280px, 24vw, 420px)`).
-- [ ] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
-      activity rule for summary and card, `lib/time.ts`.
+- [x] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
+      activity rule for summary and card, `lib/time.ts`. As built:
+      `lib/time.ts` has `formatWhen` (the list form), `formatWhenPhrase`
+      ("exited yesterday at 15:05"), `formatClock`, `formatFullTime` for
+      tooltips, and `formatTimeAgo` for "last seen 2h ago" and "as of"
+      phrases, which stay relative. The summary and the cards share
+      `liveSessionOf`/`isAgentRunning` in `lib/status.ts`. The 390 px
+      check already runs in each page's own suite (fleet, workspace,
+      runs, review, approvals, files). The terminal footer's "last
+      output" time moves to `formatClock` with U11a's file move.
 - [ ] U16 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
       top-bar numbers match the cards and filter the fleet, sidebar
       collapse persists, a row's `⋯` revoke asks first, rail toggle, focus

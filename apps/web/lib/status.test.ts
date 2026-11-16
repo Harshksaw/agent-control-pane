@@ -6,9 +6,11 @@ import {
   formatDuration,
   formatEndReason,
   formatMemoryBytes,
-  formatTimeAgo,
+  isAgentRunning,
+  liveSessionOf,
   toRows,
 } from "./status";
+import { formatTimeAgo } from "./time";
 
 describe("toRows", () => {
   it("shows the control plane offline when unreachable", () => {
@@ -47,16 +49,25 @@ describe("deriveActivityState", () => {
     expect(res.dot).toBe("none");
   });
 
-  it("returns exited when session is exited", () => {
-    const res = deriveActivityState({
-      workerStatus: "online",
-      sessionStatus: "exited",
-      endedAt: new Date("2026-10-18T10:32:00Z").toISOString(),
-      now,
-    });
+  it("returns exited when session is exited, with when in lib/time's words", () => {
+    // Local times, so the labels hold in any time zone.
+    const at = (h: number, m: number, d = 16) => new Date(2026, 10, d, h, m).getTime();
+    const exited = (endedMs: number) =>
+      deriveActivityState({
+        workerStatus: "online",
+        sessionStatus: "exited",
+        endedAt: new Date(endedMs).toISOString(),
+        now: at(14, 55),
+      });
+    const res = exited(at(14, 50));
     expect(res.state).toBe("exited");
     expect(res.dot).toBe("grey");
-    expect(res.label).toMatch(/^exited at \d{2}:\d{2}$/);
+    expect(res.label).toBe("exited 5 min ago");
+    expect(exited(at(10, 32)).label).toBe("exited at 10:32");
+    expect(exited(at(15, 5, 15)).label).toBe("exited yesterday at 15:05");
+    expect(
+      deriveActivityState({ workerStatus: "online", sessionStatus: "exited", endedAt: null }).label,
+    ).toBe("exited");
   });
 
   it("returns working when output was within 10s", () => {
@@ -147,5 +158,23 @@ describe("activity legacy helper", () => {
 
   it("is stopped once the agent exits", () => {
     expect(activity("STATE_EXITED", now - 10, now)).toBe("stopped");
+  });
+});
+
+describe("the fleet's running rule", () => {
+  const session = (id: string, status: "running" | "exited") =>
+    ({ id, status }) as Parameters<typeof liveSessionOf>[0][number];
+
+  it("shows a running session, else the newest", () => {
+    expect(liveSessionOf([session("a", "exited"), session("b", "running")])?.id).toBe("b");
+    expect(liveSessionOf([session("a", "exited"), session("b", "exited")])?.id).toBe("a");
+    expect(liveSessionOf([])).toBeUndefined();
+  });
+
+  it("counts an online worker with a running session, as its card does", () => {
+    expect(isAgentRunning({ status: "online" }, [session("a", "running")])).toBe(true);
+    expect(isAgentRunning({ status: "online" }, [session("a", "exited")])).toBe(false);
+    expect(isAgentRunning({ status: "offline" }, [session("a", "running")])).toBe(false);
+    expect(isAgentRunning({ status: "online" }, [])).toBe(false);
   });
 });

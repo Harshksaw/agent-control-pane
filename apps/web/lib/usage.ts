@@ -4,7 +4,7 @@
 // a browser.
 import type { AgentUsageToday, Worker, WorkerUsage } from "@ro/api-client";
 
-import { formatTimeAgo } from "./status";
+import { formatTimeAgo } from "./time";
 
 type Agent = WorkerUsage["agents"][number];
 

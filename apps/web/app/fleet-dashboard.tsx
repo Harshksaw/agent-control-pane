@@ -5,6 +5,7 @@ import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { isAgentRunning, liveSessionOf } from "@/lib/status";
 import { fleetCost } from "@/lib/usage";
 import { useAddWorker } from "./components/app-shell";
 import { RenameWorkerDialog } from "./components/rename-worker-dialog";
@@ -100,14 +101,11 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   // Counts for summary line
   const totalCount = workers.length;
   const onlineCount = workers.filter((w) => w.status === "online").length;
-  // In Phase 1: online workers that have a running session
-  const workingCount = useMemo(() => {
-    return workers.filter((w) => {
-      if (w.status !== "online") return false;
-      const sessions = sessionsByWorker[w.id];
-      return sessions?.some((s) => s.status === "running");
-    }).length;
-  }, [workers, sessionsByWorker]);
+  // The cards' rule (§11.4.2): "running" until B1 can tell working from idle.
+  const runningCount = useMemo(
+    () => workers.filter((w) => isAgentRunning(w, sessionsByWorker[w.id] ?? [])).length,
+    [workers, sessionsByWorker],
+  );
 
   const installOrigin =
     typeof window !== "undefined" ? window.location.origin : "https://cockpit.harshsaw.ca";
@@ -223,16 +221,15 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           </span>
           <span className="text-zinc-300 dark:text-zinc-700">·</span>
           <span
+            data-testid="fleet-running-count"
             className={`inline-flex items-center gap-1.5 ${
-              workingCount > 0
+              runningCount > 0
                 ? "font-semibold text-blue-600 dark:text-blue-400"
                 : "text-zinc-500 dark:text-zinc-400"
             }`}
           >
-            {workingCount > 0 && (
-              <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-            )}
-            {workingCount} {workingCount === 1 ? "agent working" : "agents working"}
+            {runningCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />}
+            {runningCount} running
           </span>
           {fleetCost(workers) && (
             <>
@@ -285,7 +282,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3 sm:gap-4">
           {filteredWorkers.map((worker) => {
             const sessions = sessionsByWorker[worker.id] || [];
-            const live = sessions.find((s) => s.status === "running") ?? sessions[0];
+            const live = liveSessionOf(sessions);
             return (
               <WorkerCard
                 key={worker.id}

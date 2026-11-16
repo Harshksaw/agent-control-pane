@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Button, cn } from "@ro/ui";
 
 import { foldTail, type TimelineItem, type TimelineTone } from "@/lib/run-review";
+import { formatClock, parseTime } from "@/lib/time";
 
 const DOT: Record<TimelineTone, string> = {
   default: "bg-zinc-400 dark:bg-zinc-500",
@@ -14,10 +15,7 @@ const DOT: Record<TimelineTone, string> = {
 };
 
 function clock(at: string): string {
-  const d = new Date(at);
-  return Number.isNaN(d.getTime())
-    ? ""
-    : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return formatClock(parseTime(at), { seconds: true });
 }
 
 /** §4.6: where it stopped. Newest last; the newest 50 unless all are asked for. */

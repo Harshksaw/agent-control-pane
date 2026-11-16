@@ -4,6 +4,7 @@ import type { Worker, WorkerUsage } from "@ro/api-client";
 import { cn } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
+import { formatFullTime, parseTime } from "@/lib/time";
 import {
   ageStamp,
   COST_INCOMPLETE_NOTE,
@@ -173,7 +174,7 @@ export function UsageSummary({ worker }: { worker: Worker }) {
         <p
           data-testid={`${testId}-age`}
           className="text-zinc-400"
-          title={new Date(view.usage.collected_at).toLocaleString()}
+          title={formatFullTime(parseTime(view.usage.collected_at))}
         >
           {age}
         </p>
@@ -281,7 +282,7 @@ export function UsageDetails({ worker }: { worker: Worker }) {
                 <p
                   data-testid={`${testId}-${a.agent_type}-as-of`}
                   className="text-[11px] text-zinc-500 dark:text-zinc-400"
-                  title={a.quota_as_of ? new Date(a.quota_as_of).toLocaleString() : undefined}
+                  title={a.quota_as_of ? formatFullTime(parseTime(a.quota_as_of)) : undefined}
                 >
                   Plan limits {quotaAsOf(a)}, from the agent&apos;s last call on this machine; the
                   account&apos;s may have moved since.
