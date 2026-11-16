@@ -31,6 +31,7 @@ import { useContextSlot } from "@/lib/hooks/use-context-slot";
 import { useFileTree } from "@/lib/hooks/use-file-tree";
 import { useMediaQuery } from "@/lib/hooks/use-media-query";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
+import { useVisibleInterval } from "@/lib/hooks/use-visible-interval";
 import {
   VIEW_SAVE_MS,
   restoredPanel,
@@ -269,19 +270,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
   }, [dispatch, router, workerId]);
 
   // 5 s visible polling (§5.1)
-  useEffect(() => {
-    const kick = setTimeout(loadWorkerData, 0);
-    const interval = setInterval(loadWorkerData, 5000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") loadWorkerData();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [loadWorkerData]);
+  useVisibleInterval(loadWorkerData, 5000);
 
   const followUps = useRef<ReturnType<typeof setTimeout>[]>([]);
   useEffect(() => {

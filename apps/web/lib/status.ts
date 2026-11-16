@@ -186,7 +186,7 @@ export function formatMemoryBytes(bytes: number): string {
   return `${mib} MB`;
 }
 
-/** Legacy activity helper for session-terminal WebSocket stream frames (Task 12). */
+/** A terminal's activity from its stream's status frame: working, idle or stopped (§6.2). */
 export function activity(
   state: string,
   lastOutputUnixMs: number,
