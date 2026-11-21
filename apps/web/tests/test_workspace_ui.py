@@ -383,6 +383,15 @@ def main():
             assert page.is_visible("text=Codex")
             print("  ✓ Two worker cards visible with agent labels")
 
+            # 1b. The summary counts by the cards' rule (§11.4.2): my-vps is
+            # online with a running session; gpu-box is offline. It says
+            # "running", not "working", until B1.
+            page.wait_for_function(
+                "document.querySelector('[data-testid=fleet-running-count]')?.textContent === '1 running'",
+                timeout=8000,
+            )
+            print("  ✓ Summary says 1 running, matching the cards")
+
             # 2. Offline end reason on card (§6.3)
             print("  2. Checking offline card shows end reason in words...")
             assert page.is_visible("text=stopped responding")

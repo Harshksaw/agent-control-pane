@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 
 import { type Account, checkSetup, getMe } from "@/lib/auth";
 
@@ -57,7 +57,10 @@ export default function HomePage() {
 
   return (
     <AppShell account={account}>
-      <FleetDashboard />
+      {/* The fleet reads ?tag= (useSearchParams needs a boundary to prerender). */}
+      <Suspense>
+        <FleetDashboard />
+      </Suspense>
     </AppShell>
   );
 }

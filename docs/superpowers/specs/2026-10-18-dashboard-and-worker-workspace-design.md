@@ -1,8 +1,8 @@
 # Dashboard and Worker Workspace — Design
 
-Status (updated 9 Nov): Phase 1 (U1–U7), U14, U18, rename and icons (§12),
-and the tags and notes API (§13, N1–N2) are built; the tags and notes UI (N3)
-and U11–U13, U15–U17 are not. Originally: **proposed** (18 Oct 2026), at the owner's request ("revamp the
+Status (updated 16 Nov): Phase 1 (U1–U7), U14, U18, rename and icons (§12),
+and tags and notes (§13, N1–N3; its two Activity lines wait for a worker
+timeline API) are built; U11–U13, U15–U17 are not. Originally: **proposed** (18 Oct 2026), at the owner's request ("revamp the
 dashboard, give each worker a workspace, better visibility"). Phase 1 needs
 no backend change and can start now. Phase 2 is API work inside Claude
 Code's area (D-017) and adds no table. Phase 3 needs the owner's yes (§9).
@@ -515,6 +515,15 @@ Rules:
 
 - [ ] U11 Modular refactor (§11.3): split files, shared `useWorkers`,
       `@ro/ui` primitives, delete `SessionTerminal`. No behaviour change.
+      Done in slices, since the code grew a lot after 18 Oct (runs, files,
+      context slot) and one PR would touch most of it:
+  - [x] U11a: `SessionTerminal` and its discovery code deleted
+        (`TerminalView` moved to `components/terminal/terminal-view.tsx`);
+        `useVisibleInterval`; one shared `useWorkers` poll in the shell, so
+        the fleet reads the workers once per 5 s instead of twice.
+  - [ ] U11b: the remaining splits (`workers/[id]/page.tsx`,
+        `terminal-tab.tsx`, `file-explorer.tsx`) and `@ro/ui` primitives,
+        each with the screen it serves.
 - [ ] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
       popover, narrow-screen version.
@@ -528,8 +537,16 @@ Rules:
       in practice the exit is the bar's button. Focus mode ends, rather than
       pauses, when the live terminal goes. Also the workspace parts of U18
       (full width, rail `clamp(280px, 24vw, 420px)`).
-- [ ] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
-      activity rule for summary and card, `lib/time.ts`.
+- [x] U15 Review fixes (§11.4): no horizontal scroll at 390 px, one
+      activity rule for summary and card, `lib/time.ts`. As built:
+      `lib/time.ts` has `formatWhen` (the list form), `formatWhenPhrase`
+      ("exited yesterday at 15:05"), `formatClock`, `formatFullTime` for
+      tooltips, and `formatTimeAgo` for "last seen 2h ago" and "as of"
+      phrases, which stay relative. The summary and the cards share
+      `liveSessionOf`/`isAgentRunning` in `lib/status.ts`. The 390 px
+      check already runs in each page's own suite (fleet, workspace,
+      runs, review, approvals, files). The terminal footer's "last
+      output" time moves to `formatClock` with U11a's file move.
 - [ ] U16 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
       top-bar numbers match the cards and filter the fleet, sidebar
       collapse persists, a row's `⋯` revoke asks first, rail toggle, focus
@@ -727,7 +744,12 @@ workers at most, and the dashboard filters what it has.
   `⌘Enter`) and Cancel. The textarea has focus while editing, so its keys
   never reach the terminal. Server errors show inline.
 - **Below 1024 px** (no rail): the same section at the top of Details.
+  As built (N3), Details shows it on every width: the rail belongs to the
+  Terminal tab, so a wide screen on Details would otherwise have no notes.
 - **Activity:** "Tags changed: acme-api, gpu" and "Notes edited".
+  **Deferred (N3):** the Activity tab is built from sessions and requests,
+  and no API serves a worker's ledger events (renames are not shown either).
+  These lines come with the worker timeline API, not from local guesses.
 - The Phase 1.5 sidebar (§11.1) shows no tags for now: rows stay one line.
 
 ### 13.4 Tasks
@@ -742,8 +764,8 @@ Backend (one PR, Claude Code):
       `@ro/api-client` types; `ro worker status`; handler and service tests.
 
 UI (one PR after N2, Gemini or Codex):
-- [ ] N3 Card subtitle and chips; the fleet tag filter with `?tag=`; the
-      rail's Notes section and its Details copy below 1024 px; the two
-      Activity lines. Playwright: add tags and notes, see them on the
+- [x] N3 Card subtitle and chips; the fleet tag filter with `?tag=`; the
+      rail's Notes section and its Details copy below 1024 px; ~~the two
+      Activity lines~~ (deferred, see §13.3). Playwright: add tags and notes, see them on the
       card, filter by a chip, clear both, a 400 shown inline, and at
       390 px no horizontal scroll.

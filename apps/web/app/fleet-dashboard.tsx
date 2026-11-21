@@ -1,13 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
+import { useCallback, useMemo, useState } from "react";
 import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { useVisibleInterval } from "@/lib/hooks/use-visible-interval";
+import { WORKERS_POLL_MS, useWorkers } from "@/lib/hooks/use-workers";
+import { isAgentRunning, liveSessionOf } from "@/lib/status";
 import { fleetCost } from "@/lib/usage";
+import { tagCounts, tagFromQuery } from "@/lib/worker-notes";
 import { useAddWorker } from "./components/app-shell";
 import { RenameWorkerDialog } from "./components/rename-worker-dialog";
+import { TagChip } from "./components/tag-chip";
 import { FleetCostLine } from "./components/usage";
 import { WorkerCard } from "./components/worker-card";
 
@@ -19,69 +25,54 @@ type FilterOption = "all" | "online" | "offline";
 
 export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const openAddWorker = useAddWorker();
-  const [workers, setWorkers] = useState<Worker[]>([]);
+  // The shell's poll (one listWorkers for the whole page, §11.3).
+  const { workers, loaded, failed: loadFailed, refresh, replace } = useWorkers();
   const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<FilterOption>("all");
   const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState<Worker | null>(null);
+  // One tag at a time, kept in the URL so a filtered view can be bookmarked (§13.3).
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tagFilter = tagFromQuery(searchParams.get("tag"));
+  const setTagFilter = (tag: string | null) => {
+    router.replace(tag ? `/?tag=${encodeURIComponent(tag)}` : "/", { scroll: false });
+  };
 
-  const loadData = useCallback(async () => {
+  // Each online worker's sessions, for its card; asked again at once when the set changes.
+  const onlineIds = useMemo(
+    () =>
+      workers
+        .filter((w) => w.status === "online")
+        .map((w) => w.id)
+        .join(","),
+    [workers],
+  );
+  const loadSessions = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
-    try {
-      const workerList = await api.listWorkers();
-      setWorkers(workerList);
-      setLoadFailed(false);
-
-      // In Phase 1: poll sessions per online worker
-      const onlineWorkers = workerList.filter((w) => w.status === "online");
-      const sessionResults = await Promise.all(
-        onlineWorkers.map(async (w) => {
-          try {
-            const list = await api.listWorkerSessions(w.id);
-            return { id: w.id, list };
-          } catch {
-            return { id: w.id, list: [] };
-          }
-        }),
-      );
-
-      const mapping: Record<string, TerminalSession[]> = {};
-      for (const res of sessionResults) {
-        mapping[res.id] = res.list;
-      }
-      setSessionsByWorker(mapping);
-    } catch (err) {
-      console.warn("Failed to refresh fleet workers", err);
-      setLoadFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    const ids = onlineIds === "" ? [] : onlineIds.split(",");
+    const results = await Promise.all(
+      ids.map(async (id) => {
+        try {
+          return { id, list: await api.listWorkerSessions(id) };
+        } catch {
+          return { id, list: [] };
+        }
+      }),
+    );
+    const mapping: Record<string, TerminalSession[]> = {};
+    for (const res of results) mapping[res.id] = res.list;
+    setSessionsByWorker(mapping);
+  }, [onlineIds]);
+  useVisibleInterval(loadSessions, WORKERS_POLL_MS);
 
   // The dialog shows the server's error; the saved worker replaces ours.
   const handleRename = async (update: WorkerUpdate) => {
     if (!renaming) return;
     const saved = await api.updateWorker(renaming.id, update);
-    setWorkers((ws) => ws.map((w) => (w.id === saved.id ? saved : w)));
+    replace(saved);
     setRenaming(null);
   };
-
-  // 5 s visible-only polling (§4)
-  useEffect(() => {
-    const kick = setTimeout(loadData, 0);
-    const interval = setInterval(loadData, 5000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") loadData();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [loadData]);
 
   // Sorted: online first, then by display_name
   const sortedWorkers = useMemo(() => {
@@ -93,21 +84,30 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   }, [workers]);
 
   const filteredWorkers = useMemo(() => {
-    if (filter === "all") return sortedWorkers;
-    return sortedWorkers.filter((w) => w.status === filter);
-  }, [sortedWorkers, filter]);
+    return sortedWorkers.filter(
+      (w) =>
+        (filter === "all" || w.status === filter) &&
+        (tagFilter === null || (w.tags ?? []).includes(tagFilter)),
+    );
+  }, [sortedWorkers, filter, tagFilter]);
+
+  // The tags in use, from the loaded workers; a bookmarked tag no worker has still shows, to clear.
+  const tagsInUse = useMemo(() => {
+    const counts = tagCounts(workers);
+    if (tagFilter !== null && !counts.some((c) => c.tag === tagFilter)) {
+      counts.push({ tag: tagFilter, count: 0 });
+    }
+    return counts;
+  }, [workers, tagFilter]);
 
   // Counts for summary line
   const totalCount = workers.length;
   const onlineCount = workers.filter((w) => w.status === "online").length;
-  // In Phase 1: online workers that have a running session
-  const workingCount = useMemo(() => {
-    return workers.filter((w) => {
-      if (w.status !== "online") return false;
-      const sessions = sessionsByWorker[w.id];
-      return sessions?.some((s) => s.status === "running");
-    }).length;
-  }, [workers, sessionsByWorker]);
+  // The cards' rule (§11.4.2): "running" until B1 can tell working from idle.
+  const runningCount = useMemo(
+    () => workers.filter((w) => isAgentRunning(w, sessionsByWorker[w.id] ?? [])).length,
+    [workers, sessionsByWorker],
+  );
 
   const installOrigin =
     typeof window !== "undefined" ? window.location.origin : "https://cockpit.harshsaw.ca";
@@ -123,7 +123,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     }
   };
 
-  if (loading && workers.length === 0) {
+  if (!loaded && workers.length === 0) {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-zinc-500">
@@ -149,7 +149,13 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
             The dashboard keeps retrying every few seconds.
           </p>
-          <Button type="button" variant="secondary" size="sm" onClick={loadData} className="mt-4">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void refresh()}
+            className="mt-4"
+          >
             Retry now
           </Button>
         </div>
@@ -223,16 +229,15 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           </span>
           <span className="text-zinc-300 dark:text-zinc-700">·</span>
           <span
+            data-testid="fleet-running-count"
             className={`inline-flex items-center gap-1.5 ${
-              workingCount > 0
+              runningCount > 0
                 ? "font-semibold text-blue-600 dark:text-blue-400"
                 : "text-zinc-500 dark:text-zinc-400"
             }`}
           >
-            {workingCount > 0 && (
-              <span className="h-1.5 w-1.5 rounded-full bg-blue-500 animate-pulse" />
-            )}
-            {workingCount} {workingCount === 1 ? "agent working" : "agents working"}
+            {runningCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />}
+            {runningCount} running
           </span>
           {fleetCost(workers) && (
             <>
@@ -276,22 +281,63 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
         </div>
       </div>
 
+      {/* Tag filter (§13.3): the tags in use with counts; hidden when no worker has tags. */}
+      {tagsInUse.length > 0 && (
+        <div
+          data-testid="tag-filter"
+          className="-mt-1 flex flex-wrap items-center gap-1.5 sm:-mt-2"
+          aria-label="Filter by tag"
+        >
+          <span className="mr-0.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+            Tags
+          </span>
+          {tagsInUse.map(({ tag, count }) => (
+            <TagChip
+              key={tag}
+              tag={tag}
+              active={tag === tagFilter}
+              onClick={() => setTagFilter(tag === tagFilter ? null : tag)}
+              data-testid="tag-filter-chip"
+              title={tag === tagFilter ? "Show every tag" : `Show workers tagged ${tag}`}
+            >
+              <span className={tag === tagFilter ? "text-blue-100" : "text-zinc-400"}>{count}</span>
+            </TagChip>
+          ))}
+          {tagFilter !== null && (
+            <button
+              type="button"
+              data-testid="tag-filter-clear"
+              onClick={() => setTagFilter(null)}
+              className="px-1 text-xs font-medium text-zinc-500 underline-offset-2 hover:text-zinc-900 hover:underline dark:text-zinc-400 dark:hover:text-zinc-100"
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Cards grid: as many 300 px columns as fit, no breakpoint list (§11.1) */}
       {filteredWorkers.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700">
-          No {filter} workers found
+        <div
+          data-testid="fleet-filter-empty"
+          className="rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700"
+        >
+          No {filter === "all" ? "" : `${filter} `}workers
+          {tagFilter === null ? " found" : ` tagged ${tagFilter}`}
         </div>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3 sm:gap-4">
           {filteredWorkers.map((worker) => {
             const sessions = sessionsByWorker[worker.id] || [];
-            const live = sessions.find((s) => s.status === "running") ?? sessions[0];
+            const live = liveSessionOf(sessions);
             return (
               <WorkerCard
                 key={worker.id}
                 worker={worker}
                 liveSession={live}
                 onRename={() => setRenaming(worker)}
+                activeTag={tagFilter}
+                onTagClick={(tag) => setTagFilter(tag === tagFilter ? null : tag)}
               />
             );
           })}

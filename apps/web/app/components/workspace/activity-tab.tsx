@@ -3,7 +3,7 @@
 import { TriangleAlert, cn } from "@ro/ui";
 
 import type { ActivityLine } from "@/lib/agent-activity";
-import { formatTimeAgo } from "@/lib/status";
+import { formatFullTime, formatWhen } from "@/lib/time";
 
 interface ActivityTabProps {
   lines: ActivityLine[];
@@ -36,9 +36,9 @@ export function ActivityTab({ lines }: ActivityTabProps) {
             >
               <span
                 className="w-20 shrink-0 pt-px font-mono text-[11px] text-zinc-400"
-                title={new Date(l.atMs).toLocaleString()}
+                title={formatFullTime(l.atMs)}
               >
-                {formatTimeAgo(l.atMs)}
+                {formatWhen(l.atMs)}
               </span>
               <div className="min-w-0 flex-1">
                 <p

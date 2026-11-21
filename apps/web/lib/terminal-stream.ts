@@ -1,8 +1,6 @@
 // What the browser terminal does with each frame, kept apart from xterm.js
 // and the socket so it can be tested on its own.
 
-import type { TerminalSession } from "@ro/api-client";
-
 import type { ServerMsg, SessionStatus } from "./terminal-wire";
 
 const STATE_EXITED = "STATE_EXITED";
@@ -82,29 +80,6 @@ function concat(parts: Uint8Array[]): Uint8Array {
     at += p.length;
   }
   return out;
-}
-
-/**
- * Chooses the session to show: the current one while it is live, otherwise
- * the newest live one. An exited current session stays on screen until
- * another goes live, so its last output is not wiped.
- */
-export function pickSession(
-  currentId: string | null,
-  sessions: TerminalSession[],
-): TerminalSession | null {
-  const current = sessions.find((s) => s.id === currentId);
-  if (current?.status === "running") return current;
-  const newest = sessions
-    .filter((s) => s.status === "running")
-    .sort((a, b) => startedAt(b) - startedAt(a))[0];
-  return newest ?? current ?? null;
-}
-
-/** Sorts missing or invalid start times below every real timestamp. */
-function startedAt(session: TerminalSession): number {
-  const parsed = Date.parse(session.started_at ?? "");
-  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
 }
 
 /** The stream endpoint on the page's own host; next.config.ts proxies it. */

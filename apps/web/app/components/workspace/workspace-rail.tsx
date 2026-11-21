@@ -1,12 +1,19 @@
 "use client";
 
-import type { Worker } from "@ro/api-client";
+import type { Worker, WorkerUpdate } from "@ro/api-client";
 import { CollapsibleSection, cn } from "@ro/ui";
 
 import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
-import { formatDuration, formatTimeAgo } from "@/lib/status";
-import { RAIL_ACTIVITY_KEY, RAIL_MACHINE_KEY, RAIL_UPDATE_KEY } from "@/lib/workspace-layout";
+import { formatDuration } from "@/lib/status";
+import { formatFullTime, formatWhen } from "@/lib/time";
+import {
+  RAIL_ACTIVITY_KEY,
+  RAIL_MACHINE_KEY,
+  RAIL_NOTES_KEY,
+  RAIL_UPDATE_KEY,
+} from "@/lib/workspace-layout";
+import { NotesSection } from "./notes-section";
 import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
 
@@ -27,16 +34,20 @@ interface WorkspaceRailProps {
   onUpdateChanged: () => void;
   /** Restart worker and End all agents (D-057). */
   controls: WorkerControlsState;
+  /** Saves the worker's tags and notes (D-034). */
+  onSaveNotes: (update: WorkerUpdate) => Promise<void>;
 }
 
-/** The terminal tab's side panel (§5.3, §11.2): Machine and Recent activity. */
+/** The terminal tab's side panel (§5.3, §11.2, §13.3): Notes, Machine and Recent activity. */
 export function WorkspaceRail({
   worker,
   activity,
   onShowActivity,
   onUpdateChanged,
   controls,
+  onSaveNotes,
 }: WorkspaceRailProps) {
+  const [notesOpen, setNotesOpen] = usePersistedToggle(RAIL_NOTES_KEY, openByDefault);
   const [machineOpen, setMachineOpen] = usePersistedToggle(RAIL_MACHINE_KEY, openByDefault);
   const [activityOpen, setActivityOpen] = usePersistedToggle(RAIL_ACTIVITY_KEY, openByDefault);
   const [updateOpen, setUpdateOpen] = usePersistedToggle(RAIL_UPDATE_KEY, openByDefault);
@@ -48,6 +59,14 @@ export function WorkspaceRail({
       data-testid="workspace-rail"
       className="hidden w-[clamp(280px,24vw,420px)] shrink-0 flex-col gap-3 overflow-y-auto lg:flex"
     >
+      <NotesSection
+        variant="rail"
+        worker={worker}
+        onSave={onSaveNotes}
+        open={notesOpen ?? true}
+        onOpenChange={setNotesOpen}
+      />
+
       <CollapsibleSection
         data-testid="rail-machine"
         title={<span className={sectionTitle}>Machine</span>}
@@ -140,8 +159,8 @@ export function WorkspaceRail({
                 >
                   {e.text}
                 </span>
-                <span className="shrink-0 text-zinc-400" title={new Date(e.atMs).toLocaleString()}>
-                  {formatTimeAgo(e.atMs)}
+                <span className="shrink-0 text-zinc-400" title={formatFullTime(e.atMs)}>
+                  {formatWhen(e.atMs)}
                 </span>
               </li>
             ))}

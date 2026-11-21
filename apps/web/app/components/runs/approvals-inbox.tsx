@@ -6,6 +6,7 @@ import { ApiError, type ApprovalChoice, type PendingApproval } from "@ro/api-cli
 import { Ban, Check, Clock } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { useVisibleInterval } from "@/lib/hooks/use-visible-interval";
 import {
   INBOX_POLL_MS,
   answeredText,
@@ -51,21 +52,7 @@ export function ApprovalsInbox() {
     }
   }, []);
 
-  useEffect(() => {
-    const kick = setTimeout(() => void refresh(), 0);
-    const tick = setInterval(() => {
-      if (document.visibilityState === "visible") void refresh();
-    }, INBOX_POLL_MS);
-    const onVisible = () => {
-      if (document.visibilityState === "visible") void refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(tick);
-      document.removeEventListener("visibilitychange", onVisible);
-    };
-  }, [refresh]);
+  useVisibleInterval(refresh, INBOX_POLL_MS);
 
   // The countdowns tick once a second, only while the panel is open.
   useEffect(() => {

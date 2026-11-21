@@ -2,9 +2,12 @@
 # Build the release files for one version into <out>/<version>/:
 #
 #   remote-orchestrator_<version>_<os>_<arch>.tar.gz   ro, ro-worker (+ control-plane on linux)
-#   SHA256SUMS                                         sha256 of every tarball
+#   install.sh                                         the installer, download URL filled in
+#   SHA256SUMS                                         sha256 of every tarball and install.sh
 #
-# and <out>/install.sh, the installer with its download URL filled in.
+# and a copy of the installer as <out>/install.sh, which is published as the
+# latest. SHA256SUMS lists the installer so that its signature covers it: a
+# verified install checks install.sh before running it (D-084).
 # Runs the same on the VPS (infra/ci/ro-release-build, D-036) and on a laptop.
 #
 #   scripts/release/build.sh v0.1.0 https://cockpit.harshsaw.ca/downloads dist
@@ -44,7 +47,8 @@ for t in $targets; do
 	echo "built $(basename "$dir").tar.gz: $cmds"
 done
 
-(cd "$rel" && sha256sum -- *.tar.gz >SHA256SUMS)
-sed "s#__RO_DOWNLOAD_URL__#$url#" "$root/scripts/install.sh" >"$out/install.sh"
-chmod 0644 "$out/install.sh"
+sed "s#__RO_DOWNLOAD_URL__#$url#" "$root/scripts/install.sh" >"$rel/install.sh"
+(cd "$rel" && sha256sum -- *.tar.gz install.sh >SHA256SUMS)
+cp "$rel/install.sh" "$out/install.sh"
+chmod 0644 "$rel/install.sh" "$out/install.sh"
 echo "release files in $rel; installer in $out/install.sh"

@@ -1,14 +1,16 @@
 "use client";
 
 import { useState } from "react";
-import type { Worker } from "@ro/api-client";
+import type { Worker, WorkerUpdate } from "@ro/api-client";
 import { Badge, Button, CollapsibleSection } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
-import { formatEndReason, formatMemoryBytes, formatTimeAgo } from "@/lib/status";
+import { formatEndReason, formatMemoryBytes } from "@/lib/status";
+import { formatFullTime, formatTimeAgo, parseTime } from "@/lib/time";
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
 import { UsageDetails } from "../usage";
+import { NotesSection } from "./notes-section";
 import { SupervisedRunsSection } from "./supervised-runs-section";
 import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
@@ -27,6 +29,8 @@ interface DetailsTabProps {
   onUpdateChanged: () => void;
   /** Restart worker and End all agents (D-057). */
   controls: WorkerControlsState;
+  /** Saves the worker's tags and notes (D-034). */
+  onSaveNotes: (update: WorkerUpdate) => Promise<void>;
 }
 
 /**
@@ -40,6 +44,7 @@ export function DetailsTab({
   onRemove,
   onUpdateChanged,
   controls,
+  onSaveNotes,
 }: DetailsTabProps) {
   const [copiedId, setCopiedId] = useState(false);
 
@@ -55,6 +60,9 @@ export function DetailsTab({
 
   return (
     <div data-testid="details-tab-content" className="space-y-4 sm:space-y-6">
+      {/* Tags and notes (§13.3): here on every width, since the rail is the terminal tab's alone. */}
+      <NotesSection variant="details" worker={worker} onSave={onSaveNotes} />
+
       <CollapsibleSection
         data-testid="details-machine"
         title={<span className={panelTitle}>Machine Facts</span>}
@@ -168,7 +176,7 @@ export function DetailsTab({
           <div>
             <dt className="font-mono text-zinc-400">First Seen</dt>
             <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {new Date(worker.first_seen_at).toLocaleString()}
+              {formatFullTime(parseTime(worker.first_seen_at))}
             </dd>
           </div>
         </dl>
@@ -237,7 +245,7 @@ export function DetailsTab({
             <div>
               <dt className="text-zinc-400">Started</dt>
               <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
-                {new Date(worker.session.started_at).toLocaleString()}
+                {formatFullTime(parseTime(worker.session.started_at))}
               </dd>
             </div>
             <div>

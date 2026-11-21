@@ -11,6 +11,7 @@ export const RAIL_KEY = "ro.workspace.rail";
 export const RAIL_MACHINE_KEY = "ro.workspace.rail.machine";
 export const RAIL_ACTIVITY_KEY = "ro.workspace.rail.activity";
 export const RAIL_UPDATE_KEY = "ro.workspace.rail.update";
+export const RAIL_NOTES_KEY = "ro.workspace.rail.notes";
 
 export function railOpenByDefault(viewportWidthPx: number): boolean {
   return viewportWidthPx >= RAIL_OPEN_WIDTH_PX;

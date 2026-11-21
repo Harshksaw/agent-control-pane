@@ -7,19 +7,19 @@ The Postgres container move (§3) keeps its own plan in
 
 ## PR 1: the first install checks the signature (D-084)
 
-- [ ] **H1.** `scripts/install.sh`: release keys in the script; download
+- [x] **H1.** `scripts/install.sh`: release keys in the script; download
   `SHA256SUMS.sig`; verify with `openssl pkeyutl -verify -pubin -rawin`
   before the checksum; bad or missing signature stops; can't check warns
   without root and stops as root; `RO_SKIP_SIGNATURE=1`.
-- [ ] **H2.** Go test: the keys in `install.sh` equal `keys.go`'s.
-- [ ] **H3.** Tests (`scripts/tests`, in `task test:infra`): a release
+- [x] **H2.** Go test: the keys in `install.sh` equal `keys.go`'s.
+- [x] **H3.** Tests (`scripts/tests`, in `task test:infra`): a release
   signed with a test key from `file://`: good, wrong key, altered sums,
   missing signature, skip, no OpenSSL 3 as user and as root.
-- [ ] **H4.** `scripts/release/smoke.sh` checks the signature when the
+- [x] **H4.** `scripts/release/smoke.sh` checks the signature when the
   release is signed; `ro-release-build` signs before the smoke test so it
   runs against the real key (takes effect when the owner re-runs
   `infra/ci/install.sh`).
-- [ ] **H5.** Docs: `docs/install.md` (verified install, the new errors),
+- [x] **H5.** Docs: `docs/install.md` (verified install, the new errors),
   the script's header.
 
 ## PR 2: `ro-build` builds production (D-083)

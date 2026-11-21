@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-15, #197–#199 merged and deployed; no PRs open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-16, #200 merged; #201, #202 (tags and notes UI), #203 (U11a), #204 (U15) open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -28,7 +28,20 @@ goes in the log, reasons in `DECISIONS.md`.
   alert), #198 (Run UI contract follow-ups: `Run.approval_counts`,
   `Run.worker_name`, `WorkerRuns.isolation`), #199 (host hardening design,
   `docs/superpowers/specs/2026-11-13-host-hardening-design.md`). Deployed
-  `f821f3a`. No pull requests are open.
+  `f821f3a`.
+- **Merged 16 Nov:** #200 (first install checks the release signature,
+  D-084; `5086c64`). v0.8.0 can now be tagged; its signed sums cover its
+  `install.sh`.
+- **Open, waiting for the owner:** #201 (production built by `ro-build`,
+  D-083; changes nothing until the owner runs `build-user`), #202 (tags
+  and notes UI, N3: card subtitle and chips, `?tag=` fleet filter, the
+  Notes section in the rail and Details; the two Activity lines wait for
+  a worker timeline API), #203 (U11a: `SessionTerminal` deleted, one
+  shared `listWorkers` poll in the shell, `useVisibleInterval`; no visible
+  change), #204 (U15: `lib/time.ts`, one time format; the fleet summary
+  says "N running" by the cards' rule). #202–#204 overlap in
+  `fleet-dashboard.tsx` and `workspace-rail.tsx`: merge in order #202,
+  #203, #204, and Claude Code rebases each after the one before.
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -57,7 +70,8 @@ goes in the log, reasons in `DECISIONS.md`.
     run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
     Claude Code and Codex only; OpenCode has no ACP adapter.
 - **Not built:**
-  - Tags and notes UI (dashboard spec §13 N3; the API exists).
+  - Tags and notes Activity lines ("Tags changed", "Notes edited"): need
+    an API for a worker's ledger events (renames are not shown either).
   - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
   - Email verification and password reset (before sign-up is advertised).
   - The Home agent's delegation tools.
@@ -68,7 +82,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Next steps, in order
 
-1. **Owner: tag v0.8.0** on `main` (34 commits since v0.7.0, including the
+1. **Owner: tag v0.8.0** on `main` (#200 is in; 35+ commits since v0.7.0, including the
    run's sign-in, remove worker, workspace memory). The tag push is refused
    to Claude Code here.
 2. **Owner, after v0.8.0, on each worker that should run Claude
@@ -82,13 +96,21 @@ goes in the log, reasons in `DECISIONS.md`.
    Left: binary file sizes in the diff (needs a worker protocol field and
    a worker release).
 5. **Host hardening** (see Known risks): approved 15 Nov (D-083, D-084);
-   plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. PR 1
-   (first install checks the signature) in progress, then PR 2 (`ro-build`); production Postgres keeps its `containers.md` plan and
+   plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. #200
+   (signature) merged; #201 (`ro-build`) open. After #201 merges, the owner
+   runs `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`
+   and checks (H11); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
-6. Tags and notes UI (N3), the rest of Dashboard Phase 1.5.
+6. Tags and notes UI (N3): #202 open. Dashboard Phase 1.5: U11a #203
+   and U15 #204 open; after they merge, the terminal footer's time to
+   `lib/time.ts`, then U12 (top bar), U13 (sidebar), U11b (remaining
+   splits), U16, U17. U12 and U13 rebuild `app-shell.tsx`, so they wait
+   for #203.
 7. Email verification and password reset.
 
 ## Owner actions still open
+
+- Merge #201, then run `install.sh build-user` (H11). Review and merge #202, #203, #204, in that order.
 
 - Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
@@ -148,11 +170,9 @@ goes in the log, reasons in `DECISIONS.md`.
   (`worker/git/doc.go:6`, `domain/approval/policy.go:40`, `app.go:302`,
   `executor/acpclient.go:139`, the route list atop `api.go`); `cmd/ro` links
   the whole worker through `daemon.LoadConfig`.
-- Web: `SessionTerminal`/`useSession` in `app/session-terminal.tsx` are
-  unused; `lib/auth.ts:104` fetches join codes by hand though
-  `api.createJoinCode` exists; `/` polls `listWorkers` twice and every
-  worker's sessions on each poll; the Playwright suites are not part of
-  `task test`.
+- Web: `lib/auth.ts:104` fetches join codes by hand though
+  `api.createJoinCode` exists; the Playwright suites are not part of
+  `task test`. (`SessionTerminal` and the doubled `listWorkers` poll: #203.)
 - Names: the OpenAPI title and the root `package.json` still say "Remote
   Orchestrator".
 

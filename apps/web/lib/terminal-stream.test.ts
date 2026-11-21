@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { TerminalSession } from "@ro/api-client";
-
-import { pickSession, type StreamAction, streamUrl, TerminalStream } from "./terminal-stream";
+import { type StreamAction, streamUrl, TerminalStream } from "./terminal-stream";
 
 const bytes = (s: string) => new TextEncoder().encode(s);
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -76,47 +74,6 @@ describe("TerminalStream", () => {
     st.receive(snap("", true));
     st.reset();
     expect(st.receive(out(1n, "x"))).toEqual([]);
-  });
-});
-
-function session(id: string, status: "running" | "exited", startedAt: string): TerminalSession {
-  return {
-    id,
-    tmux_name: "ro-main",
-    slot: "main",
-    agent_type: "claude-code",
-    workspace_dir: "/home/u/project",
-    status,
-    start_request_id: "",
-    title: null,
-    started_at: startedAt,
-    ended_at: status === "exited" ? startedAt : null,
-  };
-}
-
-describe("pickSession", () => {
-  const old = session("tsess_old", "running", "2026-10-12T08:00:00Z");
-  const newer = session("tsess_new", "running", "2026-10-12T09:00:00Z");
-  const gone = session("tsess_gone", "exited", "2026-10-12T10:00:00Z");
-
-  it("picks the newest live session", () => {
-    expect(pickSession(null, [old, gone, newer])?.id).toBe("tsess_new");
-  });
-
-  it("keeps the current session while it is live", () => {
-    expect(pickSession("tsess_old", [old, newer])?.id).toBe("tsess_old");
-  });
-
-  it("moves off an exited session to a live one", () => {
-    expect(pickSession("tsess_gone", [gone, old])?.id).toBe("tsess_old");
-  });
-
-  it("keeps showing an exited session when nothing else is live", () => {
-    expect(pickSession("tsess_gone", [gone])?.id).toBe("tsess_gone");
-  });
-
-  it("finds nothing when no session is live", () => {
-    expect(pickSession(null, [gone])).toBeNull();
   });
 });
 

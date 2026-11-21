@@ -1,5 +1,12 @@
-import type { SystemStatus, TerminalSessionStatus, WorkerStatus } from "@ro/api-client";
+import type {
+  SystemStatus,
+  TerminalSession,
+  TerminalSessionStatus,
+  Worker,
+  WorkerStatus,
+} from "@ro/api-client";
 import type { StatusTone } from "@ro/ui";
+import { formatTimeAgo, formatWhenPhrase, parseTime } from "./time";
 
 export type StatusResult =
   { kind: "loading" } | { kind: "unreachable" } | { kind: "ok"; status: SystemStatus };
@@ -61,7 +68,7 @@ export interface ActivityInfo {
  * Derives the agent's activity state (§6.2):
  * - working: last_output within the last 10s (filled dot, pulsing, "working · 4s ago")
  * - idle: last_output older than 10s or null (hollow dot, "idle · 23 min")
- * - exited: session status = exited (grey, "exited at 10:32")
+ * - exited: session status = exited (grey, "exited at 10:32", "exited yesterday at 15:05")
  * - unknown: worker offline (no dot, "last seen 2h ago")
  */
 export function deriveActivityState(params: {
@@ -91,13 +98,8 @@ export function deriveActivityState(params: {
   }
 
   if (sessionStatus === "exited") {
-    let exitLabel = "exited";
-    if (endedAt) {
-      const d = new Date(endedAt);
-      const hours = d.getHours().toString().padStart(2, "0");
-      const mins = d.getMinutes().toString().padStart(2, "0");
-      exitLabel = `exited at ${hours}:${mins}`;
-    }
+    const when = formatWhenPhrase(parseTime(endedAt), now);
+    const exitLabel = when ? `exited ${when}` : "exited";
     return {
       state: "exited",
       label: exitLabel,
@@ -150,17 +152,22 @@ export function formatEndReason(reason: string | undefined | null): string {
   }
 }
 
-/** Simple relative time formatter (e.g., "4s ago", "23m ago", "2h ago"). */
-export function formatTimeAgo(timestampMs: number, now = Date.now()): string {
-  const diffSec = Math.max(0, Math.floor((now - timestampMs) / 1000));
-  if (diffSec < 5) return "just now";
-  if (diffSec < 60) return `${diffSec}s ago`;
-  const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin} min ago`;
-  const diffHours = Math.floor(diffMin / 60);
-  if (diffHours < 24) return `${diffHours}h ago`;
-  const diffDays = Math.floor(diffHours / 24);
-  return `${diffDays}d ago`;
+/** The session a worker's card shows: a running one, else the first (the newest). */
+export function liveSessionOf(sessions: readonly TerminalSession[]): TerminalSession | undefined {
+  return sessions.find((s) => s.status === "running") ?? sessions[0];
+}
+
+/**
+ * Whether a worker's agent is running: online, with a running session. The
+ * fleet's summary and its cards both use this (§11.4.2). Until terminal
+ * activity reaches the API (B1), "running" is all the dashboard can say:
+ * whether the agent is working or idle needs its last output.
+ */
+export function isAgentRunning(
+  worker: Pick<Worker, "status">,
+  sessions: readonly TerminalSession[],
+): boolean {
+  return worker.status === "online" && liveSessionOf(sessions)?.status === "running";
 }
 
 /** Formats elapsed duration (e.g., "3h 12m", "45s", "1m 30s"). */
@@ -186,7 +193,7 @@ export function formatMemoryBytes(bytes: number): string {
   return `${mib} MB`;
 }
 
-/** Legacy activity helper for session-terminal WebSocket stream frames (Task 12). */
+/** A terminal's activity from its stream's status frame: working, idle or stopped (§6.2). */
 export function activity(
   state: string,
   lastOutputUnixMs: number,

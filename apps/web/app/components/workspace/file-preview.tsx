@@ -18,6 +18,7 @@ import {
 import { languageFor, lineNumbers } from "@/lib/file-language";
 import { isMarkdown } from "@/lib/file-links";
 import { isTerminalTarget } from "@/lib/workspace-layout";
+import { formatFullTime, formatWhenPhrase, parseTime } from "@/lib/time";
 
 type Load =
   | { status: "loading" }
@@ -125,7 +126,7 @@ export function FilePreview({
   const markdown = isMarkdown(entry.name);
 
   const content = load.status === "loaded" ? load.content : null;
-  const modified = entry.modified_at ? new Date(entry.modified_at) : null;
+  const modifiedMs = parseTime(entry.modified_at);
 
   return (
     <div
@@ -155,13 +156,14 @@ export function FilePreview({
             <span data-testid="preview-size" className="shrink-0">
               {formatBytes(content?.size ?? entry.size)}
             </span>
-            {modified && !Number.isNaN(modified.getTime()) && (
+            {Number.isFinite(modifiedMs) && (
               <time
                 data-testid="preview-modified"
                 dateTime={entry.modified_at ?? undefined}
+                title={formatFullTime(modifiedMs)}
                 className="shrink-0"
               >
-                modified {modified.toLocaleString()}
+                modified {formatWhenPhrase(modifiedMs)}
               </time>
             )}
           </p>

@@ -75,8 +75,6 @@ if [ -e "$downloads/$tag" ]; then
 else
 	say "build"
 	scripts/release/build.sh "$tag" "$url" "$work/dist"
-	say "smoke test"
-	scripts/release/smoke.sh "$tag" "$work/dist"
 
 	say "sign SHA256SUMS"
 	sums=$work/dist/$tag/SHA256SUMS
@@ -85,6 +83,11 @@ else
 	(cd go && RO_RELEASE_SIGNING_KEY=$(cat "$etc/signing.key") go run ./cmd/ro-release-sign sign "$tag" "$sums")
 	# Workers trust only the keys built into them: check this one is.
 	(cd go && go run ./cmd/ro-release-sign verify "$tag" "$sums")
+
+	# After signing, so install.sh checks the real signature against the
+	# keys written in it (D-084). Nothing is published until it passes.
+	say "smoke test"
+	scripts/release/smoke.sh "$tag" "$work/dist"
 
 	say "publish $downloads/$tag"
 	partial=$downloads/.$tag.partial
