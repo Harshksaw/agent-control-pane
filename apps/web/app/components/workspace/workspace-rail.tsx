@@ -5,7 +5,8 @@ import { CollapsibleSection, cn } from "@ro/ui";
 
 import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
-import { formatDuration, formatTimeAgo } from "@/lib/status";
+import { formatDuration } from "@/lib/status";
+import { formatFullTime, formatWhen } from "@/lib/time";
 import {
   RAIL_ACTIVITY_KEY,
   RAIL_MACHINE_KEY,
@@ -158,8 +159,8 @@ export function WorkspaceRail({
                 >
                   {e.text}
                 </span>
-                <span className="shrink-0 text-zinc-400" title={new Date(e.atMs).toLocaleString()}>
-                  {formatTimeAgo(e.atMs)}
+                <span className="shrink-0 text-zinc-400" title={formatFullTime(e.atMs)}>
+                  {formatWhen(e.atMs)}
                 </span>
               </li>
             ))}
