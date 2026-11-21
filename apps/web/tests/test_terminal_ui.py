@@ -12,6 +12,7 @@ import base64
 import http.server
 import json
 import os
+import re
 import signal
 import struct
 import subprocess
@@ -131,6 +132,8 @@ def run_checks():
             viewport={"width": 1280, "height": 800},
             extra_http_headers={"Cookie": "ro_session=valid_session"},
             permissions=["clipboard-read", "clipboard-write"],
+            # en-US is where toLocaleTimeString() would say "2:55:07 PM".
+            locale="en-US",
         )
         context.route("https://example.com/**", lambda r: r.fulfill(status=200, body="ok"))
         page = context.new_page()
@@ -143,6 +146,15 @@ def run_checks():
         page.wait_for_function("document.querySelector('.xterm-rows')?.textContent.includes('ready')")
         button = page.locator("[data-testid=terminal-copy-button]")
         clipboard = lambda: page.evaluate("navigator.clipboard.readText()")  # noqa: E731
+
+        # 0. The footer's last-output time is lib/time.ts's 24-hour clock with
+        # seconds, and its tooltip is the full timestamp.
+        last = page.locator("[data-testid=terminal-last-output]")
+        last.wait_for()
+        shown, tip = last.inner_text(), last.get_attribute("title") or ""
+        assert re.fullmatch(r"\d{2}:\d{2}:\d{2}", shown), shown
+        assert shown in tip and re.search(r"\d{4}", tip), tip
+        print(f"  ✓ The footer shows last output as {shown}, the full time on hover")
 
         # 1. An OSC 52 with no key or click just before it waits on the button:
         # with a permissive tmux.conf any program can send one this far.

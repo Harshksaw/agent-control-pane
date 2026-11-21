@@ -9,6 +9,7 @@ import { ACTIVITY_TIMEOUT_MS, activity } from "@/lib/status";
 import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
 import { type Notice, type StreamAction, streamUrl, TerminalStream } from "@/lib/terminal-stream";
 import { decodeServer, encodeInput, encodeResize, type SessionStatus } from "@/lib/terminal-wire";
+import { formatClock, formatFullTime } from "@/lib/time";
 
 // Full jitter: each backoff step picks random(0, step) so a fleet of tabs
 // doesn't burst-reconnect in lockstep after a control-plane restart.
@@ -539,9 +540,19 @@ export function TerminalView({
             <ActivityDot status={status} />
             <p className="font-mono text-[10px] xs:text-[11px] sm:text-xs text-zinc-400 truncate max-w-[200px] xs:max-w-[300px] sm:max-w-none">
               {status.state.replace(/^STATE_/, "").toLowerCase()}
-              {status.lastOutputUnixMs === 0
-                ? " · no output yet"
-                : ` · last output ${new Date(status.lastOutputUnixMs).toLocaleTimeString()}`}
+              {status.lastOutputUnixMs === 0 ? (
+                " · no output yet"
+              ) : (
+                <>
+                  {" · last output "}
+                  <span
+                    data-testid="terminal-last-output"
+                    title={formatFullTime(status.lastOutputUnixMs)}
+                  >
+                    {formatClock(status.lastOutputUnixMs, { seconds: true })}
+                  </span>
+                </>
+              )}
             </p>
           </div>
           <div className="flex items-center gap-2 shrink-0">

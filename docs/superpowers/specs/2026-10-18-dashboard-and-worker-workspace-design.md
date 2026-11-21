@@ -546,7 +546,7 @@ Rules:
       `liveSessionOf`/`isAgentRunning` in `lib/status.ts`. The 390 px
       check already runs in each page's own suite (fleet, workspace,
       runs, review, approvals, files). The terminal footer's "last
-      output" time moves to `formatClock` with U11a's file move.
+      output" time is `formatClock` with seconds, the full time on hover.
 - [ ] U16 Tests: Playwright at 1440 px and 390 px (no horizontal scroll,
       top-bar numbers match the cards and filter the fleet, sidebar
       collapse persists, a row's `⋯` revoke asks first, rail toggle, focus
