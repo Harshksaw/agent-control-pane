@@ -48,16 +48,16 @@ flowchart LR
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#188 merged; no open PRs"]
-        ci["Tag v0.8.0 (the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
+        prs["#105–#200 merged;<br/>#201 (ro-build), #202 (tags + notes UI) open"]
+        ci["Tag v0.8.0 (#200 in; the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
         prs --> ci
     end
 
     subgraph NEXT["Next"]
         direction TB
-        rui["Run UI: start a run, approvals,<br/>diff, timeline, five-second review"]
-        hard["Host hardening: deploy builds<br/>off ubuntu, signed installer,<br/>production Postgres alone (F-01, F-20)"]
-        ui["Tags + notes UI (N3),<br/>rest of dashboard 1.5 (U14, U18 done)"]
+        rui["Run UI: start a run, approvals,<br/>diff, timeline, five-second review ✅"]
+        hard["Host hardening: signed installer ✅ #200;<br/>deploy builds off ubuntu #201;<br/>production Postgres alone (F-01, F-20)"]
+        ui["Tags + notes UI (N3) #202,<br/>rest of dashboard 1.5 (U14, U18 done)"]
         em["Email verification,<br/>password reset"]
         rui --> ui --> em
         hard
@@ -71,8 +71,9 @@ flowchart LR
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
     class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,hm,ws,ops,wc,nur done
     class prs,ci pr
-    class rui next
-    class ui,em,hard later
+    class rui done
+    class ui,hard pr
+    class em later
 ```
 
 Why this order: the protocol had to be right before anything could stand on
@@ -313,7 +314,7 @@ Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/conte
 | 7 | ✅ Supervised-run service and routes: A8 (#155), A9 API (#156), A7 approvals (#157), A10 diffs (#158, follow-ups #159, #161, #164, #166); A0 real prompts (8 Nov) and A0b the run's sign-in (D-077, #185, #187) | Claude Code |
 | 7a | Tag v0.8.0, then decide whether `RO_MANAGED_RUNS` turns on by default (D-062) | Owner |
 | 8 | **Next.** Run UI: start a run, approvals, diff, timeline, budget, five-second completion review (plan B2–B4) | Claude Code (D-037) |
-| 9 | After or alongside 8: tags and notes UI (dashboard spec §13 task N3, not the usage reader's N3), dashboard Phase 1.5 (U14 ✅ #97, U18 ✅ #104; the rest) | Claude Code (D-037) |
+| 9 | After or alongside 8: tags and notes UI (dashboard spec §13 task N3, not the usage reader's N3; #202 open), dashboard Phase 1.5 (U14 ✅ #97, U18 ✅ #104; the rest) | Claude Code (D-037) |
 | 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
 | 11 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
