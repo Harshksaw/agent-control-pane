@@ -37,6 +37,13 @@ The Postgres container move (§3) keeps its own plan in
 - [x] **H9.** `migrate` runs as `ro-control-plane` with its env file.
 - [x] **H10.** Without the marker, `update` deploys exactly as today
   (tests in `infra/deploy/tests`).
-- [ ] **H11.** Owner, on the VPS: `install.sh update` without the marker,
+- [x] **H11.** Owner, on the VPS: `install.sh update` without the marker,
   then `build-user` and `update`; check services, browser suites against
   the standalone server, `stat` of `bin/` and `web/`, no build as `ubuntu`.
+  Done 21 Nov: the 11:22 automatic deploy of `6414ec2` without the marker,
+  then the owner's `build-user` at 11:25, which built and deployed as
+  `ro-build`. `bin/` and every file under `web/current` are root's;
+  `ro-web` runs `server.js` from `web/current`; site and API answer. The
+  browser suites were not re-run against production (CI runs them on the
+  same commit). Left: `/opt/remote-orchestrator` itself is still
+  `ubuntu`'s, so `ubuntu` could swap `bin/` (it has sudo anyway).

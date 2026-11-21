@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-21, #205 merged, no PR open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-21, #205 merged, H11 done (`ro-build` builds production), no PR open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -38,7 +38,8 @@ goes in the log, reasons in `DECISIONS.md`.
   `listWorkers` poll, `useVisibleInterval`; `1758bd3`), #204 (U15:
   `lib/time.ts`, one time format, "N running" by the cards' rule;
   `228f5f5`), #201 (production built by `ro-build`, D-083; `a17c554`).
-  #201 changes nothing until the owner runs `install.sh build-user` (H11).
+  The owner ran `install.sh build-user` on 21 Nov (H11): `ro-build` builds
+  production from now on.
 - **Merged 21 Nov:** #205 (terminal footer's last-output time through
   `lib/time.ts`; `6414ec2`).
 - **No PR open.**
@@ -97,9 +98,9 @@ goes in the log, reasons in `DECISIONS.md`.
    a worker release).
 5. **Host hardening** (see Known risks): approved 15 Nov (D-083, D-084);
    plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. #200
-   (signature) and #201 (`ro-build`) merged. Now the owner
-   runs `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`
-   and checks (H11); production Postgres keeps its `containers.md` plan and
+   (signature) and #201 (`ro-build`) merged; H11 done 21 Nov (the owner ran
+   `build-user`). Follow-up: make `/opt/remote-orchestrator` itself root's
+   (`src/` stays `ubuntu`'s). Production Postgres keeps its `containers.md` plan and
    needs the owner's time.
 6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
    (#203) and U15 (#204) merged; the terminal footer's time (#205) merged;
@@ -108,8 +109,6 @@ goes in the log, reasons in `DECISIONS.md`.
 7. Email verification and password reset.
 
 ## Owner actions still open
-
-- Run `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`, then check (H11).
 
 - Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
@@ -126,13 +125,11 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Known risks (checked 9 Nov)
 
-- **`ubuntu` builds production** until the owner runs `install.sh
-  build-user` (#201, merged 20 Nov). `infra/deploy/install.sh` builds the Go
-  binaries and runs `pnpm install` as `ubuntu` (passwordless sudo, docker),
-  and `/opt/remote-orchestrator/bin` is owned by `ubuntu`, so the sandboxed
-  service users (D-061, applied 3 Nov) run binaries `ubuntu` can replace;
-  `migrate` runs one as root. This VPS's own `ro-worker` and CodeBurn also
-  run as `ubuntu` (review F-01).
+- **`/opt/remote-orchestrator` is `ubuntu`'s.** Since 21 Nov `ro-build`
+  builds production and `bin/` and `web/` are root's (H11), but the folder
+  holding them is `ubuntu`'s, so `ubuntu` (passwordless sudo) could swap
+  them. This VPS's own `ro-worker` and CodeBurn still run as `ubuntu`
+  (review F-01).
 - **First install is checksum-only.** `scripts/install.sh` checks
   `SHA256SUMS` but not its signature, and its root branch runs the
   downloaded `ro-worker` as root. Self-update does check the signature.

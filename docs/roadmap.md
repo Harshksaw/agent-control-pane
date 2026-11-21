@@ -49,7 +49,7 @@ flowchart LR
     subgraph NOW["Waiting on the owner"]
         direction TB
         prs["#105–#204 merged (20 Nov);<br/>no PR open"]
-        ci["Run install.sh build-user (H11);<br/>tag v0.8.0 (#200 in; the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
+        ci["Tag v0.8.0 (#200 in; the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
         prs --> ci
     end
 
