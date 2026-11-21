@@ -4,22 +4,12 @@ import "@xterm/xterm/css/xterm.css";
 
 import { type MutableRefObject, useEffect, useRef, useState } from "react";
 
-import type { TerminalSession } from "@ro/api-client";
-
-import { api } from "@/lib/api";
 import { writeClipboard } from "@/lib/clipboard";
-import { activity } from "@/lib/status";
+import { ACTIVITY_TIMEOUT_MS, activity } from "@/lib/status";
 import { clipboardKey, copyPreview, opensLink, osc52Text, safeLink } from "@/lib/terminal-keys";
-import {
-  type Notice,
-  pickSession,
-  type StreamAction,
-  streamUrl,
-  TerminalStream,
-} from "@/lib/terminal-stream";
+import { type Notice, type StreamAction, streamUrl, TerminalStream } from "@/lib/terminal-stream";
 import { decodeServer, encodeInput, encodeResize, type SessionStatus } from "@/lib/terminal-wire";
 
-const DISCOVERY_MS = 5000;
 // Full jitter: each backoff step picks random(0, step) so a fleet of tabs
 // doesn't burst-reconnect in lockstep after a control-plane restart.
 const BACKOFF_MS = [500, 1000, 2000, 4000, 8000];
@@ -36,95 +26,6 @@ const NOTICE_TEXT: Record<Exclude<Notice, null>, string> = {
   reconnecting: "Connection lost. Reconnecting…",
   exited: "The agent has exited.",
 };
-
-type Discovery =
-  | { kind: "loading" }
-  | { kind: "unreachable" }
-  | { kind: "none" }
-  | { kind: "found"; session: TerminalSession };
-
-/** Finds the session to show, checking again every few seconds. */
-function useSession(): Discovery {
-  const [found, setFound] = useState<Discovery>({ kind: "loading" });
-  const currentId = useRef<string | null>(null);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    // One load at a time, so a slow poll cannot land after a newer one.
-    let busy = false;
-    const load = async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        let partial = false;
-        const workers = await api.listWorkers({ signal });
-        const lists = await Promise.all(
-          workers.map((w) =>
-            api.listWorkerSessions(w.id, { signal }).catch((err: unknown) => {
-              // Let a 401 reach the outer handler so we bounce to /login.
-              if (
-                err &&
-                typeof err === "object" &&
-                "status" in err &&
-                (err as { status: number }).status === 401
-              ) {
-                throw err;
-              }
-              partial = true;
-              return [];
-            }),
-          ),
-        );
-        const sessions = lists.flat();
-        const session = pickSession(currentId.current, sessions);
-        // If the current session is in no answer, it may belong to a worker
-        // whose list failed: that cannot show it ended, so keep it.
-        const unseen = !sessions.some((s) => s.id === currentId.current);
-        if (partial && unseen && currentId.current !== null && session?.id !== currentId.current)
-          return;
-        currentId.current = session?.id ?? null;
-        setFound((prev) =>
-          session === null
-            ? { kind: "none" }
-            : prev.kind === "found" &&
-                prev.session.id === session.id &&
-                prev.session.status === session.status
-              ? prev
-              : { kind: "found", session },
-        );
-      } catch (err: unknown) {
-        // A 401 means we've been signed out — bounce to login
-        if (
-          err &&
-          typeof err === "object" &&
-          "status" in err &&
-          (err as { status: number }).status === 401
-        ) {
-          // Sign-out: a full reload clears in-memory state.
-          // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-          window.location.assign("/login");
-          return;
-        }
-        // Keep a session on screen through a blip; its socket reconnects.
-        if (!signal.aborted)
-          setFound((prev) => (prev.kind === "found" ? prev : { kind: "unreachable" }));
-      } finally {
-        busy = false;
-      }
-    };
-    void load();
-    const timer = setInterval(() => void load(), DISCOVERY_MS);
-    return () => {
-      controller.abort();
-      clearInterval(timer);
-    };
-  }, []);
-
-  return found;
-}
-
-import { ACTIVITY_TIMEOUT_MS } from "@/lib/status";
 
 /** Pulsing activity dot shown when the agent is running and producing output (§6.2) */
 function ActivityDot({ status }: { status: SessionStatus | null }) {
@@ -154,50 +55,6 @@ function ActivityDot({ status }: { status: SessionStatus | null }) {
         className={`relative inline-flex h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-emerald-400"}`}
       />
     </span>
-  );
-}
-
-export function SessionTerminal({ onAddWorker }: { onAddWorker?: () => void } = {}) {
-  const found = useSession();
-  const sessionId = found.kind === "found" ? found.session.id : null;
-
-  return (
-    <section className="mt-10">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-lg font-semibold tracking-tight">Terminal</h2>
-        {found.kind === "found" && (
-          <p className="font-mono text-xs text-zinc-500">
-            {found.session.agent_type} · tmux {found.session.tmux_name} · {found.session.id}
-          </p>
-        )}
-      </div>
-      {found.kind === "found" ? (
-        <TerminalView key={sessionId} sessionId={found.session.id} />
-      ) : (
-        <p className="mt-3 rounded-lg border border-dashed border-zinc-300 px-4 py-10 text-center text-sm text-zinc-500 dark:border-zinc-700">
-          {found.kind === "loading" && "Looking for a terminal session…"}
-          {found.kind === "unreachable" && "Can't reach the control plane. Retrying…"}
-          {found.kind === "none" && (
-            <span>
-              No terminal session yet.{" "}
-              {onAddWorker ? (
-                <button
-                  type="button"
-                  data-testid="terminal-add-worker-button"
-                  onClick={onAddWorker}
-                  className="font-medium text-zinc-900 underline hover:text-zinc-700 dark:text-zinc-100 dark:hover:text-zinc-300"
-                >
-                  Add a worker
-                </button>
-              ) : (
-                "Add a worker"
-              )}{" "}
-              or start ro-worker with RO_WORKSPACE_DIR set.
-            </span>
-          )}
-        </p>
-      )}
-    </section>
   );
 }
 

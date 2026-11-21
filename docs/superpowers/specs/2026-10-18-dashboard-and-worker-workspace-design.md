@@ -515,6 +515,15 @@ Rules:
 
 - [ ] U11 Modular refactor (§11.3): split files, shared `useWorkers`,
       `@ro/ui` primitives, delete `SessionTerminal`. No behaviour change.
+      Done in slices, since the code grew a lot after 18 Oct (runs, files,
+      context slot) and one PR would touch most of it:
+  - [x] U11a: `SessionTerminal` and its discovery code deleted
+        (`TerminalView` moved to `components/terminal/terminal-view.tsx`);
+        `useVisibleInterval`; one shared `useWorkers` poll in the shell, so
+        the fleet reads the workers once per 5 s instead of twice.
+  - [ ] U11b: the remaining splits (`workers/[id]/page.tsx`,
+        `terminal-tab.tsx`, `file-explorer.tsx`) and `@ro/ui` primitives,
+        each with the screen it serves.
 - [ ] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
       popover, narrow-screen version.

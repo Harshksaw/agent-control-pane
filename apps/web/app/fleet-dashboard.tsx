@@ -1,11 +1,13 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
+import { useVisibleInterval } from "@/lib/hooks/use-visible-interval";
+import { WORKERS_POLL_MS, useWorkers } from "@/lib/hooks/use-workers";
 import { fleetCost } from "@/lib/usage";
 import { tagCounts, tagFromQuery } from "@/lib/worker-notes";
 import { useAddWorker } from "./components/app-shell";
@@ -22,10 +24,9 @@ type FilterOption = "all" | "online" | "offline";
 
 export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const openAddWorker = useAddWorker();
-  const [workers, setWorkers] = useState<Worker[]>([]);
+  // The shell's poll (one listWorkers for the whole page, §11.3).
+  const { workers, loaded, failed: loadFailed, refresh, replace } = useWorkers();
   const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [filter, setFilter] = useState<FilterOption>("all");
   const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState<Worker | null>(null);
@@ -37,61 +38,40 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     router.replace(tag ? `/?tag=${encodeURIComponent(tag)}` : "/", { scroll: false });
   };
 
-  const loadData = useCallback(async () => {
+  // Each online worker's sessions, for its card; asked again at once when the set changes.
+  const onlineIds = useMemo(
+    () =>
+      workers
+        .filter((w) => w.status === "online")
+        .map((w) => w.id)
+        .join(","),
+    [workers],
+  );
+  const loadSessions = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
-    try {
-      const workerList = await api.listWorkers();
-      setWorkers(workerList);
-      setLoadFailed(false);
-
-      // In Phase 1: poll sessions per online worker
-      const onlineWorkers = workerList.filter((w) => w.status === "online");
-      const sessionResults = await Promise.all(
-        onlineWorkers.map(async (w) => {
-          try {
-            const list = await api.listWorkerSessions(w.id);
-            return { id: w.id, list };
-          } catch {
-            return { id: w.id, list: [] };
-          }
-        }),
-      );
-
-      const mapping: Record<string, TerminalSession[]> = {};
-      for (const res of sessionResults) {
-        mapping[res.id] = res.list;
-      }
-      setSessionsByWorker(mapping);
-    } catch (err) {
-      console.warn("Failed to refresh fleet workers", err);
-      setLoadFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    const ids = onlineIds === "" ? [] : onlineIds.split(",");
+    const results = await Promise.all(
+      ids.map(async (id) => {
+        try {
+          return { id, list: await api.listWorkerSessions(id) };
+        } catch {
+          return { id, list: [] };
+        }
+      }),
+    );
+    const mapping: Record<string, TerminalSession[]> = {};
+    for (const res of results) mapping[res.id] = res.list;
+    setSessionsByWorker(mapping);
+  }, [onlineIds]);
+  useVisibleInterval(loadSessions, WORKERS_POLL_MS);
 
   // The dialog shows the server's error; the saved worker replaces ours.
   const handleRename = async (update: WorkerUpdate) => {
     if (!renaming) return;
     const saved = await api.updateWorker(renaming.id, update);
-    setWorkers((ws) => ws.map((w) => (w.id === saved.id ? saved : w)));
+    replace(saved);
     setRenaming(null);
   };
-
-  // 5 s visible-only polling (§4)
-  useEffect(() => {
-    const kick = setTimeout(loadData, 0);
-    const interval = setInterval(loadData, 5000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") loadData();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [loadData]);
 
   // Sorted: online first, then by display_name
   const sortedWorkers = useMemo(() => {
@@ -145,7 +125,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     }
   };
 
-  if (loading && workers.length === 0) {
+  if (!loaded && workers.length === 0) {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-zinc-500">
@@ -171,7 +151,13 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
           <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
             The dashboard keeps retrying every few seconds.
           </p>
-          <Button type="button" variant="secondary" size="sm" onClick={loadData} className="mt-4">
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => void refresh()}
+            className="mt-4"
+          >
             Retry now
           </Button>
         </div>
