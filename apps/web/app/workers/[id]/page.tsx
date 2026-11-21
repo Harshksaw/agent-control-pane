@@ -402,10 +402,15 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     setRemoving(false);
   };
 
-  // The dialog shows the server's error; the saved worker replaces ours.
-  const handleRename = async (update: WorkerUpdate) => {
+  // The dialog or editor shows the server's error; the saved worker replaces
+  // ours, and a poll already on its way can no longer put the old one back.
+  const saveWorker = async (update: WorkerUpdate) => {
     const saved = await api.updateWorker(workerId, update);
+    appliedSeq.current = ++pollSeq.current;
     setWorker(saved);
+  };
+  const handleRename = async (update: WorkerUpdate) => {
+    await saveWorker(update);
     setShowRenameDialog(false);
   };
 
@@ -675,6 +680,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
                   onShowActivity={() => setTab("activity")}
                   onUpdateChanged={updateChanged}
                   controls={controls}
+                  onSaveNotes={saveWorker}
                 />
               )
             }
@@ -727,6 +733,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
             }}
             onUpdateChanged={updateChanged}
             controls={controls}
+            onSaveNotes={saveWorker}
           />
         )}
       </div>
