@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-20, #201–#204 merged, no PR open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-21, #205 open (terminal footer time) (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -39,7 +39,7 @@ goes in the log, reasons in `DECISIONS.md`.
   `lib/time.ts`, one time format, "N running" by the cards' rule;
   `228f5f5`), #201 (production built by `ro-build`, D-083; `a17c554`).
   #201 changes nothing until the owner runs `install.sh build-user` (H11).
-- **No PR open.**
+- **Open:** #205 (terminal footer's last-output time through `lib/time.ts`).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -100,8 +100,8 @@ goes in the log, reasons in `DECISIONS.md`.
    and checks (H11); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
 6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
-   (#203) and U15 (#204) merged; next the terminal footer's time to
-   `lib/time.ts`, then U12 (top bar), U13 (sidebar), U11b (remaining
+   (#203) and U15 (#204) merged; the terminal footer's time is #205;
+   next U12 (top bar), U13 (sidebar), U11b (remaining
    splits), U16, U17.
 7. Email verification and password reset.
 
