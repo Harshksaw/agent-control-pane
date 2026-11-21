@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-16, #200 merged; #201, #202 (tags and notes UI), #203 (U11a), #204 (U15) open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-20, #201–#204 merged, no PR open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -32,16 +32,14 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 16 Nov:** #200 (first install checks the release signature,
   D-084; `5086c64`). v0.8.0 can now be tagged; its signed sums cover its
   `install.sh`.
-- **Open, waiting for the owner:** #201 (production built by `ro-build`,
-  D-083; changes nothing until the owner runs `build-user`), #202 (tags
-  and notes UI, N3: card subtitle and chips, `?tag=` fleet filter, the
-  Notes section in the rail and Details; the two Activity lines wait for
-  a worker timeline API), #203 (U11a: `SessionTerminal` deleted, one
-  shared `listWorkers` poll in the shell, `useVisibleInterval`; no visible
-  change), #204 (U15: `lib/time.ts`, one time format; the fleet summary
-  says "N running" by the cards' rule). #202–#204 overlap in
-  `fleet-dashboard.tsx` and `workspace-rail.tsx`: merge in order #202,
-  #203, #204, and Claude Code rebases each after the one before.
+- **Merged 20 Nov:** #202 (tags and notes UI, N3: card subtitle and
+  chips, `?tag=` fleet filter, the Notes section in the rail and Details;
+  `1a7b263`), #203 (U11a: `SessionTerminal` deleted, one shared
+  `listWorkers` poll, `useVisibleInterval`; `1758bd3`), #204 (U15:
+  `lib/time.ts`, one time format, "N running" by the cards' rule;
+  `228f5f5`), #201 (production built by `ro-build`, D-083; `a17c554`).
+  #201 changes nothing until the owner runs `install.sh build-user` (H11).
+- **No PR open.**
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -72,7 +70,7 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Not built:**
   - Tags and notes Activity lines ("Tags changed", "Notes edited"): need
     an API for a worker's ledger events (renames are not shown either).
-  - Dashboard Phase 1.5 except U14 and U18 (U11–U13, U15–U17).
+  - Dashboard Phase 1.5: U11b, U12, U13, U16, U17.
   - Email verification and password reset (before sign-up is advertised).
   - The Home agent's delegation tools.
   - The `ro` CLI's `project`, `objective`, `workers`, `logs`, `approve`
@@ -97,20 +95,19 @@ goes in the log, reasons in `DECISIONS.md`.
    a worker release).
 5. **Host hardening** (see Known risks): approved 15 Nov (D-083, D-084);
    plan `docs/superpowers/plans/2026-11-15-host-hardening.md`. #200
-   (signature) merged; #201 (`ro-build`) open. After #201 merges, the owner
+   (signature) and #201 (`ro-build`) merged. Now the owner
    runs `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`
    and checks (H11); production Postgres keeps its `containers.md` plan and
    needs the owner's time.
-6. Tags and notes UI (N3): #202 open. Dashboard Phase 1.5: U11a #203
-   and U15 #204 open; after they merge, the terminal footer's time to
+6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
+   (#203) and U15 (#204) merged; next the terminal footer's time to
    `lib/time.ts`, then U12 (top bar), U13 (sidebar), U11b (remaining
-   splits), U16, U17. U12 and U13 rebuild `app-shell.tsx`, so they wait
-   for #203.
+   splits), U16, U17.
 7. Email verification and password reset.
 
 ## Owner actions still open
 
-- Merge #201, then run `install.sh build-user` (H11). Review and merge #202, #203, #204, in that order.
+- Run `sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user`, then check (H11).
 
 - Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
 - Context engine: the research report's decisions D1–D7.
@@ -127,7 +124,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Known risks (checked 9 Nov)
 
-- **`ubuntu` builds production.** `infra/deploy/install.sh` builds the Go
+- **`ubuntu` builds production** until the owner runs `install.sh
+  build-user` (#201, merged 20 Nov). `infra/deploy/install.sh` builds the Go
   binaries and runs `pnpm install` as `ubuntu` (passwordless sudo, docker),
   and `/opt/remote-orchestrator/bin` is owned by `ubuntu`, so the sandboxed
   service users (D-061, applied 3 Nov) run binaries `ubuntu` can replace;
@@ -172,7 +170,7 @@ goes in the log, reasons in `DECISIONS.md`.
   the whole worker through `daemon.LoadConfig`.
 - Web: `lib/auth.ts:104` fetches join codes by hand though
   `api.createJoinCode` exists; the Playwright suites are not part of
-  `task test`. (`SessionTerminal` and the doubled `listWorkers` poll: #203.)
+  `task test`.
 - Names: the OpenAPI title and the root `package.json` still say "Remote
   Orchestrator".
 
