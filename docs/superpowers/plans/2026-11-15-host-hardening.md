@@ -24,18 +24,18 @@ The Postgres container move (§3) keeps its own plan in
 
 ## PR 2: `ro-build` builds production (D-083)
 
-- [ ] **H6.** `install.sh build-user` creates `ro-build` (system user, no
+- [x] **H6.** `install.sh build-user` creates `ro-build` (system user, no
   login, not in sudo/docker/adm, home `/var/lib/ro-build`) and writes the
   marker `/etc/remote-orchestrator/build-user`.
-- [ ] **H7.** With the marker, `fetch_and_build` exports the commit with
+- [x] **H7.** With the marker, `fetch_and_build` exports the commit with
   `git archive` into `/var/lib/ro-build/work/<commit>`, builds as
   `ro-build`, and root installs the binaries root-owned into `bin/`.
-- [ ] **H8.** The dashboard builds standalone (`output: "standalone"`,
+- [x] **H8.** The dashboard builds standalone (`output: "standalone"`,
   `outputFileTracingRoot`) and is copied to `web/<commit>` with `static`
   and `public`; `web/current` points at it; the last three are kept;
   `ro-web.service` runs `node web/current/apps/web/server.js`.
-- [ ] **H9.** `migrate` runs as `ro-control-plane` with its env file.
-- [ ] **H10.** Without the marker, `update` deploys exactly as today
+- [x] **H9.** `migrate` runs as `ro-control-plane` with its env file.
+- [x] **H10.** Without the marker, `update` deploys exactly as today
   (tests in `infra/deploy/tests`).
 - [ ] **H11.** Owner, on the VPS: `install.sh update` without the marker,
   then `build-user` and `update`; check services, browser suites against

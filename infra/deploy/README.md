@@ -25,6 +25,8 @@ ro-worker ─wss─▶             ├─ /worker/  ─▶ control plane 127.0.0
 | `ro-backup.sh` | `/opt/remote-orchestrator/bin/` |
 | `env/*.env.example` | `/etc/remote-orchestrator/*.env`, `0600 root`, edited |
 | nvm's `node` | `/opt/remote-orchestrator/node/bin/node`, copied at each build |
+| `systemd/ro-web-standalone.conf` | `/etc/systemd/system/ro-web.service.d/standalone.conf`, once `build-user` has run (D-083) |
+| nvm's corepack (`pnpm`) | `/opt/remote-orchestrator/node/lib/corepack`, once `build-user` has run |
 
 ## Rules these files keep
 
@@ -167,6 +169,55 @@ new one. To go back later: `sudo RO_HOST=… bash /opt/remote-orchestrator/deplo
 deploy a ref from before CB6 by hand: its units would run the dashboard
 through nvm's `pnpm`, which `web.env` no longer names, and `ro-deploy`
 would put the current ref back.
+
+### Building as `ro-build` (owner, D-083)
+
+Until this runs, production is built as `ubuntu`, which has passwordless
+sudo and docker, so any install script in the dependency tree runs as root
+in effect. Run it once the services have their own users (the stage above):
+
+```sh
+sudo RO_HOST=cockpit.harshsaw.ca bash /opt/remote-orchestrator/deploy/install.sh build-user
+```
+
+It takes the deploy lock, then:
+
+1. creates `ro-build`: a system user with no login, home
+   `/var/lib/ro-build` (its Go and pnpm caches), and fails if it is in a
+   group that reaches root;
+2. writes `/etc/remote-orchestrator/build-user`. From then on, `update`
+   (and so every automatic deploy) builds this way;
+3. deploys what runs now (`/opt/remote-orchestrator/DEPLOYED`) built by
+   `ro-build`:
+   - `ubuntu` fetches as before; `git archive` of the commit goes into
+     `/var/lib/ro-build/work/<commit>`, written by `ro-build`;
+   - `ro-build` runs `go build` and `pnpm install`/`next build` there, in a
+     transient unit: no new privileges, the system read only but its home,
+     its own `/tmp`; no process of it outlives the build;
+   - root installs the binaries root-owned (0755) into
+     `/opt/remote-orchestrator/bin`, and the dashboard's standalone server
+     into `/opt/remote-orchestrator/web/<commit>`, root-owned, with
+     `web/current` pointing at it. It refuses a link among the binaries
+     or one out of the dashboard's tree. The newest three dashboards are
+     kept;
+   - `ro-web` runs `node apps/web/server.js` from `web/current` (a unit
+     drop-in), and migrations run as `ro-control-plane`, not root.
+4. If that deploy fails, it removes the file, builds as `ubuntu` and
+   deploys again, and exits non-zero.
+
+The first build downloads the Go toolchain, modules and the pnpm store
+afresh into `ro-build`'s home (a few minutes); later ones are cached.
+
+Then check: the dashboard signs in; `stat -c '%U %a %n' /opt/remote-orchestrator/bin/* /opt/remote-orchestrator/web/current/apps/web/server.js`
+shows `root`; `systemctl show -p WorkingDirectory ro-web` names
+`web/current`. To go back: `sudo rm /etc/remote-orchestrator/build-user`,
+then `sudo RO_HOST=… bash /opt/remote-orchestrator/deploy/install.sh update`
+(it removes the drop-in and builds as `ubuntu`; `bin/` goes back to
+`ubuntu`). `ro-build` and its home stay.
+
+What it does not fix: a poisoned dependency still poisons the binaries and
+the dashboard, which run as their service users; this closes the path from
+the build to root, not into the app. `ubuntu` keeps its sudo.
 
 ## Releases and deploys (D-036)
 
