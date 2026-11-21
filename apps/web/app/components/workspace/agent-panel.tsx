@@ -11,7 +11,7 @@ import { formatEndReason } from "@/lib/status";
 import { formatTimeAgo } from "@/lib/time";
 import { NO_ANSWER_TEXT, describeRequest, refusalText } from "@/lib/terminal-commands";
 import type { SessionStatus } from "@/lib/terminal-wire";
-import { type TerminalInput, TerminalView } from "../../session-terminal";
+import { type TerminalInput, TerminalView } from "../terminal/terminal-view";
 
 /** An agent that ended this soon after starting may need signing in (§4.10). */
 const QUICK_EXIT_MS = 15_000;

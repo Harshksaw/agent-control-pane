@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Worker } from "@ro/api-client";
+import type { Worker, WorkerUpdate } from "@ro/api-client";
 import { Badge, Button, CollapsibleSection } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
@@ -10,6 +10,7 @@ import { formatFullTime, formatTimeAgo, parseTime } from "@/lib/time";
 import { iconOf } from "@/lib/worker-appearance";
 import { WorkerAvatar } from "../worker-avatar";
 import { UsageDetails } from "../usage";
+import { NotesSection } from "./notes-section";
 import { SupervisedRunsSection } from "./supervised-runs-section";
 import { WorkerControls, type WorkerControlsState } from "./worker-controls";
 import { WorkerUpdatePanel } from "./worker-update-panel";
@@ -28,6 +29,8 @@ interface DetailsTabProps {
   onUpdateChanged: () => void;
   /** Restart worker and End all agents (D-057). */
   controls: WorkerControlsState;
+  /** Saves the worker's tags and notes (D-034). */
+  onSaveNotes: (update: WorkerUpdate) => Promise<void>;
 }
 
 /**
@@ -41,6 +44,7 @@ export function DetailsTab({
   onRemove,
   onUpdateChanged,
   controls,
+  onSaveNotes,
 }: DetailsTabProps) {
   const [copiedId, setCopiedId] = useState(false);
 
@@ -56,6 +60,9 @@ export function DetailsTab({
 
   return (
     <div data-testid="details-tab-content" className="space-y-4 sm:space-y-6">
+      {/* Tags and notes (§13.3): here on every width, since the rail is the terminal tab's alone. */}
+      <NotesSection variant="details" worker={worker} onSave={onSaveNotes} />
+
       <CollapsibleSection
         data-testid="details-machine"
         title={<span className={panelTitle}>Machine Facts</span>}

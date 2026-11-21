@@ -61,7 +61,7 @@ import { FilePane, PaneResizer } from "./file-pane";
 import { FilePreview } from "./file-preview";
 import { type StartDialogMode, StartAgentDialog } from "./start-agent-dialog";
 import { HOME_HINT, StartHomeDialog } from "./start-home-dialog";
-import type { TerminalInput } from "../../session-terminal";
+import type { TerminalInput } from "../terminal/terminal-view";
 
 /** How long a question's buttons ignore clicks after it shows a new file. */
 const SETTLE_MS = 400;

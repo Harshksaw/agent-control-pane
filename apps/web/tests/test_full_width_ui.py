@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlparse
 
 from playwright.sync_api import sync_playwright
 
@@ -150,6 +151,25 @@ def check_fleet(browser, width, shots):
     ctx.close()
 
 
+def check_one_poll(browser):
+    """The shell and the fleet share one listWorkers poll (spec §11.3): in 7 s,
+    one read on load and one at 5 s, not two of each."""
+    ctx, page = new_page(browser, 1440)
+    reads = []
+    page.on(
+        "request",
+        lambda r: reads.append(r.url)
+        if r.method == "GET" and urlparse(r.url).path == "/api/v1/workers"
+        else None,
+    )
+    page.goto(f"http://127.0.0.1:{WEB_PORT}/")
+    page.wait_for_selector("[data-testid=worker-card-wrk_more09]")
+    page.wait_for_timeout(7000)
+    assert 1 <= len(reads) <= 2, f"the fleet read the workers {len(reads)} times in 7 s"
+    print(f"  ✓ fleet reads the workers once per poll ({len(reads)} reads in 7 s)")
+    ctx.close()
+
+
 def check_workspace(browser, width):
     ctx, page = new_page(browser, width)
     page.goto(f"http://127.0.0.1:{WEB_PORT}/workers/wrk_online01")
@@ -194,6 +214,7 @@ def main():
             browser = p.chromium.launch(headless=True)
             checks = [lambda w=w: check_fleet(browser, w, shots) for w in FLEET_WIDTHS]
             checks += [lambda w=w: check_workspace(browser, w) for w in (390, 1440)]
+            checks.append(lambda: check_one_poll(browser))
             checks += [lambda w=w: check_install(browser, w) for w in (320, 390)]
             # Every check runs, so one failure does not hide another.
             failures = []

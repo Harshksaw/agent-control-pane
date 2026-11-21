@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { Worker } from "@ro/api-client";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Button } from "@ro/ui";
 
-import { api } from "@/lib/api";
 import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { WorkersProvider, useWorkers } from "@/lib/hooks/use-workers";
 import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
@@ -35,7 +34,16 @@ interface AppShellProps {
   layout?: "page" | "workspace" | "focus";
 }
 
-export function AppShell({
+/** The signed-in frame. It provides the shared workers poll (useWorkers) to the page inside it. */
+export function AppShell(props: AppShellProps) {
+  return (
+    <WorkersProvider>
+      <Shell {...props} />
+    </WorkersProvider>
+  );
+}
+
+function Shell({
   account,
   currentWorkerId,
   children,
@@ -43,7 +51,7 @@ export function AppShell({
   layout = "page",
 }: AppShellProps) {
   const router = useRouter();
-  const [workers, setWorkers] = useState<Worker[]>([]);
+  const { workers, refresh: loadWorkers } = useWorkers();
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -54,31 +62,6 @@ export function AppShell({
   const switcherRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
-
-  // Poll workers for the switcher every 5s while visible
-  const loadWorkers = useCallback(async () => {
-    if (document.visibilityState === "hidden") return;
-    try {
-      const list = await api.listWorkers();
-      setWorkers(list);
-    } catch {
-      // Ignore background poll errors in switcher
-    }
-  }, []);
-
-  useEffect(() => {
-    const kick = setTimeout(loadWorkers, 0);
-    const interval = setInterval(loadWorkers, 5000);
-    const onVisibility = () => {
-      if (document.visibilityState === "visible") loadWorkers();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      clearTimeout(kick);
-      clearInterval(interval);
-      document.removeEventListener("visibilitychange", onVisibility);
-    };
-  }, [loadWorkers]);
 
   // Keyboard shortcut: ⌘K or Ctrl-K opens the worker switcher
   useEffect(() => {
@@ -429,7 +412,7 @@ export function AppShell({
         isOpen={showAddWorker}
         onClose={() => {
           setShowAddWorker(false);
-          loadWorkers();
+          void loadWorkers();
           onWorkerAdded?.();
         }}
       />
