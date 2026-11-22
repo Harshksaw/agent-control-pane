@@ -83,6 +83,9 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Next steps, in order
 
+0. **#207, automatic releases (D-085):** after merge the owner re-runs the
+   CI installer and adds the deploy key it prints on GitHub (write
+   access); from then on worker changes release themselves.
 1. **Owner: tag v0.8.0** on `main` (#200 is in; 35+ commits since v0.7.0, including the
    run's sign-in, remove worker, workspace memory). The tag push is refused
    to Claude Code here.
