@@ -2359,3 +2359,21 @@ Claude Code is refused here, so a person was the bottleneck.
 **Rules out:** releasing every green commit (a dashboard or docs change
 would make workers update for nothing); giving the CI token write access.
 
+## D-086 · 2026-11-22 · The shell polls each online worker's sessions (U12)
+
+The owner chose this on 22 Nov, before U12 (top bar, spec
+`2026-10-18-dashboard-and-worker-workspace-design.md` §11.1).
+
+- The per-worker `listWorkerSessions` poll moves from the fleet page into
+  the shell's `WorkersProvider`, beside `listWorkers`: every 5 s while the
+  tab is visible, one call per online worker.
+- The top bar's "N running" and the fleet cards read the same sessions, so
+  the number and the cards always agree and the fleet page makes no extra
+  calls.
+
+**Why:** the spec moves the fleet summary, "running" included, into the
+top bar on every page; "running" needs sessions (the cards' rule, §11.4.2),
+and only the fleet page asked for them.
+**Rules out:** a top bar with online/offline only; a second sessions poll
+in the top bar. **Cost:** pages other than the fleet (workspace, runs) now
+also make one sessions call per online worker every 5 s.

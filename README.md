@@ -1,240 +1,150 @@
-# Remote Orchestrator
+# Run Control
 
 A self-hosted control plane for running coding agents across your own machines.
-A worker daemon on each machine dials home over an outbound WebSocket, so
-nothing needs an inbound port. The control plane owns all durable state and is
-the only component that talks to the database.
+A worker daemon (`ro-worker`) on each machine dials home over an outbound WebSocket,
+so nothing needs an inbound port or public SSH. The control plane owns all durable
+state and is the only component that talks to PostgreSQL.
 
-Working name, early, not yet open sourced. The repository is
-`agent-control-pane`; everything inside it is named `remote-orchestrator` /
-`ro`.
+The repository is `agent-control-pane`; internal binaries, environment variables,
+and packages use `remote-orchestrator` / `ro`.
 
-## Shape
+## Architecture
 
-```
-              Next.js web (3000)
-                     |
-                     v
-          Go control plane (8080)  ---->  Python context engine (8090)
-           authoritative state             advisory, no database access
-                     |
-                     v
-               PostgreSQL (5440 in development)
-                     ^
-                     | outbound WebSocket + protobuf
-                     |
-              Go worker (ro-worker)
-```
-
-The direction of every arrow is enforced by linters, not just convention:
-`go/.golangci.yml` denies the imports that would let a worker, the CLI or the
-domain model reach the database or a transport, and `python/pyproject.toml`
-bans `psycopg`, `asyncpg` and `sqlalchemy` outright.
-
-## What works today
-
-One vertical slice: a machine can become a worker and the system can tell you
-whether it is alive.
-
-- Stable worker identity, generated on first run and persisted in the worker
-  state directory.
-- Registration and session lifecycle over the worker protocol (protobuf over
-  WebSocket at `/worker/v1/connect`), with version and capability negotiation.
-- Heartbeats, session timeout, and superseded sessions when a worker
-  reconnects. A worker is a durable machine; a session is one disposable
-  connection.
-- Reconnection with capped exponential backoff and full jitter, surviving
-  control-plane restarts.
-- PostgreSQL persistence for `workers`, `worker_sessions` and `events`, with a
-  shared contract suite that runs against both the Postgres and in-memory
-  stores.
-- An append-oriented event ledger alongside normal tables — history and audit
-  without full event sourcing.
-- Read-only REST API, a `ro` CLI, and a web page that polls system status.
-
-## What does not exist yet
-
-Projects, objectives, work units, agent runs, executions, leases, checkpoints,
-approvals, scheduling, artifacts and knowledge are **design placeholders**.
-Most are a `doc.go` stating the intended invariants with no implementation
-behind them, and their API routes return `501`. The conceptual hierarchy they
-will model is Project > Objective > WorkUnit > AgentRun > Execution.
-
-On the Python side, `context_core` and the `context_engine` service are real
-but thin; `retrieval`, `belief_engine` and `evals` are placeholders.
-
-So today the system can answer *which machines are connected*, but not yet
-*run this objective on that machine*.
-
-## Roadmap
-
-In progress: **Phase 1**, a browser tab showing a Claude Code session that runs
-in tmux on your own VPS. The full map, with architecture, build order, the
-path of one keystroke, every task's state and the risks ahead, is in
-[`docs/roadmap.md`](docs/roadmap.md).
-
-```mermaid
-flowchart LR
-    F["Foundation<br/>protocol, workers,<br/>heartbeats, CI"] --> G["Groundwork<br/>TerminalSession,<br/>shared context"]
-    G --> P1a["Phase 1 · Tasks 1–5<br/>schema, messages,<br/>pty + tmux, adapter"]
-    P1a --> P1b["Phase 1 · Tasks 6–11<br/>wiring, runtime,<br/>browser terminal"]
-    P1b --> V(["First test<br/>on the VPS"])
-    V --> D["Deploy v0<br/>Tailscale only"]
-    D --> A["Accounts +<br/>worker joining"]
-    A --> P["Public hosting,<br/>worker package"]
-
-    classDef done fill:#e2f2e8,stroke:#2c7a4b,color:#17212b
-    classDef now fill:#fbf0d6,stroke:#9a6a07,color:#17212b
-    classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
-    classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class F,G done
-    class P1a now
-    class P1b,V next
-    class D,A,P later
+```text
+              Next.js Web Dashboard (apps/web, :3000)
+                              |
+                              v
+                Go Control Plane (cmd/control-plane, :8080)
+                 authoritative state, session hub, runs
+                              |
+                +-------------+-------------+
+                |                           |
+                v                           v
+      PostgreSQL (store)          Python Context Engine (:8090)
+      terminal_sessions, runs,    advisory, optional
+      approvals, workers, ledger
+                ^
+                | outbound TLS WebSocket + protobuf
+                | (zero inbound ports on worker)
+                |
+          Go Worker (ro-worker) on your compute machines
+          ├── tmux sessions (interactive workspaces)
+          └── ro-run scopes (supervised autonomous runs)
 ```
 
-Green is merged, amber is partly merged with the rest in review, blue is next,
-grey is later.
+The direction of every arrow is enforced by linters:
+- `go/.golangci.yml` prevents workers, the CLI, and domain packages from importing the database or transports directly.
+- The control plane is the sole component permitted to touch PostgreSQL.
 
-## Add a machine
+## What Runs Today
 
-On the dashboard, click **Add worker** and run the command it shows on the new
-machine:
+Run Control provides two complementary execution modes for coding agents (Claude Code, OpenAI Codex, OpenCode, and a plain shell):
+
+### 1. Interactive Workspaces
+- **Raw PTY terminal stream:** Attach to the agent's real terminal in any browser. What you see is exactly what the agent draws—bytes pass through unchanged and are never parsed or stored.
+- **tmux persistence:** Sessions live inside tmux on the worker. Close your browser tab or switch devices, and reattach anytime with full scrollback intact.
+- **Multi-agent tabs:** Run several agents simultaneously across different folders in named tabs. Tab titles and your last selected tab are remembered across all your devices.
+- **File Explorer & Markdown preview:** Browse repository files read-only and preview documentation side-by-side with your active terminal.
+- **Context slot (`.ro-context/`):** Drag and drop files or paste clipboard content directly into the agent's active workspace folder without shell gymnastics.
+- **Native usage reader:** Inspect token consumption and estimated costs for Claude Code, Codex, and OpenCode, extracted directly from local agent logs without third-party plugins.
+
+### 2. Supervised Autonomous Runs
+- **Isolated execution:** Runs execute in clean Git worktrees under a dedicated unprivileged system user (`ro-run`) with systemd scope lifecycle management.
+- **Five-second review:** When a run finishes, the review page answers the five critical questions immediately: what it was asked, outcome & stop reason, what it changed, what it cost, and what it asked permission for.
+- **Zero-storage Git diffs:** Inspect live, unified Git diffs streamed on demand from the worker. Diffs are never permanently stored in the control plane database.
+- **Human-in-the-loop approvals:** Sensitive tool calls trigger real-time approval prompts with countdown timers. Review and allow or deny operations per run or across all runs in the navbar's Approvals Inbox.
+- **Worker-level control:** Supervised runs are disabled by default and enabled per worker with `ro-worker runs on`.
+
+### 3. Fleet Operations & Security
+- **Outbound dials only:** Workers connect out over TLS. No firewall openings, no port forwarding, no public SSH.
+- **Signed releases & self-update:** Workers check cryptographic Ed25519 signatures before self-updating or installing binaries.
+- **Hardened production builds:** Production services run as unprivileged system users; builds are isolated under `ro-build` with root-owned deployment directories.
+- **Worker controls:** Check for updates, update now, restart, drain, or remove workers directly from the dashboard. Tag workers and filter your fleet with `?tag=`.
+
+## Add a Machine as a Worker
+
+On your machine (Linux or macOS), run the single-line installer:
+
+```sh
+curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh
+```
+
+The installer:
+1. Verifies release cryptographic signatures using OpenSSL.
+2. Checks for `tmux` (installs if missing) and your chosen coding agent.
+3. Prints an approval link (e.g. `https://cockpit.harshsaw.ca/connect?code=XXXX-XXXX`).
+4. Approving in your browser mints a machine credential and starts `ro-worker` as a systemd user service.
+
+For headless scripts, generate a code via **Add worker** on the dashboard:
 
 ```sh
 curl -fsSL https://cockpit.harshsaw.ca/downloads/install.sh | sh -s -- --code XXXX-XXXX
 ```
 
-The command does the following:
-- Installs `ro-worker`, and `tmux` if it is missing.
-- Checks the agent (Claude Code or Codex) and helps you sign it in.
-- Joins the machine and, on Linux with systemd, starts it as a service. On
-  macOS it prints the command that starts the worker.
+### Enabling Supervised Runs
 
-Step by step, with sign-in help and troubleshooting:
-**[docs/install.md](docs/install.md)**.
+To allow a worker to execute autonomous runs:
 
-Accounts (D-009) protect the dashboard and API. Workers authenticate with
-their own key, which they get from a one-time join code. A deployment still
-binds everything but nginx to `127.0.0.1` (`infra/deploy/`).
+```sh
+# 1. Set up the isolated execution user (Linux)
+sudo ro-worker setup-run-user
 
-## Requirements
+# 2. Sign in your provider token (e.g. for Claude Code)
+claude setup-token
+ro-worker sign-in claude-code
 
-- Go 1.26+
-- Node 22+ with pnpm 12 (`corepack enable`)
-- Python 3.13+ with [uv](https://docs.astral.sh/uv/)
-- Docker with the Compose plugin
-- [Task](https://taskfile.dev) to drive the above
-- golangci-lint v2 for `task lint`, and [buf](https://buf.build) only if you
-  regenerate protocol bindings
-
-## Quick start
-
-```bash
-task setup      # .env from .env.example, then pnpm/uv/go dependencies
-task infra:up   # PostgreSQL via docker compose, waits for healthy
-task dev        # control plane + context engine + web, Ctrl-C stops all
+# 3. Enable supervised runs on the worker
+ro-worker runs on
+ro-worker runs status
 ```
 
-Then open <http://127.0.0.1:3000>, or:
+Step-by-step setup guide and troubleshooting: **[docs/install.md](docs/install.md)**.
+
+## Local Development
+
+### Requirements
+- Go 1.23+
+- Node 22+ with pnpm 10+ (`corepack enable`)
+- Python 3.12+ with [uv](https://docs.astral.sh/uv/)
+- Docker with Docker Compose
+- [Task](https://taskfile.dev) runner
+
+### Quickstart
 
 ```bash
-go -C go run ./cmd/ro status
+task setup      # configure environment and install dependencies
+task infra:up   # start development PostgreSQL container on :5440
+task dev        # run control plane, web dashboard, and context engine
 ```
 
-Migrations are applied automatically on control-plane start when
-`RO_ENV=development`; otherwise run `task db:migrate`.
+Open <http://127.0.0.1:3000> to access the dashboard.
 
-To attach a worker, in a second terminal. The worker runs the agent inside
-tmux, so it needs tmux 3.x installed and `RO_WORKSPACE_DIR` set in `.env` to
-the directory the agent should work in:
+To start a local worker for development:
 
 ```bash
 task dev:worker
-go -C go run ./cmd/ro worker status
 ```
 
-### Attaching to the session by hand
-
-The agent runs in an ordinary tmux session, so you can watch it over SSH:
-
-    tmux attach -d -t ro-main
-
-Use `-d`. tmux sizes a window to its smallest attached client, so attaching an
-80-column SSH window without it will shrink what the browser shows.
-
-## Everyday commands
+### Everyday Commands
 
 ```bash
-task test          # go test -race, vitest, pytest
-task lint          # golangci-lint, eslint/tsc/prettier, ruff/mypy, buf
-task fmt           # format everything in place
-task build         # binaries into ./bin, web build, python dists
-task generate      # regenerate protobuf bindings and OpenAPI types
-task db:status     # migration status
-task infra:down    # stop PostgreSQL (add -- -v to delete the volume)
+task test          # run all test suites (Go race detector, vitest, pytest)
+task lint          # run linters (golangci-lint, eslint/tsc, ruff/mypy)
+task fmt           # format code in place
+task build         # build production binaries and web bundle
+task generate      # regenerate protobuf bindings and OpenAPI client
+task db:migrate    # run database migrations
+task infra:down    # stop development PostgreSQL container
 ```
 
-`task test:go` only runs the PostgreSQL contract tests when
-`RO_TEST_DATABASE_URL` is set; the local Postgres init script creates that
-database for you.
+## Security & Failure Boundaries
 
-## HTTP surface
+Run Control is designed around explicit failure models rather than unrealistic sandbox claims:
+- A supervised agent cannot access `ro-agent`'s home directory, the worker's private key, host SSH keys, or control plane credentials.
+- Terminal output is never stored on the control plane; keystrokes are counted, never recorded.
+- In-memory WebSocket hub relays frames directly between browser viewers and the worker runtime.
+- For complete boundary details, see [What this does not protect you from](docs/architecture/failure-model.md#what-this-does-not-protect-you-from).
 
-Control plane, `127.0.0.1:8080`:
+## License
 
-```
-GET /health                     liveness, does not touch the database
-GET /ready                      readiness
-GET /api/v1/system/status       control plane, database, context engine, worker counts
-GET /api/v1/workers             registered workers with derived online state
-GET /api/v1/workers/{id}        one worker and its current session
-GET /worker/v1/connect          worker WebSocket (protobuf frames)
-```
-
-`/api/v1/{projects,objectives,executions,approvals}` are routed but return
-`501 Not Implemented`. The spec lives in `protocol/openapi/public/v1/openapi.yaml`
-and generates `@ro/api-client`.
-
-Context engine, `127.0.0.1:8090`: `GET /health`, `GET /ready`.
-
-## Layout
-
-```
-go/           control plane, ro-worker daemon, ro CLI
-  cmd/        entry points
-  internal/   controlplane/, domain/ (pure), worker/, platform/, transport/
-  gen/        generated protobuf bindings — do not edit
-python/       uv workspace: context_engine service, shared packages
-apps/web/     Next.js dashboard
-packages/ts/  @ro/api-client, @ro/protocol, @ro/ui, @ro/config
-protocol/     buf-managed .proto and the public OpenAPI spec
-infra/        local environment assets (PostgreSQL init)
-tests/        cross-language contract fixtures
-```
-
-Configuration is environment variables only, all prefixed `RO_`. See
-`.env.example`, which documents every variable each component reads.
-
-## Design
-
-- [`docs/product.md`](docs/product.md) — what this is for, who it is for, and
-  the rule that decides what gets built: a feature that kills none of the four
-  fears is a plugin.
-- [`docs/execution-model.md`](docs/execution-model.md) — how work is proposed to
-  reach a machine the control plane does not own. A proposal, not a description;
-  nothing in it is implemented.
-
-Both predate the current architecture and were recovered from an unmerged
-branch. They carry a note saying so.
-
-## Caveats
-
-- Restarting the control plane ends every open worker session and relies on
-  workers reconnecting. That is correct for exactly one control-plane instance,
-  which is the only supported topology right now.
-- The worker daemon is structured to run unattended under systemd, launchd or a
-  Windows service, but the packaging to install it that way does not exist yet.
-- Several code comments cite ADR numbers and paths under `docs/architecture/`.
-  Those documents have not been written; the rules they name are the ones
-  encoded in `go/.golangci.yml` and `python/pyproject.toml`.
+All rights reserved. Proprietary early software.
