@@ -541,7 +541,7 @@ def check_desktop(browser):
     assert opencode.locator("a").get_attribute("href") == "/install#agents"
     with ctx.expect_page() as guide:
         opencode.locator("a").click()
-    guide.value.wait_for_selector("#agents:has-text('restart it')")
+    guide.value.wait_for_selector("#agents:has-text('restart the worker daemon')")
     assert "systemctl --user -M ro-agent@ restart ro-worker" in guide.value.inner_text("#agents")
     guide.value.close()
     assert page.is_visible("[data-testid=start-agent-dialog]"), "the dialog stays open"
