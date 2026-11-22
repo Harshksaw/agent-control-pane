@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-21, #205 merged, H11 done (`ro-build` builds production), #206 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-22, #206 test fixed, #207 updated; #205 merged, H11 done (`ro-build` builds production), #206 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -42,7 +42,7 @@ goes in the log, reasons in `DECISIONS.md`.
   production from now on.
 - **Merged 21 Nov:** #205 (terminal footer's last-output time through
   `lib/time.ts`; `6414ec2`).
-- **Open, waiting for review:** #206 (refine landing page, in-app install guide, and project README).
+- **Open, waiting for review:** #206 (refine landing page, in-app install guide, and project README; its browser test fixed 22 Nov), #207 (automatic releases, D-085; brought up to date 22 Nov).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
