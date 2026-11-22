@@ -52,8 +52,8 @@ goes in the log, reasons in `DECISIONS.md`.
   `sudo bash infra/monitoring/betterstack/install.sh` from `main` (root;
   drops `ro_monitor`, removes Vector's Postgres source), and again after
   #194.
-- **CI queue:** #196 is on `main`, but ro-ci runs it only after the owner
-  re-runs `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh`.
+- **CI queue:** #196 live since the owner re-ran the CI installer (21 Nov
+  18:21).
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -110,7 +110,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer and the CI installer (above).
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer (above).
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
