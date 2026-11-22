@@ -9,8 +9,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `f821f3a`
-  (deployed 14 Nov 01:17Z; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `6414ec2`
+  (deployed 21 Nov 11:27Z by `ro-build`; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
