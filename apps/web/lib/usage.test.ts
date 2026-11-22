@@ -6,6 +6,7 @@ import {
   costIncomplete,
   fleetCost,
   formatAgentCost,
+  formatCacheHit,
   formatCost,
   formatTokens,
   INSTALL_COMMAND,
@@ -74,6 +75,14 @@ describe("formatting", () => {
 
   it("adds every kind of token", () => {
     expect(totalTokens(today())).toBe(444 + 157_080 + 60_783_562 + 508_359);
+  });
+
+  it("formats prompt cache hit rate", () => {
+    expect(formatCacheHit(99.6)).toBe("100% hit");
+    expect(formatCacheHit(84.2)).toBe("84% hit");
+    expect(formatCacheHit(0)).toBe("");
+    expect(formatCacheHit(null)).toBe("");
+    expect(formatCacheHit(undefined)).toBe("");
   });
 });
 
