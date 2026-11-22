@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-22, #206 test fixed, #207 updated; #205 merged, H11 done (`ro-build` builds production), #206 open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-22, #206 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production), #206 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -42,7 +42,8 @@ goes in the log, reasons in `DECISIONS.md`.
   production from now on.
 - **Merged 21 Nov:** #205 (terminal footer's last-output time through
   `lib/time.ts`; `6414ec2`).
-- **Open, waiting for review:** #206 (refine landing page, in-app install guide, and project README; its browser test fixed 22 Nov), #207 (automatic releases, D-085; brought up to date 22 Nov).
+- **Merged 22 Nov (owner):** #206 (landing page, in-app install guide, README; `69648b0`).
+- **Open, waiting for review:** #207 (automatic releases, D-085; five green, up to date), #208 (U12 top bar: fleet numbers, service health dot, D-086).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -107,9 +108,13 @@ goes in the log, reasons in `DECISIONS.md`.
    needs the owner's time.
 6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
    (#203) and U15 (#204) merged; the terminal footer's time (#205) merged;
-   next U12 (top bar), U13 (sidebar), U11b (remaining
-   splits), U16, U17.
+   U12 (top bar) in #208; next U13 (sidebar), U11b
+   (remaining splits), U16, U17.
 7. Email verification and password reset.
+8. **Worker problem reports** (proposed 22 Nov, D-087): workers tell the
+   control plane what is going wrong on them, in fixed words with counts,
+   never paths. Spec `docs/superpowers/specs/2026-11-22-worker-problem-reports-design.md`;
+   waiting for the owner's answers in its §10 before PR 1.
 
 ## Owner actions still open
 

@@ -131,6 +131,9 @@ it from `web.env`); the dashboard's server uses it from its next start.
 
 ### 7. Email alerts
 
+A step-by-step version for a browser agent (monitors, alerts, status page,
+checks) is in `ui-setup-runbook.md`.
+
 In **Uptime → Integrations** make email (`mister.harshkumar@gmail.com`)
 the default, and in the escalation policy alert on the first failure for the
 monitors and heartbeats. For metrics, add an alert to each of these charts in
