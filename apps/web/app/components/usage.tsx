@@ -10,6 +10,7 @@ import {
   COST_INCOMPLETE_NOTE,
   costIncomplete,
   formatAgentCost,
+  formatCacheHit,
   formatCost,
   formatTokens,
   fleetCost,
@@ -61,11 +62,21 @@ function WindowBar({ window: w, testId }: { window: Agent["quota"][number]; test
         className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-800"
       >
         <div
-          className={cn("h-full rounded-full", BAR[tone])}
+          className={cn("h-full rounded-full transition-all duration-300", BAR[tone])}
           style={{ width: `${Math.min(100, w.used_pct)}%` }}
         />
       </div>
-      <span className={cn("w-9 shrink-0 text-right tabular-nums", PCT_TEXT[tone])}>{pct}%</span>
+      <div className="flex shrink-0 items-center justify-end gap-1.5 tabular-nums">
+        <span className={cn("w-9 text-right", PCT_TEXT[tone])}>{pct}%</span>
+        {reset && (
+          <span
+            className="hidden font-mono text-[10px] text-zinc-400 sm:inline"
+            title={`${w.label} ${reset}`}
+          >
+            · {reset.replace(/^resets in /, "")}
+          </span>
+        )}
+      </div>
     </div>
   );
 }
@@ -146,6 +157,18 @@ export function UsageSummary({ worker }: { worker: Worker }) {
                   </span>
                   <span className="text-zinc-400"> · </span>
                   <span>{formatTokens(totalTokens(a.today))} tokens</span>
+                  {a.today.cache_hit_pct > 0 && (
+                    <>
+                      <span className="text-zinc-400"> · </span>
+                      <span
+                        data-testid={`${testId}-${a.agent_type}-cache-hit`}
+                        className="font-medium text-emerald-700 dark:text-emerald-400"
+                        title={`${Math.round(a.today.cache_hit_pct)}% cache hit (${formatTokens(a.today.cache_read_tokens)} tokens read from cache)`}
+                      >
+                        {formatCacheHit(a.today.cache_hit_pct)}
+                      </span>
+                    </>
+                  )}
                 </>
               ) : (
                 <span className="text-zinc-400">nothing today</span>
