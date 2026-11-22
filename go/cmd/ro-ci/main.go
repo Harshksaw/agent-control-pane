@@ -34,6 +34,12 @@
 //	RO_RELEASE_DEPLOY_TRIES  asks for one head of main at most  default 6
 //	RO_RELEASE_DEPLOY_BACKOFF  the wait after a "retry" answer, doubled each time,
 //	                     at most RO_RELEASE_DEPLOY_MAX_BACKOFF  default 1m, 15m
+//	RO_RELEASE_AUTO_TAG  on: tag the head of main vX.Y.(Z+1) once it is green and changed
+//	                     what workers download (D-085)  default on; off without the deploy key
+//	RO_RELEASE_PUSH_KEY  the deploy key that pushes those tags   default /etc/ro-release/deploy-key
+//	RO_RELEASE_KNOWN_HOSTS  GitHub's ssh host keys           default /etc/ro-release/github_known_hosts
+//	RO_RELEASE_PUSH_URL  where tags are pushed            default git@github.com:$RO_CI_REPO.git
+//	RO_RELEASE_AUTO_RETRY  the wait after a failed push    default 15m
 //
 // ro-release's unit sets RO_CI_LOG_DIR and RO_CI_MIRROR to its own
 // directories.
@@ -158,7 +164,37 @@ func run(ctx context.Context, args []string, env *config.Env, out, errOut io.Wri
 		default:
 			return fmt.Errorf("RO_RELEASE_DEPLOY_MAIN must be on or off, got %q", on)
 		}
-		log.Info("releasing tags", "downloads", releaser.Downloads, "interval", interval.String(), "deploy_main", releaser.Main != nil)
+		switch on := env.String("RO_RELEASE_AUTO_TAG", "on"); on {
+		case "on":
+			key := env.String("RO_RELEASE_PUSH_KEY", "/etc/ro-release/deploy-key")
+			hosts := env.String("RO_RELEASE_KNOWN_HOSTS", "/etc/ro-release/github_known_hosts")
+			retry := env.Duration("RO_RELEASE_AUTO_RETRY", 15*time.Minute)
+			if err := env.Err(); err != nil {
+				return err
+			}
+			if retry <= 0 {
+				return errors.New("RO_RELEASE_AUTO_RETRY must be positive")
+			}
+			ssh, err := ci.SSHCommandFor(key, hosts)
+			if err != nil {
+				// Not fatal: tags pushed by hand still release.
+				log.Warn("auto release off: no usable deploy key (infra/ci/README.md)", "err", err)
+				break
+			}
+			releaser.Auto = &ci.AutoTag{
+				GitHub:     s.GitHub,
+				Mirror:     mirror,
+				PushURL:    env.String("RO_RELEASE_PUSH_URL", "git@github.com:"+repo+".git"),
+				SSHCommand: ssh,
+				RetryAfter: retry,
+				Log:        log,
+			}
+		case "off":
+		default:
+			return fmt.Errorf("RO_RELEASE_AUTO_TAG must be on or off, got %q", on)
+		}
+		log.Info("releasing tags", "downloads", releaser.Downloads, "interval", interval.String(),
+			"deploy_main", releaser.Main != nil, "auto_tag", releaser.Auto != nil)
 		return releaser.Watch(ctx, interval)
 	case "release-retry":
 		if len(args) != 2 {

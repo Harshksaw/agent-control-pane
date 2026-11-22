@@ -7,7 +7,7 @@ requests and branch protection; everything else runs here. Design:
 | Unit | User | What it does |
 |---|---|---|
 | `ro-ci.service` | `ro-ci` | Checks the head of `main` and of every open pull request into `main`, one commit at a time, and posts the five statuses (Go, TypeScript, Python, Protocol, Generated code). TypeScript includes the dashboard's browser tests (`task test:web:ui`, D-059); Chromium is cached under `/var/lib/ro-ci-run/cache/ms-playwright`. A commit's own code runs as `ro-ci-run`, which has no token. |
-| `ro-release.service` | `ro-release` | Releases each `v*` tag on `main` once its five checks are green: build, smoke test, sign, publish, then asks for the deploy. Between releases, asks for a deploy of the head of `main` once its five checks are green (D-040). |
+| `ro-release.service` | `ro-release` | Releases each `v*` tag on `main` once its five checks are green: build, smoke test, sign, publish, then asks for the deploy. Tags the head of `main` for release itself when it changed what workers download (D-085). Between releases, asks for a deploy of the head of `main` once its five checks are green (D-040). |
 | `ro-deploy-request.path` | root | Runs `ro-deploy` with the tag or commit `ro-release` asked for. |
 | `ro-ci-postgres` (container) | | The tests' Postgres, 127.0.0.1:5434, data on tmpfs. Never the one with `ro_prod`. |
 
@@ -63,7 +63,8 @@ sudo cat /var/lib/ro-release/logs/main-deploy      # the last head asked for, an
 
 A build of `main` is `0.0.0-dev+<commit>`; workers stay on the newest
 release it contains, which the control plane offers them, and move only
-when a tag is released.
+when a tag is released. A head that changed worker code is tagged and
+released instead (D-085, below).
 
 What happens to a head that does not go out:
 
@@ -140,8 +141,42 @@ sudo userdel -r ro-deploy                     # the user, its home and key
 
 ## Cutting a release
 
+Releases cut themselves (D-085). When the head of `main` is green on all
+five checks and changed something a worker downloads since the newest
+final release on `main`, `ro-release` pushes the next patch tag on it
+(`v0.8.0` → `v0.8.1`), then releases that tag like any other. "Something a
+worker downloads" is `go/` (the `ro` and `ro-worker` binaries), `proto/`,
+`scripts/install.sh` and `scripts/release/`, less what neither binary
+builds from: the control plane, CI, `ro-release-sign`, tests and
+`testdata` (`ci.WorkerFacing`; a Go test fails if a worker package is ever
+left out). A head that changed only the dashboard, docs, infra or the
+control plane deploys as a commit (below) and cuts no release.
+
+It never moves or deletes a tag, and it waits while any tag is unreleased.
+It needs a final release on `main` to count from, so the first is tagged
+by hand. A minor or major version is always by hand:
+
 ```sh
-git tag v1.2.3 && git push origin v1.2.3          # on a commit in main
+git tag -a v1.3.0 -m v1.3.0 && git push origin v1.3.0   # on a commit in main
+```
+
+**Setup, once.** The installer makes `/etc/ro-release/deploy-key`
+(`root:ro-release`, 0640) and prints its public half. On GitHub: the
+repository's Settings, Deploy keys, Add deploy key, paste it, and tick
+"Allow write access". A deploy key belongs to this repository only and
+cannot get past `main`'s branch protection, so the most it can do is push a
+tag or a branch; the CI token stays read-only. The push checks GitHub's
+host against `/etc/ro-release/github_known_hosts`, which the installer
+reads from `https://api.github.com/meta`. Until the key is added, each push
+fails with a warning in `journalctl -u ro-release` and is tried again every
+15 minutes, and the head still deploys as a commit.
+
+**Switch it off:** `sudo systemctl edit ro-release`, add
+`Environment=RO_RELEASE_AUTO_TAG=off` under `[Service]`. Without a deploy
+key it is off by itself.
+
+```sh
+journalctl -u ro-release | grep 'auto release'    # tagged, or why not
 ```
 
 Tags go out in version order. A tag on a commit that was never checked

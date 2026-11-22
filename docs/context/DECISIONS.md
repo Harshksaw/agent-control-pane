@@ -2327,3 +2327,33 @@ install, which runs `ro-worker` as root, did not.
 minisign or cosign on the user's machine. It does not protect the default
 `curl … | sh` from a compromised download folder, which serves the script
 too; the docs say so.
+
+## D-085 · 2026-11-21 · Releases cut themselves when worker code changes (amends D-036)
+
+Asked for by the owner on 21 Nov: "publishing a tag should be auto on
+commit". Until now a person pushed every `v*` tag, so worker changes sat
+unreleased (101 commits after v0.7.0).
+
+- **`ro-release` tags the head of `main`** with the next patch version when
+  all five checks are green on it and it changed something a worker
+  downloads since the newest final release on `main`: `go/` less the
+  control plane, CI, `ro-release-sign`, tests and `testdata`; `proto/`;
+  `scripts/install.sh`; `scripts/release/`. The tag then goes through the
+  release path unchanged (build, smoke test, sign, publish, deploy).
+- **Only patch versions.** Minor and major stay a person's call, by hand,
+  as does the first release on a host.
+- **It pushes with a deploy key** (`/etc/ro-release/deploy-key`, made by
+  the installer, added on GitHub with write access by the owner), not with
+  the CI token. A deploy key is scoped to this repository and is held back
+  by `main`'s branch protection, where a token of the owner's would bypass
+  it. Only `ro-release`, which already holds the signing key, can read it;
+  `ro-ci` and `ro-ci-run` cannot. GitHub's host keys are pinned from its
+  HTTPS API.
+- **Never forced:** it does not move or delete a tag, and does nothing
+  while any tag is unreleased.
+
+**Why:** the owner wants releases without a manual step; a tag push from
+Claude Code is refused here, so a person was the bottleneck.
+**Rules out:** releasing every green commit (a dashboard or docs change
+would make workers update for nothing); giving the CI token write access.
+

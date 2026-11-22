@@ -33,6 +33,10 @@ type Releaser struct {
 	// Main, when set, deploys the head of main once its checks pass
 	// (D-040), whenever no tag is ready to release.
 	Main *MainDeploy
+	// Auto, when set, tags the head of main for release when it changed
+	// what workers download (D-085). It looks before Main, so such a head
+	// goes out as a release rather than as a commit.
+	Auto *AutoTag
 }
 
 // Tag is a release tag and the commit it names.
@@ -159,6 +163,16 @@ func (r *Releaser) Next(ctx context.Context) (Tag, bool, error) {
 	return Tag{}, false, nil
 }
 
+// autoTag gives Auto the mirror's tags, which Next has just fetched.
+func (r *Releaser) autoTag(ctx context.Context) bool {
+	tags, err := r.tags(ctx)
+	if err != nil {
+		r.Log.Warn("auto release", "err", err)
+		return false
+	}
+	return r.Auto.step(ctx, tags, func(t Tag) bool { return !r.done(t.Name) && !r.failed(t.Name) })
+}
+
 // Release runs Command for t into its log. A failure marks the tag failed:
 // it is not tried again until the marker is removed (ro-ci release-retry).
 func (r *Releaser) Release(ctx context.Context, t Tag) error {
@@ -216,10 +230,13 @@ func (r *Releaser) Watch(ctx context.Context, interval time.Duration) error {
 			} else if ctx.Err() == nil {
 				r.Log.Warn("release", "tag", t.Name, "err", err)
 			}
-		case r.Main != nil:
+		default:
+			if r.Auto != nil && r.autoTag(ctx) {
+				continue // the new tag is released on the next look
+			}
 			// Tags first: a release and a main deploy are never asked for
 			// at once, and the newest head goes out after the release.
-			if r.Main.step(ctx) {
+			if r.Main != nil && r.Main.step(ctx) {
 				continue // a tag may have become ready meanwhile
 			}
 		}

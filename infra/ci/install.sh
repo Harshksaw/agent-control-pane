@@ -256,6 +256,29 @@ fi
 chown root:ro-release "$RELEASE_ETC/signing.key"
 chmod 0640 "$RELEASE_ETC/signing.key"
 chmod 0644 "$RELEASE_ETC/signing.pub"
+# Automatic releases (D-085): ro-release pushes the next patch tag with
+# this deploy key, which the owner adds on GitHub with write access. Made
+# once and kept.
+if [ ! -s "$RELEASE_ETC/deploy-key" ]; then
+	say "a new deploy key for automatic release tags"
+	rm -f "$RELEASE_ETC/deploy-key" "$RELEASE_ETC/deploy-key.pub"
+	ssh-keygen -q -t ed25519 -N '' -C "ro-release@$HOST" -f "$RELEASE_ETC/deploy-key"
+fi
+# root-owned and group-readable: ssh accepts a key its user does not own.
+chown root:ro-release "$RELEASE_ETC/deploy-key"
+chmod 0640 "$RELEASE_ETC/deploy-key"
+chmod 0644 "$RELEASE_ETC/deploy-key.pub"
+# GitHub's ssh host keys, from its API over HTTPS, so the push checks the
+# host strictly. Kept as they were when GitHub cannot be reached.
+known=$(mktemp)
+if curl -fsSL --retry 3 https://api.github.com/meta |
+	python3 -c 'import json,sys; [print("github.com " + k) for k in json.load(sys.stdin)["ssh_keys"]]' >"$known" &&
+	[ -s "$known" ]; then
+	install -m 0644 -o root -g root "$known" "$RELEASE_ETC/github_known_hosts"
+else
+	echo "WARN: could not read GitHub's ssh host keys; automatic release tags need $RELEASE_ETC/github_known_hosts" >&2
+fi
+rm -f "$known"
 install -m 0755 -o root -g root "$REPO/infra/deploy/ro-deploy" "$SBIN/ro-deploy"
 install -m 0755 -o root -g root "$REPO/infra/ci/ro-deploy-request" "$SBIN/ro-deploy-request"
 # Shared with the deploy installer, which makes it root:root 0750 (CB6;
@@ -288,12 +311,14 @@ fi
 rc=0
 runuser -u ro-ci -- sudo -n -u ro-ci-run "$OPT/bin/ro-ci-check" >/dev/null 2>&1 || rc=$?
 [ "$rc" = 2 ] || { echo "FAIL: ro-ci cannot run ro-ci-check as ro-ci-run (exit $rc, want its usage exit 2)" >&2; exit 1; }
-runuser -u ro-release -- test -r "$RELEASE_ETC/signing.key" || { echo "FAIL: ro-release cannot read the signing key" >&2; exit 1; }
-for u in ro-ci ro-ci-run; do
-	if runuser -u "$u" -- test -r "$RELEASE_ETC/signing.key"; then
-		echo "FAIL: $u can read the signing key" >&2
-		exit 1
-	fi
+for key in signing.key deploy-key; do
+	runuser -u ro-release -- test -r "$RELEASE_ETC/$key" || { echo "FAIL: ro-release cannot read $key" >&2; exit 1; }
+	for u in ro-ci ro-ci-run; do
+		if runuser -u "$u" -- test -r "$RELEASE_ETC/$key"; then
+			echo "FAIL: $u can read $key" >&2
+			exit 1
+		fi
+	done
 done
 for unit in ro-ci ro-release ro-deploy-request.path; do
 	for _ in $(seq 10); do systemctl is-active --quiet "$unit" && break; sleep 1; done
@@ -309,4 +334,10 @@ before the first release cut here; the GitHub key's private half is gone):
 
 Copy $RELEASE_ETC/signing.key somewhere offline once: if this host is lost, a new
 key means every worker needs one manual re-run.
+
+Automatic releases (D-085): add this deploy key on GitHub once, under the
+repository's Settings, Deploy keys, Add deploy key, with "Allow write access"
+ticked. Until then, tags pushed by hand still release.
+
+  $(cat "$RELEASE_ETC/deploy-key.pub")
 EOF
