@@ -5,6 +5,7 @@ import { cn } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
 import { formatFullTime, parseTime } from "@/lib/time";
+import { readerInstallView } from "@/lib/usage-reader";
 import {
   ageStamp,
   COST_INCOMPLETE_NOTE,
@@ -24,6 +25,7 @@ import {
   windowTone,
   type WindowTone,
 } from "@/lib/usage";
+import { InstallCodeBurn } from "./install-codeburn";
 
 const BAR: Record<WindowTone, string> = {
   ok: "bg-emerald-500",
@@ -81,15 +83,28 @@ function WindowBar({ window: w, testId }: { window: Agent["quota"][number]; test
   );
 }
 
+/**
+ * Whether the command to run by hand is shown: when Install CodeBurn (D-088)
+ * has nothing to offer, or cannot run (no npm), and on a worker without it.
+ */
+function showsCommand(worker: Worker | undefined): boolean {
+  const kind = readerInstallView(worker?.usage_reader, false, false).kind;
+  return kind === "hidden" || kind === "no_npm";
+}
+
 /** What the worker can say when it has no figures. */
 function Notice({
   view,
   testId,
   compact,
+  worker,
+  onChanged,
 }: {
   view: Extract<ReturnType<typeof usageView>, { kind: "notice" }>;
   testId: string;
   compact: boolean;
+  worker?: Worker;
+  onChanged?: (() => void) | undefined;
 }) {
   if (compact) {
     return (
@@ -106,7 +121,10 @@ function Notice({
     <div data-testid={testId} className="space-y-2 text-xs">
       <p className="font-medium text-zinc-900 dark:text-zinc-100">{view.title}</p>
       <p className="text-zinc-600 dark:text-zinc-300">{view.body}</p>
-      {view.command && (
+      {view.command && worker && (
+        <InstallCodeBurn worker={worker} testId={testId} onChanged={onChanged} />
+      )}
+      {view.command && showsCommand(worker) && (
         <code
           data-testid={`${testId}-command`}
           className="block overflow-x-auto rounded-md bg-zinc-100 px-2.5 py-1.5 font-mono text-[11px] text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
@@ -234,7 +252,14 @@ const figure = "font-mono text-zinc-900 dark:text-zinc-100";
 const caption = "font-mono text-zinc-400";
 
 /** The worker page's Usage section: every figure of every agent, or the notice. */
-export function UsageDetails({ worker }: { worker: Worker }) {
+export function UsageDetails({
+  worker,
+  onChanged,
+}: {
+  worker: Worker;
+  /** Called after Install CodeBurn, so the page asks for the worker again soon. */
+  onChanged?: (() => void) | undefined;
+}) {
   const view = usageView(worker.usage);
   const testId = "usage-details";
   if (view.kind === "none") {
@@ -246,7 +271,15 @@ export function UsageDetails({ worker }: { worker: Worker }) {
     );
   }
   if (view.kind === "notice")
-    return <Notice view={view} testId={`${testId}-notice`} compact={false} />;
+    return (
+      <Notice
+        view={view}
+        testId={`${testId}-notice`}
+        compact={false}
+        worker={worker}
+        onChanged={onChanged}
+      />
+    );
   const online = worker.status === "online";
   const age = ageStamp(view.usage, online);
   return (
@@ -313,7 +346,15 @@ export function UsageDetails({ worker }: { worker: Worker }) {
               )}
             </div>
           )}
-          {a.quota_unavailable && <NoQuota usage={view.usage} agent={a} testId={testId} />}
+          {a.quota_unavailable && (
+            <NoQuota
+              usage={view.usage}
+              agent={a}
+              testId={testId}
+              worker={worker}
+              onChanged={onChanged}
+            />
+          )}
         </section>
       ))}
       <p data-testid={`${testId}-age`} className={caption}>
@@ -327,13 +368,26 @@ export function UsageDetails({ worker }: { worker: Worker }) {
 }
 
 /** Why an agent has no plan windows, with the install command when CodeBurn would give them. */
-function NoQuota({ usage, agent, testId }: { usage: WorkerUsage; agent: Agent; testId: string }) {
+function NoQuota({
+  usage,
+  agent,
+  testId,
+  worker,
+  onChanged,
+}: {
+  usage: WorkerUsage;
+  agent: Agent;
+  testId: string;
+  worker: Worker;
+  onChanged?: (() => void) | undefined;
+}) {
   const why = noQuotaText(usage, agent);
   const id = `${testId}-${agent.agent_type}-no-quota`;
   return (
     <div data-testid={id} className="space-y-1.5 text-zinc-500 dark:text-zinc-400">
       <p>{why.text}</p>
-      {why.command && (
+      {why.command && <InstallCodeBurn worker={worker} testId={id} onChanged={onChanged} />}
+      {why.command && showsCommand(worker) && (
         <code
           data-testid={`${id}-command`}
           className="block overflow-x-auto rounded-md bg-zinc-100 px-2.5 py-1.5 font-mono text-[11px] text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"

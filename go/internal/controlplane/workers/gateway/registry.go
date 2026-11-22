@@ -72,6 +72,8 @@ type Outbound struct {
 	autoUpdateSetting bool
 	restart           bool
 	usage             bool // both sides listed usage (D-053)
+	// usageInstall: both listed usage_reader_install (D-088).
+	usageInstall bool
 	// home: both listed parallel_terminals and home_agent (D-046).
 	home bool
 	// agents are the agent_type values the hello listed, which a usage
@@ -340,6 +342,10 @@ func (r *Registry) SendConn(workerID string, msg *workerv1.ControlPlaneMessage) 
 		if !o.restart {
 			return 0, ErrFeatureNotNegotiated
 		}
+	case *workerv1.ControlPlaneMessage_UsageReaderInstall:
+		if !o.usageInstall {
+			return 0, ErrFeatureNotNegotiated
+		}
 	}
 	if !o.enqueue(msg) {
 		r.counters.queueFull.Add(1)
@@ -454,6 +460,8 @@ type Controls struct {
 	AutoUpdateSetting bool
 	// Restart: Restart worker (worker_restart).
 	Restart bool
+	// UsageReaderInstall: Install CodeBurn (usage_reader_install, D-088).
+	UsageReaderInstall bool
 }
 
 // Controls reports whether the worker is connected and what its connection
@@ -465,7 +473,7 @@ func (r *Registry) Controls(workerID string) (connected bool, c Controls) {
 	if !ok {
 		return false, Controls{}
 	}
-	return true, Controls{Updates: o.updates, AutoUpdateSetting: o.autoUpdateSetting, Restart: o.restart}
+	return true, Controls{Updates: o.updates, AutoUpdateSetting: o.autoUpdateSetting, Restart: o.restart, UsageReaderInstall: o.usageInstall}
 }
 
 // InstanceConflict describes hellos from a second instance of a worker,

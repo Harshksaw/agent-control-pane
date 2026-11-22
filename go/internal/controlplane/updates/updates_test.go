@@ -36,6 +36,9 @@ type fakeConns struct {
 	onSend               func(*workerv1.UpdateCommand)
 	restarts             []*workerv1.WorkerRestart
 	onRestart            func(*workerv1.WorkerRestart)
+	noReader             bool
+	installs             []*workerv1.UsageReaderInstall
+	onInstall            func(*workerv1.UsageReaderInstall)
 }
 
 func (f *fakeConns) Controls(string) (bool, gateway.Controls) {
@@ -43,6 +46,7 @@ func (f *fakeConns) Controls(string) (bool, gateway.Controls) {
 	defer f.mu.Unlock()
 	return f.connected, gateway.Controls{
 		Updates: f.supported, AutoUpdateSetting: f.supported && !f.noSetting, Restart: f.supported && !f.noRestart,
+		UsageReaderInstall: f.supported && !f.noReader,
 	}
 }
 
@@ -51,6 +55,15 @@ func (f *fakeConns) SendConn(_ string, msg *workerv1.ControlPlaneMessage) (gatew
 	if f.sendErr != nil {
 		f.mu.Unlock()
 		return 0, f.sendErr
+	}
+	if in := msg.GetUsageReaderInstall(); in != nil {
+		f.installs = append(f.installs, in)
+		on, conn := f.onInstall, f.conn
+		f.mu.Unlock()
+		if on != nil {
+			on(in)
+		}
+		return conn, nil
 	}
 	if rs := msg.GetWorkerRestart(); rs != nil {
 		f.restarts = append(f.restarts, rs)

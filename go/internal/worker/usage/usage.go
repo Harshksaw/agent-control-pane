@@ -16,7 +16,9 @@ import (
 	"errors"
 	"log/slog"
 	"math"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -90,7 +92,7 @@ type Config struct {
 	// Agents lists the agent_type values installed on this machine. It is
 	// called on every read, so a newly installed agent counts at once.
 	Agents func() []string
-	// LookPath finds CodeBurn; nil means exec.LookPath.
+	// LookPath finds CodeBurn; nil means LookPathOrLocal.
 	LookPath func(string) (string, error)
 	// Off is RO_USAGE=off: nothing runs and the report says so.
 	Off bool
@@ -110,6 +112,24 @@ type Config struct {
 	Log      *slog.Logger
 }
 
+// LookPathOrLocal is exec.LookPath, then ~/.local/bin, where the installer
+// and Install CodeBurn (D-088) put CodeBurn: a service's PATH may not list it.
+func LookPathOrLocal(name string) (string, error) {
+	path, err := exec.LookPath(name)
+	if err == nil {
+		return path, nil
+	}
+	home, herr := os.UserHomeDir()
+	if herr != nil {
+		return "", err
+	}
+	local := filepath.Join(home, ".local", "bin", name)
+	if st, serr := os.Stat(local); serr == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+		return local, nil
+	}
+	return "", err
+}
+
 // Reader makes one usage report at a time.
 type Reader struct {
 	cfg  Config
@@ -119,7 +139,7 @@ type Reader struct {
 // NewReader returns a Reader.
 func NewReader(cfg Config) *Reader {
 	if cfg.LookPath == nil {
-		cfg.LookPath = exec.LookPath
+		cfg.LookPath = LookPathOrLocal
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

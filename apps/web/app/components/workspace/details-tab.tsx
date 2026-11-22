@@ -217,7 +217,7 @@ export function DetailsTab({
           className={panel}
           bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
         >
-          <UsageDetails worker={worker} />
+          <UsageDetails worker={worker} onChanged={onUpdateChanged} />
         </CollapsibleSection>
       )}
 

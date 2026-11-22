@@ -19,10 +19,11 @@ import (
 //	POST /api/v1/workers/{id}/update/install  ask it to install a newer offered release
 //	PUT  /api/v1/workers/{id}/update/auto     {"enabled": bool}: turn auto-update on or off (D-057)
 //	POST /api/v1/workers/{id}/restart         ask it to restart (D-057)
+//	POST /api/v1/workers/{id}/usage/reader/install  ask it to install CodeBurn (D-088)
 //
-// The update routes answer with the worker's update status; the restart
-// answers 202 with its request id once the worker has accepted. Nothing is
-// cached.
+// The update routes answer with the worker's update status; the restart and
+// the CodeBurn install answer 202 with their request id once the worker has
+// accepted. Nothing is cached.
 
 // Endpoints serves the routes.
 type Endpoints struct {
@@ -43,6 +44,34 @@ func (e *Endpoints) Info(workerID string) *InfoJSON {
 	}
 	j := ToJSON(*i)
 	return &j
+}
+
+// Reader is the worker read model's usage_reader: nil while the worker is
+// offline or cannot install CodeBurn (D-088).
+func (e *Endpoints) Reader(workerID string) *ReaderJSON {
+	i := e.svc.Reader(workerID)
+	if i == nil {
+		return nil
+	}
+	j := ReaderJSON{
+		State: string(i.State), InstalledVersion: i.InstalledVersion, OfferedVersion: i.OfferedVersion,
+		NpmAvailable: i.NpmAvailable, Reason: i.Reason,
+	}
+	if !i.ReportedAt.IsZero() {
+		t := i.ReportedAt.UTC()
+		j.ReportedAt = &t
+	}
+	return &j
+}
+
+// ReaderJSON is UsageReaderInfo in the OpenAPI document.
+type ReaderJSON struct {
+	State            string     `json:"state"`
+	InstalledVersion string     `json:"installed_version"`
+	OfferedVersion   string     `json:"offered_version"`
+	NpmAvailable     bool       `json:"npm_available"`
+	Reason           string     `json:"reason"`
+	ReportedAt       *time.Time `json:"reported_at"`
 }
 
 // InfoJSON is UpdateInfo in the OpenAPI document.
@@ -124,10 +153,27 @@ func (e *Endpoints) Restart(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, restartJSON{RequestID: id})
 }
 
+// InstallUsageReader serves POST /api/v1/workers/{id}/usage/reader/install:
+// 202 once the worker has started installing CodeBurn, 409 refused with its
+// reason when it will not (D-088).
+func (e *Endpoints) InstallUsageReader(w http.ResponseWriter, r *http.Request) {
+	id, err := e.svc.InstallUsageReader(r.Context(), accountID(r), r.PathValue("id"))
+	if err != nil {
+		e.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, restartJSON{RequestID: id})
+}
+
 func (e *Endpoints) fail(w http.ResponseWriter, err error) {
 	var refused *RefusedError
 	if errors.As(err, &refused) {
 		problem(w, http.StatusConflict, http.StatusText(http.StatusConflict), "busy", refused.Reason)
+		return
+	}
+	var notInstalled *ReaderInstallRefusedError
+	if errors.As(err, &notInstalled) {
+		problem(w, http.StatusConflict, http.StatusText(http.StatusConflict), "refused", notInstalled.Reason)
 		return
 	}
 	if errors.Is(err, ErrTooSoon) {
@@ -144,6 +190,7 @@ func (e *Endpoints) fail(w http.ResponseWriter, err error) {
 		{ErrNotSupported, http.StatusConflict, "not_supported"},
 		{ErrSettingNotSupported, http.StatusConflict, "not_supported"},
 		{ErrRestartNotSupported, http.StatusConflict, "not_supported"},
+		{ErrReaderNotSupported, http.StatusConflict, "not_supported"},
 		{ErrLocked, http.StatusConflict, "locked"},
 		{ErrBusy, http.StatusConflict, "busy"},
 		{ErrTooSoon, http.StatusTooManyRequests, "too_soon"},

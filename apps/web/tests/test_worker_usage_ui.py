@@ -1,5 +1,6 @@
 """AI usage on the fleet cards, the fleet header and the worker page (D-053, U4;
-the native reader's caption, "cost incomplete" and "as of", D-058 N7).
+the native reader's caption, "cost incomplete" and "as of", D-058 N7; Install
+CodeBurn from the dashboard, D-088).
 
 The control plane is the workspace test's mock, with workers carrying `usage`
 in every state the API can send. Build first (`pnpm build` in apps/web), then
@@ -9,6 +10,7 @@ in every state the API can send. Build first (`pnpm build` in apps/web), then
 import copy
 import datetime
 import http.server
+import json
 import os
 import signal
 import subprocess
@@ -83,6 +85,8 @@ def seed():
         ])),
         worker("wrk_none", "delta-nocodeburn", usage("not_installed", detail="CodeBurn is not on this machine's PATH", reader_version=None, day=None)),
         worker("wrk_old", "echo-oldburn", usage("unsupported", reader_version="0.10.0", day=None)),
+        # No npm on the machine: the command to run by hand, and why no button.
+        worker("wrk_nonpm", "kilo-nonpm", usage("not_installed", detail="CodeBurn is not on this machine's PATH", reader_version=None, day=None)),
         worker("wrk_failed", "foxtrot", usage("failed", detail="timed out", day=None)),
         worker("wrk_off", "golf", usage("off", detail="switched off with RO_USAGE=off", day=None)),
         worker("wrk_null", "hotel", None),
@@ -100,7 +104,55 @@ def seed():
     ]
     for w in mock.workers_db:
         mock.sessions_db.setdefault(w["id"], [])
+    readers = {"wrk_native": reader(), "wrk_none": reader(), "wrk_old": reader(installed="0.10.0"),
+               "wrk_nonpm": reader(npm=False), "wrk_ok": reader(installed="0.9.27")}
+    for w in mock.workers_db:
+        if w["id"] in readers:
+            w["usage_reader"] = readers[w["id"]]
     del base
+
+
+def reader(npm=True, installed="", state="idle", reason=""):
+    return {"state": state, "installed_version": installed, "offered_version": "0.9.27",
+            "npm_available": npm, "reason": reason, "reported_at": iso(0)}
+
+
+# What each worker's mock does with Install CodeBurn (D-088): "install" takes
+# it and ends it installed a moment later, with plan windows in the usage;
+# anything else is a refusal with that reason.
+install_asks = []
+install_answer = {"wrk_native": "install", "wrk_none": "an install is already running"}
+
+
+def finish_install(wid):
+    time.sleep(1.5)
+    w = next(w for w in mock.workers_db if w["id"] == wid)
+    w["usage_reader"] = reader(installed="0.9.27", state="installed")
+    claude = next(a for a in w["usage"]["agents"] if a["agent_type"] == "claude-code")
+    claude.update({"quota_unavailable": False, "quota": [window("5-hour", 21)]})
+
+
+class Handler(mock.MockControlPlaneHandler):
+    def do_POST(self):
+        parts = self.path.split("?")[0].split("/")
+        if self.path.startswith("/api/v1/workers/") and self.path.endswith("/usage/reader/install"):
+            wid = parts[4]
+            install_asks.append(wid)
+            answer = install_answer.get(wid)
+            if answer == "install":
+                w = next(w for w in mock.workers_db if w["id"] == wid)
+                w["usage_reader"] = reader(state="installing")
+                threading.Thread(target=finish_install, args=(wid,), daemon=True).start()
+                status, body = 202, {"request_id": "ureq_01"}
+            else:
+                status, body = 409, {"type": "about:blank", "title": "Conflict", "status": 409,
+                                     "code": "refused", "detail": answer or "no"}
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json" if status == 202 else "application/problem+json")
+            self.end_headers()
+            self.wfile.write(json.dumps(body).encode())
+            return
+        super().do_POST()
 
 
 def text(page, testid):
@@ -203,9 +255,24 @@ def check_details(browser):
     assert page.locator(f"[data-testid={d}-codex-cost-incomplete]").count() == 0
     no_quota = text(page, f"{d}-claude-code-no-quota")
     assert "only from CodeBurn" in no_quota and "could not be read" not in no_quota, no_quota
-    assert text(page, f"{d}-claude-code-no-quota-command") == "npm install -g codeburn@0.9.27"
     assert "Plan limits as of 2h ago" in text(page, f"{d}-codex-as-of"), text(page, f"{d}-codex-as-of")
     print("  ✓ the native reader: its caption, cost incomplete, why Claude Code has no limits, Codex's 'as of'")
+
+    # Install CodeBurn (D-088): a button instead of the command, a question
+    # that names the command, then installing, installed, and the limits.
+    nq = f"{d}-claude-code-no-quota-install"
+    assert page.locator(f"[data-testid={d}-claude-code-no-quota-command]").count() == 0
+    assert text(page, f"{nq}-button") == "Install CodeBurn 0.9.27"
+    page.click(f"[data-testid={nq}-button]")
+    page.wait_for_selector(f"[data-testid={nq}-dialog]")
+    q = text(page, f"{nq}-dialog-text")
+    assert "npm install --global --prefix ~/.local --ignore-scripts codeburn@0.9.27" in q, q
+    assert install_asks == [], "asked before the confirmation"
+    page.click(f"[data-testid={nq}-confirm]")
+    page.wait_for_selector(f"[data-testid={nq}][data-state=installing]")
+    assert install_asks == ["wrk_native"], install_asks
+    page.wait_for_selector(f"[data-testid={d}-claude-code-window-5h]", timeout=15000)
+    print("  ✓ Install CodeBurn: asked first with the exact command, then installing, then the plan limits")
 
     open_details("wrk_second")
     assert "could not be read" in text(page, f"{d}-claude-code-no-quota")
@@ -215,9 +282,20 @@ def check_details(browser):
     open_details("wrk_none")
     assert "Usage needs CodeBurn" in text(page, f"{d}-notice")
     assert "RO_USAGE_READER=codeburn" in text(page, f"{d}-notice")
-    assert text(page, f"{d}-notice-command") == "npm install -g codeburn@0.9.27"
+    # A refusal says the worker's reason and leaves the button.
+    page.click(f"[data-testid={d}-notice-install-button]")
+    page.click(f"[data-testid={d}-notice-install-confirm]")
+    page.wait_for_selector(f"[data-testid={d}-notice-install-problem]")
+    assert text(page, f"{d}-notice-install-problem") == "The worker did not install CodeBurn: an install is already running."
+    assert page.is_visible(f"[data-testid={d}-notice-install-button]")
     open_details("wrk_old")
     assert "0.10.0" in text(page, f"{d}-notice")
+    assert text(page, f"{d}-notice-install-button") == "Update CodeBurn to 0.9.27"
+    open_details("wrk_nonpm")
+    assert "npm is not on this machine's PATH" in text(page, f"{d}-notice-install-text")
+    assert page.locator(f"[data-testid={d}-notice-install-button]").count() == 0
+    assert text(page, f"{d}-notice-command") == "npm install -g codeburn@0.9.27"
+    print("  ✓ a refusal with its reason; Update over an older CodeBurn; no npm: the command by hand")
     open_details("wrk_failed")
     assert "timed out" in text(page, f"{d}-notice")
     open_details("wrk_null")
@@ -240,17 +318,23 @@ def check_narrow(browser):
     page.wait_for_selector("[data-testid=usage-details]")
     scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
     assert scroll <= 0, f"details: horizontal scroll {scroll}px"
-    page.goto(f"{BASE}/workers/wrk_native?tab=details")
-    page.wait_for_selector("[data-testid=usage-details-claude-code-no-quota]")
+    # wrk_native has CodeBurn by now (check_details installed it); wrk_old
+    # still offers Update, and its question must fit too.
+    page.goto(f"{BASE}/workers/wrk_old?tab=details")
+    page.wait_for_selector("[data-testid=usage-details-notice-install-button]")
     scroll = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
-    assert scroll <= 0, f"native details: horizontal scroll {scroll}px"
-    print("  ✓ no sideways scroll on the fleet page or the usage section")
+    assert scroll <= 0, f"install button: horizontal scroll {scroll}px"
+    page.click("[data-testid=usage-details-notice-install-button]")
+    page.wait_for_selector("[data-testid=usage-details-notice-install-dialog]")
+    box = page.locator("[data-testid=usage-details-notice-install-dialog]").bounding_box()
+    assert box and box["x"] >= 0 and box["x"] + box["width"] <= 390, box
+    print("  ✓ no sideways scroll on the fleet page or the usage section; the install question fits at 390 px")
     ctx.close()
 
 
 def main():
     seed()
-    server = http.server.ThreadingHTTPServer(("127.0.0.1", MOCK_PORT), mock.MockControlPlaneHandler)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", MOCK_PORT), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     web_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
     width.MOCK_PORT = MOCK_PORT

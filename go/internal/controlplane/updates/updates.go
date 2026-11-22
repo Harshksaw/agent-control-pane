@@ -163,6 +163,12 @@ type Service struct {
 	// each worker was last asked to restart, for RestartEvery.
 	restarting map[string]*restartWaiter
 	restarted  map[string]time.Time
+	// Install CodeBurn (D-088): each connected worker's latest status, the
+	// requests waiting for an answer, and who asked for each install, for
+	// the event that records its end.
+	readerLatest   map[string]readerReported
+	readerWaiting  map[string]*readerWaiter
+	readerAccounts map[string]readerAccount
 }
 
 type restartWaiter struct {
@@ -191,6 +197,8 @@ func New(owner OwnerCheck, record Recorder, conns Conns, timeout time.Duration, 
 		conns: conns, owner: owner, record: record, timeout: timeout, now: time.Now, log: log,
 		latest: map[string]reported{}, waiting: map[string]*waiter{}, busy: map[string]struct{}{},
 		restarting: map[string]*restartWaiter{}, restarted: map[string]time.Time{},
+		readerLatest: map[string]readerReported{}, readerWaiting: map[string]*readerWaiter{},
+		readerAccounts: map[string]readerAccount{},
 	}
 }
 
@@ -236,6 +244,7 @@ func (s *Service) ConnGone(_ context.Context, conn gateway.ConnID) {
 			close(w.answer)
 		}
 	}
+	s.readerGone(conn)
 }
 
 // RestartReply takes a worker's answer to a restart request, sent on

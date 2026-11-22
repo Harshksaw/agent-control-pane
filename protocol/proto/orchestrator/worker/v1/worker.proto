@@ -56,6 +56,9 @@ message WorkerMessage {
     // Context slot (D-069). Sent only on a connection where the hello and the
     // welcome both listed "context_slot".
     ContextReply context_reply = 21;
+    // Usage reader install (D-088). Sent only on a connection where the hello
+    // and the welcome both listed "usage_reader_install".
+    UsageReaderStatus usage_reader_status = 22;
   }
 }
 
@@ -98,6 +101,9 @@ message ControlPlaneMessage {
     // Context slot (D-069). Sent only on a connection where the hello and the
     // welcome both listed "context_slot".
     ContextRequest context_request = 20;
+    // Usage reader install (D-088). Sent only on a connection where the hello
+    // and the welcome both listed "usage_reader_install".
+    UsageReaderInstall usage_reader_install = 21;
   }
 }
 
@@ -1052,5 +1058,50 @@ message ContextError {
     // Anything else: a chunk gap, past the window, more bytes than
     // ContextBegin.size, a stall.
     CODE_FAILED = 12;
+  }
+}
+
+// The owner's click on Install CodeBurn in the dashboard (D-088): install
+// the CodeBurn version this ro-worker reads, with npm, into ~/.local. The
+// click is the owner's consent for this one install.
+message UsageReaderInstall {
+  // Made by the control plane. The UsageReaderStatus that answers carries it,
+  // and so does the one that ends the install.
+  string request_id = 1;
+}
+
+// Where the worker stands on CodeBurn, the optional usage reader that adds
+// Claude Code's plan windows (D-053, D-058, D-088). Sent after each welcome
+// that lists usage_reader_install, when it changes, and as the answer to a
+// UsageReaderInstall. Reported, not trusted: it is shown to the owner and
+// never decides anything on the control plane.
+message UsageReaderStatus {
+  // The request this answers, or the install it ends; empty when the worker
+  // reports on its own.
+  string request_id = 1;
+  State state = 2;
+  // The CodeBurn version the worker finds, or empty when none.
+  string installed_version = 3;
+  // The CodeBurn version this ro-worker installs and reads.
+  string offered_version = 4;
+  // npm is on the worker's PATH, so an install can run. ro-worker never
+  // installs Node.
+  bool npm_available = 5;
+  // Whether the request was taken: meaningful only with request_id and
+  // state INSTALLING (taken) or not.
+  bool accepted = 6;
+  // Why, in words for the owner, for FAILED and for a request not taken.
+  // No path, no npm output (those stay in the worker's log).
+  string reason = 7;
+
+  enum State {
+    STATE_UNSPECIFIED = 0;
+    // No install running. installed_version says what is there.
+    STATE_IDLE = 1;
+    STATE_INSTALLING = 2;
+    // The last install on this run of ro-worker succeeded.
+    STATE_INSTALLED = 3;
+    // The last install on this run of ro-worker failed; reason says why.
+    STATE_FAILED = 4;
   }
 }

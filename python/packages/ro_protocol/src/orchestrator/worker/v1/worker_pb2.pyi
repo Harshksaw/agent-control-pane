@@ -38,6 +38,7 @@ class WorkerMessage(_message.Message):
     HOME_COMMAND_FIELD_NUMBER: _ClassVar[int]
     DIFF_REPLY_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_REPLY_FIELD_NUMBER: _ClassVar[int]
+    USAGE_READER_STATUS_FIELD_NUMBER: _ClassVar[int]
     hello: WorkerHello
     heartbeat: WorkerHeartbeat
     session_output: SessionOutput
@@ -59,7 +60,8 @@ class WorkerMessage(_message.Message):
     home_command: HomeCommand
     diff_reply: DiffReply
     context_reply: ContextReply
-    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ..., diff_reply: _Optional[_Union[DiffReply, _Mapping]] = ..., context_reply: _Optional[_Union[ContextReply, _Mapping]] = ...) -> None: ...
+    usage_reader_status: UsageReaderStatus
+    def __init__(self, hello: _Optional[_Union[WorkerHello, _Mapping]] = ..., heartbeat: _Optional[_Union[WorkerHeartbeat, _Mapping]] = ..., session_output: _Optional[_Union[SessionOutput, _Mapping]] = ..., session_snapshot: _Optional[_Union[SessionSnapshot, _Mapping]] = ..., session_status: _Optional[_Union[SessionStatus, _Mapping]] = ..., session_announce: _Optional[_Union[SessionAnnounce, _Mapping]] = ..., execution_accepted: _Optional[_Union[_execution_pb2.ExecutionAccepted, _Mapping]] = ..., execution_refused: _Optional[_Union[_execution_pb2.ExecutionRefused, _Mapping]] = ..., execution_event: _Optional[_Union[_execution_pb2.ExecutionEvent, _Mapping]] = ..., approval_asked: _Optional[_Union[_execution_pb2.ApprovalAsked, _Mapping]] = ..., execution_ended: _Optional[_Union[_execution_pb2.ExecutionEnded, _Mapping]] = ..., held_executions: _Optional[_Union[_execution_pb2.HeldExecutions, _Mapping]] = ..., session_command_refused: _Optional[_Union[SessionCommandRefused, _Mapping]] = ..., projects_report: _Optional[_Union[ProjectsReport, _Mapping]] = ..., files_reply: _Optional[_Union[FilesReply, _Mapping]] = ..., update_status: _Optional[_Union[UpdateStatus, _Mapping]] = ..., usage_report: _Optional[_Union[UsageReport, _Mapping]] = ..., worker_restart_reply: _Optional[_Union[WorkerRestartReply, _Mapping]] = ..., home_command: _Optional[_Union[HomeCommand, _Mapping]] = ..., diff_reply: _Optional[_Union[DiffReply, _Mapping]] = ..., context_reply: _Optional[_Union[ContextReply, _Mapping]] = ..., usage_reader_status: _Optional[_Union[UsageReaderStatus, _Mapping]] = ...) -> None: ...
 
 class ControlPlaneMessage(_message.Message):
     __slots__ = ()
@@ -83,6 +85,7 @@ class ControlPlaneMessage(_message.Message):
     HOME_COMMAND_RESULT_FIELD_NUMBER: _ClassVar[int]
     DIFF_REQUEST_FIELD_NUMBER: _ClassVar[int]
     CONTEXT_REQUEST_FIELD_NUMBER: _ClassVar[int]
+    USAGE_READER_INSTALL_FIELD_NUMBER: _ClassVar[int]
     welcome: WorkerWelcome
     rejected: WorkerRejected
     heartbeat_ack: WorkerHeartbeatAck
@@ -103,7 +106,8 @@ class ControlPlaneMessage(_message.Message):
     home_command_result: HomeCommandResult
     diff_request: DiffRequest
     context_request: ContextRequest
-    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ..., diff_request: _Optional[_Union[DiffRequest, _Mapping]] = ..., context_request: _Optional[_Union[ContextRequest, _Mapping]] = ...) -> None: ...
+    usage_reader_install: UsageReaderInstall
+    def __init__(self, welcome: _Optional[_Union[WorkerWelcome, _Mapping]] = ..., rejected: _Optional[_Union[WorkerRejected, _Mapping]] = ..., heartbeat_ack: _Optional[_Union[WorkerHeartbeatAck, _Mapping]] = ..., session_attach: _Optional[_Union[SessionAttach, _Mapping]] = ..., session_input: _Optional[_Union[SessionInput, _Mapping]] = ..., session_resize: _Optional[_Union[SessionResize, _Mapping]] = ..., session_assigned: _Optional[_Union[SessionAssigned, _Mapping]] = ..., execution_dispatch: _Optional[_Union[_execution_pb2.ExecutionDispatch, _Mapping]] = ..., execution_events_ack: _Optional[_Union[_execution_pb2.ExecutionEventsAck, _Mapping]] = ..., approval_decision: _Optional[_Union[_execution_pb2.ApprovalDecision, _Mapping]] = ..., execution_cancel: _Optional[_Union[_execution_pb2.ExecutionCancel, _Mapping]] = ..., held_executions_reply: _Optional[_Union[_execution_pb2.HeldExecutionsReply, _Mapping]] = ..., session_start: _Optional[_Union[SessionStart, _Mapping]] = ..., session_end: _Optional[_Union[SessionEnd, _Mapping]] = ..., files_request: _Optional[_Union[FilesRequest, _Mapping]] = ..., update_command: _Optional[_Union[UpdateCommand, _Mapping]] = ..., worker_restart: _Optional[_Union[WorkerRestart, _Mapping]] = ..., home_command_result: _Optional[_Union[HomeCommandResult, _Mapping]] = ..., diff_request: _Optional[_Union[DiffRequest, _Mapping]] = ..., context_request: _Optional[_Union[ContextRequest, _Mapping]] = ..., usage_reader_install: _Optional[_Union[UsageReaderInstall, _Mapping]] = ...) -> None: ...
 
 class WorkerHello(_message.Message):
     __slots__ = ()
@@ -947,3 +951,39 @@ class ContextError(_message.Message):
     code: ContextError.Code
     detail: str
     def __init__(self, code: _Optional[_Union[ContextError.Code, str]] = ..., detail: _Optional[str] = ...) -> None: ...
+
+class UsageReaderInstall(_message.Message):
+    __slots__ = ()
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    def __init__(self, request_id: _Optional[str] = ...) -> None: ...
+
+class UsageReaderStatus(_message.Message):
+    __slots__ = ()
+    class State(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
+        __slots__ = ()
+        STATE_UNSPECIFIED: _ClassVar[UsageReaderStatus.State]
+        STATE_IDLE: _ClassVar[UsageReaderStatus.State]
+        STATE_INSTALLING: _ClassVar[UsageReaderStatus.State]
+        STATE_INSTALLED: _ClassVar[UsageReaderStatus.State]
+        STATE_FAILED: _ClassVar[UsageReaderStatus.State]
+    STATE_UNSPECIFIED: UsageReaderStatus.State
+    STATE_IDLE: UsageReaderStatus.State
+    STATE_INSTALLING: UsageReaderStatus.State
+    STATE_INSTALLED: UsageReaderStatus.State
+    STATE_FAILED: UsageReaderStatus.State
+    REQUEST_ID_FIELD_NUMBER: _ClassVar[int]
+    STATE_FIELD_NUMBER: _ClassVar[int]
+    INSTALLED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    OFFERED_VERSION_FIELD_NUMBER: _ClassVar[int]
+    NPM_AVAILABLE_FIELD_NUMBER: _ClassVar[int]
+    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    REASON_FIELD_NUMBER: _ClassVar[int]
+    request_id: str
+    state: UsageReaderStatus.State
+    installed_version: str
+    offered_version: str
+    npm_available: bool
+    accepted: bool
+    reason: str
+    def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[UsageReaderStatus.State, str]] = ..., installed_version: _Optional[str] = ..., offered_version: _Optional[str] = ..., npm_available: _Optional[bool] = ..., accepted: _Optional[bool] = ..., reason: _Optional[str] = ...) -> None: ...

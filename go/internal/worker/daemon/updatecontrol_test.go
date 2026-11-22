@@ -105,8 +105,22 @@ func TestHelloListsUpdateControlOnlyWithABinary(t *testing.T) {
 	}
 }
 
+func TestHelloListsUsageReaderInstallOnlyWhereCodeBurnWouldBeRead(t *testing.T) {
+	has := func(f []string) bool {
+		for _, x := range f {
+			if x == "usage_reader_install" {
+				return true
+			}
+		}
+		return false
+	}
+	if has(helloFeatures(can{})) || !has(helloFeatures(can{usageInstall: true})) {
+		t.Fatal("usage_reader_install must be listed exactly when the worker can install CodeBurn")
+	}
+}
+
 func TestHelloAlwaysListsUsage(t *testing.T) {
-	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true, true, true})} {
+	for _, f := range [][]string{helloFeatures(can{}), helloFeatures(can{true, true, true, true, true, true, true, true, true})} {
 		found := false
 		for _, x := range f {
 			found = found || x == "usage"

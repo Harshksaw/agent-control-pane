@@ -504,6 +504,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workers/{id}/usage/reader/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the worker to install CodeBurn, which adds Claude Code's plan windows (D-088).
+         * @description The owner's click is the consent for one install. The worker checks
+         *     that npm is on its PATH and that the version it reads
+         *     (usage_reader.offered_version) is not there already, then answers:
+         *     202 once it has started, 409 refused with its reason when it will not.
+         *     It runs `npm install --global --prefix ~/.local --ignore-scripts
+         *     codeburn@<offered_version>` as its own user (at most 3 minutes; it
+         *     never installs Node), and reports the end in usage_reader.state on
+         *     GET /api/v1/workers/{id}, then reads usage again at once. npm's
+         *     output stays in the worker's log. The request carries no path,
+         *     package or version. Recorded in the ledger
+         *     (worker.usage_reader_install_requested, and
+         *     worker.usage_reader_install_ended with its outcome).
+         */
+        post: operations["installUsageReader"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workers/{id}/terminals/end-all": {
         parameters: {
             query?: never;
@@ -1289,6 +1320,14 @@ export interface components {
              */
             update?: components["schemas"]["UpdateInfo"] | null;
             /**
+             * @description Only on GET /api/v1/workers/{id}. Where the worker stands on
+             *     CodeBurn, for Install CodeBurn (D-088), as the worker reported it:
+             *     null while the worker is offline, or when its connection cannot
+             *     install CodeBurn (an older worker, or one that does not read plan
+             *     windows with it). Held in memory, never stored.
+             */
+            usage_reader?: components["schemas"]["UsageReaderInfo"] | null;
+            /**
              * @description On GET /api/v1/workers and GET /api/v1/workers/{id}, when runs are
              *     served. What the worker's live connection offers for supervised
              *     runs (createRun): null while the worker is offline.
@@ -1356,6 +1395,24 @@ export interface components {
              *     cost does not, so cost_usd is low (D-058). Absent from control planes before D-058.
              */
             cost_incomplete?: boolean;
+        };
+        UsageReaderInfo: {
+            /**
+             * @description unknown until the worker reports; idle with no install running;
+             *     installed or failed for the last install on this run of ro-worker.
+             * @enum {string}
+             */
+            state: "unknown" | "idle" | "installing" | "installed" | "failed";
+            /** @description The CodeBurn version the worker finds; empty when none. */
+            installed_version: string;
+            /** @description The CodeBurn version this ro-worker installs and reads. */
+            offered_version: string;
+            /** @description npm is on the worker's PATH, so an install can run. ro-worker never installs Node. */
+            npm_available: boolean;
+            /** @description For failed: why, in words for the owner (no path, no npm output). Empty otherwise. */
+            reason: string;
+            /** Format: date-time */
+            reported_at: string | null;
         };
         UpdateInfo: {
             /** @description False for a worker that predates update control; it cannot be updated from the dashboard. */
@@ -2268,6 +2325,15 @@ export interface components {
         };
         /** @description code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Restart worker, or cannot re-execute itself; restart it on its machine), busy (the worker refused; detail is its reason, such as "a run is active"). */
         RestartConflict: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/problem+json": components["schemas"]["Problem"];
+            };
+        };
+        /** @description code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Install CodeBurn, or does not read plan windows with CodeBurn: RO_USAGE=off, RO_USAGE_QUOTA=off or RO_USAGE_READER=native), refused (the worker did not start; detail is its reason, such as "npm is not on this machine's PATH; install Node.js there first", "CodeBurn 0.9.27 is already installed" or "an install is already running"). */
+        UsageReaderConflict: {
             headers: {
                 [name: string]: unknown;
             };
@@ -3288,6 +3354,34 @@ export interface operations {
             404: components["responses"]["UpdateNotFound"];
             409: components["responses"]["RestartConflict"];
             429: components["responses"]["RestartTooSoon"];
+            503: components["responses"]["UpdateWorkerBusy"];
+            504: components["responses"]["UpdateTimeout"];
+        };
+    };
+    installUsageReader: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The worker started installing CodeBurn */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartAccepted"];
+                };
+            };
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["ForbiddenOrigin"];
+            404: components["responses"]["UpdateNotFound"];
+            409: components["responses"]["UsageReaderConflict"];
             503: components["responses"]["UpdateWorkerBusy"];
             504: components["responses"]["UpdateTimeout"];
         };

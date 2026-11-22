@@ -99,6 +99,11 @@ type Config struct {
 	// it follows only the connections whose welcome lists usage. The hello
 	// should list usage exactly when this is set.
 	Usage Hooks
+	// UsageInstall, if set, installs CodeBurn when the owner asks from the
+	// dashboard and reports where it stands (D-088). Like Files, it follows
+	// only the connections whose welcome lists usage_reader_install. The
+	// hello should list usage_reader_install exactly when this is set.
+	UsageInstall Hooks
 	// Restart, if set, answers the dashboard's Restart worker (D-057). Like
 	// Files, it follows only the connections whose welcome lists
 	// worker_restart. The hello should list worker_restart exactly when
@@ -460,6 +465,15 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 		usage.Connected(welcome.GetFeatures(), send)
 		defer usage.Disconnected()
 	}
+	// CodeBurn installs flow only when the control plane listed them.
+	usageInstall := cfg.UsageInstall
+	if usageInstall != nil && !slices.Contains(welcome.GetFeatures(), workerws.FeatureUsageReaderInstall) {
+		usageInstall = nil
+	}
+	if usageInstall != nil {
+		usageInstall.Connected(welcome.GetFeatures(), send)
+		defer usageInstall.Disconnected()
+	}
 	if restart != nil {
 		restart.Connected(welcome.GetFeatures(), send)
 		defer restart.Disconnected()
@@ -546,6 +560,11 @@ func session(ctx context.Context, endpoint string, cfg Config) (established bool
 				// Not an ack either. Unanswered without the feature.
 				if restart != nil {
 					restart.Handle(&msg)
+				}
+			case *workerv1.ControlPlaneMessage_UsageReaderInstall:
+				// Not an ack either. Unanswered without the feature.
+				if usageInstall != nil {
+					usageInstall.Handle(&msg)
 				}
 			case *workerv1.ControlPlaneMessage_DiffRequest:
 				// Not an ack either. Unanswered without the feature.
