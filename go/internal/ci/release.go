@@ -35,7 +35,9 @@ type Releaser struct {
 	Main *MainDeploy
 	// Auto, when set, tags the head of main for release when it changed
 	// what workers download (D-085). It looks before Main, so such a head
-	// goes out as a release rather than as a commit.
+	// usually goes out as a release; when the push fails or waits, Main
+	// deploys it as a commit and the tag, later, deploys the same code
+	// again, which ro-deploy allows.
 	Auto *AutoTag
 }
 
@@ -170,7 +172,9 @@ func (r *Releaser) autoTag(ctx context.Context) bool {
 		r.Log.Warn("auto release", "err", err)
 		return false
 	}
-	return r.Auto.step(ctx, tags, func(t Tag) bool { return !r.done(t.Name) && !r.failed(t.Name) })
+	return r.Auto.step(ctx, tags,
+		func(t Tag) bool { return !r.done(t.Name) && !r.failed(t.Name) },
+		func(t Tag) bool { return r.done(t.Name) })
 }
 
 // Release runs Command for t into its log. A failure marks the tag failed:

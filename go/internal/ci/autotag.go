@@ -34,9 +34,10 @@ type AutoTag struct {
 	Log        *slog.Logger
 	Now        func() time.Time
 
-	seen      string    // the head last logged as not tagged, so it is logged once
-	failed    string    // the head whose push failed
-	notBefore time.Time // and when to try it again
+	seenHead  string          // the head the messages in seen were logged for
+	seen      map[string]bool // so each is logged once per head
+	failed    string          // the head whose push failed
+	notBefore time.Time       // and when to try it again
 }
 
 // WorkerFacing reports whether a change to path (relative to the
@@ -44,10 +45,12 @@ type AutoTag struct {
 // ro-worker binaries, built from go/, and install.sh. It errs towards yes:
 // only what neither binary builds from is left out, and
 // TestWorkerBinariesBuildNothingAutoTagLeavesOut keeps that list honest.
+// protocol/ counts though Go builds from the generated go/gen: a change
+// there is one for workers.
 func WorkerFacing(path string) bool {
 	switch {
 	case path == "scripts/install.sh", strings.HasPrefix(path, "scripts/release/"),
-		strings.HasPrefix(path, "proto/"):
+		strings.HasPrefix(path, "protocol/"):
 		return true
 	case !strings.HasPrefix(path, "go/"):
 		return false
@@ -84,53 +87,72 @@ func (a *AutoTag) now() time.Time {
 
 // once logs msg at most once for each head.
 func (a *AutoTag) once(head, msg string, args ...any) {
-	if a.seen == head+msg {
+	if a.seenHead != head {
+		a.seenHead, a.seen = head, map[string]bool{}
+	}
+	if a.seen[msg] {
 		return
 	}
-	a.seen = head + msg
+	a.seen[msg] = true
 	a.Log.Info(msg, append([]any{"commit", short(head)}, args...)...)
 }
 
 // step looks at the head of main once, after the Releaser found no tag
 // ready, and reports whether it pushed a tag (so the Releaser looks again
 // at once). tags is the mirror's version tags, oldest first; pending says
-// whether one is neither released nor marked failed.
-func (a *AutoTag) step(ctx context.Context, tags []Tag, pending func(Tag) bool) bool {
-	for _, t := range tags {
-		if pending(t) {
-			return false // a tag still waits on its checks: that release first
-		}
-	}
+// whether one is neither released nor marked failed, released whether it
+// went out.
+func (a *AutoTag) step(ctx context.Context, tags []Tag, pending, released func(Tag) bool) bool {
 	out, err := a.Mirror.command(ctx, a.Mirror.Dir, "rev-parse", "--verify", "-q", "refs/heads/main^{commit}").Output()
 	head := strings.TrimSpace(string(out))
 	if err != nil || !fullSHA.MatchString(head) {
 		a.Log.Warn("auto release: cannot read main in the mirror", "err", err)
 		return false
 	}
+	for _, t := range tags {
+		if pending(t) {
+			// That release first. A tag on a commit never checked waits
+			// here until `ro-ci run SHA`.
+			a.once(head, "auto release: waiting for an unreleased tag", "tag", t.Name)
+			return false
+		}
+	}
 	if head == a.failed && a.now().Before(a.notBefore) {
 		return false
 	}
 
-	var base Tag
-	var baseV release.Version
+	// On main: the highest version (the next one follows it), and the
+	// newest final release that went out (what workers have; the diff
+	// starts there, so a worker change whose release failed still counts).
+	var top, base Tag
+	var topV, baseV release.Version
 	for _, t := range tags {
 		v, _ := release.Parse(t.Name)
-		if !v.Final() {
-			continue
-		}
-		if t.SHA == head {
+		if t.SHA == head && v.Final() {
 			return false // already a release
 		}
 		if a.Mirror.command(ctx, a.Mirror.Dir, "merge-base", "--is-ancestor", t.SHA, head).Run() != nil {
 			continue
 		}
-		if base.Name == "" || v.Compare(baseV) > 0 {
+		if top.Name == "" || v.Compare(topV) > 0 {
+			top, topV = t, v
+		}
+		if v.Final() && released(t) && (base.Name == "" || v.Compare(baseV) > 0) {
 			base, baseV = t, v
 		}
 	}
-	if base.Name == "" {
+	switch {
+	case top.Name == "" || base.Name == "":
 		a.once(head, "auto release: no final release on main yet; tag the first one by hand")
 		return false
+	case !topV.Final():
+		// A patch after v0.8.0-rc1 would be v0.7.x: lower than what some
+		// workers may run.
+		a.once(head, "auto release: the newest version on main is a pre-release; tag the next by hand", "tag", top.Name)
+		return false
+	case top != base:
+		a.once(head, "auto release: counting worker changes from the last release that went out",
+			"since", base.Name, "newest", top.Name)
 	}
 
 	st, err := a.GitHub.Statuses(ctx, head)
@@ -159,7 +181,7 @@ func (a *AutoTag) step(ctx context.Context, tags []Tag, pending func(Tag) bool) 
 		return false
 	}
 
-	next := fmt.Sprintf("v%d.%d.%d", baseV.Major, baseV.Minor, baseV.Patch+1)
+	next := fmt.Sprintf("v%d.%d.%d", topV.Major, topV.Minor, topV.Patch+1)
 	for _, t := range tags {
 		if t.Name == next {
 			a.once(head, "auto release: the next version is taken; tag by hand", "tag", next)
@@ -203,5 +225,6 @@ func SSHCommandFor(key, knownHosts string) (string, error) {
 		}
 	}
 	return "ssh -i " + key + " -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes" +
-		" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + knownHosts + " -o ConnectTimeout=30", nil
+		" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + knownHosts +
+		" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30", nil
 }

@@ -145,7 +145,7 @@ Releases cut themselves (D-085). When the head of `main` is green on all
 five checks and changed something a worker downloads since the newest
 final release on `main`, `ro-release` pushes the next patch tag on it
 (`v0.8.0` → `v0.8.1`), then releases that tag like any other. "Something a
-worker downloads" is `go/` (the `ro` and `ro-worker` binaries), `proto/`,
+worker downloads" is `go/` (the `ro` and `ro-worker` binaries), `protocol/`,
 `scripts/install.sh` and `scripts/release/`, less what neither binary
 builds from: the control plane, CI, `ro-release-sign`, tests and
 `testdata` (`ci.WorkerFacing`; a Go test fails if a worker package is ever
@@ -153,11 +153,17 @@ left out). A head that changed only the dashboard, docs, infra or the
 control plane deploys as a commit (below) and cuts no release.
 
 It never moves or deletes a tag, and it waits while any tag is unreleased.
-It needs a final release on `main` to count from, so the first is tagged
-by hand. A minor or major version is always by hand:
+The number follows the highest version on `main`; the changes are counted
+from the newest release that went out, so a worker change whose release
+failed is picked up by the next tag. It needs a final release on `main` to
+count from, so the first is tagged by hand, and it stops while the newest
+version on `main` is a pre-release (`v1.3.0-rc1`): the next one is by hand.
+A minor or major version is always by hand, **on the head of `main`** (a
+tag on an older commit than a newer release would put older code out
+under a higher number):
 
 ```sh
-git tag -a v1.3.0 -m v1.3.0 && git push origin v1.3.0   # on a commit in main
+git fetch origin && git tag -a v1.3.0 -m v1.3.0 origin/main && git push origin v1.3.0
 ```
 
 **Setup, once.** The installer makes `/etc/ro-release/deploy-key`

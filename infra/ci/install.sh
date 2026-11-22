@@ -264,6 +264,7 @@ if [ ! -s "$RELEASE_ETC/deploy-key" ]; then
 	rm -f "$RELEASE_ETC/deploy-key" "$RELEASE_ETC/deploy-key.pub"
 	ssh-keygen -q -t ed25519 -N '' -C "ro-release@$HOST" -f "$RELEASE_ETC/deploy-key"
 fi
+[ -s "$RELEASE_ETC/deploy-key.pub" ] || ssh-keygen -y -f "$RELEASE_ETC/deploy-key" >"$RELEASE_ETC/deploy-key.pub"
 # root-owned and group-readable: ssh accepts a key its user does not own.
 chown root:ro-release "$RELEASE_ETC/deploy-key"
 chmod 0640 "$RELEASE_ETC/deploy-key"

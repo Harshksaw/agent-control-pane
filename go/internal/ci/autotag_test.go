@@ -123,7 +123,8 @@ func TestOnlyWhatAWorkerDownloadsCutsARelease(t *testing.T) {
 		{"go/cmd/ro/main.go", true},
 		{"go/internal/platform/version/v.go", true},
 		{"go/go.mod", true},
-		{"proto/orchestrator/worker/v1/worker.proto", true},
+		{"protocol/proto/orchestrator/worker/v1/worker.proto", true},
+		{"protocol/openapi/openapi.yaml", true},
 		{"scripts/install.sh", true},
 		{"scripts/release/build.sh", true},
 		{"go/internal/newpackage/x.go", true}, // unknown: yes
@@ -199,6 +200,19 @@ func TestAutoTagHoldsBack(t *testing.T) {
 			t.Error("v0.4.1 moved")
 		}
 	})
+	t.Run("a pre-release is the newest version on main", func(t *testing.T) {
+		a := newAutoFixture(t)
+		commitFile(t, a.origin, "go/internal/worker/x.go", "change")
+		git(t, a.origin, "tag", "v0.5.0-rc1")
+		if err := os.WriteFile(filepath.Join(a.r.LogDir, "v0.5.0-rc1.done"), nil, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		head := commitFile(t, a.origin, "go/internal/worker/y.go", "after the rc")
+		a.g.setAll(head, ci.StateSuccess)
+		if a.look(t) || a.tagAt(t, "v0.4.1") != "" {
+			t.Error("cut a patch below the pre-release")
+		}
+	})
 	t.Run("no release on main yet", func(t *testing.T) {
 		a := newAutoFixture(t)
 		dir := t.TempDir()
@@ -212,6 +226,33 @@ func TestAutoTagHoldsBack(t *testing.T) {
 			t.Error("tagged with no release to count from")
 		}
 	})
+}
+
+// A worker change whose release failed is still unreleased: later heads
+// count from the last release that went out, and take the next number.
+func TestAfterAFailedReleaseWorkerChangesStillCount(t *testing.T) {
+	a := newAutoFixture(t)
+	t.Setenv("FAIL_TAG", "v0.4.1")
+	head := commitFile(t, a.origin, "go/internal/worker/x.go", "worker change")
+	a.g.setAll(head, ci.StateSuccess)
+	if !a.look(t) {
+		t.Fatal("not tagged")
+	}
+	tag, ok, err := a.r.Next(context.Background())
+	if err != nil || !ok {
+		t.Fatalf("Next = %v %v %v", tag, ok, err)
+	}
+	if err := a.r.Release(context.Background(), tag); err == nil {
+		t.Fatal("the release did not fail")
+	}
+	if a.look(t) {
+		t.Fatal("tagged the failed release's own commit again")
+	}
+	head = commitFile(t, a.origin, "docs/x.md", "docs only")
+	a.g.setAll(head, ci.StateSuccess)
+	if !a.look(t) || a.tagAt(t, "v0.4.2") != head {
+		t.Fatal("the worker change behind the failed v0.4.1 was not released with the next head")
+	}
 }
 
 func TestAFailedPushIsTriedAgainAfterAWait(t *testing.T) {
@@ -236,10 +277,16 @@ func TestAFailedPushIsTriedAgainAfterAWait(t *testing.T) {
 // WorkerFacing leaves out whole Go directories; none may be one that ro or
 // ro-worker builds from, or a change there would ship without a release.
 func TestWorkerBinariesBuildNothingAutoTagLeavesOut(t *testing.T) {
-	out, err := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}",
-		"../../cmd/ro", "../../cmd/ro-worker").Output()
-	if err != nil {
-		t.Fatalf("go list: %v", err)
+	// Releases build for linux and darwin (scripts/release/build.sh).
+	var out []byte
+	for _, goos := range []string{"linux", "darwin"} {
+		cmd := exec.Command("go", "list", "-deps", "-f", "{{.ImportPath}}", "../../cmd/ro", "../../cmd/ro-worker")
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED=0")
+		b, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("go list for %s: %v", goos, err)
+		}
+		out = append(out, b...)
 	}
 	const module = "github.com/Harshksaw/agent-control-pane/go/"
 	var n int

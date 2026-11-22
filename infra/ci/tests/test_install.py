@@ -66,6 +66,9 @@ if name == "runuser":
         sys.exit(0 if user in allowed or (user == "ro-ci-run" and os.environ.get("TEST_RUN_READS")) else 1)
     if rest[0] == "sudo":
         sys.exit(2)
+if name == "ssh-keygen" and "-y" in args:
+    print("ssh-ed25519 DEPLOYPUB again")
+    sys.exit(0)
 if name == "ssh-keygen":
     key = Path(args[args.index("-f") + 1])
     key.write_text("DEPLOYKEY\n")
@@ -238,6 +241,14 @@ class InstallTests(unittest.TestCase):
         self.assertFalse(downloads, "the toolchain was downloaded again")
         self.assertFalse(any(c[0] == "ssh-keygen" for c in calls), "a new deploy key was made")
         self.assertEqual((self.root / "etc/ro-release/deploy-key").read_text(), "DEPLOYKEY\n")
+
+    def test_a_lost_public_key_is_made_again_from_the_private_one(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.root / "etc/ro-release/deploy-key.pub").unlink()
+        result = self.run_install(stdin="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "etc/ro-release/deploy-key").read_text(), "DEPLOYKEY\n")
+        self.assertIn("DEPLOYPUB again", (self.root / "etc/ro-release/deploy-key.pub").read_text())
 
     def test_github_out_of_reach_keeps_the_host_keys_and_installs(self):
         self.assertEqual(self.run_install().returncode, 0)

@@ -2337,11 +2337,13 @@ unreleased (101 commits after v0.7.0).
 - **`ro-release` tags the head of `main`** with the next patch version when
   all five checks are green on it and it changed something a worker
   downloads since the newest final release on `main`: `go/` less the
-  control plane, CI, `ro-release-sign`, tests and `testdata`; `proto/`;
+  control plane, CI, `ro-release-sign`, tests and `testdata`; `protocol/`;
   `scripts/install.sh`; `scripts/release/`. The tag then goes through the
   release path unchanged (build, smoke test, sign, publish, deploy).
-- **Only patch versions.** Minor and major stay a person's call, by hand,
-  as does the first release on a host.
+- **Only patch versions,** after the highest version on `main`, counting
+  changes from the newest release that went out. Minor and major stay a
+  person's call, by hand on the head of `main`, as do the first release on
+  a host and the one after a pre-release.
 - **It pushes with a deploy key** (`/etc/ro-release/deploy-key`, made by
   the installer, added on GitHub with write access by the owner), not with
   the CI token. A deploy key is scoped to this repository and is held back
