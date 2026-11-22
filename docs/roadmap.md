@@ -4,7 +4,7 @@ The whole journey on one page: what is built, what is in review, what comes
 next, and how the pieces connect. The diagrams are Mermaid, so GitHub renders
 them in place.
 
-Snapshot: **2026-11-09** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases; `v0.7.0` is out (8 Nov) and `v0.8.0` is ready to tag; the supervised-run backend is complete, A0–A10 with the run's sign-in (D-077), and off by default (D-062); the Run UI is the next build; no open PRs; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
+Snapshot: **2026-11-21** (the hosted product is live at `cockpit.harshsaw.ca` and deploys itself from `main` on every green commit (D-040); VPS CI checks every PR and signs releases; `v0.7.0` is out and `v0.8.0` is ready to tag; the supervised-run backend A0–A10 and Run UI B2–B4 are complete and live; host hardening D-083/D-084 merged with H11 `ro-build` active; tags & notes UI merged; no open PRs; next-step order in §7). Sections 2–5 are the Phase 1 record. Keep it current with the rest of the shared context
 (see `AGENTS.md`): when a PR merges or the next step changes, update the
 status colours and the tables here in the same commit as `STATUS.md`.
 
@@ -21,7 +21,7 @@ Legend, used in every diagram:
 
 ```mermaid
 flowchart LR
-    subgraph DONE["Built · Sep – 9 Nov"]
+    subgraph DONE["Built · Sep – 21 Nov"]
         direction TB
         f1["Foundation · protocol, Go control plane,<br/>worker, CLI (PR #2–#7)"]
         p1["Phase 1 · browser terminal over tmux,<br/>reconnect, snapshot (PR #8–#19, #34)"]
@@ -36,31 +36,34 @@ flowchart LR
         nur["Native usage reader N0–N6: agents' own<br/>files, price table, Codex plan windows,<br/>RO_USAGE_READER (D-058, #124–#134)"]
         cslot["Context slot C1–C8: upload,<br/>clipboard paste, caps, docs<br/>(D-069, PR #165–#178)"]
         sr["Supervised-run backend A0–A10:<br/>runs tables, ACP executor, cgroups,<br/>run user, service + API, approvals,<br/>diffs, sign-in (D-021–D-028, D-077)"]
+        rui["Run UI B2–B4: list, new run,<br/>review page, diff, approvals inbox<br/>(D-080, D-081, PR #191–#195, #198)"]
         hm["Home agent v1 (D-046, #136–#145),<br/>credential boundary (D-049, CB2–CB7),<br/>reconnect + backoff (A4a/A4b)"]
         ws["Workspace: shell, Markdown pane,<br/>remove worker, tab names + last view<br/>(D-075, D-076, D-060, D-078)"]
+        tn["Tags & notes UI N3 (PR #202),<br/>time formatting U15 (PR #204),<br/>terminal footer (PR #205)"]
+        hard["Host hardening: signed installer (#200),<br/>ro-build builds production (PR #201, H11)"]
         f1 --> p1 --> au --> dep --> ag --> fl
         dep --> par --> fbd --> cslot
         dep --> ops --> wc --> nur
-        p1 --> sr
+        p1 --> sr --> rui
         par --> hm --> sr
-        fl --> ws
+        fl --> ws --> tn
+        ops --> hard
     end
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#204 merged (20 Nov);<br/>no PR open"]
+        prs["#105–#205 merged (21 Nov);<br/>no PR open"]
         ci["Tag v0.8.0 (#200 in; the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
         prs --> ci
     end
 
     subgraph NEXT["Next"]
         direction TB
-        rui["Run UI: start a run, approvals,<br/>diff, timeline, five-second review ✅"]
-        hard["Host hardening: signed installer ✅ #200;<br/>deploy builds off ubuntu ✅ #201 (owner: build-user);<br/>production Postgres alone (F-01, F-20)"]
-        ui["Tags + notes UI (N3) ✅ #202,<br/>dashboard 1.5: U11a, U14, U15, U18 done; U12, U13 next"]
+        ui["Dashboard 1.5: U12 (top bar),<br/>U13 (sidebar), U11b, U16, U17"]
+        hard_next["Production Postgres in own<br/>container (infra/deploy/containers.md)"]
         em["Email verification,<br/>password reset"]
-        rui --> ui --> em
-        hard
+        ui --> em
+        hard_next
     end
 
     DONE --> NOW --> NEXT
@@ -69,11 +72,10 @@ flowchart LR
     classDef pr fill:#fbf0d6,stroke:#9a6a07,color:#17212b
     classDef next fill:#e3eef6,stroke:#1d5b86,color:#17212b
     classDef later fill:#eceff2,stroke:#6b7782,stroke-dasharray:4 3,color:#3d4852
-    class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,hm,ws,ops,wc,nur done
+    class f1,p1,au,dep,ag,fl,par,fbd,cslot,sr,rui,hm,ws,tn,hard,ops,wc,nur done
     class prs,ci pr
-    class rui done
-    class ui,hard pr
-    class em later
+    class ui next
+    class hard_next,em later
 ```
 
 Why this order: the protocol had to be right before anything could stand on
@@ -291,12 +293,12 @@ Done, in the order D-014 set (12 Oct):
    and deploys run on the VPS (D-036, D-040, D-041): `ro-ci` checks every
    PR and commit on `main`, signs releases (v0.4.0 29 Oct, v0.5.0 30 Oct),
    and every green commit on `main` deploys itself.
-4. 🟨 **The product** (`docs/product.md`): the whole supervised-run backend
+4. ✅ **The product** (`docs/product.md`): the whole supervised-run backend
    (A0–A10: executor, run user, service, routes, approvals, diffs, the run's
-   sign-in) is on `main`, off by default (D-062); the review surface (Run UI)
-   is not built.
+   sign-in) and Run UI (B2–B4: runs list, new run form, review page, live diff,
+   approvals inbox) are on `main` (D-080, D-081, PRs #191–#195, #198).
 
-Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/context/STATUS.md`):
+Next, in order (details in `docs/context/STATUS.md`):
 
 | # | Step | Who |
 |---|---|---|
@@ -313,19 +315,21 @@ Next, in order (agreed 23 Oct, reordered 24 Oct by D-047; details in `docs/conte
 | 6 | ✅ Reconnect and backoff (A4, F-22): A4a refused hellos retried (#153), A4b the execution bridge (#154), merged 2 Nov | Claude Code |
 | 7 | ✅ Supervised-run service and routes: A8 (#155), A9 API (#156), A7 approvals (#157), A10 diffs (#158, follow-ups #159, #161, #164, #166); A0 real prompts (8 Nov) and A0b the run's sign-in (D-077, #185, #187) | Claude Code |
 | 7a | Tag v0.8.0, then decide whether `RO_MANAGED_RUNS` turns on by default (D-062) | Owner |
-| 8 | **Next.** Run UI: start a run, approvals, diff, timeline, budget, five-second completion review (plan B2–B4) | Claude Code (D-037) |
-| 9 | After or alongside 8: tags and notes UI (dashboard spec §13 task N3, not the usage reader's N3; ✅ #202), dashboard Phase 1.5 (U14 ✅ #97, U18 ✅ #104, U11a ✅ #203, U15 ✅ #204; U12, U13, U11b, U16, U17 left) | Claude Code (D-037) |
+| 8 | ✅ Run UI: start a run, approvals, diff, timeline, budget, five-second completion review (plan B2–B4; PRs #191–#195, #198) | Claude Code (D-081) |
+| 8a | ✅ Host hardening: first-install signature check (D-084, PR #200); ro-build builds production (D-083, PR #201, H11 done 21 Nov) | Claude Code, Owner |
+| 9 | ✅ Tags and notes UI (dashboard spec §13 task N3; PR #202); dashboard Phase 1.5 progress (U14 ✅ #97, U18 ✅ #104, U11a ✅ #203, U15 ✅ #204, terminal footer ✅ #205; U12, U13, U11b, U16, U17 left) | Claude Code |
 | 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
-| 11 | Email verification and password reset, before sign-up is advertised | Claude Code |
+| 11 | Next: Dashboard Phase 1.5: U12 (top bar), U13 (sidebar), U11b, U16, U17 | Claude Code |
+| 12 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
 Against the four fears in `docs/product.md`:
 
 | Fear | Where it stands |
 |---|---|
-| "It is wedged and I cannot stop it" | Live terminal today; supervised stop, recovery and cancel built (no UI yet) |
-| "It will break something" | Worktree and path policy built; execution on the host is not a sandbox |
-| "It will burn money overnight" | Wall-clock limit enforced; no hard token or money limit yet |
-| "I won't know what happened" | Events and audit built; the five-second review surface is not |
+| "It is wedged and I cannot stop it" | Live terminal today; supervised stop, recovery and cancel built with UI on `/runs/[id]` |
+| "It will break something" | Worktree and path policy built; execution under `ro-run` credential boundary |
+| "It will burn money overnight" | Wall-clock limit enforced; token usage tracked and shown on review page |
+| "I won't know what happened" | Events, audit, and five-second review surface built (`/runs/[id]` verdict, timeline, diffs, approvals) |
 
 ## 8. Open-source integrations for product work
 

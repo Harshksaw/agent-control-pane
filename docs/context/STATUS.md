@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-21, #205 merged, H11 done (`ro-build` builds production), no PR open (rewritten short 9 Nov; the full running
+Last updated: 2026-11-21, #205 merged, H11 done (`ro-build` builds production), #206 open (rewritten short 9 Nov; the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -12,7 +12,7 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Live:** `https://cockpit.harshsaw.ca` runs `main` at `6414ec2`
   (deployed 21 Nov 11:27Z by `ro-build`; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
-  v0.7.0.
+  v0.7.0; v0.8.0 ready to tag.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
   checks; `ro-release` builds, signs, publishes and deploys `v*` tags. All
   five are green on `f821f3a`.
@@ -42,7 +42,7 @@ goes in the log, reasons in `DECISIONS.md`.
   production from now on.
 - **Merged 21 Nov:** #205 (terminal footer's last-output time through
   `lib/time.ts`; `6414ec2`).
-- **No PR open.**
+- **Open, waiting for review:** #206 (refine landing page, in-app install guide, and project README).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -52,8 +52,7 @@ goes in the log, reasons in `DECISIONS.md`.
   `sudo bash infra/monitoring/betterstack/install.sh` from `main` (root;
   drops `ro_monitor`, removes Vector's Postgres source), and again after
   #194.
-- **CI queue:** #196 live since the owner re-ran the CI installer (21 Nov
-  18:21).
+- **CI queue:** #196 is live (the owner re-ran the CI installer 21 Nov).
 - **Built and on `main`:**
   - The browser terminal (tmux on the worker, reconnect, snapshot), accounts,
     open sign-up, browser connect, join codes.
@@ -64,12 +63,13 @@ goes in the log, reasons in `DECISIONS.md`.
     context slot `.ro-context/` (D-069), worker controls and self-update
     (D-056, D-057), AI usage per worker (D-058), rename, icons, remove (D-060),
     tab names and the last view on every device (D-078).
-  - **Supervised runs, backend complete (A0–A10):** ACP executor with a
+  - **Supervised runs, backend and UI complete:** ACP executor with a
     worktree or the run user's clone, systemd scope per execution, the
     separate `ro-run` user (D-049), approvals (D-067), diffs pulled through
-    and never stored (D-068.4), the runs API (`/api/v1/runs`, D-066), and the
-    run's sign-in (D-077). **Off by default** (`RO_MANAGED_RUNS`, D-062).
-    Claude Code and Codex only; OpenCode has no ACP adapter.
+    and never stored (D-068.4), the runs API (`/api/v1/runs`, D-066), the
+    run's sign-in (D-077), and the Run UI (B2–B4, PRs #191–#195, #198).
+    **Off by default** (`RO_MANAGED_RUNS`, D-062). Claude Code and Codex only;
+    OpenCode has no ACP adapter.
 - **Not built:**
   - Tags and notes Activity lines ("Tags changed", "Notes edited"): need
     an API for a worker's ledger events (renames are not shown either).
@@ -110,7 +110,7 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Owner actions still open
 
-- Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer (above).
+- Tag v0.8.0 (step 1; ships `ro-worker runs`). Re-run the Better Stack installer (drops `ro_monitor`).
 - Context engine: the research report's decisions D1–D7.
 - Replace the classic CI token with the fine-grained one (this repository
   only; Commit statuses read/write; Contents, Pull requests, Metadata read).
