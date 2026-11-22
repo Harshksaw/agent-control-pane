@@ -196,6 +196,9 @@ func (a *AutoTag) step(ctx context.Context, tags []Tag, pending, released func(T
 	if a.SSHCommand != "" {
 		push.Env = append(push.Env, "GIT_SSH_COMMAND="+a.SSHCommand)
 	}
+	// git's ssh child holds the output pipe; without WaitDelay a stalled ssh
+	// outlives the killed git and CombinedOutput never returns.
+	push.WaitDelay = 30 * time.Second
 	if b, err := push.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
 			return false
@@ -226,5 +229,6 @@ func SSHCommandFor(key, knownHosts string) (string, error) {
 	}
 	return "ssh -i " + key + " -o IdentitiesOnly=yes -o IdentityAgent=none -o BatchMode=yes" +
 		" -o StrictHostKeyChecking=yes -o UserKnownHostsFile=" + knownHosts +
-		" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30", nil
+		" -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=30" +
+		" -o ServerAliveInterval=15 -o ServerAliveCountMax=4", nil
 }

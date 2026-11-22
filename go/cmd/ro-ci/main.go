@@ -178,7 +178,7 @@ func run(ctx context.Context, args []string, env *config.Env, out, errOut io.Wri
 			ssh, err := ci.SSHCommandFor(key, hosts)
 			if err != nil {
 				// Not fatal: tags pushed by hand still release.
-				log.Warn("auto release off: no usable deploy key (infra/ci/README.md)", "err", err)
+				log.Warn("auto release off: no usable deploy key or GitHub host keys (infra/ci/README.md)", "err", err)
 				break
 			}
 			releaser.Auto = &ci.AutoTag{
