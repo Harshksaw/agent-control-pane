@@ -59,6 +59,12 @@ export function formatAgentCost(t: AgentUsageToday): string {
   return costIncomplete(t) ? `${formatCost(t.cost_usd)}+` : formatCost(t.cost_usd);
 }
 
+/** "99% hit", "75% hit"; "" when hit rate is zero or missing. */
+export function formatCacheHit(hitPct: number | null | undefined): string {
+  if (hitPct == null || hitPct <= 0) return "";
+  return `${Math.round(hitPct)}% hit`;
+}
+
 export const COST_INCOMPLETE_NOTE =
   "Cost incomplete: some of today's calls came without a known price. Their tokens count, their cost does not, so the real figure may be higher.";
 

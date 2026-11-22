@@ -43,6 +43,8 @@ export function WorkerCard({
   const tags = worker.tags ?? [];
   const shownTags = tags.slice(0, CARD_TAGS);
   const moreTags = tags.slice(CARD_TAGS);
+  const runsOn = Boolean(worker.supervised_runs?.available);
+  const hasUpdate = worker.update?.state === "pending";
 
   return (
     <div
@@ -152,21 +154,40 @@ export function WorkerCard({
           </div>
 
           {/* Machine info or end reason */}
-          <div className="flex items-center justify-between text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300 font-mono pt-0.5 sm:pt-1">
-            <span
-              className="min-w-0 truncate"
-              title={`${worker.os}/${worker.architecture} ${worker.worker_version}`}
-            >
-              {worker.os}/{worker.architecture} {worker.worker_version}
-            </span>
-            {!isOnline && endReasonText && (
+          <div className="flex items-center justify-between gap-2 text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300 font-mono pt-0.5 sm:pt-1">
+            <div className="flex min-w-0 items-center gap-1.5 truncate">
+              <span
+                className="truncate"
+                title={`${worker.os}/${worker.architecture} ${worker.worker_version}`}
+              >
+                {worker.os}/{worker.architecture} {worker.worker_version}
+              </span>
+              {runsOn && (
+                <span
+                  data-testid={`worker-supervised-badge-${worker.id}`}
+                  className="rounded bg-blue-50 px-1 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+                  title="Supervised runs enabled"
+                >
+                  supervised
+                </span>
+              )}
+            </div>
+            {!isOnline && endReasonText ? (
               <span
                 className="max-w-[60%] shrink-0 text-rose-600 dark:text-rose-400 truncate ml-2 font-medium"
                 title={endReasonText}
               >
                 {endReasonText}
               </span>
-            )}
+            ) : hasUpdate ? (
+              <span
+                data-testid={`worker-update-badge-${worker.id}`}
+                className="shrink-0 rounded bg-amber-50 px-1 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-950/60 dark:text-amber-300"
+                title="A newer worker release is available"
+              >
+                update ready
+              </span>
+            ) : null}
           </div>
         </div>
 
