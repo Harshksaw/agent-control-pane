@@ -111,6 +111,10 @@ goes in the log, reasons in `DECISIONS.md`.
    U12 (top bar) in #208; next U13 (sidebar), U11b
    (remaining splits), U16, U17.
 7. Email verification and password reset.
+8. **Worker problem reports** (proposed 22 Nov, D-087): workers tell the
+   control plane what is going wrong on them, in fixed words with counts,
+   never paths. Spec `docs/superpowers/specs/2026-11-22-worker-problem-reports-design.md`;
+   waiting for the owner's answers in its §10 before PR 1.
 
 ## Owner actions still open
 
