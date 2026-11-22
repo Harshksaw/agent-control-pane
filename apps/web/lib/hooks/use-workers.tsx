@@ -78,7 +78,10 @@ export function WorkersProvider({ children }: { children: React.ReactNode }) {
         .join(","),
     [workers],
   );
+  // Batches can overlap when a worker is slow; the newest one to finish
+  // applies, as with listWorkers above, so one slow worker never freezes all.
   const sessionsSeq = useRef(0);
+  const sessionsApplied = useRef(0);
   const loadSessions = useCallback(async () => {
     if (document.visibilityState === "hidden") return;
     const seq = ++sessionsSeq.current;
@@ -92,7 +95,8 @@ export function WorkersProvider({ children }: { children: React.ReactNode }) {
         }
       }),
     );
-    if (seq !== sessionsSeq.current) return;
+    if (seq < sessionsApplied.current) return;
+    sessionsApplied.current = seq;
     const mapping: Record<string, TerminalSession[]> = {};
     for (const res of results) mapping[res.id] = res.list;
     setSessionsByWorker(mapping);

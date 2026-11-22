@@ -108,7 +108,7 @@ function Dot({ health }: { health: ServiceHealth }) {
 }
 
 const popoverPanel =
-  "absolute right-0 top-full mt-2 w-[calc(100vw-1.5rem)] max-w-xs rounded-lg border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 z-50";
+  "fixed inset-x-3 top-12 mt-1 sm:absolute sm:inset-x-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80 rounded-lg border border-zinc-200 bg-white p-3 shadow-xl dark:border-zinc-800 dark:bg-zinc-900 z-50";
 
 /** The service health dot and its popover of components and versions (§11.1). */
 export function ServiceHealthButton({ status }: { status: ServiceStatusState }) {
@@ -157,7 +157,8 @@ export function CombinedStatusButton({
         type="button"
         data-testid="combined-status-button"
         data-health={health}
-        aria-label="Fleet and service status"
+        aria-label={`Fleet and service status: ${HEALTH_WORD[health]}`}
+        title={`Fleet and service status: ${HEALTH_WORD[health]}`}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}

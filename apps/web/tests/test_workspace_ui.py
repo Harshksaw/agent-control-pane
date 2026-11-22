@@ -693,7 +693,8 @@ def main():
                     pg.wait_for_selector("[data-testid=combined-status-button][data-health=ok]")
                     pg.click("[data-testid=combined-status-button]")
                     pg.wait_for_selector("[data-testid=service-status-panel]")
-                    nums = pg.inner_text("[data-testid=fleet-numbers]")
+                    # The lg copy of fleet-numbers is in the DOM too (hidden); read the popover's.
+                    nums = pg.inner_text("[data-testid=combined-status-button] ~ div [data-testid=fleet-numbers]")
                     assert "1/1 online" in nums and "offline" not in nums, nums
                     overflow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
                     assert overflow <= 0, f"390px status popover: {overflow}px of horizontal scroll"

@@ -56,7 +56,7 @@ function Shell({
   const { workers, loaded, sessionsByWorker, refresh: loadWorkers } = useWorkers();
   // The fleet numbers and the service health (§11.1): status in the top bar.
   const counts = useMemo(() => fleetCounts(workers, sessionsByWorker), [workers, sessionsByWorker]);
-  const serviceStatus = useServiceStatus();
+  const serviceStatus = useServiceStatus(layout !== "focus");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);

@@ -18,7 +18,7 @@ import {
 import { formatTimeAgo } from "./time";
 
 describe("toRows", () => {
-  it("shows the control plane offline when unreachable", () => {
+  it("shows the control plane unreachable when it does not answer", () => {
     expect(toRows({ kind: "unreachable" })[0]).toEqual({
       label: "Control Plane",
       value: "unreachable",
