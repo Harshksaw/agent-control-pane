@@ -2,13 +2,18 @@ import { describe, expect, it } from "vitest";
 
 import {
   activity,
+  combinedHealth,
   deriveActivityState,
+  fleetCounts,
+  isSystemStatus,
   formatDuration,
   formatEndReason,
   formatMemoryBytes,
   isAgentRunning,
   liveSessionOf,
+  serviceHealth,
   toRows,
+  type StatusResult,
 } from "./status";
 import { formatTimeAgo } from "./time";
 
@@ -16,7 +21,7 @@ describe("toRows", () => {
   it("shows the control plane offline when unreachable", () => {
     expect(toRows({ kind: "unreachable" })[0]).toEqual({
       label: "Control Plane",
-      value: "offline",
+      value: "unreachable",
       tone: "down",
     });
   });
@@ -25,13 +30,25 @@ describe("toRows", () => {
     const rows = toRows({
       kind: "ok",
       status: {
-        control_plane: { status: "ok" },
+        control_plane: { status: "ok", version: "v0.8.0" },
         database: { status: "ok" },
         context_engine: { status: "unavailable" },
         workers: { total: 3, online: 0 },
       },
     });
-    expect(rows.map((r) => r.value)).toEqual(["connected", "offline", "0 online / 3"]);
+    expect(rows.map((r) => r.label)).toEqual([
+      "Control Plane",
+      "Database",
+      "Context Engine",
+      "Workers",
+    ]);
+    expect(rows.map((r) => r.value)).toEqual([
+      "connected · v0.8.0",
+      "connected",
+      "unavailable",
+      "0 online / 3",
+    ]);
+    expect(rows[2]?.tone).toBe("down");
   });
 });
 
@@ -176,5 +193,67 @@ describe("the fleet's running rule", () => {
     expect(isAgentRunning({ status: "online" }, [session("a", "exited")])).toBe(false);
     expect(isAgentRunning({ status: "offline" }, [session("a", "running")])).toBe(false);
     expect(isAgentRunning({ status: "online" }, [])).toBe(false);
+  });
+});
+
+describe("the top bar's numbers and health (§11.1)", () => {
+  const worker = (id: string, status: "online" | "offline") =>
+    ({ id, status }) as Parameters<typeof fleetCounts>[0][number];
+  const session = (status: "running" | "exited") =>
+    ({ id: "s", status }) as Parameters<typeof fleetCounts>[1][string][number];
+
+  it("counts by the cards' rule: an offline worker's stale running session is not running", () => {
+    const workers = [worker("a", "online"), worker("b", "online"), worker("c", "offline")];
+    const sessions = { a: [session("running")], b: [session("exited")], c: [session("running")] };
+    expect(fleetCounts(workers, sessions)).toEqual({ total: 3, online: 2, offline: 1, running: 1 });
+    expect(fleetCounts([], {})).toEqual({ total: 0, online: 0, offline: 0, running: 0 });
+  });
+
+  const ok = (
+    over: Partial<Record<"control_plane" | "database" | "context_engine", "ok" | "unavailable">>,
+  ): StatusResult => ({
+    kind: "ok",
+    status: {
+      control_plane: { status: over.control_plane ?? "ok" },
+      database: { status: over.database ?? "ok" },
+      context_engine: { status: over.context_engine ?? "ok" },
+      workers: { total: 0, online: 0 },
+    },
+  });
+
+  it("is green when all are ok, amber without the context engine, red without the database", () => {
+    expect(serviceHealth(ok({}))).toBe("ok");
+    expect(serviceHealth(ok({ context_engine: "unavailable" }))).toBe("degraded");
+    expect(serviceHealth(ok({ database: "unavailable", context_engine: "unavailable" }))).toBe(
+      "down",
+    );
+    expect(serviceHealth({ kind: "unreachable" })).toBe("down");
+    expect(serviceHealth({ kind: "loading" })).toBe("unknown");
+  });
+
+  it("the narrow dot is the worse of the fleet and the service", () => {
+    const counts = (offline: number) => ({ total: 2, online: 2 - offline, offline, running: 0 });
+    expect(combinedHealth(counts(0), "ok")).toBe("ok");
+    expect(combinedHealth(counts(1), "ok")).toBe("degraded");
+    expect(combinedHealth(counts(0), "degraded")).toBe("degraded");
+    expect(combinedHealth(counts(1), "down")).toBe("down");
+    expect(combinedHealth(counts(0), "unknown")).toBe("unknown");
+    expect(combinedHealth(counts(1), "unknown")).toBe("degraded");
+  });
+});
+
+describe("isSystemStatus", () => {
+  it("accepts the contract's shape and refuses a partial answer", () => {
+    const full = {
+      control_plane: { status: "ok" },
+      database: { status: "ok" },
+      context_engine: { status: "unavailable" },
+      workers: { total: 1, online: 0 },
+    };
+    expect(isSystemStatus(full)).toBe(true);
+    expect(isSystemStatus({ ...full, database: undefined })).toBe(false);
+    expect(isSystemStatus({ ...full, workers: { total: 1 } })).toBe(false);
+    expect(isSystemStatus(null)).toBe(false);
+    expect(isSystemStatus("ok")).toBe(false);
   });
 });

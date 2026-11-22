@@ -524,9 +524,19 @@ Rules:
   - [ ] U11b: the remaining splits (`workers/[id]/page.tsx`,
         `terminal-tab.tsx`, `file-explorer.tsx`) and `@ro/ui` primitives,
         each with the screen it serves.
-- [ ] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
+- [x] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
-      popover, narrow-screen version.
+      popover, narrow-screen version. As built: 48 px; `Fleet / my-vps`
+      with the worker in the ⌘K switcher. Each online worker's sessions
+      are polled by the shell beside `listWorkers` (D-086), so "N running"
+      and the cards agree on every page. The fleet's filter lives in
+      `?filter=all|online|running|offline` (`lib/fleet-filter.ts`, beside
+      `?tag=`) and gains a "running" button for the running link. The
+      health dot polls every 30 s; its popover adds a Database row and the
+      versions; "Service status" left the account menu, and so did the
+      account button's always-green dot. The menu button waits for U13's
+      sidebar (nothing to open yet); Add worker stays in the top bar until
+      then. The fleet's cost line stays on the fleet page.
 - [ ] U13 Sidebar (§11.1): Add worker, workers list with `⋯` menus,
       collapse and `⌘B`, drawer below 1024 px, full-width page area.
 - [x] U14 Workspace space (§11.2): one-row header, full-height terminal,

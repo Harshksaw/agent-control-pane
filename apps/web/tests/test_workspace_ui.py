@@ -245,7 +245,7 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(
                 json.dumps({
-                    "control_plane": {"status": "ok"},
+                    "control_plane": {"status": "ok", "version": "v0.8.0-test"},
                     "database": {"status": "ok"},
                     "context_engine": {"status": "ok"},
                     "workers": {"total": 2, "online": 1},
@@ -383,14 +383,14 @@ def main():
             assert page.is_visible("text=Codex")
             print("  ✓ Two worker cards visible with agent labels")
 
-            # 1b. The summary counts by the cards' rule (§11.4.2): my-vps is
-            # online with a running session; gpu-box is offline. It says
+            # 1b. The top bar counts by the cards' rule (§11.4.2, §11.1): my-vps
+            # is online with a running session; gpu-box is offline. It says
             # "running", not "working", until B1.
             page.wait_for_function(
                 "document.querySelector('[data-testid=fleet-running-count]')?.textContent === '1 running'",
                 timeout=8000,
             )
-            print("  ✓ Summary says 1 running, matching the cards")
+            print("  ✓ The top bar says 1 running, matching the cards")
 
             # 2. Offline end reason on card (§6.3)
             print("  2. Checking offline card shows end reason in words...")
@@ -413,6 +413,39 @@ def main():
             page.wait_for_selector("[data-testid=worker-card-wrk_online01]")
             page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
             print("  ✓ All filter restores both workers")
+
+            # 3b. The top bar (§11.1, U12): each fleet number links to its filter.
+            print("  3b. Checking the top bar's fleet numbers and service health...")
+            assert page.inner_text("[data-testid=fleet-online-count]").strip() == "1/2 online"
+            assert page.inner_text("[data-testid=fleet-offline-count]").strip() == "1 offline"
+            page.click("[data-testid=fleet-offline-count]")
+            page.wait_for_function("location.search === '?filter=offline'")
+            page.wait_for_function("!document.querySelector('[data-testid=worker-card-wrk_online01]')")
+            assert page.is_visible("[data-testid=worker-card-wrk_offline02]")
+            assert "bg-blue-600" in page.get_attribute("[data-testid=filter-offline]", "class")
+            page.click("[data-testid=fleet-running-count]")
+            page.wait_for_function("location.search === '?filter=running'")
+            page.wait_for_function("!document.querySelector('[data-testid=worker-card-wrk_offline02]')")
+            assert page.is_visible("[data-testid=worker-card-wrk_online01]")
+            page.click("[data-testid=filter-all]")
+            page.wait_for_function("location.search === ''")
+            page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
+            print("  ✓ 1/2 online · 1 running · 1 offline, each filtering the fleet through the URL")
+
+            # Service health: green when every component is ok; the popover
+            # lists the components with versions, and the account menu no
+            # longer has its own service status.
+            page.wait_for_selector("[data-testid=service-health-button][data-health=ok]")
+            page.click("[data-testid=service-health-button]")
+            panel = page.inner_text("[data-testid=service-status-panel]")
+            assert "Database" in panel and "connected · v0.8.0-test" in panel, panel
+            page.keyboard.press("Escape")
+            page.wait_for_selector("[data-testid=service-status-panel]", state="detached")
+            page.click("[data-testid=account-menu-button]")
+            page.wait_for_selector("[data-testid=sign-out-button]")
+            assert page.locator("text=Service status").count() == 0
+            page.keyboard.press("Escape")
+            print("  ✓ Service health dot is green; its popover lists components and versions")
 
             # 4. Open workspace for online worker
             print("  4. Opening workspace for online worker...")
@@ -648,15 +681,29 @@ def main():
                 pg.wait_for_selector(".xterm")
                 if width >= 1440:
                     pg.wait_for_selector("[data-testid=workspace-rail]")
+                    assert pg.is_visible("[data-testid=breadcrumb-fleet]")
+                    assert not pg.is_visible("[data-testid=combined-status-button]")
                 else:
                     assert not pg.is_visible("[data-testid=workspace-rail]")
                     assert not pg.is_visible("[data-testid=rail-toggle]")
+                    # One dot below 1024 px, with the fleet numbers and the
+                    # service in its popover (§11.1). Step 9 revoked the offline
+                    # worker, so it is green; lib/status.test.ts covers amber.
+                    assert not pg.is_visible("[data-testid=service-health-button]")
+                    pg.wait_for_selector("[data-testid=combined-status-button][data-health=ok]")
+                    pg.click("[data-testid=combined-status-button]")
+                    pg.wait_for_selector("[data-testid=service-status-panel]")
+                    nums = pg.inner_text("[data-testid=fleet-numbers]")
+                    assert "1/1 online" in nums and "offline" not in nums, nums
+                    overflow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+                    assert overflow <= 0, f"390px status popover: {overflow}px of horizontal scroll"
+                    pg.keyboard.press("Escape")
                 for tab in ("terminal", "sessions", "details"):
                     pg.click(f"[data-testid=tab-{tab}]")
                     overflow = pg.evaluate("document.documentElement.scrollWidth - window.innerWidth")
                     assert overflow <= 0, f"{width}px {tab}: {overflow}px of horizontal scroll"
                 ctx.close()
-            print("  ✓ Rail open by default at 1440px; no horizontal scroll at 390px")
+            print("  ✓ Rail open by default at 1440px; no horizontal scroll at 390px; one status dot at 390px")
 
             browser.close()
 

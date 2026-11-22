@@ -99,7 +99,7 @@ class Mock(http.server.BaseHTTPRequestHandler):
                 return self.send_json(200, {"workers": list(state["workers"].values())})
             if path == "/api/v1/system/status":
                 return self.send_json(
-                    200, {"control_plane": {"status": "ok"}, "database": {"status": "ok"}}
+                    200, {"control_plane": {"status": "ok"}, "database": {"status": "ok"}, "context_engine": {"status": "ok"}, "workers": {"total": 0, "online": 0}}
                 )
             if path.startswith("/api/v1/workers/") and len(parts) >= 5:
                 w = state["workers"].get(parts[4])
