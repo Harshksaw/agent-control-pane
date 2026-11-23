@@ -13,7 +13,7 @@ import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
 import { SystemStatusPanel } from "../system-status";
-import { OnboardingTour, OnboardingWelcomeToast } from "./onboarding-tour";
+import { OnboardingTour } from "./onboarding-tour";
 import { RunControlLockup } from "./run-control-icon";
 import { ApprovalsInbox } from "./runs/approvals-inbox";
 import { RunsNavLink } from "./runs/runs-nav-link";
@@ -438,9 +438,6 @@ function Shell({
         onClose={() => setShowTour(false)}
         isWorkspace={Boolean(currentWorkerId)}
       />
-      {!currentWorkerId && layout === "page" && (
-        <OnboardingWelcomeToast onStartTour={() => setShowTour(true)} />
-      )}
     </div>
   );
 }

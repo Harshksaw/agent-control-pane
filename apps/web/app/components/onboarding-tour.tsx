@@ -10,9 +10,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { createPortal } from "react-dom";
-import { Button, Compass } from "@ro/ui";
-
-import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
+import { Button } from "@ro/ui";
 
 export interface TourStep {
   id: string;
@@ -383,100 +381,4 @@ export function OnboardingTour({ isOpen, onClose, isWorkspace = false }: Onboard
   );
 
   return createPortal(modalContent, document.body);
-}
-
-interface OnboardingWelcomeToastProps {
-  onStartTour: () => void;
-}
-
-export function OnboardingWelcomeToast({ onStartTour }: OnboardingWelcomeToastProps) {
-  const [dismissed, setDismissed] = usePersistedToggle("ro_onboarding_dismissed", () => false);
-  const [delayedVisible, setDelayedVisible] = useState(false);
-
-  useEffect(() => {
-    if (dismissed === false) {
-      const timer = setTimeout(() => {
-        setDelayedVisible(true);
-      }, 1200);
-      return () => clearTimeout(timer);
-    }
-  }, [dismissed]);
-
-  const handleDismiss = () => {
-    setDelayedVisible(false);
-    setDismissed(true);
-  };
-
-  const handleStart = () => {
-    setDelayedVisible(false);
-    setDismissed(true);
-    onStartTour();
-  };
-
-  if (dismissed !== false || !delayedVisible) return null;
-
-  return (
-    <aside
-      aria-label="Welcome walkthrough"
-      data-testid="onboarding-welcome-toast"
-      className="fixed bottom-4 right-4 z-40 max-w-sm rounded-2xl border border-blue-200/80 bg-white p-4 shadow-xl shadow-blue-500/5 dark:border-blue-900/50 dark:bg-zinc-900 dark:shadow-none animate-in slide-in-from-bottom-5 duration-300"
-    >
-      <div className="flex items-start gap-3">
-        <div className="rounded-xl bg-blue-50 p-2 text-blue-600 dark:bg-blue-950/60 dark:text-blue-400 shrink-0">
-          <Compass className="h-5 w-5" />
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center justify-between gap-1">
-            <h4 className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-              New to Control Plane?
-            </h4>
-            <button
-              type="button"
-              onClick={handleDismiss}
-              data-testid="dismiss-tour-toast-button"
-              aria-label="Dismiss guide notification"
-              className="rounded p-0.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
-            >
-              <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  strokeWidth={2}
-                  d="M6 18L18 6M6 6l12 12"
-                />
-              </svg>
-            </button>
-          </div>
-
-          <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Take a 60-second interactive tour to explore machine telemetry, multi-agent workspaces,
-            and quota protection.
-          </p>
-
-          <div className="mt-3 flex items-center gap-2">
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              data-testid="start-tour-toast-button"
-              onClick={handleStart}
-              className="h-7 px-2.5 text-xs font-medium bg-blue-600 hover:bg-blue-700 text-white dark:bg-blue-600 dark:hover:bg-blue-500"
-            >
-              Take quick tour
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={handleDismiss}
-              className="h-7 px-2 text-xs text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
-            >
-              Later
-            </Button>
-          </div>
-        </div>
-      </div>
-    </aside>
-  );
 }
