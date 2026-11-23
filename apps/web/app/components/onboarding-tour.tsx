@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { createPortal } from "react-dom";
 import { Button, Compass } from "@ro/ui";
 
@@ -284,17 +292,30 @@ export function OnboardingTour({ isOpen, onClose, isWorkspace = false }: Onboard
             className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 transition-colors"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M6 18L18 6M6 6l12 12"
+              />
             </svg>
           </button>
         </div>
 
         {/* Content */}
-        <h3 id={titleId} data-testid="tour-step-title" className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+        <h3
+          id={titleId}
+          data-testid="tour-step-title"
+          className="text-base font-semibold tracking-tight text-zinc-900 dark:text-zinc-100"
+        >
           {currentStep.title}
         </h3>
 
-        <p id={descId} data-testid="tour-step-content" className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+        <p
+          id={descId}
+          data-testid="tour-step-content"
+          className="mt-2 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400"
+        >
           {currentStep.description}
         </p>
 
@@ -418,13 +439,19 @@ export function OnboardingWelcomeToast({ onStartTour }: OnboardingWelcomeToastPr
               className="rounded p-0.5 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
             >
               <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeWidth={2}
+                  d="M6 18L18 6M6 6l12 12"
+                />
               </svg>
             </button>
           </div>
 
           <p className="mt-1 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-            Take a 60-second interactive tour to explore machine telemetry, multi-agent workspaces, and quota protection.
+            Take a 60-second interactive tour to explore machine telemetry, multi-agent workspaces,
+            and quota protection.
           </p>
 
           <div className="mt-3 flex items-center gap-2">
