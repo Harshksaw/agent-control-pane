@@ -438,7 +438,9 @@ function Shell({
         onClose={() => setShowTour(false)}
         isWorkspace={Boolean(currentWorkerId)}
       />
-      {layout !== "focus" && <OnboardingWelcomeToast onStartTour={() => setShowTour(true)} />}
+      {!currentWorkerId && layout === "page" && (
+        <OnboardingWelcomeToast onStartTour={() => setShowTour(true)} />
+      )}
     </div>
   );
 }
