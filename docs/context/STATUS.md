@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-22, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
+Last updated: 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -44,6 +44,7 @@ goes in the log, reasons in `DECISIONS.md`.
   `lib/time.ts`; `6414ec2`).
 - **Merged 22 Nov (owner):** #206 (landing page, in-app install guide, README; `69648b0`).
 - **Merged 22 Nov:** #209 (worker card telemetry: prompt cache hit rate, inline quota countdowns, supervised and update ready badges; `2998942`).
+- **Merged 22 Nov:** #210 (onboarding tour: navbar guide button with compass icon, interactive on-screen tour with dynamic fleet/workspace steps; `5314860`).
 - **Open, waiting for review:** #207 (automatic releases, D-085; five green, up to date), #208 (U12 top bar: fleet numbers, service health dot, D-086).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
