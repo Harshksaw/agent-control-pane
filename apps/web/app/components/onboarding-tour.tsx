@@ -33,7 +33,7 @@ export const FLEET_STEPS: TourStep[] = [
   },
   {
     id: "add-worker",
-    targetSelector: "[data-testid=header-add-worker-button]",
+    targetSelector: "[data-testid=header-add-worker-button], [data-testid=sidebar-add-worker]",
     badge: "INFRASTRUCTURE",
     title: "Connect Remote Machines",
     description:
@@ -141,7 +141,11 @@ export function OnboardingTour({ isOpen, onClose, isWorkspace = false }: Onboard
   // Track target element bounding rect
   const updateRect = useCallback(() => {
     if (!isOpen || !currentStep) return;
-    const el = document.querySelector(currentStep.targetSelector);
+    // The first match on screen: a target can be hidden at this width (the
+    // top bar's Add Worker below 1024 px) while another matches.
+    const el = Array.from(document.querySelectorAll(currentStep.targetSelector)).find(
+      (e) => e.getClientRects().length > 0,
+    );
     if (el) {
       const rect = el.getBoundingClientRect();
       setTargetRect(rect);
