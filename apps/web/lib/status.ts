@@ -17,30 +17,58 @@ export interface StatusRow {
   tone: StatusTone;
 }
 
-/** Maps the latest status poll to display rows. Pure, so it is unit tested. */
+/** Whether a status answer has every component the dashboard reads (the contract's required fields). */
+export function isSystemStatus(value: unknown): value is SystemStatus {
+  if (typeof value !== "object" || value === null) return false;
+  const v = value as Record<string, unknown>;
+  const component = (c: unknown) =>
+    typeof c === "object" && c !== null && typeof (c as { status?: unknown }).status === "string";
+  const workers = v.workers as { total?: unknown; online?: unknown } | undefined;
+  return (
+    component(v.control_plane) &&
+    component(v.database) &&
+    component(v.context_engine) &&
+    typeof workers === "object" &&
+    workers !== null &&
+    typeof workers.total === "number" &&
+    typeof workers.online === "number"
+  );
+}
+
+const COMPONENTS = ["Control Plane", "Database", "Context Engine", "Workers"] as const;
+
+/** "connected", with the component's version when it reports one. */
+function componentValue(c: { status: string; version?: string | undefined }): string {
+  const word = c.status === "ok" ? "connected" : "unavailable";
+  return c.version ? `${word} · ${c.version}` : word;
+}
+
+/** Maps the latest status poll to display rows, components and versions (§11.1). Pure, so it is unit tested. */
 export function toRows(result: StatusResult): StatusRow[] {
   if (result.kind === "loading") {
-    return ["Control Plane", "Context Engine", "Workers"].map((label) => ({
-      label,
-      value: "…",
-      tone: "unknown",
-    }));
+    return COMPONENTS.map((label) => ({ label, value: "…", tone: "unknown" }));
   }
   if (result.kind === "unreachable") {
-    return [
-      { label: "Control Plane", value: "offline", tone: "down" },
-      { label: "Context Engine", value: "unknown", tone: "unknown" },
-      { label: "Workers", value: "unknown", tone: "unknown" },
-    ];
+    return COMPONENTS.map((label) =>
+      label === "Control Plane"
+        ? { label, value: "unreachable", tone: "down" }
+        : { label, value: "unknown", tone: "unknown" },
+    );
   }
   const { status } = result;
   const online = status.workers.online;
+  const tone = (c: { status: string }): StatusTone => (c.status === "ok" ? "ok" : "down");
   return [
-    { label: "Control Plane", value: "connected", tone: "ok" },
+    {
+      label: "Control Plane",
+      value: componentValue(status.control_plane),
+      tone: tone(status.control_plane),
+    },
+    { label: "Database", value: componentValue(status.database), tone: tone(status.database) },
     {
       label: "Context Engine",
-      value: status.context_engine.status === "ok" ? "connected" : "offline",
-      tone: status.context_engine.status === "ok" ? "ok" : "down",
+      value: componentValue(status.context_engine),
+      tone: tone(status.context_engine),
     },
     {
       label: "Workers",
@@ -201,4 +229,47 @@ export function activity(
 ): "working" | "idle" | "stopped" {
   if (state === "STATE_EXITED") return "stopped";
   return now - lastOutputUnixMs < ACTIVITY_TIMEOUT_MS ? "working" : "idle";
+}
+
+export interface FleetCounts {
+  total: number;
+  online: number;
+  offline: number;
+  running: number;
+}
+
+/** The top bar's fleet numbers (§11.1); "running" is the cards' rule (isAgentRunning). */
+export function fleetCounts(
+  workers: readonly Worker[],
+  sessionsByWorker: Readonly<Record<string, readonly TerminalSession[]>>,
+): FleetCounts {
+  const online = workers.filter((w) => w.status === "online").length;
+  const running = workers.filter((w) => isAgentRunning(w, sessionsByWorker[w.id] ?? [])).length;
+  return { total: workers.length, online, offline: workers.length - online, running };
+}
+
+/**
+ * The service health dot (§11.1): ok when every component is ok; degraded
+ * when only the context engine is unavailable; down when the database is,
+ * or the control plane cannot be reached; unknown before the first answer.
+ */
+export type ServiceHealth = "ok" | "degraded" | "down" | "unknown";
+
+export function serviceHealth(result: StatusResult): ServiceHealth {
+  if (result.kind === "loading") return "unknown";
+  if (result.kind === "unreachable") return "down";
+  const { status } = result;
+  if (status.control_plane.status !== "ok" || status.database.status !== "ok") return "down";
+  if (status.context_engine.status !== "ok") return "degraded";
+  return "ok";
+}
+
+/**
+ * The narrow screen's one dot (§11.1): the worse of the fleet (an offline
+ * worker is degraded) and the service.
+ */
+export function combinedHealth(counts: FleetCounts, service: ServiceHealth): ServiceHealth {
+  const rank: Record<ServiceHealth, number> = { ok: 0, unknown: 1, degraded: 2, down: 3 };
+  const fleet: ServiceHealth = counts.offline > 0 ? "degraded" : "ok";
+  return rank[fleet] >= rank[service] ? fleet : service;
 }
