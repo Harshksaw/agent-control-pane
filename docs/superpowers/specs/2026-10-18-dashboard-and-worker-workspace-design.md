@@ -1,6 +1,6 @@
 # Dashboard and Worker Workspace — Design
 
-Status (updated 16 Nov): Phase 1 (U1–U7), U14, U18, rename and icons (§12),
+Status (updated 27 Nov): U12 (#208) and U13 (#213) are built too. Updated 16 Nov: Phase 1 (U1–U7), U14, U18, rename and icons (§12),
 and tags and notes (§13, N1–N3; its two Activity lines wait for a worker
 timeline API) are built; U11–U13, U15–U17 are not. Originally: **proposed** (18 Oct 2026), at the owner's request ("revamp the
 dashboard, give each worker a workspace, better visibility"). Phase 1 needs
@@ -537,8 +537,15 @@ Rules:
       account button's always-green dot. The menu button waits for U13's
       sidebar (nothing to open yet); Add worker stays in the top bar until
       then. The fleet's cost line stays on the fleet page.
-- [ ] U13 Sidebar (§11.1): Add worker, workers list with `⋯` menus,
+- [x] U13 Sidebar (§11.1): Add worker, workers list with `⋯` menus,
       collapse and `⌘B`, drawer below 1024 px, full-width page area.
+      As built (#213): rows show the status dot, icon, name and a pulsing
+      dot while an agent runs (the cards' rule); the ⋯ menu has Open
+      terminal, Details, Copy ID, Rename and Revoke (`RevokeWorkerDialog`,
+      shared with the Details tab). The top bar's Add Worker stays from
+      1024 px (the tour and two suites use it) and goes below, where the
+      drawer has one. The tour points at whichever Add Worker is on
+      screen.
 - [x] U14 Workspace space (§11.2): one-row header, full-height terminal,
       collapsible rail and sections, focus mode. The focus button sits in
       the header beside the rail toggle, not in the terminal's footer: the

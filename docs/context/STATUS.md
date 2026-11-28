@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
+Last updated: 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,8 +9,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `6414ec2`
-  (deployed 21 Nov 11:27Z by `ro-build`; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `06b9a7f`
+  (deployed 28 Nov 02:23Z by `ro-build`; #213 deploys next; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0; v0.8.0 ready to tag.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
@@ -45,7 +45,8 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 22 Nov (owner):** #206 (landing page, in-app install guide, README; `69648b0`).
 - **Merged 22 Nov:** #209 (worker card telemetry: prompt cache hit rate, inline quota countdowns, supervised and update ready badges; `2998942`).
 - **Merged 22 Nov:** #210 (onboarding tour: navbar guide button with compass icon, interactive on-screen tour with dynamic fleet/workspace steps; `5314860`).
-- **Open, waiting for review:** #207 (automatic releases, D-085; five green, up to date), #208 (U12 top bar: fleet numbers, service health dot, D-086).
+- **Merged 27–28 Nov (owner's word):** #212 (the context slot test flake: the fake acks an index past anything sent; `4fe2ec5`), #208 (U12 top bar: fleet numbers, service health dot, D-086; conflict with #210's Tour button resolved, both kept; `94f778f`), #207 (automatic releases, D-085; `06b9a7f`), #213 (U13 sidebar: workers with ⋯ menus, collapse and ⌘B, drawer below 1024 px, shared `RevokeWorkerDialog`; `2bcc950`).
+- **Open:** none. Local and remote branches are `main` only; old worktrees removed.
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -86,9 +87,11 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Next steps, in order
 
-0. **#207, automatic releases (D-085):** after merge the owner re-runs the
-   CI installer and adds the deploy key it prints on GitHub (write
-   access); from then on worker changes release themselves.
+0. **Owner, #207 merged (D-085):** re-run
+   `sudo RO_HOST=cockpit.harshsaw.ca bash infra/ci/install.sh` and add the
+   deploy key it prints on GitHub (Settings → Deploy keys, write access).
+   Until then automatic tagging stays off; from then on worker changes
+   release themselves.
 1. **Owner: tag v0.8.0** on `main` (#200 is in; 35+ commits since v0.7.0, including the
    run's sign-in, remove worker, workspace memory). The tag push is refused
    to Claude Code here.
@@ -110,7 +113,7 @@ goes in the log, reasons in `DECISIONS.md`.
    needs the owner's time.
 6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
    (#203) and U15 (#204) merged; the terminal footer's time (#205) merged;
-   U12 (top bar) in #208; next U13 (sidebar), U11b
+   U12 (top bar, #208) and U13 (sidebar, #213) merged; next U11b
    (remaining splits), U16, U17.
 7. Email verification and password reset.
 8. **Worker problem reports** (proposed 22 Nov, D-087): workers tell the
@@ -166,11 +169,10 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Cleanup backlog (code; small, for the next code PR in each area)
 
-- Go test flake: `TestAMalformedReplyFailsTheUpload/an_acknowledgement_of_chunks_not_sent`
-  (`api/context_slot_test.go`). The fake worker acks chunk 1 right after
-  ready; if chunk 0 was already sent, that ack is valid, the upload stalls
-  and answers 504 instead of 502 (failed #197's Go check, 13 Nov). Make the
-  fake ack an index past anything sent, or wait for chunk 0 first.
+- Browser suites bind fixed ports, so a local run on the VPS while ro-ci's
+  TypeScript check runs fails one side with `EADDRINUSE` (failed #207 and
+  #208 on 22 Nov). Pick free ports in each suite, or don't run them here
+  while `ro-ci-check typescript` is running.
 
 - Go: 12 doc-only stub packages nothing imports (`controlplane/approvals`,
   `leases`, `objectives`, `checkpoints`, `realtime`, `scheduler`,
