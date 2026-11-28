@@ -60,11 +60,19 @@ if name == "docker":
 if name == "runuser":
     user, rest = args[1], args[args.index("--") + 1:]
     if rest[:2] == ["test", "-r"]:
-        readers = {"github-token": ("ro-ci", "ro-release"), "signing.key": ("ro-release",)}
+        readers = {"github-token": ("ro-ci", "ro-release"), "signing.key": ("ro-release",),
+                   "deploy-key": ("ro-release",)}
         allowed = readers[Path(rest[2]).name]
         sys.exit(0 if user in allowed or (user == "ro-ci-run" and os.environ.get("TEST_RUN_READS")) else 1)
     if rest[0] == "sudo":
         sys.exit(2)
+if name == "ssh-keygen" and "-y" in args:
+    print("ssh-ed25519 DEPLOYPUB again")
+    sys.exit(0)
+if name == "ssh-keygen":
+    key = Path(args[args.index("-f") + 1])
+    key.write_text("DEPLOYKEY\n")
+    Path(str(key) + ".pub").write_text("ssh-ed25519 DEPLOYPUB " + args[args.index("-C") + 1] + "\n")
 if name == "go":
     out = Path(args[args.index("-o") + 1])
     if out.name == "ro-release-sign":
@@ -100,7 +108,7 @@ class InstallTests(unittest.TestCase):
         stub.chmod(0o755)
         for command in (
             "id", "getent", "groupadd", "useradd", "usermod", "passwd", "curl", "install",
-            "chown", "docker", "visudo", "systemctl", "runuser", "chmod",
+            "chown", "docker", "visudo", "systemctl", "runuser", "chmod", "ssh-keygen",
         ):
             (self.bin / command).symlink_to(stub)
         self.calls = self.root / "calls.jsonl"
@@ -113,6 +121,8 @@ class InstallTests(unittest.TestCase):
         body = tarball({"task": b"#!/bin/sh\necho task\n", "LICENSE": b"MIT"})
         (self.files / self.task_tgz).write_bytes(body)
         digest = hashlib.sha256(body).hexdigest()
+        host_keys = ["ssh-ed25519 GITHUBHOST", "ecdsa-sha2-nistp256 GH2"]
+        (self.files / "meta").write_text(json.dumps({"ssh_keys": host_keys}))
         (self.files / "task_checksums.txt").write_text(f"{'0' * 64}  other.tar.gz\n{digest}  {self.task_tgz}\n")
 
         self.opt = self.root / "opt"
@@ -202,6 +212,14 @@ class InstallTests(unittest.TestCase):
         self.assertIn(["chown", "root:ro-release", str(etc / "signing.key")], calls)
         self.assertIn(["chmod", "0640", str(etc / "signing.key")], calls)
         self.assertIn("PUBKEY", result.stdout)
+        # Automatic releases (D-085): the deploy key, and GitHub's host keys.
+        self.assertEqual((etc / "deploy-key").read_text(), "DEPLOYKEY\n")
+        self.assertIn(["chown", "root:ro-release", str(etc / "deploy-key")], calls)
+        self.assertIn(["chmod", "0640", str(etc / "deploy-key")], calls)
+        self.assertIn("ssh-ed25519 DEPLOYPUB ro-release@ci.review.invalid", result.stdout)
+        self.assertIn("Allow write access", result.stdout)
+        self.assertEqual((etc / "github_known_hosts").read_text(),
+                         "github.com ssh-ed25519 GITHUBHOST\ngithub.com ecdsa-sha2-nistp256 GH2\n")
         self.assertEqual((etc / "release.env").read_text(), "RO_RELEASE_DOWNLOAD_URL=https://ci.review.invalid/downloads\n")
         self.assertEqual((self.root / "etc/remote-orchestrator/deploy.env").read_text(),
                          "RO_HOST=ci.review.invalid\nRO_DEPLOY_MAIN=on\n")
@@ -218,7 +236,27 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.root / "etc/ro-ci/github-token").read_text(), "ghp_test\n")
         self.assertEqual((self.root / "etc/ro-release/signing.key").read_text(), "PRIVKEY\n")
-        self.assertFalse(any(c[0] == "curl" for c in self.commands()), "the toolchain was downloaded again")
+        calls = self.commands()
+        downloads = [c for c in calls if c[0] == "curl" and c[-1] != "https://api.github.com/meta"]
+        self.assertFalse(downloads, "the toolchain was downloaded again")
+        self.assertFalse(any(c[0] == "ssh-keygen" for c in calls), "a new deploy key was made")
+        self.assertEqual((self.root / "etc/ro-release/deploy-key").read_text(), "DEPLOYKEY\n")
+
+    def test_a_lost_public_key_is_made_again_from_the_private_one(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.root / "etc/ro-release/deploy-key.pub").unlink()
+        result = self.run_install(stdin="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "etc/ro-release/deploy-key").read_text(), "DEPLOYKEY\n")
+        self.assertIn("DEPLOYPUB again", (self.root / "etc/ro-release/deploy-key.pub").read_text())
+
+    def test_github_out_of_reach_keeps_the_host_keys_and_installs(self):
+        self.assertEqual(self.run_install().returncode, 0)
+        (self.files / "meta").unlink()
+        result = self.run_install(stdin="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("could not read GitHub's ssh host keys", result.stderr)
+        self.assertIn("GITHUBHOST", (self.root / "etc/ro-release/github_known_hosts").read_text())
 
     def test_the_mirror_is_trusted_once_and_other_git_settings_are_kept(self):
         gitconfig = self.root / "var/ro-ci-run/.gitconfig"
@@ -236,6 +274,8 @@ class InstallTests(unittest.TestCase):
         self.assertFalse((self.root / "etc/ro-ci/github-token").exists())
 
     def test_a_bad_checksum_installs_nothing(self):
+        host_keys = ["ssh-ed25519 GITHUBHOST", "ecdsa-sha2-nistp256 GH2"]
+        (self.files / "meta").write_text(json.dumps({"ssh_keys": host_keys}))
         (self.files / "task_checksums.txt").write_text(f"{'f' * 64}  {self.task_tgz}\n")
         result = self.run_install()
         self.assertNotEqual(result.returncode, 0)

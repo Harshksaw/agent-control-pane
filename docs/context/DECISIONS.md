@@ -2328,6 +2328,37 @@ minisign or cosign on the user's machine. It does not protect the default
 `curl … | sh` from a compromised download folder, which serves the script
 too; the docs say so.
 
+## D-085 · 2026-11-21 · Releases cut themselves when worker code changes (amends D-036)
+
+Asked for by the owner on 21 Nov: "publishing a tag should be auto on
+commit". Until now a person pushed every `v*` tag, so worker changes sat
+unreleased (101 commits after v0.7.0).
+
+- **`ro-release` tags the head of `main`** with the next patch version when
+  all five checks are green on it and it changed something a worker
+  downloads since the newest final release on `main`: `go/` less the
+  control plane, CI, `ro-release-sign`, tests and `testdata`; `protocol/`;
+  `scripts/install.sh`; `scripts/release/`. The tag then goes through the
+  release path unchanged (build, smoke test, sign, publish, deploy).
+- **Only patch versions,** after the highest version on `main`, counting
+  changes from the newest release that went out. Minor and major stay a
+  person's call, by hand on the head of `main`, as do the first release on
+  a host and the one after a pre-release.
+- **It pushes with a deploy key** (`/etc/ro-release/deploy-key`, made by
+  the installer, added on GitHub with write access by the owner), not with
+  the CI token. A deploy key is scoped to this repository and is held back
+  by `main`'s branch protection, where a token of the owner's would bypass
+  it. Only `ro-release`, which already holds the signing key, can read it;
+  `ro-ci` and `ro-ci-run` cannot. GitHub's host keys are pinned from its
+  HTTPS API.
+- **Never forced:** it does not move or delete a tag, and does nothing
+  while any tag is unreleased.
+
+**Why:** the owner wants releases without a manual step; a tag push from
+Claude Code is refused here, so a person was the bottleneck.
+**Rules out:** releasing every green commit (a dashboard or docs change
+would make workers update for nothing); giving the CI token write access.
+
 ## D-086 · 2026-11-22 · The shell polls each online worker's sessions (U12)
 
 The owner chose this on 22 Nov, before U12 (top bar, spec
@@ -2346,3 +2377,27 @@ and only the fleet page asked for them.
 **Rules out:** a top bar with online/offline only; a second sessions poll
 in the top bar. **Cost:** pages other than the fleet (workspace, runs) now
 also make one sessions call per online worker every 5 s.
+
+## D-088 · 2026-11-24 · A VS Code extension is the second client
+
+The owner chose this on 24 Nov, with its four features: live agent status,
+approvals with notifications, starting and handing off work, and fan-out
+of one task to several agents. Spec
+`docs/superpowers/specs/2026-11-24-vscode-extension-design.md`; its §10
+questions are still open.
+
+- `apps/vscode`, TypeScript, on the public API through `@ro/api-client`
+  with the Bearer login token, kept in VS Code's `SecretStorage`.
+- `extensionKind: ["ui"]`: it runs on the person's machine, also under
+  Remote-SSH, so the token stays there.
+- Terminals are VS Code terminals over the existing stream; the frame
+  module moves into `@ro/protocol` and is shared with the dashboard.
+- Phases E1 to E4 change no server code; browser sign-in (E5) needs new
+  routes; fan-out (E6) keeps its group in the extension until an
+  Objective design is approved.
+
+**Why:** people who run coding agents work in their editor; the dashboard
+needs a browser tab kept open to see status or answer an approval.
+**Rules out (for now):** a browser extension, a PWA, JetBrains; a webview
+copy of the dashboard; a push endpoint for fleet changes (polling, as the
+dashboard does, D-086).

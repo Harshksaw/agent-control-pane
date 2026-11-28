@@ -1,14 +1,14 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useCallback, useMemo, useState } from "react";
-import type { TerminalSession, Worker, WorkerUpdate } from "@ro/api-client";
+import { useMemo, useState } from "react";
+import type { Worker, WorkerUpdate } from "@ro/api-client";
 import { Button } from "@ro/ui";
 
 import { api } from "@/lib/api";
-import { useVisibleInterval } from "@/lib/hooks/use-visible-interval";
-import { WORKERS_POLL_MS, useWorkers } from "@/lib/hooks/use-workers";
-import { isAgentRunning, liveSessionOf } from "@/lib/status";
+import { FLEET_FILTERS, filterFromQuery, fleetHref, matchesFilter } from "@/lib/fleet-filter";
+import { useWorkers } from "@/lib/hooks/use-workers";
+import { liveSessionOf } from "@/lib/status";
 import { fleetCost } from "@/lib/usage";
 import { tagCounts, tagFromQuery } from "@/lib/worker-notes";
 import { useAddWorker } from "./components/app-shell";
@@ -21,50 +21,19 @@ interface FleetDashboardProps {
   onAddWorker?: () => void;
 }
 
-type FilterOption = "all" | "online" | "offline";
-
 export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const openAddWorker = useAddWorker();
-  // The shell's poll (one listWorkers for the whole page, §11.3).
-  const { workers, loaded, failed: loadFailed, refresh, replace } = useWorkers();
-  const [sessionsByWorker, setSessionsByWorker] = useState<Record<string, TerminalSession[]>>({});
-  const [filter, setFilter] = useState<FilterOption>("all");
+  // The shell's poll (one listWorkers for the whole page, §11.3), and each
+  // online worker's sessions beside it (D-086), which the top bar counts too.
+  const { workers, loaded, failed: loadFailed, sessionsByWorker, refresh, replace } = useWorkers();
   const [copied, setCopied] = useState(false);
   const [renaming, setRenaming] = useState<Worker | null>(null);
-  // One tag at a time, kept in the URL so a filtered view can be bookmarked (§13.3).
+  // The filter and one tag at a time, kept in the URL so a filtered view can
+  // be bookmarked (§13.3) and the top bar's numbers can link to it (§11.1).
   const router = useRouter();
   const searchParams = useSearchParams();
+  const filter = filterFromQuery(searchParams.get("filter"));
   const tagFilter = tagFromQuery(searchParams.get("tag"));
-  const setTagFilter = (tag: string | null) => {
-    router.replace(tag ? `/?tag=${encodeURIComponent(tag)}` : "/", { scroll: false });
-  };
-
-  // Each online worker's sessions, for its card; asked again at once when the set changes.
-  const onlineIds = useMemo(
-    () =>
-      workers
-        .filter((w) => w.status === "online")
-        .map((w) => w.id)
-        .join(","),
-    [workers],
-  );
-  const loadSessions = useCallback(async () => {
-    if (document.visibilityState === "hidden") return;
-    const ids = onlineIds === "" ? [] : onlineIds.split(",");
-    const results = await Promise.all(
-      ids.map(async (id) => {
-        try {
-          return { id, list: await api.listWorkerSessions(id) };
-        } catch {
-          return { id, list: [] };
-        }
-      }),
-    );
-    const mapping: Record<string, TerminalSession[]> = {};
-    for (const res of results) mapping[res.id] = res.list;
-    setSessionsByWorker(mapping);
-  }, [onlineIds]);
-  useVisibleInterval(loadSessions, WORKERS_POLL_MS);
 
   // The dialog shows the server's error; the saved worker replaces ours.
   const handleRename = async (update: WorkerUpdate) => {
@@ -86,10 +55,10 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   const filteredWorkers = useMemo(() => {
     return sortedWorkers.filter(
       (w) =>
-        (filter === "all" || w.status === filter) &&
+        matchesFilter(w, sessionsByWorker[w.id] ?? [], filter) &&
         (tagFilter === null || (w.tags ?? []).includes(tagFilter)),
     );
-  }, [sortedWorkers, filter, tagFilter]);
+  }, [sortedWorkers, sessionsByWorker, filter, tagFilter]);
 
   // The tags in use, from the loaded workers; a bookmarked tag no worker has still shows, to clear.
   const tagsInUse = useMemo(() => {
@@ -100,14 +69,12 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     return counts;
   }, [workers, tagFilter]);
 
-  // Counts for summary line
-  const totalCount = workers.length;
-  const onlineCount = workers.filter((w) => w.status === "online").length;
-  // The cards' rule (§11.4.2): "running" until B1 can tell working from idle.
-  const runningCount = useMemo(
-    () => workers.filter((w) => isAgentRunning(w, sessionsByWorker[w.id] ?? [])).length,
-    [workers, sessionsByWorker],
-  );
+  const setFilter = (next: typeof filter) => {
+    router.replace(fleetHref(next, tagFilter), { scroll: false });
+  };
+  const setTagFilter = (tag: string | null) => {
+    router.replace(fleetHref(filter, tag), { scroll: false });
+  };
 
   const installOrigin =
     typeof window !== "undefined" ? window.location.origin : "https://cockpit.harshsaw.ca";
@@ -216,41 +183,16 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
 
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Summary line & filter (§4) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-xl border border-[var(--ro-border)] bg-white p-3.5 sm:px-4 sm:py-3 shadow-2xs dark:bg-[var(--ro-surface)]">
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-zinc-700 dark:text-zinc-200">
-          <span className="font-semibold text-zinc-950 dark:text-zinc-50">
-            {totalCount} {totalCount === 1 ? "worker" : "workers"}
-          </span>
-          <span className="text-zinc-300 dark:text-zinc-600">·</span>
-          <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
-            {onlineCount} online
-          </span>
-          <span className="text-zinc-300 dark:text-zinc-600">·</span>
-          <span
-            data-testid="fleet-running-count"
-            className={`inline-flex items-center gap-1.5 ${
-              runningCount > 0
-                ? "font-semibold text-blue-600 dark:text-blue-400"
-                : "text-zinc-600 dark:text-zinc-300"
-            }`}
-          >
-            {runningCount > 0 && <span className="h-2 w-2 rounded-full bg-blue-500" />}
-            {runningCount} running
-          </span>
-          {fleetCost(workers) && (
-            <>
-              <span className="text-zinc-300 dark:text-zinc-600">·</span>
-              <FleetCostLine workers={workers} />
-            </>
-          )}
+      {/* Filter and Add worker; the fleet's numbers are in the top bar (§11.1), its cost here. */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-zinc-200 pb-3 sm:pb-4 dark:border-zinc-800">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300">
+          {fleetCost(workers) && <FleetCostLine workers={workers} />}
         </div>
 
         {/* Filter controls and Add Worker action */}
-        <div className="flex items-center justify-between sm:justify-end gap-2.5 w-full sm:w-auto">
-          <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-inset)]">
-            {(["all", "online", "offline"] as const).map((opt) => (
+        <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
+          <div className="flex items-center gap-0.5 sm:gap-1 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900">
+            {FLEET_FILTERS.map((opt) => (
               <button
                 key={opt}
                 type="button"

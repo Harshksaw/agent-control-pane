@@ -49,6 +49,7 @@ import {
 } from "@/lib/workspace-layout";
 import { AppShell } from "../../components/app-shell";
 import { RenameWorkerDialog } from "../../components/rename-worker-dialog";
+import { RevokeWorkerDialog } from "../../components/revoke-worker-dialog";
 import { ActivityTab } from "../../components/workspace/activity-tab";
 import {
   AgentTabsStoreProvider,
@@ -118,7 +119,6 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
 
   // Revoke dialog state
   const [showRevokeDialog, setShowRevokeDialog] = useState(false);
-  const [revoking, setRevoking] = useState(false);
   // Remove dialog state (D-060): the refusal, when the server gave one.
   const [showRemoveDialog, setShowRemoveDialog] = useState(false);
   const [removing, setRemoving] = useState(false);
@@ -354,17 +354,11 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     setFrames((prev) => ({ ...prev, [sessionId]: status }));
   }, []);
 
+  // Revoke's dialog says when it fails; on success the worker is gone, so the fleet.
   const handleRevoke = async () => {
     if (!worker) return;
-    setRevoking(true);
-    try {
-      await api.revokeWorker(worker.id);
-      router.push("/");
-    } catch (err) {
-      console.error("Failed to revoke worker", err);
-      setRevoking(false);
-      setShowRevokeDialog(false);
-    }
+    await api.revokeWorker(worker.id);
+    router.push("/");
   };
 
   // Remove (D-060): 204, or 404 when it is already gone, ends on the fleet.
@@ -738,7 +732,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
         )}
       </div>
 
-      {/* Revoke Confirmation Dialog (§5.2, U5) */}
+      {/* Rename and icon (§12.3) */}
       <RenameWorkerDialog
         worker={worker}
         open={showRenameDialog}
@@ -746,37 +740,12 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
         onSave={handleRename}
       />
 
-      <Dialog open={showRevokeDialog} onOpenChange={setShowRevokeDialog}>
-        <DialogContent data-testid="revoke-confirm-dialog">
-          <DialogHeader>
-            <DialogTitle>Revoke this worker?</DialogTitle>
-            <DialogDescription>
-              The worker&apos;s credential will be revoked and its connection closed. The machine
-              must be joined again with a new code to reconnect.
-            </DialogDescription>
-          </DialogHeader>
-
-          <DialogFooter className="mt-4 gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setShowRevokeDialog(false)}
-              disabled={revoking}
-            >
-              Cancel
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              data-testid="confirm-revoke-button"
-              onClick={handleRevoke}
-              disabled={revoking}
-            >
-              {revoking ? "Revoking…" : "Revoke worker"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Revoke Confirmation Dialog (§5.2, U5) */}
+      <RevokeWorkerDialog
+        open={showRevokeDialog}
+        onOpenChange={setShowRevokeDialog}
+        onConfirm={handleRevoke}
+      />
 
       {/* Remove Confirmation Dialog (D-060) */}
       <Dialog

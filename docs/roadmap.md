@@ -52,14 +52,14 @@ flowchart LR
 
     subgraph NOW["Waiting on the owner"]
         direction TB
-        prs["#105–#205 merged (21 Nov);<br/>no PR open"]
+        prs["#105–#213 merged (28 Nov);<br/>no PR open"]
         ci["Tag v0.8.0 (#200 in; the run's sign-in);<br/>turn supervised runs on (D-062)?<br/>update workers; production's own<br/>Postgres (F-20); CI token"]
         prs --> ci
     end
 
     subgraph NEXT["Next"]
         direction TB
-        ui["Dashboard 1.5: U12 (top bar),<br/>U13 (sidebar), U11b, U16, U17"]
+        ui["Dashboard 1.5: U11b, U16, U17<br/>(U12 #208, U13 #213 done)"]
         hard_next["Production Postgres in own<br/>container (infra/deploy/containers.md)"]
         em["Email verification,<br/>password reset"]
         ui --> em
@@ -317,9 +317,9 @@ Next, in order (details in `docs/context/STATUS.md`):
 | 7a | Tag v0.8.0, then decide whether `RO_MANAGED_RUNS` turns on by default (D-062) | Owner |
 | 8 | ✅ Run UI: start a run, approvals, diff, timeline, budget, five-second completion review (plan B2–B4; PRs #191–#195, #198) | Claude Code (D-081) |
 | 8a | ✅ Host hardening: first-install signature check (D-084, PR #200); ro-build builds production (D-083, PR #201, H11 done 21 Nov) | Claude Code, Owner |
-| 9 | ✅ Tags and notes UI (dashboard spec §13 task N3; PR #202); dashboard Phase 1.5 progress (U14 ✅ #97, U18 ✅ #104, U11a ✅ #203, U15 ✅ #204, terminal footer ✅ #205; U12, U13, U11b, U16, U17 left) | Claude Code |
+| 9 | ✅ Tags and notes UI (dashboard spec §13 task N3; PR #202); dashboard Phase 1.5 progress (U14 ✅ #97, U18 ✅ #104, U11a ✅ #203, U15 ✅ #204, terminal footer ✅ #205, U12 ✅ #208, U13 ✅ #213; U11b, U16, U17 left) | Claude Code |
 | 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
-| 11 | Next: Dashboard Phase 1.5: U12 (top bar), U13 (sidebar), U11b, U16, U17 | Claude Code |
+| 11 | Next: Dashboard Phase 1.5: U11b, U16, U17 | Claude Code |
 | 12 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
 Against the four fears in `docs/product.md`:
