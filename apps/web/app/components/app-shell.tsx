@@ -2,21 +2,23 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Compass } from "@ro/ui";
 
 import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { useServiceStatus } from "@/lib/hooks/use-service-status";
 import { WorkersProvider, useWorkers } from "@/lib/hooks/use-workers";
+import { fleetCounts } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
-import { SystemStatusPanel } from "../system-status";
 import { OnboardingTour } from "./onboarding-tour";
 import { RunControlLockup } from "./run-control-icon";
 import { ApprovalsInbox } from "./runs/approvals-inbox";
 import { RunsNavLink } from "./runs/runs-nav-link";
+import { CombinedStatusButton, FleetNumbers, ServiceHealthButton } from "./top-bar-status";
 import { WorkerAvatar } from "./worker-avatar";
 
 const AddWorkerContext = createContext<() => void>(() => {});
@@ -52,11 +54,13 @@ function Shell({
   layout = "page",
 }: AppShellProps) {
   const router = useRouter();
-  const { workers, refresh: loadWorkers } = useWorkers();
+  const { workers, loaded, sessionsByWorker, refresh: loadWorkers } = useWorkers();
+  // The fleet numbers and the service health (§11.1): status in the top bar.
+  const counts = useMemo(() => fleetCounts(workers, sessionsByWorker), [workers, sessionsByWorker]);
+  const serviceStatus = useServiceStatus(layout !== "focus");
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
-  const [showServiceStatus, setShowServiceStatus] = useState(false);
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
@@ -130,11 +134,11 @@ function Shell({
         layout === "page" ? "min-h-screen" : "flex h-dvh flex-col"
       }`}
     >
-      {/* Top Bar (§3); focus mode hides it */}
+      {/* Top bar (§11.1), 48 px: where you are, fleet numbers, service health; focus mode hides it */}
       {layout !== "focus" && (
         <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/80 backdrop-blur-md dark:border-zinc-800 dark:bg-zinc-900/80">
           {/* Full width with a 16 px gutter, 24 px from 1024 px (§11.1) */}
-          <div className="flex h-14 w-full items-center justify-between px-4 lg:px-6">
+          <div className="flex h-12 w-full items-center justify-between gap-2 px-4 lg:px-6">
             {/* Left: Product link & Worker Switcher */}
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
               <Link
@@ -146,6 +150,20 @@ function Shell({
               </Link>
 
               <span className="text-zinc-300 dark:text-zinc-700">/</span>
+
+              {/* Where you are: Fleet, or Fleet / my-vps with the worker in the ⌘K switcher. */}
+              {currentWorker && (
+                <>
+                  <Link
+                    href="/"
+                    data-testid="breadcrumb-fleet"
+                    className="hidden sm:inline text-xs font-semibold text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100 transition-colors"
+                  >
+                    Fleet
+                  </Link>
+                  <span className="hidden sm:inline text-zinc-300 dark:text-zinc-700">/</span>
+                </>
+              )}
 
               {/* Worker Switcher Dropdown */}
               <div className="relative min-w-0" ref={switcherRef}>
@@ -200,7 +218,7 @@ function Shell({
 
                 {/* Worker Switcher Menu */}
                 {switcherOpen && (
-                  <div className="fixed inset-x-3 top-14 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                  <div className="fixed inset-x-3 top-12 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
                     <div className="mb-2">
                       <input
                         ref={searchInputRef}
@@ -286,8 +304,20 @@ function Shell({
               <ApprovalsInbox />
             </div>
 
-            {/* Right: Tour, + Add Worker & Account Menu */}
-            <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            {/* Right: fleet numbers and service health (one combined dot below 1024 px), Tour, Add Worker, account */}
+            <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+              {loaded && (
+                <span className="hidden lg:flex">
+                  <FleetNumbers counts={counts} />
+                </span>
+              )}
+              <span className="hidden lg:block">
+                <ServiceHealthButton status={serviceStatus} />
+              </span>
+              <span className="lg:hidden">
+                <CombinedStatusButton counts={counts} status={serviceStatus} />
+              </span>
+
               <Button
                 type="button"
                 variant="ghost"
@@ -325,7 +355,6 @@ function Shell({
                   aria-haspopup="true"
                   aria-expanded={accountMenuOpen}
                 >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                   <span className="max-w-[65px] xs:max-w-[105px] sm:max-w-[180px] truncate font-mono text-[11px]">
                     {account.email}
                   </span>
@@ -353,28 +382,6 @@ function Shell({
                       <p className="font-mono text-xs text-zinc-800 dark:text-zinc-200 truncate mt-0.5">
                         {account.email}
                       </p>
-                    </div>
-
-                    {/* Service Status Section (§3) */}
-                    <div className="py-2.5 border-b border-zinc-100 dark:border-zinc-800">
-                      <button
-                        type="button"
-                        onClick={() => setShowServiceStatus((prev) => !prev)}
-                        className="flex w-full items-center justify-between text-xs font-medium text-zinc-700 dark:text-zinc-300 hover:text-zinc-900 dark:hover:text-zinc-100 transition-colors"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <span>Service status</span>
-                        </span>
-                        <span className="font-mono text-[10px] text-zinc-400">
-                          {showServiceStatus ? "Hide ▲" : "Show ▼"}
-                        </span>
-                      </button>
-
-                      {showServiceStatus && (
-                        <div className="mt-2 text-xs">
-                          <SystemStatusPanel />
-                        </div>
-                      )}
                     </div>
 
                     <div className="pt-2">

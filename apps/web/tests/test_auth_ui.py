@@ -69,6 +69,8 @@ class MockControlPlaneHandler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(json.dumps({
+                "control_plane": {"status": "ok"},
+                "database": {"status": "ok"},
                 "workers": {"online": 0, "total": 0},
                 "context_engine": {"status": "ok"}
             }).encode())
