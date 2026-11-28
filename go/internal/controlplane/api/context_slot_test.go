@@ -1260,7 +1260,10 @@ func TestAMalformedReplyFailsTheUpload(t *testing.T) {
 		{"an acknowledgement of chunks not sent", func(w *slotWorker, req *workerv1.ContextRequest) {
 			if req.GetBegin() != nil {
 				w.ready(req)
-				w.ack(req, 1)
+				// The body is one chunk, so 2 is past anything ever sent.
+				// An ack of 1 raced the first chunk: once chunk 0 was
+				// out, it was valid and the upload stalled (504).
+				w.ack(req, 2)
 			}
 		}},
 		{"an acknowledgement going back", func(w *slotWorker, req *workerv1.ContextRequest) {
