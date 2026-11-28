@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Button } from "@ro/ui";
+import { Button, Compass } from "@ro/ui";
 
 import type { Account } from "@/lib/auth";
 import { logout } from "@/lib/auth";
@@ -14,6 +14,7 @@ import { fleetCounts } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
+import { OnboardingTour } from "./onboarding-tour";
 import { RunControlLockup } from "./run-control-icon";
 import { ApprovalsInbox } from "./runs/approvals-inbox";
 import { RunsNavLink } from "./runs/runs-nav-link";
@@ -61,6 +62,7 @@ function Shell({
   const [searchQuery, setSearchQuery] = useState("");
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [showAddWorker, setShowAddWorker] = useState(false);
+  const [showTour, setShowTour] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
 
   const switcherRef = useRef<HTMLDivElement>(null);
@@ -302,7 +304,7 @@ function Shell({
               <ApprovalsInbox />
             </div>
 
-            {/* Right: fleet numbers and service health (one combined dot below 1024 px), Add Worker, account */}
+            {/* Right: fleet numbers and service health (one combined dot below 1024 px), Tour, Add Worker, account */}
             <div className="flex items-center gap-2 sm:gap-3 shrink-0">
               {loaded && (
                 <span className="hidden lg:flex">
@@ -315,6 +317,19 @@ function Shell({
               <span className="lg:hidden">
                 <CombinedStatusButton counts={counts} status={serviceStatus} />
               </span>
+
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="nav-tour-button"
+                aria-label="Start interactive tour"
+                onClick={() => setShowTour(true)}
+                className="gap-1 px-2 sm:px-2.5 text-xs text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+              >
+                <Compass className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                <span className="hidden sm:inline">Tour</span>
+              </Button>
 
               <Button
                 type="button"
@@ -422,6 +437,13 @@ function Shell({
           void loadWorkers();
           onWorkerAdded?.();
         }}
+      />
+
+      {/* Interactive Onboarding Tour */}
+      <OnboardingTour
+        isOpen={showTour}
+        onClose={() => setShowTour(false)}
+        isWorkspace={Boolean(currentWorkerId)}
       />
     </div>
   );
