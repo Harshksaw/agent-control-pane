@@ -2377,3 +2377,27 @@ and only the fleet page asked for them.
 **Rules out:** a top bar with online/offline only; a second sessions poll
 in the top bar. **Cost:** pages other than the fleet (workspace, runs) now
 also make one sessions call per online worker every 5 s.
+
+## D-088 · 2026-11-24 · A VS Code extension is the second client
+
+The owner chose this on 24 Nov, with its four features: live agent status,
+approvals with notifications, starting and handing off work, and fan-out
+of one task to several agents. Spec
+`docs/superpowers/specs/2026-11-24-vscode-extension-design.md`; its §10
+questions are still open.
+
+- `apps/vscode`, TypeScript, on the public API through `@ro/api-client`
+  with the Bearer login token, kept in VS Code's `SecretStorage`.
+- `extensionKind: ["ui"]`: it runs on the person's machine, also under
+  Remote-SSH, so the token stays there.
+- Terminals are VS Code terminals over the existing stream; the frame
+  module moves into `@ro/protocol` and is shared with the dashboard.
+- Phases E1 to E4 change no server code; browser sign-in (E5) needs new
+  routes; fan-out (E6) keeps its group in the extension until an
+  Objective design is approved.
+
+**Why:** people who run coding agents work in their editor; the dashboard
+needs a browser tab kept open to see status or answer an approval.
+**Rules out (for now):** a browser extension, a PWA, JetBrains; a webview
+copy of the dashboard; a push endpoint for fleet changes (polling, as the
+dashboard does, D-086).

@@ -414,6 +414,19 @@ def main():
             page.wait_for_selector("[data-testid=worker-card-wrk_offline02]")
             print("  ✓ All filter restores both workers")
 
+            # 3b. Onboarding Tour button in header and modal dialog
+            print("  3b. Testing Onboarding Tour on fleet...")
+            page.wait_for_selector("[data-testid=nav-tour-button]")
+            assert page.is_visible("[data-testid=nav-tour-button]")
+            page.click("[data-testid=nav-tour-button]")
+            page.wait_for_selector("[data-testid=onboarding-tour-dialog]")
+            assert "Machine Switcher" in page.inner_text("[data-testid=tour-step-title]")
+            page.click("[data-testid=tour-next-button]")
+            page.wait_for_selector("[data-testid=tour-step-title]:has-text('Connect Remote Machines')")
+            page.keyboard.press("Escape")
+            page.wait_for_selector("[data-testid=onboarding-tour-modal]", state="hidden")
+            print("  ✓ Onboarding tour opens, advances step, and closes on Escape")
+
             # 4. Open workspace for online worker
             print("  4. Opening workspace for online worker...")
             page.click("[data-testid=worker-card-wrk_online01] a:has-text('Open workspace')")
