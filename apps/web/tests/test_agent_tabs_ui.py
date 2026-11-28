@@ -914,14 +914,14 @@ def check_worker_navigation(browser):
     assert selected_key(page) != "ro-main"
 
     page.click("[data-testid=worker-switcher-button]")
-    page.locator("a[href='/workers/worker_old']").click()
+    page.locator("[data-testid=worker-switcher-menu] a[href='/workers/worker_old']").click()
     page.wait_for_url(f"{BASE}/workers/worker_old")
     page.wait_for_function("document.querySelectorAll('[data-testid=agent-tab]').length === 1", timeout=POLL)
     assert selected_key(page) == "ro-main"
     assert page.evaluate("window.__zustandNavigationMarker") == "same-document"
 
     page.click("[data-testid=worker-switcher-button]")
-    page.locator("a[href='/workers/worker_tabs']").click()
+    page.locator("[data-testid=worker-switcher-menu] a[href='/workers/worker_tabs']").click()
     page.wait_for_url(f"{BASE}/workers/worker_tabs")
     page.wait_for_function(
         f"document.querySelectorAll('[data-testid=agent-tab]').length === {expected_tabs}", timeout=POLL

@@ -3,23 +3,39 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Compass } from "@ro/ui";
+import type { Worker, WorkerUpdate } from "@ro/api-client";
+import { Button, Compass, Dialog, DialogTitle, DrawerContent, PanelLeftOpen } from "@ro/ui";
 
 import type { Account } from "@/lib/auth";
+import { api } from "@/lib/api";
 import { logout } from "@/lib/auth";
 import { PRODUCT_NAME } from "@/lib/brand";
+import { useMediaQuery } from "@/lib/hooks/use-media-query";
+import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
 import { useServiceStatus } from "@/lib/hooks/use-service-status";
 import { WorkersProvider, useWorkers } from "@/lib/hooks/use-workers";
+import {
+  SIDEBAR_KEY,
+  SIDEBAR_MIN_WIDTH_PX,
+  isSidebarShortcut,
+  sidebarOpenByDefault,
+} from "@/lib/sidebar";
 import { fleetCounts } from "@/lib/status";
 import { iconOf } from "@/lib/worker-appearance";
 import { isTerminalTarget } from "@/lib/workspace-layout";
 import { AddWorkerModal } from "../add-worker";
 import { OnboardingTour } from "./onboarding-tour";
+import { RenameWorkerDialog } from "./rename-worker-dialog";
+import { RevokeWorkerDialog } from "./revoke-worker-dialog";
 import { RunControlLockup } from "./run-control-icon";
 import { ApprovalsInbox } from "./runs/approvals-inbox";
 import { RunsNavLink } from "./runs/runs-nav-link";
+import { AppSidebar } from "./shell/app-sidebar";
 import { CombinedStatusButton, FleetNumbers, ServiceHealthButton } from "./top-bar-status";
 import { WorkerAvatar } from "./worker-avatar";
+
+const SIDEBAR_QUERY = `(min-width: ${SIDEBAR_MIN_WIDTH_PX}px)`;
+const sidebarDefault = () => sidebarOpenByDefault(window.innerWidth);
 
 const AddWorkerContext = createContext<() => void>(() => {});
 export const useAddWorker = () => useContext(AddWorkerContext);
@@ -54,7 +70,13 @@ function Shell({
   layout = "page",
 }: AppShellProps) {
   const router = useRouter();
-  const { workers, loaded, sessionsByWorker, refresh: loadWorkers } = useWorkers();
+  const {
+    workers,
+    loaded,
+    sessionsByWorker,
+    refresh: loadWorkers,
+    replace: replaceWorker,
+  } = useWorkers();
   // The fleet numbers and the service health (§11.1): status in the top bar.
   const counts = useMemo(() => fleetCounts(workers, sessionsByWorker), [workers, sessionsByWorker]);
   const serviceStatus = useServiceStatus(layout !== "focus");
@@ -64,6 +86,13 @@ function Shell({
   const [showAddWorker, setShowAddWorker] = useState(false);
   const [showTour, setShowTour] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+  // The sidebar (§11.1, U13): a column from 1024 px, expanded or collapsed
+  // and kept per browser; below that a drawer the top bar's menu button opens.
+  const wide = useMediaQuery(SIDEBAR_QUERY);
+  const [sidebarOpen, setSidebarOpen] = usePersistedToggle(SIDEBAR_KEY, sidebarDefault);
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [renaming, setRenaming] = useState<Worker | null>(null);
+  const [revoking, setRevoking] = useState<Worker | null>(null);
 
   const switcherRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -75,6 +104,12 @@ function Shell({
       // Keys typed into the terminal belong to the agent; focus mode has
       // no top bar to open the switcher in.
       if (isTerminalTarget(e.target) || layout === "focus") return;
+      if (isSidebarShortcut(e)) {
+        e.preventDefault();
+        if (wide) setSidebarOpen(!sidebarOpen);
+        else setDrawerOpen((open) => !open);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setSwitcherOpen((prev) => {
@@ -91,7 +126,7 @@ function Shell({
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [layout]);
+  }, [layout, wide, sidebarOpen, setSidebarOpen]);
 
   // Close menus on click outside
   useEffect(() => {
@@ -119,6 +154,39 @@ function Shell({
 
   const currentWorker = workers.find((w) => w.id === currentWorkerId);
 
+  const saveRename = async (update: WorkerUpdate) => {
+    if (!renaming) return;
+    replaceWorker(await api.updateWorker(renaming.id, update));
+    setRenaming(null);
+  };
+
+  // A revoked worker's workspace has nothing left to show, so the fleet.
+  const confirmRevoke = async () => {
+    if (!revoking) return;
+    await api.revokeWorker(revoking.id);
+    if (revoking.id === currentWorkerId) router.push("/");
+    void loadWorkers();
+  };
+
+  const sidebarProps = {
+    workers,
+    sessionsByWorker,
+    loaded,
+    currentWorkerId,
+    onAddWorker: () => {
+      setDrawerOpen(false);
+      setShowAddWorker(true);
+    },
+    onRename: (w: Worker) => {
+      setDrawerOpen(false);
+      setRenaming(w);
+    },
+    onRevoke: (w: Worker) => {
+      setDrawerOpen(false);
+      setRevoking(w);
+    },
+  };
+
   const filteredWorkers = workers.filter(
     (w) =>
       w.display_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -141,6 +209,16 @@ function Shell({
           <div className="flex h-12 w-full items-center justify-between gap-2 px-4 lg:px-6">
             {/* Left: Product link & Worker Switcher */}
             <div className="flex items-center gap-2 sm:gap-4 min-w-0">
+              <button
+                type="button"
+                data-testid="sidebar-drawer-button"
+                aria-label="Open the sidebar"
+                aria-expanded={drawerOpen}
+                onClick={() => setDrawerOpen(true)}
+                className="-ml-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 lg:hidden dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              >
+                <PanelLeftOpen className="h-4 w-4" aria-hidden />
+              </button>
               <Link
                 href="/"
                 aria-label={PRODUCT_NAME}
@@ -218,7 +296,10 @@ function Shell({
 
                 {/* Worker Switcher Menu */}
                 {switcherOpen && (
-                  <div className="fixed inset-x-3 top-12 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50">
+                  <div
+                    data-testid="worker-switcher-menu"
+                    className="fixed inset-x-3 top-12 mt-1 sm:absolute sm:inset-x-auto sm:left-0 sm:top-auto sm:mt-2 sm:w-72 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-xl shadow-zinc-950/10 dark:border-zinc-800 dark:bg-zinc-900 z-50"
+                  >
                     <div className="mb-2">
                       <input
                         ref={searchInputRef}
@@ -338,7 +419,7 @@ function Shell({
                 data-testid="header-add-worker-button"
                 aria-label="Add Worker"
                 onClick={() => setShowAddWorker(true)}
-                className="gap-1 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
+                className="hidden lg:inline-flex gap-1 px-2 sm:px-3 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-colors"
               >
                 {/* The spaces keep the text "+ Add Worker" while narrow screens show less. */}
                 <span>+</span> <span className="hidden xs:inline">Add</span>{" "}
@@ -414,20 +495,63 @@ function Shell({
         </header>
       )}
 
-      {/* Main Content */}
-      <AddWorkerContext.Provider value={() => setShowAddWorker(true)}>
-        <main
-          className={
-            layout === "page"
-              ? "w-full px-4 py-4 sm:py-8 lg:px-6"
-              : layout === "workspace"
-                ? "flex w-full min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3 sm:py-4 lg:px-6"
-                : "flex w-full min-h-0 flex-1 flex-col"
-          }
-        >
-          {children}
-        </main>
-      </AddWorkerContext.Provider>
+      {/* Sidebar (§11.1, U13) beside the page area; focus mode hides it */}
+      <div className={layout === "page" ? "flex" : "flex min-h-0 flex-1"}>
+        {layout !== "focus" && (
+          <aside
+            data-testid="app-sidebar-column"
+            className={`hidden shrink-0 border-r border-zinc-200 bg-white/60 lg:block dark:border-zinc-800 dark:bg-zinc-900/40 ${
+              sidebarOpen === false ? "w-14" : "w-60"
+            } ${layout === "page" ? "sticky top-12 h-[calc(100dvh-3rem)] self-start" : ""}`}
+          >
+            <AppSidebar
+              {...sidebarProps}
+              collapsed={sidebarOpen === false}
+              onToggleCollapsed={() => setSidebarOpen(sidebarOpen === false)}
+            />
+          </aside>
+        )}
+
+        <AddWorkerContext.Provider value={() => setShowAddWorker(true)}>
+          <main
+            className={
+              layout === "page"
+                ? "min-w-0 flex-1 px-4 py-4 sm:py-8 lg:px-6"
+                : layout === "workspace"
+                  ? "flex min-w-0 min-h-0 flex-1 flex-col overflow-y-auto px-4 py-3 sm:py-4 lg:px-6"
+                  : "flex min-w-0 min-h-0 flex-1 flex-col"
+            }
+          >
+            {children}
+          </main>
+        </AddWorkerContext.Provider>
+      </div>
+
+      {/* Below 1024 px the sidebar is a drawer; it closes on Esc and on navigation */}
+      <Dialog open={drawerOpen && wide === false} onOpenChange={setDrawerOpen}>
+        <DrawerContent data-testid="sidebar-drawer" aria-describedby={undefined}>
+          <DialogTitle className="sr-only">Workers</DialogTitle>
+          <AppSidebar {...sidebarProps} collapsed={false} onNavigate={() => setDrawerOpen(false)} />
+        </DrawerContent>
+      </Dialog>
+
+      {renaming && (
+        <RenameWorkerDialog
+          worker={renaming}
+          open
+          onOpenChange={(open) => {
+            if (!open) setRenaming(null);
+          }}
+          onSave={saveRename}
+        />
+      )}
+      <RevokeWorkerDialog
+        open={revoking !== null}
+        onOpenChange={(open) => {
+          if (!open) setRevoking(null);
+        }}
+        onConfirm={confirmRevoke}
+      />
 
       {/* Add Worker Modal */}
       <AddWorkerModal

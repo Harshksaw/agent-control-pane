@@ -79,6 +79,7 @@ def new_page(browser, width, height=900):
 
 
 # The content edges (inside the padding) of the top bar and the page area,
+# where the page area starts (after the sidebar column from 1024 px, U13),
 # and the page's sideways scroll.
 EDGES = """() => {
   const inner = (sel) => {
@@ -89,7 +90,11 @@ EDGES = """() => {
   return {
     scroll: document.documentElement.scrollWidth - window.innerWidth,
     header: inner('header > div'),
-    main: inner('header ~ main'),
+    main: inner('main'),
+    side: (() => {
+      const s = document.querySelector('[data-testid=app-sidebar-column]');
+      return s && s.offsetParent !== null ? s.getBoundingClientRect().right : 0;
+    })(),
   };
 }"""
 
@@ -114,10 +119,10 @@ def check_edges(page, width, what):
     e = page.evaluate(EDGES)
     g = gutter(width)
     assert e["scroll"] <= 0, f"{width}px {what}: {e['scroll']}px of horizontal scroll"
-    for name in ("header", "main"):
+    for name, start in (("header", 0), ("main", e["side"])):
         box = e[name]
-        assert abs(box["left"] - g) < 1 and abs(width - box["right"] - g) < 1, (
-            f"{width}px {what}: {name} content spans {box}, want a {g} px gutter"
+        assert abs(box["left"] - start - g) < 1 and abs(width - box["right"] - g) < 1, (
+            f"{width}px {what}: {name} content spans {box}, want a {g} px gutter after {start}"
         )
     return e
 
