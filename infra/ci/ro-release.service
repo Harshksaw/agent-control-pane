@@ -1,4 +1,5 @@
-# Releases tags on this host (D-036 §2.2): build, smoke test, sign,
+# Releases tags on this host (D-036 §2.2), and tags the head of main itself
+# when it changed worker code (D-085): build, smoke test, sign,
 # publish, and ask for the deploy. Between releases it asks for a deploy of
 # the head of main once its five checks pass (D-040); root's switch is
 # RO_DEPLOY_MAIN in /etc/remote-orchestrator/deploy.env. Installed by
