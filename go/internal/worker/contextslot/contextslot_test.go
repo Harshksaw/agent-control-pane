@@ -194,6 +194,24 @@ func (f *fixture) slotEntries() []string {
 }
 
 // wantNoPart waits for an ended upload's part file to go.
+// wantIdle waits until no upload holds the worker's one upload place.
+func (f *fixture) wantIdle() {
+	f.t.Helper()
+	deadline := time.Now().Add(waitFor)
+	for {
+		f.s.mu.Lock()
+		busy := f.s.upload != nil
+		f.s.mu.Unlock()
+		if !busy {
+			return
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatal("an upload still holds the place")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 func (f *fixture) wantNoPart() {
 	f.t.Helper()
 	deadline := time.Now().Add(waitFor)
@@ -650,6 +668,10 @@ func TestAnAbortLeavesNoPartAndNoReply(t *testing.T) {
 	f.wantReady()
 	f.abort("r1")
 	f.wantNoPart()
+	// The part goes (p.discard) a moment before the upload frees its place,
+	// and an abort has no reply to wait for: a next begin in that moment
+	// is told busy.
+	f.wantIdle()
 	f.send("r2", "y.txt", []byte("y"))
 }
 
