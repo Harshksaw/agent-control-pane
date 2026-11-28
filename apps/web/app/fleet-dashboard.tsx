@@ -127,7 +127,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-zinc-500">
-          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          <span className="inline-block h-2 w-2 motion-safe:animate-pulse rounded-full bg-zinc-400" />
           Loading fleet status…
         </div>
       </div>
@@ -173,7 +173,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
               Connect your first machine
             </h2>
             <span className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
-              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+              <span className="h-2 w-2 motion-safe:animate-ping rounded-full bg-emerald-400" />
               <span className="hidden xs:inline">waiting for your machine…</span>
               <span className="xs:hidden">waiting…</span>
             </span>
@@ -206,7 +206,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
               onClick={onAddWorker || openAddWorker}
               className="font-medium text-blue-600 dark:text-blue-400 underline hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
             >
-              Or use a one-time code →
+              Or use a one-time code
             </button>
           </div>
         </div>
@@ -217,49 +217,49 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   return (
     <div className="space-y-4 sm:space-y-6">
       {/* Summary line & filter (§4) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 border-b border-zinc-200 pb-3 sm:pb-4 dark:border-zinc-800">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-[11px] sm:text-xs text-zinc-600 dark:text-zinc-300">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4 rounded-xl border border-[var(--ro-border)] bg-white p-3.5 sm:px-4 sm:py-3 shadow-2xs dark:bg-[var(--ro-surface)]">
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-zinc-700 dark:text-zinc-200">
           <span className="font-semibold text-zinc-950 dark:text-zinc-50">
             {totalCount} {totalCount === 1 ? "worker" : "workers"}
           </span>
-          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+          <span className="text-zinc-300 dark:text-zinc-600">·</span>
           <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
             {onlineCount} online
           </span>
-          <span className="text-zinc-300 dark:text-zinc-700">·</span>
+          <span className="text-zinc-300 dark:text-zinc-600">·</span>
           <span
             data-testid="fleet-running-count"
             className={`inline-flex items-center gap-1.5 ${
               runningCount > 0
                 ? "font-semibold text-blue-600 dark:text-blue-400"
-                : "text-zinc-500 dark:text-zinc-400"
+                : "text-zinc-600 dark:text-zinc-300"
             }`}
           >
-            {runningCount > 0 && <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />}
+            {runningCount > 0 && <span className="h-2 w-2 rounded-full bg-blue-500" />}
             {runningCount} running
           </span>
           {fleetCost(workers) && (
             <>
-              <span className="text-zinc-300 dark:text-zinc-700">·</span>
+              <span className="text-zinc-300 dark:text-zinc-600">·</span>
               <FleetCostLine workers={workers} />
             </>
           )}
         </div>
 
         {/* Filter controls and Add Worker action */}
-        <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 w-full sm:w-auto">
-          <div className="flex items-center gap-0.5 sm:gap-1 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex items-center justify-between sm:justify-end gap-2.5 w-full sm:w-auto">
+          <div className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-inset)]">
             {(["all", "online", "offline"] as const).map((opt) => (
               <button
                 key={opt}
                 type="button"
                 onClick={() => setFilter(opt)}
                 data-testid={`filter-${opt}`}
-                className={`rounded-md px-2 sm:px-2.5 py-1 capitalize transition-all text-xs ${
+                className={`min-h-9 sm:min-h-7 rounded-md px-3 py-1 capitalize transition-colors text-xs cursor-pointer ${
                   filter === opt
                     ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-600 dark:text-white"
-                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    : "text-zinc-700 hover:text-zinc-950 hover:bg-white/60 dark:text-zinc-300 dark:hover:text-zinc-50 dark:hover:bg-[var(--ro-inset-hover)]"
                 }`}
               >
                 {opt}
@@ -269,11 +269,11 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
 
           <Button
             type="button"
-            variant="secondary"
+            variant="default"
             size="sm"
             data-testid="fleet-add-worker-button"
             onClick={onAddWorker || openAddWorker}
-            className="h-7 gap-1 px-2.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-all shrink-0"
+            className="min-h-10 sm:min-h-8 gap-1.5 px-3.5 text-xs font-semibold shrink-0"
           >
             <span>+</span>
             <span>Add worker</span>

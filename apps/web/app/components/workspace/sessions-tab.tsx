@@ -26,7 +26,7 @@ const startedAt = (s: TerminalSession) => formatWhen(parseTime(s.started_at));
 function Running() {
   return (
     <span className="inline-flex items-center gap-1.5 font-medium text-emerald-600 dark:text-emerald-400">
-      <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+      <span className="h-1.5 w-1.5 motion-safe:animate-pulse rounded-full bg-emerald-500" />
       running
     </span>
   );
@@ -164,7 +164,7 @@ export function SessionsTab({
           {/* Table from sm */}
           <div className="hidden overflow-x-auto sm:block">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-100 bg-zinc-50 font-mono text-[10px] uppercase tracking-wider text-zinc-500 dark:border-zinc-800 dark:bg-zinc-800/50">
+              <thead className="border-b border-zinc-100 bg-zinc-50 text-xs font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-300">
                 <tr>
                   <th className="px-4 py-3">Agent</th>
                   <th className="px-4 py-3">Folder</th>

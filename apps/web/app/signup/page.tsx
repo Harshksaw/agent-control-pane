@@ -13,7 +13,7 @@ import { RunControlLockup } from "../components/run-control-icon";
 
 const inputClass =
   "mt-1.5 block w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-zinc-400";
-const labelClass = "block text-xs font-medium uppercase tracking-wider text-zinc-500";
+const labelClass = "block text-xs font-medium text-zinc-700 dark:text-zinc-300";
 
 export default function SignupPage() {
   const router = useRouter();

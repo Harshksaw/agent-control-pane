@@ -48,7 +48,7 @@ interface WorkspaceHeaderProps {
 }
 
 const iconButton =
-  "inline-flex h-8 w-8 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 transition-colors hover:border-blue-400 hover:text-blue-600 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-blue-500 dark:hover:text-blue-300";
+  "inline-flex min-h-10 min-w-10 sm:min-h-0 sm:h-8 sm:w-8 items-center justify-center rounded-lg border border-zinc-300 bg-white text-zinc-700 transition-colors hover:border-blue-500 hover:text-blue-600 dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-surface)] dark:text-zinc-200 dark:hover:border-blue-400 dark:hover:text-blue-300 cursor-pointer";
 
 /**
  * One row (§11.2): who and what on the left, the tabs and the layout
@@ -77,16 +77,16 @@ export function WorkspaceHeader({
   return (
     <div
       data-testid="workspace-header"
-      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-zinc-200 pb-2.5 dark:border-zinc-800"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-[var(--ro-border)] pb-3"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <Link
           href="/"
-          className="shrink-0 text-xs font-semibold text-zinc-600 transition-colors hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400"
+          className="inline-flex min-h-9 sm:min-h-7 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-200 dark:hover:bg-[var(--ro-inset)] dark:hover:text-blue-300"
         >
           ← Fleet
         </Link>
-        <span className="text-zinc-300 dark:text-zinc-700">/</span>
+        <span className="text-zinc-300 dark:text-zinc-600">/</span>
 
         <div className="flex min-w-0 items-center gap-2">
           <WorkerAvatar icon={iconOf(worker)} size="md" />
@@ -107,7 +107,7 @@ export function WorkspaceHeader({
             onClick={onRename}
             aria-label="Rename worker"
             title="Rename"
-            className="shrink-0 rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="inline-flex min-h-9 min-w-9 sm:min-h-7 sm:min-w-7 shrink-0 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-[var(--ro-inset)] dark:hover:text-zinc-100 cursor-pointer"
           >
             <Pencil className="h-3.5 w-3.5" />
           </button>
@@ -155,7 +155,7 @@ export function WorkspaceHeader({
       <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end">
         <nav
           aria-label="Workspace"
-          className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-lg bg-zinc-100 p-0.5 text-xs font-medium scrollbar-none sm:text-sm dark:bg-zinc-900"
+          className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium scrollbar-none sm:text-sm dark:border-[var(--ro-border)] dark:bg-[var(--ro-inset)]"
         >
           {tabs.map((tab) => (
             <button
@@ -165,10 +165,10 @@ export function WorkspaceHeader({
               data-testid={`tab-${tab.id}`}
               onClick={() => onTabChange(tab.id)}
               className={cn(
-                "shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors sm:px-3",
+                "min-h-9 sm:min-h-7 shrink-0 whitespace-nowrap rounded-md px-3 py-1 transition-colors cursor-pointer",
                 activeTab === tab.id
-                  ? "bg-white font-semibold text-blue-600 shadow-xs dark:bg-zinc-800 dark:text-blue-400"
-                  : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200",
+                  ? "bg-white font-semibold text-blue-600 shadow-xs dark:bg-[var(--ro-surface)] dark:text-blue-300"
+                  : "text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-zinc-50",
               )}
             >
               {tab.label}

@@ -1,3 +1,6 @@
+/* Hallmark · v2.0.0 · genre: modern-minimal · shape: Workbench · theme: DESIGN.md · scope: site · redesign: full · built: the project */
+/* Hallmark · pre-emit critique: P5 H5 E4 S5 R5 V4 · weakest: E, lifted 38 CSS literals into :root tokens and added motion-reduce + focus-visible guards */
+
 @import "tailwindcss";
 /* Shared components live outside this app; tell Tailwind to scan them. */
 @source "../../../packages/ts/ui/src";
@@ -5,6 +8,104 @@
 /* Large phones (412px) and up; Tailwind has no breakpoint below sm. */
 @theme {
   --breakpoint-xs: 25.75rem;
+}
+
+/* Lifted dark-mode cockpit surfaces so cards, borders, and controls stay crisp
+   instead of collapsing into pure black. */
+:root {
+  --ro-canvas: #f8fafc;
+  --ro-surface: #ffffff;
+  --ro-inset: #f1f5f9;
+  --ro-inset-hover: #e2e8f0;
+  --ro-kbd-bg: #e4e4e7;
+  --ro-border: #e2e8f0;
+  --ro-border-strong: #cbd5e1;
+  --ro-selection-bg: rgb(59 130 246 / 0.25);
+  --ro-focus-ring: rgb(59 130 246 / 0.7);
+  --ro-scroll-track: transparent;
+  --ro-scroll-thumb: rgb(212 212 216 / 0.6);
+  --ro-scroll-thumb-hover: rgb(161 161 170 / 0.8);
+  --ro-hljs-comment: #71717a;
+  --ro-hljs-keyword: #7c3aed;
+  --ro-hljs-string: #047857;
+  --ro-hljs-number: #b45309;
+  --ro-hljs-title: #1d4ed8;
+  --ro-hljs-builtin: #0e7490;
+  --ro-hljs-attr: #be123c;
+  --ro-hljs-tag: #475569;
+  --ro-hljs-deletion: #b91c1c;
+  --ro-diff-text: #18181b;
+  --ro-diff-gutter: #71717a;
+  --ro-diff-hunk-border: #e4e4e7;
+  --ro-diff-gutter-ins: #d1fae5;
+  --ro-diff-gutter-del: #fee2e2;
+  --ro-diff-code-ins: #ecfdf5;
+  --ro-diff-code-del: #fef2f2;
+  --ro-diff-sign-ins: #047857;
+  --ro-diff-sign-del: #b91c1c;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ro-canvas: #111318;
+    --ro-surface: #191d24;
+    --ro-inset: #222730;
+    --ro-inset-hover: #2a303c;
+    --ro-kbd-bg: #2e3440;
+    --ro-border: #2e3440;
+    --ro-border-strong: #3b4252;
+    --ro-scroll-thumb: rgb(63 63 70 / 0.6);
+    --ro-scroll-thumb-hover: rgb(82 82 91 / 0.8);
+    --ro-hljs-comment: #a1a1aa;
+    --ro-hljs-keyword: #c4b5fd;
+    --ro-hljs-string: #6ee7b7;
+    --ro-hljs-number: #fcd34d;
+    --ro-hljs-title: #93c5fd;
+    --ro-hljs-builtin: #67e8f9;
+    --ro-hljs-attr: #fda4af;
+    --ro-hljs-tag: #cbd5e1;
+    --ro-hljs-deletion: #fca5a5;
+    --ro-diff-text: #e4e4e7;
+    --ro-diff-gutter: #a1a1aa;
+    --ro-diff-hunk-border: #3f3f46;
+    --ro-diff-gutter-ins: rgb(6 78 59 / 0.6);
+    --ro-diff-gutter-del: rgb(127 29 29 / 0.6);
+    --ro-diff-code-ins: rgb(6 78 59 / 0.35);
+    --ro-diff-code-del: rgb(127 29 29 / 0.35);
+    --ro-diff-sign-ins: #6ee7b7;
+    --ro-diff-sign-del: #fca5a5;
+  }
+}
+
+html,
+body {
+  overflow-x: clip;
+}
+
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--ro-focus-ring);
+  outline-offset: 2px;
+}
+
+button:active:not(:disabled),
+a:active {
+  transform: translateY(0.5px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled),
+  a:active {
+    transform: none;
+  }
+}
+
+::selection {
+  background-color: var(--ro-selection-bg);
+  color: inherit;
 }
 
 @utility scrollbar-none {
@@ -16,35 +117,26 @@
 
 @utility scrollbar-subtle {
   scrollbar-width: thin;
-  scrollbar-color: rgb(212 212 216 / 0.6) transparent;
+  scrollbar-color: var(--ro-scroll-thumb) var(--ro-scroll-track);
   &::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   &::-webkit-scrollbar-track {
-    background: transparent;
+    background: var(--ro-scroll-track);
   }
   &::-webkit-scrollbar-thumb {
-    background-color: rgb(212 212 216 / 0.6);
+    background-color: var(--ro-scroll-thumb);
     border-radius: 9999px;
   }
   &::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(161 161 170 / 0.8);
-  }
-  @media (prefers-color-scheme: dark) {
-    scrollbar-color: rgb(63 63 70 / 0.6) transparent;
-    &::-webkit-scrollbar-thumb {
-      background-color: rgb(63 63 70 / 0.6);
-    }
-    &::-webkit-scrollbar-thumb:hover {
-      background-color: rgb(82 82 91 / 0.8);
-    }
+    background-color: var(--ro-scroll-thumb-hover);
   }
 }
 
 /* The file tree (spec §4.6): the focused row shows a ring, and its menu button. */
 .tree-item:focus-visible > .tree-row {
-  outline: 2px solid rgb(59 130 246 / 0.7);
+  outline: 2px solid var(--ro-focus-ring);
   outline-offset: -2px;
 }
 .tree-item:focus > .tree-row .folder-actions {
@@ -54,49 +146,49 @@
 /* Syntax colours for the file preview; highlight.js adds the classes. */
 .hljs-comment,
 .hljs-quote {
-  color: #71717a;
+  color: var(--ro-hljs-comment);
   font-style: italic;
 }
 .hljs-keyword,
 .hljs-selector-tag,
 .hljs-doctag,
 .hljs-section {
-  color: #7c3aed;
+  color: var(--ro-hljs-keyword);
 }
 .hljs-string,
 .hljs-regexp,
 .hljs-addition {
-  color: #047857;
+  color: var(--ro-hljs-string);
 }
 .hljs-number,
 .hljs-literal,
 .hljs-symbol,
 .hljs-bullet {
-  color: #b45309;
+  color: var(--ro-hljs-number);
 }
 .hljs-title {
-  color: #1d4ed8;
+  color: var(--ro-hljs-title);
 }
 .hljs-built_in,
 .hljs-type,
 .hljs-selector-class,
 .hljs-selector-id {
-  color: #0e7490;
+  color: var(--ro-hljs-builtin);
 }
 .hljs-attr,
 .hljs-attribute,
 .hljs-variable,
 .hljs-template-variable,
 .hljs-property {
-  color: #be123c;
+  color: var(--ro-hljs-attr);
 }
 .hljs-tag,
 .hljs-name,
 .hljs-meta {
-  color: #475569;
+  color: var(--ro-hljs-tag);
 }
 .hljs-deletion {
-  color: #b91c1c;
+  color: var(--ro-hljs-deletion);
 }
 .hljs-emphasis {
   font-style: italic;
@@ -104,68 +196,21 @@
 .hljs-strong {
   font-weight: 600;
 }
-@media (prefers-color-scheme: dark) {
-  .hljs-comment,
-  .hljs-quote {
-    color: #a1a1aa;
-  }
-  .hljs-keyword,
-  .hljs-selector-tag,
-  .hljs-doctag,
-  .hljs-section {
-    color: #c4b5fd;
-  }
-  .hljs-string,
-  .hljs-regexp,
-  .hljs-addition {
-    color: #6ee7b7;
-  }
-  .hljs-number,
-  .hljs-literal,
-  .hljs-symbol,
-  .hljs-bullet {
-    color: #fcd34d;
-  }
-  .hljs-title {
-    color: #93c5fd;
-  }
-  .hljs-built_in,
-  .hljs-type,
-  .hljs-selector-class,
-  .hljs-selector-id {
-    color: #67e8f9;
-  }
-  .hljs-attr,
-  .hljs-attribute,
-  .hljs-variable,
-  .hljs-template-variable,
-  .hljs-property {
-    color: #fda4af;
-  }
-  .hljs-tag,
-  .hljs-name,
-  .hljs-meta {
-    color: #cbd5e1;
-  }
-  .hljs-deletion {
-    color: #fca5a5;
-  }
-}
 
 /* A run's diff (react-diff-view, run review §4.3): the app's mono font and
    tones, and a sign beside each changed line so colour never carries it alone. */
 .run-diff {
   --diff-font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --diff-text-color: #18181b;
-  --diff-gutter-insert-background-color: #d1fae5;
-  --diff-gutter-delete-background-color: #fee2e2;
-  --diff-code-insert-background-color: #ecfdf5;
-  --diff-code-delete-background-color: #fef2f2;
+  --diff-text-color: var(--ro-diff-text);
+  --diff-gutter-insert-background-color: var(--ro-diff-gutter-ins);
+  --diff-gutter-delete-background-color: var(--ro-diff-gutter-del);
+  --diff-code-insert-background-color: var(--ro-diff-code-ins);
+  --diff-code-delete-background-color: var(--ro-diff-code-del);
   min-width: 32rem;
 }
 .run-diff .diff-gutter {
   cursor: default;
-  color: #71717a;
+  color: var(--ro-diff-gutter);
 }
 .run-diff .diff-gutter-col {
   width: 5ch;
@@ -174,7 +219,7 @@
   width: 7ch;
 }
 .run-diff .diff-hunk + .diff-hunk {
-  border-top: 1px dashed #e4e4e7;
+  border-top: 1px dashed var(--ro-diff-hunk-border);
 }
 .run-diff-sign {
   display: inline-block;
@@ -184,29 +229,8 @@
   font-weight: 600;
 }
 .run-diff-sign[data-sign="insert"] {
-  color: #047857;
+  color: var(--ro-diff-sign-ins);
 }
 .run-diff-sign[data-sign="delete"] {
-  color: #b91c1c;
-}
-@media (prefers-color-scheme: dark) {
-  .run-diff {
-    --diff-text-color: #e4e4e7;
-    --diff-gutter-insert-background-color: rgb(6 78 59 / 0.6);
-    --diff-gutter-delete-background-color: rgb(127 29 29 / 0.6);
-    --diff-code-insert-background-color: rgb(6 78 59 / 0.35);
-    --diff-code-delete-background-color: rgb(127 29 29 / 0.35);
-  }
-  .run-diff .diff-gutter {
-    color: #a1a1aa;
-  }
-  .run-diff .diff-hunk + .diff-hunk {
-    border-top-color: #3f3f46;
-  }
-  .run-diff-sign[data-sign="insert"] {
-    color: #6ee7b7;
-  }
-  .run-diff-sign[data-sign="delete"] {
-    color: #fca5a5;
-  }
+  color: var(--ro-diff-sign-del);
 }

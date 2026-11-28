@@ -11,15 +11,15 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 const variantStyles: Record<NonNullable<ButtonProps["variant"]>, string> = {
   default:
-    "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200",
+    "bg-blue-600 text-white shadow-xs hover:bg-blue-500 dark:bg-blue-600 dark:text-white dark:hover:bg-blue-500",
   secondary:
-    "border border-zinc-300 bg-white text-zinc-700 shadow-2xs hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700",
+    "border border-zinc-300 bg-white text-zinc-800 shadow-2xs hover:bg-zinc-50 hover:border-zinc-400 dark:border-[#3b4252] dark:bg-[#222730] dark:text-zinc-100 dark:hover:bg-[#2a303c] dark:hover:border-[#4c566a]",
   outline:
-    "border border-zinc-300 bg-transparent text-zinc-900 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-800",
+    "border border-zinc-300 bg-transparent text-zinc-900 hover:bg-zinc-100 dark:border-[#3b4252] dark:text-zinc-100 dark:hover:bg-[#222730]",
   ghost:
-    "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
-  destructive: "bg-red-600 text-white hover:bg-red-700 dark:bg-red-900 dark:hover:bg-red-800",
-  link: "text-zinc-900 underline-offset-4 hover:underline dark:text-zinc-100",
+    "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-[#222730] dark:hover:text-zinc-50",
+  destructive: "bg-rose-600 text-white hover:bg-rose-700 dark:bg-rose-600 dark:hover:bg-rose-500",
+  link: "text-blue-600 underline-offset-4 hover:underline dark:text-blue-400",
 };
 
 const sizeStyles: Record<NonNullable<ButtonProps["size"]>, string> = {

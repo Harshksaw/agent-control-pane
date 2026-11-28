@@ -50,7 +50,7 @@ function ActivityDot({ status }: { status: SessionStatus | null }) {
       aria-label={isActive ? "Agent active" : "Agent running"}
     >
       {isActive && (
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
+        <span className="absolute inline-flex h-full w-full motion-safe:animate-ping rounded-full bg-emerald-400 opacity-75" />
       )}
       <span
         className={`relative inline-flex h-2 w-2 rounded-full ${isActive ? "bg-emerald-500" : "bg-emerald-400"}`}
@@ -83,12 +83,12 @@ const HELPER_KEYS: { left: HelperKey[]; right: HelperKey[] } = {
 
 function helperKeyClass(key: HelperKey): string {
   if (key.input === "\r") {
-    return "rounded bg-blue-600/90 px-2.5 py-1.5 text-[11px] font-semibold text-white active:bg-blue-500";
+    return "min-h-10 min-w-[44px] rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white active:bg-blue-500";
   }
   if (key.input === "\x03") {
-    return "rounded bg-zinc-800 px-2 py-1.5 text-[11px] font-semibold text-rose-300 active:bg-rose-600 active:text-white";
+    return "min-h-10 min-w-[42px] rounded-md border border-[#3b4252] bg-[#222730] px-2.5 py-2 text-xs font-semibold text-rose-300 active:bg-rose-600 active:text-white";
   }
-  return `rounded bg-zinc-800 ${key.arrow ? "px-2.5 font-bold" : "px-2 font-semibold"} py-1.5 text-[11px] text-zinc-200 active:bg-blue-600 active:text-white`;
+  return `min-h-10 min-w-[42px] rounded-md border border-[#3b4252] bg-[#222730] ${key.arrow ? "px-3 font-bold" : "px-2.5 font-semibold"} py-2 text-xs text-zinc-100 active:bg-blue-600 active:text-white`;
 }
 
 /** What the page may do with an open terminal. */
@@ -515,7 +515,7 @@ export function TerminalView({
       <div ref={hostRef} className="min-h-0 w-full flex-1 p-1.5 sm:p-2" />
 
       {/* Keys a phone keyboard lacks (below sm). A tap keeps focus in the terminal. */}
-      <div className="flex sm:hidden items-center justify-between border-t border-zinc-800/80 bg-zinc-900/90 px-2 py-1 font-mono text-[11px] text-zinc-300">
+      <div className="flex sm:hidden items-center justify-between border-t border-[var(--ro-border)] bg-[var(--ro-surface)] px-2.5 py-1.5 font-mono text-xs text-zinc-200">
         {[HELPER_KEYS.left, HELPER_KEYS.right].map((group) => (
           <div key={group[0]?.label} className="flex items-center gap-1.5">
             {group.map((key) => (
@@ -535,10 +535,10 @@ export function TerminalView({
       </div>
 
       {status !== null && (
-        <div className="flex items-center justify-between border-t border-zinc-800 px-2.5 py-1 sm:px-3 sm:py-1">
+        <div className="flex items-center justify-between border-t border-[var(--ro-border)] bg-[var(--ro-surface)] px-2.5 py-1.5 sm:px-3">
           <div className="flex items-center gap-2 min-w-0">
             <ActivityDot status={status} />
-            <p className="font-mono text-[10px] xs:text-[11px] sm:text-xs text-zinc-400 truncate max-w-[200px] xs:max-w-[300px] sm:max-w-none">
+            <p className="font-mono text-[11px] sm:text-xs text-zinc-300 truncate max-w-[200px] xs:max-w-[300px] sm:max-w-none">
               {status.state.replace(/^STATE_/, "").toLowerCase()}
               {status.lastOutputUnixMs === 0 ? (
                 " · no output yet"
@@ -576,10 +576,10 @@ export function TerminalView({
                     ? `Copy what the terminal sent: ${copyPreview(agentCopy)}`
                     : "Select text to copy it"
               }
-              className={`rounded px-2 py-0.5 font-mono text-[11px] font-semibold transition-colors disabled:cursor-default disabled:text-zinc-600 ${
+              className={`min-h-8 sm:min-h-7 rounded-md px-2.5 py-1 font-mono text-xs font-semibold transition-colors cursor-pointer disabled:cursor-default disabled:text-zinc-500 ${
                 agentCopy !== null && !hasSelection
-                  ? "bg-blue-600/90 text-white hover:bg-blue-500"
-                  : "text-zinc-400 hover:text-zinc-200"
+                  ? "bg-blue-600 text-white hover:bg-blue-500"
+                  : "text-zinc-300 hover:bg-[#222730] hover:text-zinc-100"
               }`}
             >
               {agentCopy !== null && !hasSelection ? "Copy agent's text" : "Copy"}
@@ -588,7 +588,7 @@ export function TerminalView({
               type="button"
               onClick={toggleFullscreen}
               title={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
-              className="text-zinc-500 hover:text-zinc-300 transition-colors p-1 shrink-0"
+              className="inline-flex min-h-8 min-w-8 sm:min-h-7 sm:min-w-7 items-center justify-center rounded-md text-zinc-300 hover:bg-[#222730] hover:text-zinc-100 transition-colors p-1 shrink-0 cursor-pointer"
             >
               {isFullscreen ? (
                 <svg

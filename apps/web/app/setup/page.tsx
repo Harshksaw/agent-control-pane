@@ -133,7 +133,7 @@ export default function SetupPage() {
           <div>
             <label
               htmlFor="setupToken"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Setup Token
             </label>
@@ -155,7 +155,7 @@ export default function SetupPage() {
           <div>
             <label
               htmlFor="email"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Administrator Email
             </label>
@@ -174,7 +174,7 @@ export default function SetupPage() {
           <div>
             <label
               htmlFor="password"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Password
             </label>
@@ -195,7 +195,7 @@ export default function SetupPage() {
           <div>
             <label
               htmlFor="confirmPassword"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Confirm Password
             </label>

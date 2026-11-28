@@ -101,7 +101,7 @@ export default function LoginPage() {
           <div>
             <label
               htmlFor="email"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Email
             </label>
@@ -121,7 +121,7 @@ export default function LoginPage() {
           <div>
             <label
               htmlFor="password"
-              className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+              className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
             >
               Password
             </label>

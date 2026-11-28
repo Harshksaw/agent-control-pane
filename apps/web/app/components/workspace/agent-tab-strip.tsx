@@ -275,10 +275,10 @@ export function AgentTabStrip({
                 onClick={() => onSelect(tab.key)}
                 onDoubleClick={() => renamableNow(tab) && onRenameStart(tab)}
                 className={cn(
-                  "flex h-8 min-w-[4.5rem] max-w-[16rem] shrink items-center gap-1.5 rounded-lg border pl-2.5 pr-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/60",
+                  "flex min-h-10 sm:min-h-8 sm:h-8 min-w-[4.5rem] max-w-[16rem] shrink items-center gap-1.5 rounded-lg border pl-2.5 pr-2 text-xs font-medium outline-none transition-colors focus-visible:ring-2 focus-visible:ring-blue-500/60 cursor-pointer",
                   selected
-                    ? "border-zinc-300 bg-white text-zinc-950 shadow-xs dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-50"
-                    : "border-transparent bg-zinc-100 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
+                    ? "border-zinc-300 bg-white text-zinc-950 shadow-xs dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-surface)] dark:text-zinc-50"
+                    : "border-transparent bg-zinc-100 text-zinc-700 hover:bg-zinc-200/70 hover:text-zinc-950 dark:bg-[var(--ro-inset)]/70 dark:text-zinc-300 dark:hover:bg-[var(--ro-inset)] dark:hover:text-zinc-50",
                 )}
               >
                 {tab.pending ? (
@@ -357,7 +357,7 @@ export function AgentTabStrip({
           aria-describedby={
             addBlock && addBlock.reason !== "starting" ? `${panelId}-add-reason` : undefined
           }
-          className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-zinc-300 px-2.5 text-xs font-semibold text-blue-600 transition-colors hover:border-blue-400 hover:bg-blue-50/60 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-transparent disabled:text-zinc-400 dark:border-zinc-700 dark:text-blue-400 dark:hover:border-blue-500 dark:hover:bg-blue-950/30 dark:disabled:border-zinc-800 dark:disabled:text-zinc-600"
+          className="flex min-h-10 sm:min-h-8 sm:h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-zinc-300 px-3 sm:px-2.5 text-xs font-semibold text-blue-600 transition-colors hover:border-blue-500 hover:bg-blue-50/70 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-transparent disabled:text-zinc-400 dark:border-[var(--ro-border-strong)] dark:text-blue-400 dark:hover:border-blue-400 dark:hover:bg-blue-950/30 dark:disabled:border-[var(--ro-border)] dark:disabled:text-zinc-500 cursor-pointer"
         >
           <Plus aria-hidden="true" className="h-3.5 w-3.5" />
           <span>Agent</span>
@@ -370,7 +370,7 @@ export function AgentTabStrip({
             disabled={startHome.block !== null}
             title={startHome.block ? startHome.block.text : startHome.hint}
             aria-describedby={`${panelId}-home-hint`}
-            className="flex h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-violet-300 px-2.5 text-xs font-semibold text-violet-700 transition-colors hover:border-violet-400 hover:bg-violet-50/60 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-transparent disabled:text-zinc-400 dark:border-violet-800 dark:text-violet-300 dark:hover:border-violet-600 dark:hover:bg-violet-950/30 dark:disabled:border-zinc-800 dark:disabled:text-zinc-600"
+            className="flex min-h-10 sm:min-h-8 sm:h-8 shrink-0 items-center gap-1 rounded-lg border border-dashed border-violet-300 px-3 sm:px-2.5 text-xs font-semibold text-violet-700 transition-colors hover:border-violet-400 hover:bg-violet-50/60 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-transparent disabled:text-zinc-400 dark:border-violet-700 dark:text-violet-300 dark:hover:border-violet-500 dark:hover:bg-violet-950/30 dark:disabled:border-[var(--ro-border)] dark:disabled:text-zinc-500 cursor-pointer"
           >
             <House aria-hidden="true" className="h-3.5 w-3.5" />
             <span>Start Home</span>
@@ -391,7 +391,7 @@ export function AgentTabStrip({
                 aria-label={`Close ${tabLabel(selectedTab)}`}
                 title="Close this tab"
                 onClick={() => onClose(selectedTab)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+                className="flex min-h-10 min-w-10 sm:min-h-8 sm:h-8 sm:w-8 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-[var(--ro-inset)] dark:hover:text-zinc-50 cursor-pointer"
               >
                 <X aria-hidden="true" className="h-4 w-4" />
               </button>

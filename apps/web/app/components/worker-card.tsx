@@ -49,7 +49,7 @@ export function WorkerCard({
   return (
     <div
       data-testid={`worker-card-${worker.id}`}
-      className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-200/90 bg-white p-3.5 sm:p-5 shadow-sm hover:border-blue-400 hover:shadow-md hover:shadow-blue-500/5 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-blue-500/70 transition-all duration-200"
+      className="flex min-w-0 flex-col justify-between rounded-xl border border-zinc-200 bg-white p-4 sm:p-5 shadow-sm hover:border-blue-500 hover:shadow-md hover:shadow-blue-500/10 dark:border-[var(--ro-border)] dark:bg-[var(--ro-surface)] dark:hover:border-blue-400/80 transition-[border-color,box-shadow] duration-200"
     >
       <div>
         {/* Header: Name and Status */}
@@ -64,7 +64,7 @@ export function WorkerCard({
                 {worker.display_name}
               </h3>
               <p
-                className="font-mono text-[11px] sm:text-xs text-zinc-500 dark:text-zinc-400 truncate mt-0.5"
+                className="font-mono text-xs text-zinc-600 dark:text-zinc-300 truncate mt-0.5"
                 title={`${worker.host_name} · ${worker.id}`}
               >
                 {worker.host_name !== worker.display_name ? worker.host_name : worker.id}
@@ -196,15 +196,15 @@ export function WorkerCard({
       </div>
 
       {/* Footer Action */}
-      <div className="mt-3.5 sm:mt-5 pt-2.5 sm:pt-3 border-t border-zinc-100 dark:border-zinc-800 flex items-center justify-between">
+      <div className="mt-4 sm:mt-5 pt-3 border-t border-zinc-100 dark:border-[var(--ro-border)] flex items-center justify-between gap-2">
         {onRename ? (
           <button
             type="button"
             data-testid={`rename-worker-${worker.id}`}
             onClick={onRename}
-            className="inline-flex items-center gap-1.5 py-1 text-xs font-medium text-zinc-600 hover:text-blue-600 dark:text-zinc-400 dark:hover:text-blue-400 transition-colors"
+            className="inline-flex min-h-10 sm:min-h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-zinc-700 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-300 dark:hover:bg-[var(--ro-inset)] dark:hover:text-blue-300 transition-colors cursor-pointer"
           >
-            <Pencil className="h-3 w-3" />
+            <Pencil className="h-3.5 w-3.5" />
             <span>Rename</span>
           </button>
         ) : (
@@ -216,10 +216,9 @@ export function WorkerCard({
               ? `/workers/${encodeURIComponent(worker.id)}`
               : `/workers/${encodeURIComponent(worker.id)}?tab=details`
           }
-          className="inline-flex items-center gap-1 py-1 text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 transition-colors"
+          className="inline-flex min-h-10 sm:min-h-8 items-center gap-1.5 rounded-lg bg-blue-50 px-3.5 text-xs font-semibold text-blue-700 hover:bg-blue-600 hover:text-white dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500 dark:hover:text-white transition-colors"
         >
           <span>{isOnline ? "Open workspace" : "Details"}</span>
-          <span>→</span>
         </Link>
       </div>
     </div>
