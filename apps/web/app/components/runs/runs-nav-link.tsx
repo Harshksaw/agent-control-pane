@@ -16,10 +16,10 @@ export function RunsNavLink() {
       href="/runs"
       data-testid="header-runs-link"
       aria-current={current ? "page" : undefined}
-      className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${
+      className={`inline-flex min-h-10 sm:min-h-8 shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
         current
-          ? "bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300"
-          : "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+          ? "bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300"
+          : "text-zinc-700 hover:bg-zinc-100 hover:text-zinc-950 dark:text-zinc-200 dark:hover:bg-[var(--ro-inset)] dark:hover:text-zinc-50"
       }`}
     >
       <span>Runs</span>

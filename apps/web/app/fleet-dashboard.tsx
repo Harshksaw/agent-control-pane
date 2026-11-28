@@ -94,7 +94,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
     return (
       <div className="flex h-64 items-center justify-center">
         <div className="flex items-center gap-2 text-sm text-zinc-500">
-          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          <span className="inline-block h-2 w-2 motion-safe:animate-pulse rounded-full bg-zinc-400" />
           Loading fleet status…
         </div>
       </div>
@@ -140,7 +140,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
               Connect your first machine
             </h2>
             <span className="flex items-center gap-1.5 text-xs text-zinc-400 font-mono">
-              <span className="h-2 w-2 animate-ping rounded-full bg-emerald-400" />
+              <span className="h-2 w-2 motion-safe:animate-ping rounded-full bg-emerald-400" />
               <span className="hidden xs:inline">waiting for your machine…</span>
               <span className="xs:hidden">waiting…</span>
             </span>
@@ -173,7 +173,7 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
               onClick={onAddWorker || openAddWorker}
               className="font-medium text-blue-600 dark:text-blue-400 underline hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
             >
-              Or use a one-time code →
+              Or use a one-time code
             </button>
           </div>
         </div>
@@ -198,10 +198,10 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
                 type="button"
                 onClick={() => setFilter(opt)}
                 data-testid={`filter-${opt}`}
-                className={`rounded-md px-2 sm:px-2.5 py-1 capitalize transition-all text-xs ${
+                className={`min-h-9 sm:min-h-7 rounded-md px-3 py-1 capitalize transition-colors text-xs cursor-pointer ${
                   filter === opt
                     ? "bg-blue-600 text-white shadow-xs font-semibold dark:bg-blue-600 dark:text-white"
-                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    : "text-zinc-700 hover:text-zinc-950 hover:bg-white/60 dark:text-zinc-300 dark:hover:text-zinc-50 dark:hover:bg-[var(--ro-inset-hover)]"
                 }`}
               >
                 {opt}
@@ -211,11 +211,11 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
 
           <Button
             type="button"
-            variant="secondary"
+            variant="default"
             size="sm"
             data-testid="fleet-add-worker-button"
             onClick={onAddWorker || openAddWorker}
-            className="h-7 gap-1 px-2.5 text-xs hover:border-blue-400 hover:text-blue-600 dark:hover:border-blue-500 dark:hover:text-blue-300 transition-all shrink-0"
+            className="min-h-10 sm:min-h-8 gap-1.5 px-3.5 text-xs font-semibold shrink-0"
           >
             <span>+</span>
             <span>Add worker</span>

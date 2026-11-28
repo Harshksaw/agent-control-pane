@@ -152,7 +152,7 @@ export default function ConnectPage() {
             <div>
               <label
                 htmlFor="code"
-                className="block text-xs font-medium uppercase tracking-wider text-zinc-500"
+                className="block text-xs font-medium text-zinc-700 dark:text-zinc-300"
               >
                 Code
               </label>
@@ -177,7 +177,7 @@ export default function ConnectPage() {
         {state.kind === "ready" && (
           <div className="mt-6 space-y-5">
             <div className="rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-center dark:border-zinc-800 dark:bg-zinc-950">
-              <p className="text-xs font-medium uppercase tracking-wider text-zinc-500">Code</p>
+              <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">Code</p>
               <p className="mt-1 font-mono text-3xl font-semibold tracking-[0.2em]">
                 {state.request.user_code}
               </p>

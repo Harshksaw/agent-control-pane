@@ -36,21 +36,19 @@ function Panel({ children }: { children: ReactNode }) {
 
 function Section({
   id,
-  kicker,
   title,
   children,
 }: {
   id: string;
-  kicker: string;
+  kicker?: string;
   title: string;
   children: ReactNode;
 }) {
   return (
-    <section id={id} className="mt-10 sm:mt-18 scroll-mt-8">
-      <h2 className="text-xs font-medium uppercase tracking-wider text-zinc-400">{kicker}</h2>
-      <h3 className="mt-2 text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+    <section id={id} className="mt-10 sm:mt-16 scroll-mt-8">
+      <h2 className="text-xl sm:text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
         {title}
-      </h3>
+      </h2>
       <div className="mt-4 sm:mt-6 space-y-4 sm:space-y-6">{children}</div>
     </section>
   );
@@ -100,10 +98,7 @@ export default async function InstallPage() {
 
       {/* ── Intro ────────────────────────────────────────────── */}
       <div className="mt-8 sm:mt-16 max-w-2xl">
-        <p className="text-xs font-medium uppercase tracking-wider text-zinc-400">
-          Install and use
-        </p>
-        <h1 className="mt-3 text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
+        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
           Add a machine, then watch the agent work.
         </h1>
         <p className="mt-4 sm:mt-6 text-base sm:text-lg leading-relaxed text-zinc-600 dark:text-zinc-400">
@@ -127,15 +122,15 @@ export default async function InstallPage() {
               <span>
                 <strong className="font-medium text-zinc-900 dark:text-zinc-100">
                   A machine you own
-                </strong>{" "}
-                — Linux (any distribution with systemd) or macOS, on amd64 or arm64. The worker
+                </strong>
+                : Linux (any distribution with systemd) or macOS, on amd64 or arm64. The worker
                 daemon runs under an unprivileged user, never as root.
               </span>
             </li>
             <li className="flex gap-3">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
               <span>
-                <strong className="font-medium text-zinc-900 dark:text-zinc-100">tmux</strong> —
+                <strong className="font-medium text-zinc-900 dark:text-zinc-100">tmux</strong>:
                 used for interactive sessions, ensuring agents survive browser disconnections and
                 tab closures. The installer installs tmux automatically if it is missing.
               </span>
@@ -145,8 +140,8 @@ export default async function InstallPage() {
               <span>
                 <strong className="font-medium text-zinc-900 dark:text-zinc-100">
                   Claude Code, Codex, OpenCode, or a plain shell
-                </strong>{" "}
-                — installed and signed in on that machine. The worker attaches to installed agents.
+                </strong>
+                : installed and signed in on that machine. The worker attaches to installed agents.
                 When you install a new agent later, restart the worker daemon to detect it:
                 <span className="mt-2 block space-y-1.5 font-mono text-xs text-zinc-800 dark:text-zinc-200">
                   <span className="block">
@@ -242,7 +237,7 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-2">
                   <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  <span>Dials out over outbound TLS WebSockets—no firewall ports are opened.</span>
+                  <span>Dials out over outbound TLS WebSockets, so no firewall ports are opened.</span>
                 </li>
               </ul>
             </li>
@@ -262,7 +257,7 @@ export default async function InstallPage() {
         </Panel>
 
         <div>
-          <h4 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+          <h4 className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
             Installer options
           </h4>
           <div className="mt-3 overflow-x-auto rounded-xl border border-zinc-200 dark:border-zinc-800">

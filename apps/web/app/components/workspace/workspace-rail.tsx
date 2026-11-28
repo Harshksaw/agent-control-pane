@@ -21,9 +21,9 @@ const RECENT_LIMIT = 5;
 const openByDefault = () => true;
 
 const sectionTitle =
-  "font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400";
+  "font-mono text-[11px] font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300";
 const panel =
-  "rounded-xl border border-zinc-200 bg-white p-3.5 text-xs shadow-sm dark:border-zinc-800 dark:bg-zinc-900";
+  "rounded-xl border border-zinc-200 bg-white p-3.5 text-xs shadow-sm dark:border-[var(--ro-border)] dark:bg-[var(--ro-surface)]";
 
 interface WorkspaceRailProps {
   worker: Worker;

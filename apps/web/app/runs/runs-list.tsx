@@ -195,15 +195,15 @@ export function RunsList() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 sm:space-y-6" data-testid="runs-page">
-      <div className="flex flex-col gap-3 border-b border-zinc-200 pb-3 sm:flex-row sm:items-center sm:justify-between sm:pb-4 dark:border-zinc-800">
+      <div className="flex flex-col gap-3 rounded-xl border border-[var(--ro-border)] bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:py-3 dark:bg-[var(--ro-surface)]">
         <h1 className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
           Runs
         </h1>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <div
             role="group"
             aria-label="State"
-            className="flex items-center gap-0.5 rounded-lg border border-zinc-200 bg-zinc-100/90 p-0.5 text-xs font-medium dark:border-zinc-800 dark:bg-zinc-900"
+            className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-inset)]"
           >
             {STATES.map((s) => (
               <button
@@ -212,23 +212,23 @@ export function RunsList() {
                 data-testid={`runs-filter-${s.value}`}
                 aria-pressed={filters.state === s.value}
                 onClick={() => setFilters({ ...filters, state: s.value })}
-                className={`rounded-md px-2.5 py-1 text-xs transition-all ${
+                className={`min-h-9 sm:min-h-7 rounded-md px-3 py-1 text-xs transition-colors cursor-pointer ${
                   filters.state === s.value
                     ? "bg-blue-600 font-semibold text-white shadow-xs"
-                    : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                    : "text-zinc-700 hover:text-zinc-950 hover:bg-white/60 dark:text-zinc-300 dark:hover:text-zinc-50 dark:hover:bg-[var(--ro-inset-hover)]"
                 }`}
               >
                 {s.label}
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-400">
+          <label className="flex items-center gap-1.5 text-xs text-zinc-700 dark:text-zinc-300">
             <span>Worker</span>
             <select
               data-testid="runs-filter-worker"
               value={filters.worker ?? ""}
               onChange={(e) => setFilters({ ...filters, worker: e.target.value || null })}
-              className="h-8 max-w-[11rem] rounded-lg border border-zinc-300 bg-white px-2 text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+              className="min-h-10 sm:min-h-8 max-w-[11rem] rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-900 dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-inset)] dark:text-zinc-100"
             >
               <option value="">All workers</option>
               {(workers ?? []).map((w) => (
@@ -241,7 +241,7 @@ export function RunsList() {
               )}
             </select>
           </label>
-          <Button asChild size="sm" className="ml-auto sm:ml-0">
+          <Button asChild size="sm" className="ml-auto min-h-10 sm:min-h-8 sm:ml-0">
             <Link href={newRunHref} data-testid="runs-new-run">
               New run
             </Link>
@@ -251,7 +251,7 @@ export function RunsList() {
 
       {list === null && !failed && (
         <div className="flex h-40 items-center justify-center text-sm text-zinc-500">
-          <span className="mr-2 inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          <span className="mr-2 inline-block h-2 w-2 motion-safe:animate-pulse rounded-full bg-zinc-400" />
           Loading runs…
         </div>
       )}
@@ -291,10 +291,10 @@ export function RunsList() {
       )}
 
       {list !== null && list.runs.length > 0 && (
-        <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-[var(--ro-border)] dark:bg-[var(--ro-surface)]">
           <div
             aria-hidden="true"
-            className="hidden border-b border-zinc-100 px-4 py-2 text-[11px] font-medium uppercase tracking-wider text-zinc-400 md:grid md:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,12rem)_6.5rem_9rem_6rem] md:gap-4 dark:border-zinc-800"
+            className="hidden border-b border-zinc-100 px-4 py-2.5 text-xs font-medium text-zinc-500 md:grid md:grid-cols-[8.5rem_minmax(0,1fr)_minmax(0,12rem)_6.5rem_9rem_6rem] md:gap-4 dark:border-[var(--ro-border)] dark:text-zinc-300"
           >
             <span>Outcome</span>
             <span>Task</span>
@@ -303,7 +303,7 @@ export function RunsList() {
             <span>Changed</span>
             <span>Asked</span>
           </div>
-          <ul data-testid="runs-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
+          <ul data-testid="runs-list" className="divide-y divide-zinc-100 dark:divide-[var(--ro-border)]">
             {list.runs.map((run) => (
               <RunRow key={run.id} run={run} workers={workers ?? []} now={now} />
             ))}

@@ -475,7 +475,7 @@ function WorkerWorkspace({ workerId }: { workerId: string }) {
     return (
       <main className="mx-auto flex min-h-screen max-w-6xl items-center justify-center px-4">
         <div className="flex items-center gap-2 text-sm text-zinc-500">
-          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-zinc-400" />
+          <span className="inline-block h-2 w-2 motion-safe:animate-pulse rounded-full bg-zinc-400" />
           Loading machine workspace…
         </div>
       </main>
