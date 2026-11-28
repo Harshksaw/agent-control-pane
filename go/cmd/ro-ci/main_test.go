@@ -135,3 +135,21 @@ func TestReleaseRefusesUnusableDeployRetrySettings(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseRefusesUnusableAutoTagSettings(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, kv := range [][2]string{
+		{"RO_RELEASE_AUTO_TAG", "yes"},
+		{"RO_RELEASE_AUTO_RETRY", "0s"},
+	} {
+		env := config.FromMap(map[string]string{"RO_CI_TOKEN_FILE": token, kv[0]: kv[1]})
+		err := run(context.Background(), []string{"release"}, env, io.Discard, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), kv[0]) {
+			t.Errorf("%s=%s: run = %v, want the setting refused", kv[0], kv[1], err)
+		}
+	}
+}
