@@ -102,9 +102,7 @@ function TopologyDiagram() {
           <div className="font-mono text-xs text-emerald-700 dark:text-emerald-400">
             $ claude code
           </div>
-          <div className="text-xs text-zinc-600 dark:text-zinc-300">
-            xterm.js and Approvals
-          </div>
+          <div className="text-xs text-zinc-600 dark:text-zinc-300">xterm.js and Approvals</div>
         </div>
 
         <div className="text-center text-xs font-medium text-blue-700 dark:text-blue-400">
@@ -181,12 +179,8 @@ function WorkbenchPreview() {
         <div className="text-emerald-700 dark:text-emerald-400">
           + func RateLimit(next http.Handler) http.Handler &#123;
         </div>
-        <div className="text-emerald-700 dark:text-emerald-400">
-          +   return limiter.Wrap(next)
-        </div>
-        <div className="text-rose-700 dark:text-rose-400">
-          - // TODO: enforce per-account burst
-        </div>
+        <div className="text-emerald-700 dark:text-emerald-400">+ return limiter.Wrap(next)</div>
+        <div className="text-rose-700 dark:text-rose-400">- // TODO: enforce per-account burst</div>
       </div>
     </div>
   );
@@ -335,8 +329,8 @@ export function Landing({
             Zero-inbound worker topology
           </h2>
           <p className="text-base text-zinc-700 dark:text-zinc-300 leading-relaxed">
-            Your browser talks to the control plane over HTTPS/WSS. Workers dial out, so you open
-            no inbound ports and expose no SSH.
+            Your browser talks to the control plane over HTTPS/WSS. Workers dial out, so you open no
+            inbound ports and expose no SSH.
           </p>
         </div>
         <TopologyDiagram />

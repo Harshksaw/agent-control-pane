@@ -11,7 +11,8 @@ const badgeVariants: Record<NonNullable<BadgeProps["variant"]>, string> = {
     "border-transparent bg-zinc-900 text-zinc-50 hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200",
   secondary:
     "border-transparent bg-zinc-100 text-zinc-900 hover:bg-zinc-200/80 dark:bg-[#222730] dark:text-zinc-100 dark:hover:bg-[#2a303c]",
-  outline: "border-zinc-300 text-zinc-900 dark:border-[#3b4252] dark:bg-[#222730]/60 dark:text-zinc-200",
+  outline:
+    "border-zinc-300 text-zinc-900 dark:border-[#3b4252] dark:bg-[#222730]/60 dark:text-zinc-200",
   success:
     "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-700/60 dark:bg-emerald-950/60 dark:text-emerald-300",
   warning:
