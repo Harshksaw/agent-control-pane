@@ -77,9 +77,11 @@ export function WorkspaceHeader({
   return (
     <div
       data-testid="workspace-header"
-      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-[var(--ro-border)] pb-3"
+      className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 border-b border-[var(--ro-border)] pb-3 lg:flex-nowrap"
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
+      {/* From 1024 px one row whatever the tab: a long agent label truncates rather
+          than wrapping the tabs onto a second row, so switching tabs never moves them. */}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5 lg:flex-1 lg:flex-nowrap">
         <Link
           href="/"
           className="inline-flex min-h-9 sm:min-h-7 shrink-0 items-center rounded-lg px-2 text-xs font-semibold text-zinc-700 transition-colors hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-200 dark:hover:bg-[var(--ro-inset)] dark:hover:text-blue-300"
@@ -129,8 +131,11 @@ export function WorkspaceHeader({
         </Badge>
 
         {/* Agent label and activity state (§5.1, §6.2) */}
-        <div className="flex shrink-0 items-center gap-2">
-          <span className="text-xs font-semibold text-zinc-900 sm:text-sm dark:text-zinc-100">
+        <div className="flex min-w-0 shrink-0 items-center gap-2 lg:shrink">
+          <span
+            className="truncate text-xs font-semibold text-zinc-900 sm:text-sm dark:text-zinc-100"
+            title={agentLabel}
+          >
             {agentLabel}
           </span>
           {activity.note ? (
@@ -152,7 +157,7 @@ export function WorkspaceHeader({
         </div>
       </div>
 
-      <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end">
+      <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end lg:shrink-0">
         <nav
           aria-label="Workspace"
           className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium scrollbar-none sm:text-sm dark:border-[var(--ro-border)] dark:bg-[var(--ro-inset)]"

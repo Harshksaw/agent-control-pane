@@ -206,7 +206,7 @@ function Shell({
       {layout !== "focus" && (
         <header className="sticky top-0 z-40 border-b border-[var(--ro-border)] bg-white/95 backdrop-blur-md dark:bg-[var(--ro-surface)]/95">
           {/* Full width with a 16 px gutter, 24 px from 1024 px (§11.1) */}
-          <div className="flex h-14 w-full items-center justify-between gap-2 px-3 sm:px-4 lg:px-6">
+          <div className="flex h-14 w-full items-center justify-between gap-2 px-4 lg:px-6">
             {/* Left: Product link & Worker Switcher */}
             <div className="flex items-center gap-2 sm:gap-3 min-w-0">
               <button
@@ -436,9 +436,11 @@ function Shell({
                   className="flex min-h-10 sm:min-h-8 items-center gap-1.5 sm:gap-2 rounded-full border border-zinc-300 bg-white py-1 pl-2.5 pr-2 text-xs font-medium text-zinc-800 hover:bg-zinc-50 hover:border-zinc-400 dark:border-[var(--ro-border-strong)] dark:bg-[var(--ro-inset)] dark:text-zinc-100 dark:hover:bg-[var(--ro-inset-hover)] transition-colors cursor-pointer"
                   aria-haspopup="true"
                   aria-expanded={accountMenuOpen}
+                  aria-label={`Account: ${account.email}`}
                 >
-                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
-                  <span className="max-w-[60px] xs:max-w-[100px] sm:max-w-[180px] truncate font-mono text-[11px]">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden />
+                  {/* Below 640 px the bar has no room for it: the menu names the account. */}
+                  <span className="hidden sm:inline sm:max-w-[180px] truncate font-mono text-[11px]">
                     {account.email}
                   </span>
                   <svg
