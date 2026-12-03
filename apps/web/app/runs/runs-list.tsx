@@ -303,7 +303,10 @@ export function RunsList() {
             <span>Changed</span>
             <span>Asked</span>
           </div>
-          <ul data-testid="runs-list" className="divide-y divide-zinc-100 dark:divide-[var(--ro-border)]">
+          <ul
+            data-testid="runs-list"
+            className="divide-y divide-zinc-100 dark:divide-[var(--ro-border)]"
+          >
             {list.runs.map((run) => (
               <RunRow key={run.id} run={run} workers={workers ?? []} now={now} />
             ))}

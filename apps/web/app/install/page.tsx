@@ -130,9 +130,9 @@ export default async function InstallPage() {
             <li className="flex gap-3">
               <span aria-hidden className="mt-2 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
               <span>
-                <strong className="font-medium text-zinc-900 dark:text-zinc-100">tmux</strong>:
-                used for interactive sessions, ensuring agents survive browser disconnections and
-                tab closures. The installer installs tmux automatically if it is missing.
+                <strong className="font-medium text-zinc-900 dark:text-zinc-100">tmux</strong>: used
+                for interactive sessions, ensuring agents survive browser disconnections and tab
+                closures. The installer installs tmux automatically if it is missing.
               </span>
             </li>
             <li id="agents" className="flex scroll-mt-8 gap-3">
@@ -237,7 +237,9 @@ export default async function InstallPage() {
                 </li>
                 <li className="flex gap-2">
                   <span aria-hidden className="mt-1.5 h-1 w-1 shrink-0 rounded-full bg-zinc-400" />
-                  <span>Dials out over outbound TLS WebSockets, so no firewall ports are opened.</span>
+                  <span>
+                    Dials out over outbound TLS WebSockets, so no firewall ports are opened.
+                  </span>
                 </li>
               </ul>
             </li>

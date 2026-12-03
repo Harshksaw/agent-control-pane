@@ -340,9 +340,10 @@ def main():
             page.wait_for_selector("text=Add a Worker Machine", state="hidden")
             print("  ✓ Empty state button opened modal, closed via ✕")
 
-            # 6. Sign out
-            print("  Testing 'Sign out' button...")
-            page.click("button:has-text('Sign out')")
+            # 6. Sign out, from the account menu (the header has no separate button)
+            print("  Testing 'Sign out' in the account menu...")
+            page.click("[data-testid=account-menu-button]")
+            page.click("[data-testid=sign-out-button]")
             page.wait_for_url("**/login", timeout=10000)
             assert "/login" in page.url, f"Expected /login, got {page.url}"
             page.wait_for_selector("text=Sign In")
