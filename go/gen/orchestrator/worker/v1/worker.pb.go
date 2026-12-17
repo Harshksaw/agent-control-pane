@@ -1405,7 +1405,7 @@ type WorkerMessage_ContextReply struct {
 }
 
 type WorkerMessage_UsageReaderStatus struct {
-	// Usage reader install (D-088). Sent only on a connection where the hello
+	// Usage reader install (D-089). Sent only on a connection where the hello
 	// and the welcome both listed "usage_reader_install".
 	UsageReaderStatus *UsageReaderStatus `protobuf:"bytes,22,opt,name=usage_reader_status,json=usageReaderStatus,proto3,oneof"`
 }
@@ -1812,7 +1812,7 @@ type ControlPlaneMessage_ContextRequest struct {
 }
 
 type ControlPlaneMessage_UsageReaderInstall struct {
-	// Usage reader install (D-088). Sent only on a connection where the hello
+	// Usage reader install (D-089). Sent only on a connection where the hello
 	// and the welcome both listed "usage_reader_install".
 	UsageReaderInstall *UsageReaderInstall `protobuf:"bytes,21,opt,name=usage_reader_install,json=usageReaderInstall,proto3,oneof"`
 }
@@ -5637,7 +5637,7 @@ func (x *ContextError) GetDetail() string {
 	return ""
 }
 
-// The owner's click on Install CodeBurn in the dashboard (D-088): install
+// The owner's click on Install CodeBurn in the dashboard (D-089): install
 // the CodeBurn version this ro-worker reads, with npm, into ~/.local. The
 // click is the owner's consent for this one install.
 type UsageReaderInstall struct {
@@ -5687,7 +5687,7 @@ func (x *UsageReaderInstall) GetRequestId() string {
 }
 
 // Where the worker stands on CodeBurn, the optional usage reader that adds
-// Claude Code's plan windows (D-053, D-058, D-088). Sent after each welcome
+// Claude Code's plan windows (D-053, D-058, D-089). Sent after each welcome
 // that lists usage_reader_install, when it changes, and as the answer to a
 // UsageReaderInstall. Reported, not trusted: it is shown to the owner and
 // never decides anything on the control plane.

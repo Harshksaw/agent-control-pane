@@ -113,7 +113,7 @@ type Config struct {
 }
 
 // LookPathOrLocal is exec.LookPath, then ~/.local/bin, where the installer
-// and Install CodeBurn (D-088) put CodeBurn: a service's PATH may not list it.
+// and Install CodeBurn (D-089) put CodeBurn: a service's PATH may not list it.
 func LookPathOrLocal(name string) (string, error) {
 	path, err := exec.LookPath(name)
 	if err == nil {
@@ -126,7 +126,7 @@ func LookPathOrLocal(name string) (string, error) {
 }
 
 // defaultLookPath finds CodeBurn in ~/.local/bin first, where Install
-// CodeBurn (D-088) and the installer put the version this worker reads, so an
+// CodeBurn (D-089) and the installer put the version this worker reads, so an
 // older copy earlier on the PATH does not hide it; anything else on the PATH
 // first.
 func defaultLookPath(name string) (string, error) {

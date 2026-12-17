@@ -72,7 +72,7 @@ type Outbound struct {
 	autoUpdateSetting bool
 	restart           bool
 	usage             bool // both sides listed usage (D-053)
-	// usageInstall: both listed usage_reader_install (D-088).
+	// usageInstall: both listed usage_reader_install (D-089).
 	usageInstall bool
 	// home: both listed parallel_terminals and home_agent (D-046).
 	home bool
@@ -460,7 +460,7 @@ type Controls struct {
 	AutoUpdateSetting bool
 	// Restart: Restart worker (worker_restart).
 	Restart bool
-	// UsageReaderInstall: Install CodeBurn (usage_reader_install, D-088).
+	// UsageReaderInstall: Install CodeBurn (usage_reader_install, D-089).
 	UsageReaderInstall bool
 }
 

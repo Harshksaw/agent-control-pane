@@ -45,7 +45,7 @@ func NewHook(r *Reader, first, interval time.Duration) *Hook {
 }
 
 // ReadNow asks for a read at once on the current connection, as after
-// CodeBurn was installed (D-088). Asks made while one is pending, or while
+// CodeBurn was installed (D-089). Asks made while one is pending, or while
 // no connection is followed, are merged into that one.
 func (h *Hook) ReadNow() {
 	select {

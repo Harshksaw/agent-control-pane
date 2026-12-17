@@ -20,7 +20,7 @@ import {
 } from "@/lib/usage-reader";
 
 /**
- * Install CodeBurn from the dashboard (D-088): a button where the worker can
+ * Install CodeBurn from the dashboard (D-089): a button where the worker can
  * install it, a confirmation that says what runs, and the install's progress
  * from the worker's usage_reader. Renders nothing when there is nothing to
  * offer, so the section's command to run by hand stays the way to do it.

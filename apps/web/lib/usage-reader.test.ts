@@ -6,14 +6,14 @@ import { readerInstallProblemText, readerInstallQuestion, readerInstallView } fr
 const reader = (over: Partial<UsageReaderInfo> = {}): UsageReaderInfo => ({
   state: "idle",
   installed_version: "",
-  offered_version: "0.9.27",
+  offered_version: "0.9.29",
   npm_available: true,
   reason: "",
   reported_at: "2026-11-22T10:00:00Z",
   ...over,
 });
 
-describe("Install CodeBurn (D-088)", () => {
+describe("Install CodeBurn (D-089)", () => {
   it("offers nothing without a status, or before the worker reports", () => {
     expect(readerInstallView(null, false, null).kind).toBe("hidden");
     expect(readerInstallView(undefined, false, null).kind).toBe("hidden");
@@ -23,14 +23,14 @@ describe("Install CodeBurn (D-088)", () => {
   it("offers Install, or Update over an older version, and nothing when it is there", () => {
     expect(readerInstallView(reader(), false, null)).toEqual({
       kind: "offer",
-      label: "Install CodeBurn 0.9.27",
-      version: "0.9.27",
+      label: "Install CodeBurn 0.9.29",
+      version: "0.9.29",
     });
     expect(readerInstallView(reader({ installed_version: "0.9.1" }), false, null)).toMatchObject({
       kind: "offer",
-      label: "Update CodeBurn to 0.9.27",
+      label: "Update CodeBurn to 0.9.29",
     });
-    expect(readerInstallView(reader({ installed_version: "0.9.27" }), false, null).kind).toBe(
+    expect(readerInstallView(reader({ installed_version: "0.9.29" }), false, null).kind).toBe(
       "hidden",
     );
   });
@@ -52,7 +52,7 @@ describe("Install CodeBurn (D-088)", () => {
     ).toBe("offer");
     expect(readerInstallView(reader({ state: "installing" }), false, null).kind).toBe("installing");
     expect(
-      readerInstallView(reader({ state: "installed", installed_version: "0.9.27" }), false, null)
+      readerInstallView(reader({ state: "installed", installed_version: "0.9.29" }), false, null)
         .kind,
     ).toBe("installed");
   });
@@ -62,8 +62,8 @@ describe("Install CodeBurn (D-088)", () => {
     expect(readerInstallView(failed, false, null)).toEqual({
       kind: "failed",
       text: "The last install failed: npm took longer than 3m0s.",
-      label: "Install CodeBurn 0.9.27",
-      version: "0.9.27",
+      label: "Install CodeBurn 0.9.29",
+      version: "0.9.29",
     });
     expect(readerInstallView({ ...failed, npm_available: false }, false, null)).toMatchObject({
       kind: "failed",
@@ -72,10 +72,10 @@ describe("Install CodeBurn (D-088)", () => {
   });
 
   it("asks with the exact command", () => {
-    const q = readerInstallQuestion("my-vps", "0.9.27");
-    expect(q.title).toBe("Install CodeBurn 0.9.27 on my-vps?");
+    const q = readerInstallQuestion("my-vps", "0.9.29");
+    expect(q.title).toBe("Install CodeBurn 0.9.29 on my-vps?");
     expect(q.body).toContain(
-      "npm install --global --prefix ~/.local --ignore-scripts codeburn@0.9.27",
+      "npm install --global --prefix ~/.local --ignore-scripts codeburn@0.9.29",
     );
   });
 

@@ -19,7 +19,7 @@ import (
 //	POST /api/v1/workers/{id}/update/install  ask it to install a newer offered release
 //	PUT  /api/v1/workers/{id}/update/auto     {"enabled": bool}: turn auto-update on or off (D-057)
 //	POST /api/v1/workers/{id}/restart         ask it to restart (D-057)
-//	POST /api/v1/workers/{id}/usage/reader/install  ask it to install CodeBurn (D-088)
+//	POST /api/v1/workers/{id}/usage/reader/install  ask it to install CodeBurn (D-089)
 //
 // The update routes answer with the worker's update status; the restart and
 // the CodeBurn install answer 202 with their request id once the worker has
@@ -47,7 +47,7 @@ func (e *Endpoints) Info(workerID string) *InfoJSON {
 }
 
 // Reader is the worker read model's usage_reader: nil while the worker is
-// offline or cannot install CodeBurn (D-088).
+// offline or cannot install CodeBurn (D-089).
 func (e *Endpoints) Reader(workerID string) *ReaderJSON {
 	i := e.svc.Reader(workerID)
 	if i == nil {
@@ -155,7 +155,7 @@ func (e *Endpoints) Restart(w http.ResponseWriter, r *http.Request) {
 
 // InstallUsageReader serves POST /api/v1/workers/{id}/usage/reader/install:
 // 202 once the worker has started installing CodeBurn, 409 refused with its
-// reason when it will not (D-088).
+// reason when it will not (D-089).
 func (e *Endpoints) InstallUsageReader(w http.ResponseWriter, r *http.Request) {
 	id, err := e.svc.InstallUsageReader(r.Context(), accountID(r), r.PathValue("id"))
 	if err != nil {

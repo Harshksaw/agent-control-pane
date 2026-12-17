@@ -13,7 +13,7 @@ import (
 	"github.com/Harshksaw/agent-control-pane/go/internal/platform/logging"
 )
 
-// Install CodeBurn from the dashboard (D-088). The owner asks; the worker
+// Install CodeBurn from the dashboard (D-089). The owner asks; the worker
 // answers at once whether it took the request (it checks npm and the
 // installed version first), runs npm on its own, and reports the end. The
 // worker's status is held in memory, like its update status, and forgotten
@@ -52,7 +52,7 @@ const (
 	ReaderUnknown    ReaderState = "unknown"
 )
 
-// ReaderInfo is the worker read model's usage_reader (D-088).
+// ReaderInfo is the worker read model's usage_reader (D-089).
 type ReaderInfo struct {
 	State            ReaderState
 	InstalledVersion string

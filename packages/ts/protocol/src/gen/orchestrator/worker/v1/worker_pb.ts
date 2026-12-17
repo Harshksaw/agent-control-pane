@@ -189,7 +189,7 @@ export type WorkerMessage = Message<"orchestrator.worker.v1.WorkerMessage"> & {
     case: "contextReply";
   } | {
     /**
-     * Usage reader install (D-088). Sent only on a connection where the hello
+     * Usage reader install (D-089). Sent only on a connection where the hello
      * and the welcome both listed "usage_reader_install".
      *
      * @generated from field: orchestrator.worker.v1.UsageReaderStatus usage_reader_status = 22;
@@ -361,7 +361,7 @@ export type ControlPlaneMessage = Message<"orchestrator.worker.v1.ControlPlaneMe
     case: "contextRequest";
   } | {
     /**
-     * Usage reader install (D-088). Sent only on a connection where the hello
+     * Usage reader install (D-089). Sent only on a connection where the hello
      * and the welcome both listed "usage_reader_install".
      *
      * @generated from field: orchestrator.worker.v1.UsageReaderInstall usage_reader_install = 21;
@@ -3376,7 +3376,7 @@ export const ContextError_CodeSchema: GenEnum<ContextError_Code> = /*@__PURE__*/
   enumDesc(file_orchestrator_worker_v1_worker, 52, 0);
 
 /**
- * The owner's click on Install CodeBurn in the dashboard (D-088): install
+ * The owner's click on Install CodeBurn in the dashboard (D-089): install
  * the CodeBurn version this ro-worker reads, with npm, into ~/.local. The
  * click is the owner's consent for this one install.
  *
@@ -3401,7 +3401,7 @@ export const UsageReaderInstallSchema: GenMessage<UsageReaderInstall> = /*@__PUR
 
 /**
  * Where the worker stands on CodeBurn, the optional usage reader that adds
- * Claude Code's plan windows (D-053, D-058, D-088). Sent after each welcome
+ * Claude Code's plan windows (D-053, D-058, D-089). Sent after each welcome
  * that lists usage_reader_install, when it changes, and as the answer to a
  * UsageReaderInstall. Reported, not trusted: it is shown to the owner and
  * never decides anything on the control plane.

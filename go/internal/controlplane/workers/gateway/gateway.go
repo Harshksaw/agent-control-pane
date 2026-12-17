@@ -175,7 +175,7 @@ type UpdatesHandler interface {
 	// RestartReply takes a restart answer that arrived on connection conn.
 	RestartReply(ctx context.Context, conn ConnID, workerID string, reply *workerv1.WorkerRestartReply)
 	// UsageReaderStatus takes where the worker stands on CodeBurn, or its
-	// answer to Install CodeBurn, that arrived on connection conn (D-088).
+	// answer to Install CodeBurn, that arrived on connection conn (D-089).
 	UsageReaderStatus(ctx context.Context, conn ConnID, workerID string, status *workerv1.UsageReaderStatus)
 	// ConnGone runs once for a connection that negotiated update_control,
 	// worker_restart or usage_reader_install, when a newer connection retires it or, failing that,
@@ -401,7 +401,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.autoUpdateSetting = out.updates && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureAutoUpdateSetting)
 	out.restart = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureWorkerRestart)
 	out.usage = h.usage != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsage)
-	// Install CodeBurn rides on usage and is a worker control (D-088).
+	// Install CodeBurn rides on usage and is a worker control (D-089).
 	out.usageInstall = out.usage && h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsageReaderInstall)
 	// Home rides on parallel terminals: it starts and ends slots (D-046).
 	out.home = out.parallel && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureHomeAgent)

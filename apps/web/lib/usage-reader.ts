@@ -1,4 +1,4 @@
-// Install CodeBurn from the dashboard (D-088): what the Usage section offers,
+// Install CodeBurn from the dashboard (D-089): what the Usage section offers,
 // from the worker's usage_reader. Pure functions, so they are tested without
 // a browser.
 import { ApiError, type UsageReaderInfo } from "@ro/api-client";

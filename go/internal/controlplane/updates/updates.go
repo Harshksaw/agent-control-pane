@@ -163,7 +163,7 @@ type Service struct {
 	// each worker was last asked to restart, for RestartEvery.
 	restarting map[string]*restartWaiter
 	restarted  map[string]time.Time
-	// Install CodeBurn (D-088): each connected worker's latest status, the
+	// Install CodeBurn (D-089): each connected worker's latest status, the
 	// requests waiting for an answer, and who asked for each install, for
 	// the event that records its end.
 	readerLatest   map[string]readerReported

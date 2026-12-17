@@ -443,7 +443,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	})
 	usageHook := usage.NewHook(reader, cfg.UsageFirstRead, cfg.UsageInterval)
 	connCfg.Usage = usageHook
-	// Install CodeBurn from the dashboard (D-088), where it would be read.
+	// Install CodeBurn from the dashboard (D-089), where it would be read.
 	if usage.CanInstallReader(usageMode(cfg), cfg.UsageOff, cfg.UsageQuotaOff) {
 		connCfg.UsageInstall = usage.NewInstaller(usage.InstallConfig{
 			Reader: reader, Refresh: usageHook.ReadNow, Log: log,
@@ -598,7 +598,7 @@ func usageMode(cfg Config) usage.Mode {
 // (D-056, D-057), worker_restart only where main can re-exec it (D-057),
 // home_agent only with the Home socket listening (D-046), usage always:
 // even a worker without CodeBurn says so (D-053), and usage_reader_install
-// where CodeBurn would be read (D-088).
+// where CodeBurn would be read (D-089).
 func helloFeatures(c can) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
 	if c.managedRuns {

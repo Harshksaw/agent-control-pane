@@ -12,11 +12,11 @@ import (
 )
 
 // fakeCodeburnScript answers the three commands the worker runs with output
-// shaped like CodeBurn 0.9.27's, project names and paths included, which
+// shaped like CodeBurn 0.9.29's, project names and paths included, which
 // must never reach the control plane.
 const fakeCodeburnScript = `#!/bin/sh
 case "$1" in
-  --version) echo "0.9.27" ;;
+  --version) echo "0.9.29" ;;
   report) echo '{"overview": {"cost": 4.5, "calls": 12, "sessions": 2, "cacheHitPercent": 88, "tokens": {"input": 100, "output": 200, "cacheRead": 300, "cacheWrite": 400}}, "projects": [{"name": "E2E-SECRET-PROJECT", "path": "/home/e2e/E2E-SECRET-PATH"}], "models": [{"name": "E2E-SECRET-MODEL"}]}' ;;
   quota) echo '{"providers": [{"id": "claude", "available": true, "plan": "Pro", "windows": [{"label": "5-hour", "usedPct": 61.5, "resetsAt": "2026-10-30T18:00:00Z"}, {"label": "Weekly", "usedPct": 9}]}]}' ;;
 esac
@@ -100,7 +100,7 @@ func TestAWorkerReportsItsAIUsageToTheDashboard(t *testing.T) {
 	w := startWorker(t, cfg)
 
 	u, _ := waitForUsage(t, owner, w.ID, "ok")
-	if u.Reader != "codeburn" || u.ReaderVersion == nil || *u.ReaderVersion != "0.9.27" {
+	if u.Reader != "codeburn" || u.ReaderVersion == nil || *u.ReaderVersion != "0.9.29" {
 		t.Fatalf("reader = %q %v", u.Reader, u.ReaderVersion)
 	}
 	var claude *int

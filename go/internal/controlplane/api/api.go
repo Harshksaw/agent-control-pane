@@ -287,7 +287,7 @@ type workerJSON struct {
 	*ContextSlotState
 	// Only on GET /api/v1/workers/{id}, when update control is served.
 	*UpdateState
-	// Only on GET /api/v1/workers/{id}, when update control is served (D-088).
+	// Only on GET /api/v1/workers/{id}, when update control is served (D-089).
 	*UsageReaderState
 	// On the list and on GET /api/v1/workers/{id}, when usage is served.
 	*UsageState
@@ -314,7 +314,7 @@ type UpdateState struct {
 }
 
 // UsageReaderState is where the worker stands on CodeBurn, for Install
-// CodeBurn (D-088): null while the worker is offline or cannot install it.
+// CodeBurn (D-089): null while the worker is offline or cannot install it.
 type UsageReaderState struct {
 	UsageReader *updates.ReaderJSON `json:"usage_reader"`
 }

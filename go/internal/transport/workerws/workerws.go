@@ -99,7 +99,7 @@ const FeatureWorkerRestart = "worker_restart"
 const FeatureUsage = "usage"
 
 // FeatureUsageReaderInstall names Install CodeBurn from the dashboard
-// (D-088). A worker lists it in WorkerCapabilities.features when it reads
+// (D-089). A worker lists it in WorkerCapabilities.features when it reads
 // plan windows with CodeBurn (RO_USAGE_READER auto or codeburn, usage and
 // plan windows on); a control plane lists it in WorkerWelcome.features.
 // UsageReaderInstall and UsageReaderStatus flow only on a connection where

@@ -1,6 +1,6 @@
 """AI usage on the fleet cards, the fleet header and the worker page (D-053, U4;
 the native reader's caption, "cost incomplete" and "as of", D-058 N7; Install
-CodeBurn from the dashboard, D-088).
+CodeBurn from the dashboard, D-089).
 
 The control plane is the workspace test's mock, with workers carrying `usage`
 in every state the API can send. Build first (`pnpm build` in apps/web), then
@@ -53,7 +53,7 @@ def window(label, pct, minutes_ahead=130):
 
 def usage(status="ok", agents=None, **over):
     u = {
-        "status": status, "reader": "codeburn", "reader_version": "0.9.27", "collected_at": iso(1),
+        "status": status, "reader": "codeburn", "reader_version": "0.9.29", "collected_at": iso(1),
         "day": TODAY, "detail": None, "agents": agents or [],
     }
     u.update(over)
@@ -105,7 +105,7 @@ def seed():
     for w in mock.workers_db:
         mock.sessions_db.setdefault(w["id"], [])
     readers = {"wrk_native": reader(), "wrk_none": reader(), "wrk_old": reader(installed="0.10.0"),
-               "wrk_nonpm": reader(npm=False), "wrk_ok": reader(installed="0.9.27")}
+               "wrk_nonpm": reader(npm=False), "wrk_ok": reader(installed="0.9.29")}
     for w in mock.workers_db:
         if w["id"] in readers:
             w["usage_reader"] = readers[w["id"]]
@@ -113,11 +113,11 @@ def seed():
 
 
 def reader(npm=True, installed="", state="idle", reason=""):
-    return {"state": state, "installed_version": installed, "offered_version": "0.9.27",
+    return {"state": state, "installed_version": installed, "offered_version": "0.9.29",
             "npm_available": npm, "reason": reason, "reported_at": iso(0)}
 
 
-# What each worker's mock does with Install CodeBurn (D-088): "install" takes
+# What each worker's mock does with Install CodeBurn (D-089): "install" takes
 # it and ends it installed a moment later, with plan windows in the usage;
 # anything else is a refusal with that reason.
 install_asks = []
@@ -127,7 +127,7 @@ install_answer = {"wrk_native": "install", "wrk_none": "an install is already ru
 def finish_install(wid):
     time.sleep(1.5)
     w = next(w for w in mock.workers_db if w["id"] == wid)
-    w["usage_reader"] = reader(installed="0.9.27", state="installed")
+    w["usage_reader"] = reader(installed="0.9.29", state="installed")
     claude = next(a for a in w["usage"]["agents"] if a["agent_type"] == "claude-code")
     claude.update({"quota_unavailable": False, "quota": [window("5-hour", 21)]})
 
@@ -244,7 +244,7 @@ def check_details(browser):
         assert part in body, (part, body)
     assert "Plus" in text(page, f"{d}-codex")
     assert "not a bill" in text(page, f"{d}-age")
-    assert "by CodeBurn 0.9.27" in text(page, f"{d}-age")
+    assert "by CodeBurn 0.9.29" in text(page, f"{d}-age")
     assert page.locator(f"[data-testid$=-cost-incomplete], [data-testid$=-as-of]").count() == 0
     print("  ✓ the full figures per agent, the plan, and the note that the cost is not a bill")
 
@@ -258,15 +258,15 @@ def check_details(browser):
     assert "Plan limits as of 2h ago" in text(page, f"{d}-codex-as-of"), text(page, f"{d}-codex-as-of")
     print("  ✓ the native reader: its caption, cost incomplete, why Claude Code has no limits, Codex's 'as of'")
 
-    # Install CodeBurn (D-088): a button instead of the command, a question
+    # Install CodeBurn (D-089): a button instead of the command, a question
     # that names the command, then installing, installed, and the limits.
     nq = f"{d}-claude-code-no-quota-install"
     assert page.locator(f"[data-testid={d}-claude-code-no-quota-command]").count() == 0
-    assert text(page, f"{nq}-button") == "Install CodeBurn 0.9.27"
+    assert text(page, f"{nq}-button") == "Install CodeBurn 0.9.29"
     page.click(f"[data-testid={nq}-button]")
     page.wait_for_selector(f"[data-testid={nq}-dialog]")
     q = text(page, f"{nq}-dialog-text")
-    assert "npm install --global --prefix ~/.local --ignore-scripts codeburn@0.9.27" in q, q
+    assert "npm install --global --prefix ~/.local --ignore-scripts codeburn@0.9.29" in q, q
     assert install_asks == [], "asked before the confirmation"
     page.click(f"[data-testid={nq}-confirm]")
     page.wait_for_selector(f"[data-testid={nq}][data-state=installing]")
@@ -290,11 +290,11 @@ def check_details(browser):
     assert page.is_visible(f"[data-testid={d}-notice-install-button]")
     open_details("wrk_old")
     assert "0.10.0" in text(page, f"{d}-notice")
-    assert text(page, f"{d}-notice-install-button") == "Update CodeBurn to 0.9.27"
+    assert text(page, f"{d}-notice-install-button") == "Update CodeBurn to 0.9.29"
     open_details("wrk_nonpm")
     assert "npm is not on this machine's PATH" in text(page, f"{d}-notice-install-text")
     assert page.locator(f"[data-testid={d}-notice-install-button]").count() == 0
-    assert text(page, f"{d}-notice-command") == "npm install -g codeburn@0.9.27"
+    assert text(page, f"{d}-notice-command") == "npm install -g codeburn@0.9.29"
     print("  ✓ a refusal with its reason; Update over an older CodeBurn; no npm: the command by hand")
     open_details("wrk_failed")
     assert "timed out" in text(page, f"{d}-notice")

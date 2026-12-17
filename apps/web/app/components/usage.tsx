@@ -84,7 +84,7 @@ function WindowBar({ window: w, testId }: { window: Agent["quota"][number]; test
 }
 
 /**
- * Whether the command to run by hand is shown: when Install CodeBurn (D-088)
+ * Whether the command to run by hand is shown: when Install CodeBurn (D-089)
  * has nothing to offer, or cannot run (no npm), and on a worker without it.
  */
 function showsCommand(worker: Worker | undefined): boolean {

@@ -20,7 +20,7 @@ func (r *rig) answerInstall(accepted bool, reason string, end workerv1.UsageRead
 	r.conns.onInstall = func(in *workerv1.UsageReaderInstall) {
 		go func() {
 			st := &workerv1.UsageReaderStatus{
-				RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_IDLE, OfferedVersion: "0.9.27",
+				RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_IDLE, OfferedVersion: "0.9.29",
 				NpmAvailable: accepted, Refused: !accepted, Reason: reason,
 			}
 			if accepted {
@@ -30,9 +30,9 @@ func (r *rig) answerInstall(accepted bool, reason string, end workerv1.UsageRead
 			if accepted && end != workerv1.UsageReaderStatus_STATE_UNSPECIFIED {
 				// The end follows the answer, as on a worker.
 				time.Sleep(10 * time.Millisecond)
-				fin := &workerv1.UsageReaderStatus{RequestId: in.GetRequestId(), State: end, OfferedVersion: "0.9.27", NpmAvailable: true}
+				fin := &workerv1.UsageReaderStatus{RequestId: in.GetRequestId(), State: end, OfferedVersion: "0.9.29", NpmAvailable: true}
 				if end == workerv1.UsageReaderStatus_STATE_INSTALLED {
-					fin.InstalledVersion = "0.9.27"
+					fin.InstalledVersion = "0.9.29"
 				} else {
 					fin.Reason = "npm failed (exit code 1); the worker's log has its output"
 				}
@@ -75,14 +75,14 @@ func TestInstallUsageReaderIsTakenAndItsEndRecorded(t *testing.T) {
 		t.Fatalf("recorded %+v", got)
 	}
 	info := r.svc.Reader("worker_1")
-	if info == nil || info.State != updates.ReaderInstalled || info.InstalledVersion != "0.9.27" || info.Reason != "" {
+	if info == nil || info.State != updates.ReaderInstalled || info.InstalledVersion != "0.9.29" || info.Reason != "" {
 		t.Fatalf("after the end: %+v", info)
 	}
 
 	// The worker reports the same end again on its next connection: one
 	// ended event per install.
 	r.svc.UsageReaderStatus(context.Background(), 8, "worker_1", &workerv1.UsageReaderStatus{
-		RequestId: id, State: workerv1.UsageReaderStatus_STATE_INSTALLED, InstalledVersion: "0.9.27",
+		RequestId: id, State: workerv1.UsageReaderStatus_STATE_INSTALLED, InstalledVersion: "0.9.29",
 	})
 	time.Sleep(50 * time.Millisecond)
 	if n := len(r.events()); n != 2 {
@@ -108,7 +108,7 @@ func TestInstallUsageReaderFailureIsShown(t *testing.T) {
 func TestInstallUsageReaderRefusalKeepsTheStatus(t *testing.T) {
 	r := newRig(t, time.Second)
 	r.svc.UsageReaderStatus(context.Background(), 7, "worker_1", &workerv1.UsageReaderStatus{
-		State: workerv1.UsageReaderStatus_STATE_IDLE, OfferedVersion: "0.9.27",
+		State: workerv1.UsageReaderStatus_STATE_IDLE, OfferedVersion: "0.9.29",
 	})
 	r.answerInstall(false, "npm is not on this machine's PATH; install Node.js there first", 0)
 	_, err := r.svc.InstallUsageReader(context.Background(), "acct_1", "worker_1")
@@ -119,7 +119,7 @@ func TestInstallUsageReaderRefusalKeepsTheStatus(t *testing.T) {
 	if info := r.svc.Reader("worker_1"); info.State != updates.ReaderIdle || info.Reason != "" {
 		t.Fatalf("status %+v: a refusal must not change it", info)
 	}
-	if got := r.events(); len(got) != 1 || got[0].typ != events.WorkerUsageReaderInstallRequested || got[0].extra["version"] != "0.9.27" {
+	if got := r.events(); len(got) != 1 || got[0].typ != events.WorkerUsageReaderInstallRequested || got[0].extra["version"] != "0.9.29" {
 		t.Fatalf("recorded %+v, want only the request, with the offered version", got)
 	}
 }
@@ -130,7 +130,7 @@ func TestInstallUsageReaderEndAsTheFirstAnswerIsTakenAndRecorded(t *testing.T) {
 	r := newRig(t, time.Second)
 	r.conns.onInstall = func(in *workerv1.UsageReaderInstall) {
 		go r.svc.UsageReaderStatus(context.Background(), 7, "worker_1", &workerv1.UsageReaderStatus{
-			RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_INSTALLED, InstalledVersion: "0.9.27",
+			RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_INSTALLED, InstalledVersion: "0.9.29",
 		})
 	}
 	id, err := r.svc.InstallUsageReader(context.Background(), "acct_1", "worker_1")

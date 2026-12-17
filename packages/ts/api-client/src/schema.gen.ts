@@ -514,7 +514,7 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Ask the worker to install CodeBurn, which adds Claude Code's plan windows (D-088).
+         * Ask the worker to install CodeBurn, which adds Claude Code's plan windows (D-089).
          * @description The owner's click is the consent for one install. The worker checks
          *     that npm is on its PATH and that the version it reads
          *     (usage_reader.offered_version) is not there already, then answers:
@@ -1321,7 +1321,7 @@ export interface components {
             update?: components["schemas"]["UpdateInfo"] | null;
             /**
              * @description Only on GET /api/v1/workers/{id}. Where the worker stands on
-             *     CodeBurn, for Install CodeBurn (D-088), as the worker reported it:
+             *     CodeBurn, for Install CodeBurn (D-089), as the worker reported it:
              *     null while the worker is offline, or when its connection cannot
              *     install CodeBurn (an older worker, or one that does not read plan
              *     windows with it). Held in memory, never stored.
@@ -2332,7 +2332,7 @@ export interface components {
                 "application/problem+json": components["schemas"]["Problem"];
             };
         };
-        /** @description code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Install CodeBurn, or does not read plan windows with CodeBurn: RO_USAGE=off, RO_USAGE_QUOTA=off or RO_USAGE_READER=native), refused (the worker did not start; detail is its reason, such as "npm is not on this machine's PATH; install Node.js there first", "CodeBurn 0.9.27 is already installed" or "an install is already running"). */
+        /** @description code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Install CodeBurn, or does not read plan windows with CodeBurn: RO_USAGE=off, RO_USAGE_QUOTA=off or RO_USAGE_READER=native), refused (the worker did not start; detail is its reason, such as "npm is not on this machine's PATH; install Node.js there first", "CodeBurn 0.9.29 is already installed" or "an install is already running"). */
         UsageReaderConflict: {
             headers: {
                 [name: string]: unknown;

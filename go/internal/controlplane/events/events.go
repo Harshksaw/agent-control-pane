@@ -91,7 +91,7 @@ const (
 	WorkerRestartRequested    Type = "worker.restart_requested"
 	WorkerEndAllRequested     Type = "worker.end_all_requested"
 
-	// Install CodeBurn from the dashboard (D-088). install_requested is
+	// Install CodeBurn from the dashboard (D-089). install_requested is
 	// recorded when the owner asks, before the worker answers; payload:
 	// account_id, request_id, and version (the CodeBurn version the worker
 	// installs) when it is known. install_ended is recorded once when the

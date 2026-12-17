@@ -16,7 +16,7 @@ import (
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 )
 
-// Install CodeBurn from the dashboard (D-088). The owner's click is the
+// Install CodeBurn from the dashboard (D-089). The owner's click is the
 // consent for one install of the version below, with npm, into ~/.local,
 // as the worker's own user. ro-worker never installs Node, and nothing else
 // runs: npm's own install scripts are off (--ignore-scripts; CodeBurn has
@@ -24,7 +24,7 @@ import (
 const (
 	// CodeBurnVersion is the CodeBurn release this ro-worker installs. It is
 	// within supportedPrefix, the line the reader knows how to read.
-	CodeBurnVersion = "0.9.27"
+	CodeBurnVersion = "0.9.29"
 	// InstallTimeout bounds one npm install.
 	InstallTimeout = 3 * time.Minute
 	// versionTimeout bounds `codeburn --version` when the status is made.

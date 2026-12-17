@@ -1,6 +1,6 @@
 # Install CodeBurn from the dashboard — Design
 
-Date: 2026-11-22. Decision: D-088 (amends D-053). Backend and UI by Claude
+Date: 2026-11-22. Decision: D-089 (amends D-053). Backend and UI by Claude
 Code (D-081). Status: **built** in the PR that adds this file. The owner
 asked on 22 Nov for "an option, a click button, to install, so at least in
 that workspace we can have it", and took both defaults: the workspace's
@@ -22,7 +22,7 @@ that worker.
   notices. Not on the fleet card.
 - **What runs:** on the worker, as its own user,
   `npm install --global --prefix ~/.local --ignore-scripts --no-audit
-  --no-fund --loglevel=error codeburn@0.9.27`, at most 3 minutes. The
+  --no-fund --loglevel=error codeburn@0.9.29`, at most 3 minutes. The
   version is `usage.CodeBurnVersion` in `ro-worker`, the line the reader
   knows (`0.9.`). CodeBurn has no install scripts; `--ignore-scripts` keeps
   any dependency's from running. Node is never installed.
@@ -38,7 +38,7 @@ that worker.
   in `/usr/local/bin`, say) cannot hide the one installed, and finds it
   there when the service's PATH does not list it.
 - **Update:** over an older or unknown CodeBurn the same button reads
-  "Update CodeBurn to 0.9.27".
+  "Update CodeBurn to 0.9.29".
 - **Without npm:** no button; the section says why and keeps the command.
 
 ## 3. Contract
@@ -72,7 +72,7 @@ that worker.
 npm's output (logged locally, its last 2 KB on a failure), paths, the
 home folder. A failure's reason is fixed words: "npm failed (exit code
 N); the worker's log has its output", "npm took longer than 3m0s", "npm
-finished, but CodeBurn 0.9.27 is not found…".
+finished, but CodeBurn 0.9.29 is not found…".
 
 ## 5. Risk kept
 

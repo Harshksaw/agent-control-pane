@@ -100,7 +100,7 @@ type Config struct {
 	// should list usage exactly when this is set.
 	Usage Hooks
 	// UsageInstall, if set, installs CodeBurn when the owner asks from the
-	// dashboard and reports where it stands (D-088). Like Files, it follows
+	// dashboard and reports where it stands (D-089). Like Files, it follows
 	// only the connections whose welcome lists usage_reader_install. The
 	// hello should list usage_reader_install exactly when this is set.
 	UsageInstall Hooks

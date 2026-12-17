@@ -2401,3 +2401,40 @@ needs a browser tab kept open to see status or answer an approval.
 **Rules out (for now):** a browser extension, a PWA, JetBrains; a webview
 copy of the dashboard; a push endpoint for fleet changes (polling, as the
 dashboard does, D-086).
+
+## D-089 · 2026-11-22 · The dashboard installs CodeBurn on a worker, at the owner's click (amends D-053)
+
+Asked for by the owner on 22 Nov: "an option, a click button, to install,
+so at least in that workspace we can have it". The owner took both
+defaults: the workspace's Usage section only, and allowed while a
+supervised run is active. Spec
+`docs/superpowers/specs/2026-11-22-install-codeburn-design.md`.
+
+- **One button, in the workspace's Usage section** (Details tab), where
+  the hand-run command was. Not on the fleet card. It reads "Update
+  CodeBurn to …" over an older or unknown version.
+- **What runs:** on the worker, as its own user, `npm install --global
+  --prefix ~/.local --ignore-scripts` of the version `ro-worker` pins
+  (`usage.CodeBurnVersion`, 0.9.29), at most 3 minutes. Node is never
+  installed; without npm there is no button, and the command stays.
+- **Consent is the click,** after a question that names the command, the
+  machine and the user. Owner only.
+- **Offered only where CodeBurn would be read:** not with `RO_USAGE=off`,
+  `RO_USAGE_QUOTA=off` or `RO_USAGE_READER=native` (the worker doesn't
+  list the `usage_reader_install` feature).
+- **The reader looks in `~/.local/bin` first,** so an older copy earlier
+  on the PATH can't hide the one the button installed.
+- **Its state is held in memory** with the connection (`Worker.usage_reader`),
+  like `update`; never stored. Two ledger events: install requested, and
+  its end.
+- **Nothing else leaves the worker:** npm's output stays in its log; a
+  failure's reason is fixed words.
+
+**Why:** Claude Code's plan windows come only from CodeBurn (D-058), and
+D-053's terminal-only install means most workers never get it.
+**Rules out (for now):** installing Node; installing CodeBurn without a
+click; a fleet-wide install; pinning CodeBurn's whole dependency tree (its
+dependencies are still resolved by npm at install time, as with
+`install.sh`).
+Amends D-053: CodeBurn is still optional and detected, and can now also be
+installed from the dashboard.

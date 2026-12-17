@@ -324,7 +324,7 @@ export interface ApiClient {
   restartWorker(workerId: string, init?: RequestInit): Promise<string>;
   /**
    * Asks the worker to install CodeBurn, which adds Claude Code's plan
-   * windows (D-088). Resolves with the request id once the worker has
+   * windows (D-089). Resolves with the request id once the worker has
    * started; the end shows in the worker's usage_reader.state. ApiError
    * carries problem.code: refused (409: problem.detail is the worker's
    * reason, such as npm missing or the version already there),

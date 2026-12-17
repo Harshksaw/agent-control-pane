@@ -21,7 +21,7 @@ func usageOf(t *testing.T, e *env, token, id string) (value any, present bool) {
 
 func sampleReport() *workerv1.UsageReport {
 	return &workerv1.UsageReport{
-		Status: workerv1.UsageReport_STATUS_OK, Reader: "codeburn", ReaderVersion: "0.9.27",
+		Status: workerv1.UsageReport_STATUS_OK, Reader: "codeburn", ReaderVersion: "0.9.29",
 		CollectedUnixMs: time.Now().UnixMilli(), Day: time.Now().Format("2006-01-02"),
 		Agents: []*workerv1.UsageReport_AgentUsage{{
 			AgentType: "claude-code", Plan: "Max 5x",
@@ -44,7 +44,7 @@ func TestWorkerShowsItsUsage(t *testing.T) {
 	check := func(w map[string]any) {
 		t.Helper()
 		u, _ := w["usage"].(map[string]any)
-		if u == nil || u["status"] != "ok" || u["reader"] != "codeburn" || u["reader_version"] != "0.9.27" || u["detail"] != nil {
+		if u == nil || u["status"] != "ok" || u["reader"] != "codeburn" || u["reader_version"] != "0.9.29" || u["detail"] != nil {
 			t.Fatalf("usage = %v", w["usage"])
 		}
 		agents := u["agents"].([]any)
