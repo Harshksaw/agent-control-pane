@@ -21,7 +21,7 @@ func (r *rig) answerInstall(accepted bool, reason string, end workerv1.UsageRead
 		go func() {
 			st := &workerv1.UsageReaderStatus{
 				RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_IDLE, OfferedVersion: "0.9.27",
-				NpmAvailable: accepted, Accepted: accepted, Reason: reason,
+				NpmAvailable: accepted, Refused: !accepted, Reason: reason,
 			}
 			if accepted {
 				st.State = workerv1.UsageReaderStatus_STATE_INSTALLING
@@ -121,6 +121,42 @@ func TestInstallUsageReaderRefusalKeepsTheStatus(t *testing.T) {
 	}
 	if got := r.events(); len(got) != 1 || got[0].typ != events.WorkerUsageReaderInstallRequested || got[0].extra["version"] != "0.9.27" {
 		t.Fatalf("recorded %+v, want only the request, with the offered version", got)
+	}
+}
+
+func TestInstallUsageReaderEndAsTheFirstAnswerIsTakenAndRecorded(t *testing.T) {
+	// The INSTALLING answer was lost (a full queue) and a quick npm ended
+	// first: the end answers the request, as taken, and is recorded.
+	r := newRig(t, time.Second)
+	r.conns.onInstall = func(in *workerv1.UsageReaderInstall) {
+		go r.svc.UsageReaderStatus(context.Background(), 7, "worker_1", &workerv1.UsageReaderStatus{
+			RequestId: in.GetRequestId(), State: workerv1.UsageReaderStatus_STATE_INSTALLED, InstalledVersion: "0.9.27",
+		})
+	}
+	id, err := r.svc.InstallUsageReader(context.Background(), "acct_1", "worker_1")
+	if err != nil {
+		t.Fatalf("err = %v, want taken", err)
+	}
+	got := r.waitEvents(t, 2)
+	if len(got) != 2 || got[1].typ != events.WorkerUsageReaderInstallEnded || got[1].requestID != id {
+		t.Fatalf("recorded %+v", got)
+	}
+	if info := r.svc.Reader("worker_1"); info.State != updates.ReaderInstalled {
+		t.Fatalf("status %+v", info)
+	}
+}
+
+func TestLateRefusalIsNotKept(t *testing.T) {
+	// A refusal that arrives after its request timed out changes nothing.
+	r := newRig(t, time.Second)
+	r.svc.UsageReaderStatus(context.Background(), 7, "worker_1", &workerv1.UsageReaderStatus{
+		State: workerv1.UsageReaderStatus_STATE_FAILED, Reason: "npm took longer than 3m0s",
+	})
+	r.svc.UsageReaderStatus(context.Background(), 7, "worker_1", &workerv1.UsageReaderStatus{
+		RequestId: "ureq_late", State: workerv1.UsageReaderStatus_STATE_FAILED, Refused: true, Reason: "an install is already running",
+	})
+	if info := r.svc.Reader("worker_1"); info.Reason != "npm took longer than 3m0s" {
+		t.Fatalf("status %+v: the refusal replaced it", info)
 	}
 }
 

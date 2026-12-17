@@ -119,15 +119,36 @@ func LookPathOrLocal(name string) (string, error) {
 	if err == nil {
 		return path, nil
 	}
-	home, herr := os.UserHomeDir()
-	if herr != nil {
-		return "", err
-	}
-	local := filepath.Join(home, ".local", "bin", name)
-	if st, serr := os.Stat(local); serr == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+	if local, ok := localBin(name); ok {
 		return local, nil
 	}
 	return "", err
+}
+
+// defaultLookPath finds CodeBurn in ~/.local/bin first, where Install
+// CodeBurn (D-088) and the installer put the version this worker reads, so an
+// older copy earlier on the PATH does not hide it; anything else on the PATH
+// first.
+func defaultLookPath(name string) (string, error) {
+	if name == program {
+		if local, ok := localBin(name); ok {
+			return local, nil
+		}
+	}
+	return LookPathOrLocal(name)
+}
+
+// localBin is ~/.local/bin/name when it is a file that can run.
+func localBin(name string) (string, bool) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
+	}
+	local := filepath.Join(home, ".local", "bin", name)
+	if st, err := os.Stat(local); err == nil && st.Mode().IsRegular() && st.Mode().Perm()&0o111 != 0 {
+		return local, true
+	}
+	return "", false
 }
 
 // Reader makes one usage report at a time.
@@ -139,7 +160,7 @@ type Reader struct {
 // NewReader returns a Reader.
 func NewReader(cfg Config) *Reader {
 	if cfg.LookPath == nil {
-		cfg.LookPath = LookPathOrLocal
+		cfg.LookPath = defaultLookPath
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

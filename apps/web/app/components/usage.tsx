@@ -88,8 +88,12 @@ function WindowBar({ window: w, testId }: { window: Agent["quota"][number]; test
  * has nothing to offer, or cannot run (no npm), and on a worker without it.
  */
 function showsCommand(worker: Worker | undefined): boolean {
-  const kind = readerInstallView(worker?.usage_reader, false, false).kind;
-  return kind === "hidden" || kind === "no_npm";
+  const view = readerInstallView(worker?.usage_reader, false, null);
+  return (
+    view.kind === "hidden" ||
+    view.kind === "no_npm" ||
+    (view.kind === "failed" && view.label === null)
+  );
 }
 
 /** What the worker can say when it has no figures. */

@@ -37,27 +37,31 @@ export function InstallCodeBurn({
 }) {
   const [asking, setAsking] = useState(false);
   const [sending, setSending] = useState(false);
-  const [started, setStarted] = useState(false);
+  // The reported_at of the status the click was made on, once taken.
+  const [startedOn, setStartedOn] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const view = readerInstallView(worker.usage_reader, sending, started);
+  const view = readerInstallView(worker.usage_reader, sending, startedOn);
   if (view.kind === "hidden") return null;
 
   const id = `${testId}-install`;
   const offer = view.kind === "offer" ? view : view.kind === "failed" && view.label ? view : null;
   const label = offer ? (view.kind === "offer" ? view.label : `Try again: ${offer.label}`) : "";
-  const version = offer ? offer.version : "";
+  // From the status, not the view: the view turns to installing while the
+  // request is on its way, with the question still open.
+  const version = worker.usage_reader?.offered_version ?? "";
   const question = readerInstallQuestion(worker.display_name, version);
 
   const send = async () => {
+    const clickedOn = worker.usage_reader?.reported_at ?? null;
     setSending(true);
     setProblem(null);
     try {
       await api.installUsageReader(worker.id);
-      setStarted(true);
+      setStartedOn(clickedOn);
       setAsking(false);
       onChanged?.();
     } catch (err: unknown) {
-      setStarted(false);
+      setStartedOn(null);
       setAsking(false);
       setProblem(readerInstallProblemText(err));
     } finally {

@@ -977,13 +977,13 @@ class UsageReaderStatus(_message.Message):
     INSTALLED_VERSION_FIELD_NUMBER: _ClassVar[int]
     OFFERED_VERSION_FIELD_NUMBER: _ClassVar[int]
     NPM_AVAILABLE_FIELD_NUMBER: _ClassVar[int]
-    ACCEPTED_FIELD_NUMBER: _ClassVar[int]
+    REFUSED_FIELD_NUMBER: _ClassVar[int]
     REASON_FIELD_NUMBER: _ClassVar[int]
     request_id: str
     state: UsageReaderStatus.State
     installed_version: str
     offered_version: str
     npm_available: bool
-    accepted: bool
+    refused: bool
     reason: str
-    def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[UsageReaderStatus.State, str]] = ..., installed_version: _Optional[str] = ..., offered_version: _Optional[str] = ..., npm_available: _Optional[bool] = ..., accepted: _Optional[bool] = ..., reason: _Optional[str] = ...) -> None: ...
+    def __init__(self, request_id: _Optional[str] = ..., state: _Optional[_Union[UsageReaderStatus.State, str]] = ..., installed_version: _Optional[str] = ..., offered_version: _Optional[str] = ..., npm_available: _Optional[bool] = ..., refused: _Optional[bool] = ..., reason: _Optional[str] = ...) -> None: ...

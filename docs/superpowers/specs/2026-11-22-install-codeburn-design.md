@@ -33,9 +33,10 @@ that worker.
   CodeBurn would be read: not with `RO_USAGE=off`, `RO_USAGE_QUOTA=off` or
   `RO_USAGE_READER=native` (the worker does not list the feature).
 - **After it:** the worker reads usage again at once (`Hook.ReadNow`), so
-  the plan limits appear within seconds. The reader also finds CodeBurn in
-  `~/.local/bin` when the service's PATH does not list it
-  (`usage.LookPathOrLocal`).
+  the plan limits appear within seconds. The reader looks for CodeBurn in
+  `~/.local/bin` first, so an older copy earlier on the PATH (a sudo install
+  in `/usr/local/bin`, say) cannot hide the one installed, and finds it
+  there when the service's PATH does not list it.
 - **Update:** over an older or unknown CodeBurn the same button reads
   "Update CodeBurn to 0.9.27".
 - **Without npm:** no button; the section says why and keeps the command.
@@ -45,12 +46,15 @@ that worker.
 - Protocol (additive): `ControlPlaneMessage.usage_reader_install = 21`
   (`UsageReaderInstall{request_id}`), `WorkerMessage.usage_reader_status =
   22` (`UsageReaderStatus{request_id, state, installed_version,
-  offered_version, npm_available, accepted, reason}`), feature
+  offered_version, npm_available, refused, reason}`), feature
   `usage_reader_install`, negotiated on top of `usage` with update control
   on the control plane.
-- The worker answers a request at once (accepted with `INSTALLING`, or not
-  with its reason), reports the end (`INSTALLED`/`FAILED`) with the same
-  request id, and reports its status after every welcome.
+- The worker answers a request at once: `INSTALLING`, or `refused` with its
+  reason (nothing on the worker changed, so the control plane does not keep
+  a refusal as the status). It reports the end (`INSTALLED`/`FAILED`) with
+  the same request id, made from what that install found, and its status
+  after every welcome. An end that arrives as the first answer (the
+  `INSTALLING` one was lost) counts as taken, and is recorded.
 - `POST /api/v1/workers/{id}/usage/reader/install`: 202 `{request_id}` once
   taken; 409 `refused` (detail: the worker's reason), `not_supported`,
   `worker_offline`; 503, 504 as the other worker controls. Owner only.
@@ -78,7 +82,20 @@ running at install; CodeBurn's code still runs every five minutes after.
 Pinning its whole tree (a lockfile or hashes shipped in `ro-worker`) is left
 for later.
 
-## 6. Tests
+## 6. Review
+
+A challenger review (D-037) before the PR found, and this PR fixes: the
+page could say "installing" forever after a worker restart (it now
+believes any report newer than the one it was clicked on); an update over
+an older CodeBurn earlier on the PATH could never succeed (lookup order);
+a closing status could carry a retry's state (the end is captured before
+another install may start); an end could be taken for a refusal (the
+explicit `refused` flag replaced `accepted`); `--version` ran twice before
+the answer (a cached version); the open question lost its version while
+asking; after a failure with npm gone, neither a button nor the command
+showed.
+
+## 7. Tests
 
 - Worker (`internal/worker/usage/install_test.go`): the npm arguments; no
   npm; the version already there; an older version updated; npm failing

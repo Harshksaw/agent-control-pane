@@ -1087,10 +1087,12 @@ message UsageReaderStatus {
   // npm is on the worker's PATH, so an install can run. ro-worker never
   // installs Node.
   bool npm_available = 5;
-  // Whether the request was taken: meaningful only with request_id and
-  // state INSTALLING (taken) or not.
-  bool accepted = 6;
-  // Why, in words for the owner, for FAILED and for a request not taken.
+  // This status answers request_id and the request was not taken; reason
+  // says why, and nothing on the worker changed. A status that answers a
+  // request without it means the request was taken: INSTALLING, or the end
+  // itself when the INSTALLING answer was lost.
+  bool refused = 6;
+  // Why, in words for the owner, for FAILED and for a refused request.
   // No path, no npm output (those stay in the worker's log).
   string reason = 7;
 

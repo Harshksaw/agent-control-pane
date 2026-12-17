@@ -80,25 +80,23 @@ type readerAccount struct {
 
 // UsageReaderStatus takes where a worker stands on CodeBurn, sent on
 // connection conn (the gateway's UpdatesHandler). An answer goes to the
-// request waiting for it; the end of an install asked for since this control
-// plane started is recorded in the ledger, once.
+// request waiting for it. A refusal changes nothing on the worker, so it is
+// not kept as the status. The end of an install asked for since this control
+// plane started is recorded in the ledger once, even when it is the first
+// answer (the INSTALLING one was lost).
 func (s *Service) UsageReaderStatus(_ context.Context, conn gateway.ConnID, workerID string, st *workerv1.UsageReaderStatus) {
 	info := readerInfoOf(st, s.now())
 	id := st.GetRequestId()
 	s.mu.Lock()
 	var w *readerWaiter
-	var ended *readerAccount
 	if cand := s.readerWaiting[id]; id != "" && cand != nil && cand.workerID == workerID {
 		w = cand
 		delete(s.readerWaiting, id)
 	}
-	// A refusal answers its request and changes nothing on the worker: its
-	// reason goes to the owner who asked, not into the status.
-	if w == nil || st.GetAccepted() {
+	var ended *readerAccount
+	if !st.GetRefused() {
 		s.readerLatest[workerID] = readerReported{conn: conn, info: info}
-	}
-	if id != "" && w == nil {
-		if info.State == ReaderInstalled || info.State == ReaderFailed {
+		if id != "" && (info.State == ReaderInstalled || info.State == ReaderFailed) {
 			if a, ok := s.readerAccounts[id]; ok {
 				ended = &a
 				delete(s.readerAccounts, id)
@@ -211,7 +209,7 @@ func (s *Service) InstallUsageReader(ctx context.Context, accountID, workerID st
 		case !ok:
 			forget()
 			return "", ErrWorkerOffline // the connection ended without an answer
-		case !st.GetAccepted():
+		case st.GetRefused():
 			forget()
 			return "", &ReaderInstallRefusedError{Reason: clip(st.GetReason(), maxReasonRunes)}
 		}

@@ -5704,10 +5704,12 @@ type UsageReaderStatus struct {
 	// npm is on the worker's PATH, so an install can run. ro-worker never
 	// installs Node.
 	NpmAvailable bool `protobuf:"varint,5,opt,name=npm_available,json=npmAvailable,proto3" json:"npm_available,omitempty"`
-	// Whether the request was taken: meaningful only with request_id and
-	// state INSTALLING (taken) or not.
-	Accepted bool `protobuf:"varint,6,opt,name=accepted,proto3" json:"accepted,omitempty"`
-	// Why, in words for the owner, for FAILED and for a request not taken.
+	// This status answers request_id and the request was not taken; reason
+	// says why, and nothing on the worker changed. A status that answers a
+	// request without it means the request was taken: INSTALLING, or the end
+	// itself when the INSTALLING answer was lost.
+	Refused bool `protobuf:"varint,6,opt,name=refused,proto3" json:"refused,omitempty"`
+	// Why, in words for the owner, for FAILED and for a refused request.
 	// No path, no npm output (those stay in the worker's log).
 	Reason        string `protobuf:"bytes,7,opt,name=reason,proto3" json:"reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -5779,9 +5781,9 @@ func (x *UsageReaderStatus) GetNpmAvailable() bool {
 	return false
 }
 
-func (x *UsageReaderStatus) GetAccepted() bool {
+func (x *UsageReaderStatus) GetRefused() bool {
 	if x != nil {
-		return x.Accepted
+		return x.Refused
 	}
 	return false
 }
@@ -6717,15 +6719,15 @@ const file_orchestrator_worker_v1_worker_proto_rawDesc = "" +
 	"\vCODE_FAILED\x10\f\"3\n" +
 	"\x12UsageReaderInstall\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x01 \x01(\tR\trequestId\"\x95\x03\n" +
+	"request_id\x18\x01 \x01(\tR\trequestId\"\x93\x03\n" +
 	"\x11UsageReaderStatus\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x01 \x01(\tR\trequestId\x12E\n" +
 	"\x05state\x18\x02 \x01(\x0e2/.orchestrator.worker.v1.UsageReaderStatus.StateR\x05state\x12+\n" +
 	"\x11installed_version\x18\x03 \x01(\tR\x10installedVersion\x12'\n" +
 	"\x0foffered_version\x18\x04 \x01(\tR\x0eofferedVersion\x12#\n" +
-	"\rnpm_available\x18\x05 \x01(\bR\fnpmAvailable\x12\x1a\n" +
-	"\baccepted\x18\x06 \x01(\bR\baccepted\x12\x16\n" +
+	"\rnpm_available\x18\x05 \x01(\bR\fnpmAvailable\x12\x18\n" +
+	"\arefused\x18\x06 \x01(\bR\arefused\x12\x16\n" +
 	"\x06reason\x18\a \x01(\tR\x06reason\"k\n" +
 	"\x05State\x12\x15\n" +
 	"\x11STATE_UNSPECIFIED\x10\x00\x12\x0e\n" +

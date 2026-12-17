@@ -31,6 +31,7 @@ type installRig struct {
 	npmErr    error
 	npmBlock  chan struct{}
 	refreshes int
+	reads     int
 }
 
 // rigSetup is what a test sets before the rig connects.
@@ -91,6 +92,7 @@ func newInstallRig(t *testing.T, setup rigSetup) *installRig {
 		ReadVersion: func(context.Context) string {
 			r.mu.Lock()
 			defer r.mu.Unlock()
+			r.reads++
 			return r.version
 		},
 	})
@@ -133,7 +135,7 @@ func TestInstallerInstallsIntoLocalWithoutScripts(t *testing.T) {
 	r.ask("ureq_1")
 
 	st := r.next()
-	if st.GetRequestId() != "ureq_1" || !st.GetAccepted() || st.GetState() != workerv1.UsageReaderStatus_STATE_INSTALLING {
+	if st.GetRequestId() != "ureq_1" || st.GetRefused() || st.GetState() != workerv1.UsageReaderStatus_STATE_INSTALLING {
 		t.Fatalf("answer = %v, want accepted and installing", st)
 	}
 	st = r.next()
@@ -160,7 +162,7 @@ func TestInstallerRefusesWithoutNpm(t *testing.T) {
 	}
 	r.ask("ureq_1")
 	st := r.next()
-	if st.GetAccepted() || st.GetRequestId() != "ureq_1" || !strings.Contains(st.GetReason(), "npm is not on this machine's PATH") ||
+	if !st.GetRefused() || st.GetRequestId() != "ureq_1" || !strings.Contains(st.GetReason(), "npm is not on this machine's PATH") ||
 		st.GetState() != workerv1.UsageReaderStatus_STATE_IDLE {
 		t.Fatalf("answer = %v, want refused for npm", st)
 	}
@@ -170,7 +172,7 @@ func TestInstallerRefusesWhenTheVersionIsThere(t *testing.T) {
 	r := newInstallRig(t, rigSetup{found: []string{"npm", "codeburn"}, version: CodeBurnVersion})
 	r.next()
 	r.ask("ureq_1")
-	if st := r.next(); st.GetAccepted() || !strings.Contains(st.GetReason(), "already installed") {
+	if st := r.next(); !st.GetRefused() || !strings.Contains(st.GetReason(), "already installed") {
 		t.Fatalf("answer = %v, want refused: already installed", st)
 	}
 	r.mu.Lock()
@@ -186,8 +188,8 @@ func TestInstallerUpdatesAnOlderVersion(t *testing.T) {
 		t.Fatalf("installed = %q", st.GetInstalledVersion())
 	}
 	r.ask("ureq_1")
-	if st := r.next(); !st.GetAccepted() {
-		t.Fatalf("answer = %v, want accepted", st)
+	if st := r.next(); st.GetRefused() || st.GetState() != workerv1.UsageReaderStatus_STATE_INSTALLING {
+		t.Fatalf("answer = %v, want taken", st)
 	}
 	if st := r.next(); st.GetState() != workerv1.UsageReaderStatus_STATE_INSTALLED {
 		t.Fatalf("end = %v", st)
@@ -229,12 +231,12 @@ func TestInstallerTakesOneInstallAtATime(t *testing.T) {
 	r := newInstallRig(t, rigSetup{found: []string{"npm"}, block: true})
 	r.next()
 	r.ask("ureq_1")
-	if st := r.next(); !st.GetAccepted() {
+	if st := r.next(); st.GetRefused() {
 		t.Fatalf("first = %v", st)
 	}
 	r.ask("ureq_2")
 	st := r.next()
-	if st.GetRequestId() != "ureq_2" || st.GetAccepted() || st.GetReason() != "an install is already running" {
+	if st.GetRequestId() != "ureq_2" || !st.GetRefused() || st.GetReason() != "an install is already running" {
 		t.Fatalf("second = %v, want refused", st)
 	}
 	close(r.npmBlock)
@@ -307,5 +309,56 @@ func TestLookPathOrLocalFindsLocalBin(t *testing.T) {
 	}
 	if got, err := LookPathOrLocal("codeburn"); err != nil || got != filepath.Join(bin, "codeburn") {
 		t.Fatalf("LookPathOrLocal = %q, %v", got, err)
+	}
+}
+
+func TestInstallerReadsTheVersionOnceBeforeItAnswers(t *testing.T) {
+	r := newInstallRig(t, rigSetup{found: []string{"npm"}, block: true})
+	r.next() // the status on connect read it once
+	r.mu.Lock()
+	r.reads = 0
+	r.mu.Unlock()
+	r.ask("ureq_1")
+	r.next() // installing
+	r.mu.Lock()
+	reads := r.reads
+	r.mu.Unlock()
+	if reads != 1 {
+		t.Fatalf("read the version %d times before answering, want 1", reads)
+	}
+	r.ask("ureq_2") // refused at once, from what is known
+	if st := r.next(); !st.GetRefused() {
+		t.Fatalf("second = %v", st)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reads != 1 {
+		t.Fatalf("a refusal read the version again (%d reads)", r.reads)
+	}
+	close(r.npmBlock)
+}
+
+func TestDefaultLookPathFindsCodeBurnInLocalBinFirst(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	onPath := t.TempDir()
+	t.Setenv("PATH", onPath)
+	for _, dir := range []string{onPath, filepath.Join(home, ".local", "bin")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"codeburn", "npm"} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// An older CodeBurn earlier on the PATH must not hide the one installed.
+	if got, err := defaultLookPath("codeburn"); err != nil || got != filepath.Join(home, ".local", "bin", "codeburn") {
+		t.Fatalf("codeburn = %q, %v", got, err)
+	}
+	// Anything else: the PATH first.
+	if got, err := defaultLookPath("npm"); err != nil || got != filepath.Join(onPath, "npm") {
+		t.Fatalf("npm = %q, %v", got, err)
 	}
 }

@@ -22,13 +22,16 @@ function offerLabel(r: UsageReaderInfo): string {
 }
 
 /**
- * What to show for a worker's CodeBurn. sending is a request on its way;
- * started is one the worker took, until the worker's status shows its end.
+ * What to show for a worker's CodeBurn. sending is a request on its way.
+ * startedOn is the reported_at of the status the owner clicked on, once the
+ * worker took the request: until the worker reports again, the page still
+ * holds that older status, so it says installing; any newer report (the
+ * install's own, or one after a worker restart) is believed instead.
  */
 export function readerInstallView(
   r: UsageReaderInfo | null | undefined,
   sending: boolean,
-  started: boolean,
+  startedOn: string | null | undefined,
 ): ReaderInstallView {
   if (!r || r.state === "unknown") return { kind: "hidden" };
   const v = r.offered_version;
@@ -38,7 +41,9 @@ export function readerInstallView(
       text: `CodeBurn ${v} is installed. Claude Code's plan limits appear with the next read, in a few seconds.`,
     };
   }
-  if (sending || r.state === "installing" || (started && r.state !== "failed")) {
+  const waitingForReport =
+    startedOn !== undefined && startedOn !== null && r.reported_at === startedOn;
+  if (sending || r.state === "installing" || waitingForReport) {
     return {
       kind: "installing",
       text: `Installing CodeBurn ${v} on this machine. It takes up to a few minutes.`,

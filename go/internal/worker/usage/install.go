@@ -71,6 +71,9 @@ type Installer struct {
 	reason  string
 	// requestID is the install running, or the one that ended last.
 	requestID string
+	// installed is the CodeBurn version last read, so an answer never waits
+	// for `codeburn --version` twice.
+	installed string
 }
 
 // NewInstaller returns an Installer.
@@ -93,12 +96,17 @@ func NewInstaller(cfg InstallConfig) *Installer {
 func (i *Installer) Connected(_ []string, send func(*workerv1.WorkerMessage) bool) {
 	i.mu.Lock()
 	i.send = send
-	id := ""
-	if i.state == workerv1.UsageReaderStatus_STATE_INSTALLED || i.state == workerv1.UsageReaderStatus_STATE_FAILED {
-		id = i.requestID
-	}
 	i.mu.Unlock()
-	go i.push(id, false)
+	go func() {
+		installed := i.version(context.Background())
+		i.mu.Lock()
+		state, reason, id := i.state, i.reason, ""
+		if state == workerv1.UsageReaderStatus_STATE_INSTALLED || state == workerv1.UsageReaderStatus_STATE_FAILED {
+			id = i.requestID
+		}
+		i.mu.Unlock()
+		i.emit(i.status(id, false, state, reason, installed))
+	}()
 }
 
 // Disconnected stops reporting. An install keeps running and reports on the
@@ -143,22 +151,28 @@ func (i *Installer) install(id string) {
 		i.refuse(id, "npm is not on this machine's PATH; install Node.js there first")
 		return
 	}
-	if v := i.version(ctx); v == CodeBurnVersion {
+	before := i.version(ctx)
+	if before == CodeBurnVersion {
 		release()
 		i.refuse(id, fmt.Sprintf("CodeBurn %s is already installed", CodeBurnVersion))
 		return
 	}
 	i.set(id, workerv1.UsageReaderStatus_STATE_INSTALLING, "")
-	i.push(id, true)
+	i.emit(i.status(id, false, workerv1.UsageReaderStatus_STATE_INSTALLING, "", before))
 
 	state, reason := workerv1.UsageReaderStatus_STATE_INSTALLED, ""
 	if err := i.runNpm(ctx, npm); err != nil {
 		state, reason = workerv1.UsageReaderStatus_STATE_FAILED, err.Error()
-	} else if v := i.version(ctx); v != CodeBurnVersion {
+	}
+	after := i.version(ctx)
+	if state == workerv1.UsageReaderStatus_STATE_INSTALLED && after != CodeBurnVersion {
 		state = workerv1.UsageReaderStatus_STATE_FAILED
-		reason = fmt.Sprintf("npm finished, but CodeBurn %s is not found on this machine's PATH or in ~/.local/bin", CodeBurnVersion)
+		reason = fmt.Sprintf("npm finished, but CodeBurn %s does not answer from ~/.local/bin or the PATH", CodeBurnVersion)
 	}
 	i.set(id, state, reason)
+	// The end is made from what this install found, before another may
+	// start, so it never carries a later install's state.
+	end := i.status(id, false, state, reason, after)
 	release()
 	if state == workerv1.UsageReaderStatus_STATE_INSTALLED {
 		i.cfg.Log.Info("CodeBurn installed from the dashboard", slog.String("version", CodeBurnVersion), slog.String("request_id", id))
@@ -166,7 +180,7 @@ func (i *Installer) install(id string) {
 	} else {
 		i.cfg.Log.Error("CodeBurn install from the dashboard failed", slog.String("request_id", id), slog.String("error", reason))
 	}
-	i.push(id, false)
+	i.emit(end)
 }
 
 // runNpm installs CodeBurnVersion into ~/.local. Its error is words for the
@@ -218,20 +232,21 @@ func runCommand(ctx context.Context, program string, args ...string) ([]byte, er
 	return out.Bytes(), err
 }
 
-// version is the CodeBurn version the worker finds, or "" when none answers.
+// version reads the CodeBurn version the worker finds, "" when none answers,
+// and keeps it for answers that must not wait.
 func (i *Installer) version(ctx context.Context) string {
+	v := ""
 	if i.cfg.ReadVersion != nil {
-		return i.cfg.ReadVersion(ctx)
+		v = i.cfg.ReadVersion(ctx)
+	} else if path, err := i.cfg.Reader.cfg.LookPath(program); err == nil {
+		if out, err := execRunner(path, versionTimeout, i.cfg.Log)(ctx, "--version"); err == nil {
+			v = cleanString(strings.TrimSpace(string(out)), maxLabelRunes)
+		}
 	}
-	path, err := i.cfg.Reader.cfg.LookPath(program)
-	if err != nil {
-		return ""
-	}
-	out, err := execRunner(path, versionTimeout, i.cfg.Log)(ctx, "--version")
-	if err != nil {
-		return ""
-	}
-	return cleanString(strings.TrimSpace(string(out)), maxLabelRunes)
+	i.mu.Lock()
+	i.installed = v
+	i.mu.Unlock()
+	return v
 }
 
 func (i *Installer) set(id string, state workerv1.UsageReaderStatus_State, reason string) {
@@ -240,26 +255,20 @@ func (i *Installer) set(id string, state workerv1.UsageReaderStatus_State, reaso
 	i.mu.Unlock()
 }
 
-// refuse answers a request that was not taken; the state stays as it was.
+// refuse answers a request that was not taken, at once, from what is known:
+// nothing on the worker changed.
 func (i *Installer) refuse(id, reason string) {
-	st := i.status(id, false)
-	st.Reason = reason
-	i.emit(st)
-}
-
-// push sends the current status, answering id when it is set.
-func (i *Installer) push(id string, accepted bool) {
-	i.emit(i.status(id, accepted))
-}
-
-func (i *Installer) status(id string, accepted bool) *workerv1.UsageReaderStatus {
-	_, npmErr := i.cfg.Reader.cfg.LookPath(npmProgram)
-	installed := i.version(context.Background())
 	i.mu.Lock()
-	defer i.mu.Unlock()
+	state, installed := i.state, i.installed
+	i.mu.Unlock()
+	i.emit(i.status(id, true, state, reason, installed))
+}
+
+func (i *Installer) status(id string, refused bool, state workerv1.UsageReaderStatus_State, reason, installed string) *workerv1.UsageReaderStatus {
+	_, npmErr := i.cfg.Reader.cfg.LookPath(npmProgram)
 	return &workerv1.UsageReaderStatus{
-		RequestId: id, State: i.state, InstalledVersion: installed, OfferedVersion: CodeBurnVersion,
-		NpmAvailable: npmErr == nil, Accepted: accepted, Reason: i.reason,
+		RequestId: id, State: state, InstalledVersion: installed, OfferedVersion: CodeBurnVersion,
+		NpmAvailable: npmErr == nil, Refused: refused, Reason: reason,
 	}
 }
 
