@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
+Last updated: 2026-12-17, local cleanup, the unpushed CodeBurn install branch found and green on `557564f`; 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -47,7 +47,7 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 22 Nov:** #210 (onboarding tour: navbar guide button with compass icon, interactive on-screen tour with dynamic fleet/workspace steps; `5314860`).
 - **Merged 27–28 Nov (owner's word):** #212 (the context slot test flake: the fake acks an index past anything sent; `4fe2ec5`), #208 (U12 top bar: fleet numbers, service health dot, D-086; conflict with #210's Tour button resolved, both kept; `94f778f`), #207 (automatic releases, D-085; `06b9a7f`), #213 (U13 sidebar: workers with ⋯ menus, collapse and ⌘B, drawer below 1024 px, shared `RevokeWorkerDialog`; `2bcc950`).
 - **Merged 28 Nov – 3 Dec:** #214 (second context slot test race: wait for the upload's place after an abort; `2d5db43`, owner), #215 (Hallmark landing "Workbench" and UI polish, larger touch targets; `dfb8f4a`, owner; main went red on it), #216 (makes main green after #215: Prettier on four files, top bar fits at 390 px, 16 px gutter again, the workspace header stays one row from 1024 px so tabs no longer jump, sign-out test through the account menu; `786fec3`).
-- **Open:** none. Merged branches `fix/prettier-215` and `feat/hallmark-landing-and-ui-polish` still exist, waiting for the owner's word to delete.
+- **Open:** no PR. Not pushed: `feat/usage-reader-install` (Install CodeBurn from the dashboard, two commits, local on the VPS only; step 10). Every merged branch is deleted, local and remote.
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -78,7 +78,7 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Not built:**
   - Tags and notes Activity lines ("Tags changed", "Notes edited"): need
     an API for a worker's ledger events (renames are not shown either).
-  - Dashboard Phase 1.5: U11b, U12, U13, U16, U17.
+  - Dashboard Phase 1.5: U11b, U16, U17.
   - Email verification and password reset (before sign-up is advertised).
   - The Home agent's delegation tools.
   - The `ro` CLI's `project`, `objective`, `workers`, `logs`, `approve`
@@ -125,6 +125,15 @@ goes in the log, reasons in `DECISIONS.md`.
    `docs/superpowers/specs/2026-11-24-vscode-extension-design.md`, six
    phases E1–E6 (E1–E4 need no server change). Waiting for the owner's
    answers in its §10 before E1.
+10. **Install CodeBurn from the dashboard** (built 22 Nov, never pushed):
+    local branch `feat/usage-reader-install` (`3e0cbf6` + `6b6b75f`, the
+    challenger's fixes). Rebuilt on `557564f` on 17 Dec: applies cleanly;
+    Go vet and race tests, TypeScript tests, typecheck, lint, Prettier,
+    `buf breaking`/`lint` and generated code all pass. Before a PR: it
+    names its decision D-088, which the VS Code extension took, so it
+    becomes D-089 (add the entry to `DECISIONS.md`); bump the pin from
+    CodeBurn 0.9.27 to 0.9.29; rebase on `main`. Waiting for the owner's
+    word to open it.
 
 ## Owner actions still open
 
