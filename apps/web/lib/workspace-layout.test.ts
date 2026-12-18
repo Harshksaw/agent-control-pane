@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  explorerMode,
   isTerminalTarget,
   railOpenByDefault,
   readStoredToggle,
@@ -106,5 +107,34 @@ describe("terminal target", () => {
     expect(isTerminalTarget(el(false) as unknown as EventTarget)).toBe(false);
     expect(isTerminalTarget(null)).toBe(false);
     expect(isTerminalTarget({} as EventTarget)).toBe(false);
+  });
+});
+
+describe("explorerMode", () => {
+  const base = {
+    terminalTab: true,
+    inFocus: false,
+    wide: true as boolean | null,
+    explorerOpen: true as boolean | null,
+    drawerOpen: false,
+  };
+
+  it("is a panel from 1024 px while open, else nowhere", () => {
+    expect(explorerMode(base)).toBe("panel");
+    expect(explorerMode({ ...base, explorerOpen: false })).toBeNull();
+    expect(explorerMode({ ...base, explorerOpen: null })).toBeNull();
+    // The drawer belongs to narrow screens.
+    expect(explorerMode({ ...base, explorerOpen: false, drawerOpen: true })).toBeNull();
+  });
+
+  it("is a drawer below 1024 px once opened", () => {
+    expect(explorerMode({ ...base, wide: false })).toBeNull();
+    expect(explorerMode({ ...base, wide: false, drawerOpen: true })).toBe("drawer");
+  });
+
+  it("is nowhere on other tabs, in focus mode, or before the width is known", () => {
+    expect(explorerMode({ ...base, terminalTab: false })).toBeNull();
+    expect(explorerMode({ ...base, inFocus: true })).toBeNull();
+    expect(explorerMode({ ...base, wide: null, drawerOpen: true })).toBeNull();
   });
 });

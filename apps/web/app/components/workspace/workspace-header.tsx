@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { TerminalSessionStatus, Worker } from "@ro/api-client";
+import type { Worker } from "@ro/api-client";
 import {
   Badge,
   Focus,
@@ -15,18 +15,13 @@ import {
 } from "@ro/ui";
 
 import { iconOf } from "@/lib/worker-appearance";
+import type { HeaderActivity } from "@/lib/workspace-header";
 import { ActivityDot } from "../activity-dot";
 import { WorkerAvatar } from "../worker-avatar";
 
 export type WorkspaceTab = "terminal" | "activity" | "sessions" | "details";
 
-export interface HeaderActivity {
-  sessionStatus: TerminalSessionStatus | null;
-  lastOutputUnixMs?: number | undefined;
-  endedAt?: string | null | undefined;
-  /** Shown instead of the activity dot for an agent not running yet: "starting…". */
-  note?: string | undefined;
-}
+export type { HeaderActivity };
 
 interface WorkspaceHeaderProps {
   worker: Worker;
