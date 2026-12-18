@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-17, #217 merged (Install CodeBurn, D-089, CodeBurn 0.9.29), `33ecd8d` live; local cleanup, the unpushed CodeBurn install branch found and green on `557564f`; 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
+Last updated: 2026-12-18, U11b-1 (worker page split) open as #218; 2026-12-17, #217 merged (Install CodeBurn, D-089, CodeBurn 0.9.29), `33ecd8d` live; local cleanup, the unpushed CodeBurn install branch found and green on `557564f`; 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -48,7 +48,7 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 27–28 Nov (owner's word):** #212 (the context slot test flake: the fake acks an index past anything sent; `4fe2ec5`), #208 (U12 top bar: fleet numbers, service health dot, D-086; conflict with #210's Tour button resolved, both kept; `94f778f`), #207 (automatic releases, D-085; `06b9a7f`), #213 (U13 sidebar: workers with ⋯ menus, collapse and ⌘B, drawer below 1024 px, shared `RevokeWorkerDialog`; `2bcc950`).
 - **Merged 28 Nov – 3 Dec:** #214 (second context slot test race: wait for the upload's place after an abort; `2d5db43`, owner), #215 (Hallmark landing "Workbench" and UI polish, larger touch targets; `dfb8f4a`, owner; main went red on it), #216 (makes main green after #215: Prettier on four files, top bar fits at 390 px, 16 px gutter again, the workspace header stays one row from 1024 px so tabs no longer jump, sign-out test through the account menu; `786fec3`).
 - **Merged 17 Dec (owner's word):** #217 (Install CodeBurn from the dashboard, D-089, CodeBurn 0.9.29; `33ecd8d`).
-- **Open:** no PR.
+- **Open:** #218 (U11b-1: `workers/[id]/page.tsx` 812 → 314 lines, into hooks and components; no behaviour change; checks and the 19 browser suites pass locally, on `main` with #217 merged in).
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -115,8 +115,9 @@ goes in the log, reasons in `DECISIONS.md`.
    needs the owner's time.
 6. Tags and notes UI (N3) merged (#202). Dashboard Phase 1.5: U11a
    (#203) and U15 (#204) merged; the terminal footer's time (#205) merged;
-   U12 (top bar, #208) and U13 (sidebar, #213) merged; next U11b
-   (remaining splits), U16, U17.
+   U12 (top bar, #208) and U13 (sidebar, #213) merged. U11b-1 (worker
+   page) open as #218; next U11b-2 (`terminal-tab.tsx`), U11b-3
+   (`file-explorer.tsx`), then U16, U17.
 7. Email verification and password reset.
 8. **Worker problem reports** (proposed 22 Nov, D-087): workers tell the
    control plane what is going wrong on them, in fixed words with counts,
