@@ -9,7 +9,7 @@ import { formatTimeAgo } from "./time";
 type Agent = WorkerUsage["agents"][number];
 
 /** The command that gives a worker usage, run as the user that runs its agents. */
-export const INSTALL_COMMAND = "npm install -g codeburn@0.9.27";
+export const INSTALL_COMMAND = "npm install -g codeburn@0.9.29";
 
 /** Figures older than this show an age stamp (spec §4.5). */
 export const STALE_MS = 10 * 60_000;

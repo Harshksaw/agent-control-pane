@@ -544,7 +544,7 @@ fi
 # Claude Code's plan limits (5-hour, weekly). It is optional, and installing
 # software nobody asked for needs a yes: only a terminal answer installs it
 # (not --yes), and only where npm already is. install.sh never installs Node.
-codeburn_version=0.9.27
+codeburn_version=0.9.29
 if has codeburn; then
 	ok "AI usage: CodeBurn is installed; the dashboard shows Claude Code's plan limits too"
 elif [ -n "$tty" ] && [ -z "$yes" ] && has npm &&
@@ -597,7 +597,7 @@ umask 077
 	echo "# RO_PROJECTS_DIR=$HOME"
 	echo "# RO_MAX_TERMINALS=4"
 	# AI usage is read from the agents' own files; CodeBurn (npm install -g
-	# codeburn@0.9.27) adds Claude Code's plan limits. RO_USAGE=off reads
+	# codeburn@0.9.29) adds Claude Code's plan limits. RO_USAGE=off reads
 	# nothing, RO_USAGE_QUOTA=off skips the plan limits, RO_USAGE_READER=codeburn
 	# reads it all with CodeBurn as before and =native never runs CodeBurn.
 	echo "# RO_USAGE=off"

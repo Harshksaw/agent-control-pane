@@ -75,7 +75,7 @@ plane listens on `127.0.0.1` only.
 
 ## CodeBurn: what are the AI agents spending? (D-052)
 
-[CodeBurn](https://github.com/agentseal/codeburn) 0.9.27 (MIT) reads the
+[CodeBurn](https://github.com/agentseal/codeburn) 0.9.29 (MIT) reads the
 session files Claude Code, Codex and OpenCode already write (`~/.claude`,
 `~/.codex/sessions`, OpenCode's data folder) and shows tokens, estimated cost
 and plan limits. It counts only the user it runs as: `ubuntu` here. Agents a

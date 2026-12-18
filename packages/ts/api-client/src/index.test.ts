@@ -561,6 +561,14 @@ describe("worker controls (D-057)", () => {
     ]);
   });
 
+  it("posts a CodeBurn install and resolves with its request id", async () => {
+    const { seen, client } = recording(202, { request_id: "ureq_2" });
+    await expect(client.installUsageReader("worker_x")).resolves.toBe("ureq_2");
+    expect(seen.map((s) => [s.method, s.url])).toEqual([
+      ["POST", "/api/v1/workers/worker_x/usage/reader/install"],
+    ]);
+  });
+
   it("posts a restart and resolves with its request id", async () => {
     const { seen, client } = recording(202, { request_id: "ureq_1" });
     await expect(client.restartWorker("worker_x")).resolves.toBe("ureq_1");

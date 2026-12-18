@@ -57,6 +57,7 @@ export type ContextFileTarget = {
  * control (supported false).
  */
 export type UpdateInfo = components["schemas"]["UpdateInfo"];
+export type UsageReaderInfo = components["schemas"]["UsageReaderInfo"];
 export type UpdateState = UpdateInfo["state"];
 /** The auto-update switch's body (D-057). */
 export type AutoUpdateSetting = components["schemas"]["AutoUpdateSetting"];
@@ -322,6 +323,16 @@ export interface ApiClient {
    */
   restartWorker(workerId: string, init?: RequestInit): Promise<string>;
   /**
+   * Asks the worker to install CodeBurn, which adds Claude Code's plan
+   * windows (D-089). Resolves with the request id once the worker has
+   * started; the end shows in the worker's usage_reader.state. ApiError
+   * carries problem.code: refused (409: problem.detail is the worker's
+   * reason, such as npm missing or the version already there),
+   * worker_offline, not_supported (usage_reader is null), worker_busy
+   * (503), worker_timeout (504).
+   */
+  installUsageReader(workerId: string, init?: RequestInit): Promise<string>;
+  /**
    * Ends every agent on the worker, the main one included (D-057). Resolves
    * once each end is sent, with the requests and the tabs skipped (busy: a
    * request for the tab is still pending). ApiError 409 worker_offline sends
@@ -583,6 +594,14 @@ export function createApiClient({
       (
         await post<RestartAccepted>(
           `/api/v1/workers/${encodeURIComponent(workerId)}/restart`,
+          undefined,
+          init,
+        )
+      ).request_id,
+    installUsageReader: async (workerId, init) =>
+      (
+        await post<RestartAccepted>(
+          `/api/v1/workers/${encodeURIComponent(workerId)}/usage/reader/install`,
           undefined,
           init,
         )

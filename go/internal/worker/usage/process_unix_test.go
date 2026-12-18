@@ -41,7 +41,7 @@ func realReader(t *testing.T, path string, timeout time.Duration) *Reader {
 
 const okScript = `
 case "$1" in
-  --version) echo "0.9.27" ;;
+  --version) echo "0.9.29" ;;
   report) echo '{"overview": {"cost": 1.5, "calls": 3, "sessions": 1, "cacheHitPercent": 50, "tokens": {"input": 10, "output": 20, "cacheRead": 30, "cacheWrite": 40}}, "projects": [{"name": "SECRET", "path": "/home/SECRET"}]}' ;;
   quota) echo '{"providers": [{"id": "claude", "available": true, "plan": "Pro", "windows": [{"label": "5-hour", "usedPct": 12}]}]}' ;;
 esac`
@@ -66,7 +66,7 @@ func alive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 // the child the script started does not outlive it.
 func TestAHungReadIsKilledWithItsGroup(t *testing.T) {
 	pidFile := filepath.Join(t.TempDir(), "child.pid")
-	script := `case "$1" in --version) echo 0.9.27 ;; *) sleep 300 & echo $! > ` + pidFile + `; wait ;; esac`
+	script := `case "$1" in --version) echo 0.9.29 ;; *) sleep 300 & echo $! > ` + pidFile + `; wait ;; esac`
 	start := time.Now()
 	rep := realReader(t, fakeCodeburn(t, script), 400*time.Millisecond).Collect(context.Background())
 	if rep.GetStatus() != workerv1.UsageReport_STATUS_FAILED || rep.GetDetail() != "timed out" {
@@ -94,7 +94,7 @@ func TestAHungReadIsKilledWithItsGroup(t *testing.T) {
 }
 
 func TestOversizedOutputFailsTheRead(t *testing.T) {
-	script := `case "$1" in --version) echo 0.9.27 ;; *) head -c 6000000 /dev/zero | tr '\0' 'a' ;; esac`
+	script := `case "$1" in --version) echo 0.9.29 ;; *) head -c 6000000 /dev/zero | tr '\0' 'a' ;; esac`
 	rep := realReader(t, fakeCodeburn(t, script), 20*time.Second).Collect(context.Background())
 	if rep.GetStatus() != workerv1.UsageReport_STATUS_FAILED || rep.GetDetail() != "output too large" {
 		t.Fatalf("report = %v", rep)
@@ -102,7 +102,7 @@ func TestOversizedOutputFailsTheRead(t *testing.T) {
 }
 
 func TestAFailingProcessNeverSendsItsStderr(t *testing.T) {
-	script := `case "$1" in --version) echo 0.9.27 ;; *) echo "cannot open /home/SECRET/file" >&2; exit 2 ;; esac`
+	script := `case "$1" in --version) echo 0.9.29 ;; *) echo "cannot open /home/SECRET/file" >&2; exit 2 ;; esac`
 	rep := realReader(t, fakeCodeburn(t, script), 10*time.Second).Collect(context.Background())
 	if rep.GetStatus() != workerv1.UsageReport_STATUS_FAILED || strings.Contains(rep.String(), "SECRET") {
 		t.Fatalf("report = %v", rep)

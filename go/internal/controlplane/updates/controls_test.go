@@ -274,6 +274,7 @@ func call(t *testing.T, r *rig, method, path, body string) (*httptest.ResponseRe
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /api/v1/workers/{id}/update/auto", ep.AutoUpdate)
 	mux.HandleFunc("POST /api/v1/workers/{id}/restart", ep.Restart)
+	mux.HandleFunc("POST /api/v1/workers/{id}/usage/reader/install", ep.InstallUsageReader)
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	req = req.WithContext(accounts.WithAccount(req.Context(), accounts.Account{ID: "acct_1"}))
 	rec := httptest.NewRecorder()

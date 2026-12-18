@@ -4,7 +4,7 @@
 # (`loginctl show-user "$USER" -p Linger`). Re-running it is safe.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-version=0.9.27
+version=0.9.29
 
 command -v codeburn >/dev/null && [ "$(codeburn --version)" = "$version" ] \
 	|| npm install -g "codeburn@$version"

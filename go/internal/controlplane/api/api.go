@@ -148,6 +148,7 @@ func Routes(mux *http.ServeMux, d Deps) {
 		a.Handle("POST /api/v1/workers/{id}/update/install", need(d.Updates.Install))
 		a.Handle("PUT /api/v1/workers/{id}/update/auto", need(d.Updates.AutoUpdate))
 		a.Handle("POST /api/v1/workers/{id}/restart", need(d.Updates.Restart))
+		a.Handle("POST /api/v1/workers/{id}/usage/reader/install", need(d.Updates.InstallUsageReader))
 	}
 	if d.Runs != nil {
 		a.Handle("POST /api/v1/runs", need(d.Runs.Create))
@@ -286,6 +287,8 @@ type workerJSON struct {
 	*ContextSlotState
 	// Only on GET /api/v1/workers/{id}, when update control is served.
 	*UpdateState
+	// Only on GET /api/v1/workers/{id}, when update control is served (D-089).
+	*UsageReaderState
 	// On the list and on GET /api/v1/workers/{id}, when usage is served.
 	*UsageState
 	// On the list and on GET /api/v1/workers/{id}, when runs are served.
@@ -308,6 +311,12 @@ type UsageState struct {
 // is offline.
 type UpdateState struct {
 	Update *updates.InfoJSON `json:"update"`
+}
+
+// UsageReaderState is where the worker stands on CodeBurn, for Install
+// CodeBurn (D-089): null while the worker is offline or cannot install it.
+type UsageReaderState struct {
+	UsageReader *updates.ReaderJSON `json:"usage_reader"`
 }
 
 // FileBrowserState says whether the worker's connection serves the file
@@ -429,6 +438,7 @@ func (h *handlers) getWorker(w http.ResponseWriter, r *http.Request) {
 	}
 	if h.Updates != nil {
 		out.UpdateState = &UpdateState{Update: h.Updates.Info(v.Worker.ID)}
+		out.UsageReaderState = &UsageReaderState{UsageReader: h.Updates.Reader(v.Worker.ID)}
 	}
 	if h.Usage != nil {
 		out.UsageState = &UsageState{Usage: h.Usage.View(v.Worker.ID)}

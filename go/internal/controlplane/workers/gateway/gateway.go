@@ -174,8 +174,11 @@ type UpdatesHandler interface {
 	FromWorker(ctx context.Context, conn ConnID, workerID string, status *workerv1.UpdateStatus)
 	// RestartReply takes a restart answer that arrived on connection conn.
 	RestartReply(ctx context.Context, conn ConnID, workerID string, reply *workerv1.WorkerRestartReply)
-	// ConnGone runs once for a connection that negotiated update_control or
-	// worker_restart, when a newer connection retires it or, failing that,
+	// UsageReaderStatus takes where the worker stands on CodeBurn, or its
+	// answer to Install CodeBurn, that arrived on connection conn (D-089).
+	UsageReaderStatus(ctx context.Context, conn ConnID, workerID string, status *workerv1.UsageReaderStatus)
+	// ConnGone runs once for a connection that negotiated update_control,
+	// worker_restart or usage_reader_install, when a newer connection retires it or, failing that,
 	// when it ends: a command sent on it can no longer be answered, and its
 	// status is stale.
 	ConnGone(ctx context.Context, conn ConnID)
@@ -398,6 +401,8 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	out.autoUpdateSetting = out.updates && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureAutoUpdateSetting)
 	out.restart = h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureWorkerRestart)
 	out.usage = h.usage != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsage)
+	// Install CodeBurn rides on usage and is a worker control (D-089).
+	out.usageInstall = out.usage && h.updates != nil && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureUsageReaderInstall)
 	// Home rides on parallel terminals: it starts and ends slots (D-046).
 	out.home = out.parallel && slices.Contains(hello.GetCapabilities().GetFeatures(), workerws.FeatureHomeAgent)
 	out.agents = slices.Clone(hello.GetCapabilities().GetAgents())
@@ -446,6 +451,9 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 	}
 	if h.usage != nil {
 		features = append(features, workerws.FeatureUsage)
+		if h.updates != nil {
+			features = append(features, workerws.FeatureUsageReaderInstall)
+		}
 	}
 	// Opening the session and registering the connection are admitted as
 	// one step per worker, so registration follows the order sessions were
@@ -518,7 +526,7 @@ func (h *Handler) serve(ctx, serverCtx context.Context, conn *websocket.Conn, cr
 
 	// Update control hears this connection go once, like the file browser.
 	updatesGone := sync.OnceFunc(func() {
-		if h.updates == nil || (!out.updates && !out.restart) {
+		if h.updates == nil || (!out.updates && !out.restart && !out.usageInstall) {
 			return
 		}
 		goneCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -727,6 +735,15 @@ func (h *Handler) loop(ctx, serverCtx context.Context, conn *websocket.Conn, fro
 				continue
 			}
 			if !h.reg.route(workerID, out, func() { h.updates.RestartReply(ctx, out.id, workerID, b.WorkerRestartReply) }) {
+				return h.retired(log)
+			}
+		case *workerv1.WorkerMessage_UsageReaderStatus:
+			wd.Kick()
+			if h.updates == nil || !out.usageInstall {
+				log.Debug("ignoring a usage reader status on a connection without the feature")
+				continue
+			}
+			if !h.reg.route(workerID, out, func() { h.updates.UsageReaderStatus(ctx, out.id, workerID, b.UsageReaderStatus) }) {
 				return h.retired(log)
 			}
 		case *workerv1.WorkerMessage_SessionOutput,

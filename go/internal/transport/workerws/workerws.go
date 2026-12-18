@@ -98,6 +98,14 @@ const FeatureWorkerRestart = "worker_restart"
 // did.
 const FeatureUsage = "usage"
 
+// FeatureUsageReaderInstall names Install CodeBurn from the dashboard
+// (D-089). A worker lists it in WorkerCapabilities.features when it reads
+// plan windows with CodeBurn (RO_USAGE_READER auto or codeburn, usage and
+// plan windows on); a control plane lists it in WorkerWelcome.features.
+// UsageReaderInstall and UsageReaderStatus flow only on a connection where
+// both did.
+const FeatureUsageReaderInstall = "usage_reader_install"
+
 // FeatureHomeAgent names the Home agent (D-046). A worker lists it in
 // WorkerCapabilities.features once it can run the Home slot and its tools;
 // a control plane lists it in WorkerWelcome.features once it handles Home

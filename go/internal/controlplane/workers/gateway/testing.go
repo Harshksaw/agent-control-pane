@@ -56,7 +56,7 @@ func NewTestUpdatesOutbound(n int) (*Outbound, <-chan *workerv1.ControlPlaneMess
 // negotiated the worker controls c (D-056, D-057).
 func NewTestControlsOutbound(n int, c Controls) (*Outbound, <-chan *workerv1.ControlPlaneMessage) {
 	o := newOutbound(n)
-	o.updates, o.autoUpdateSetting, o.restart = c.Updates, c.AutoUpdateSetting, c.Restart
+	o.updates, o.autoUpdateSetting, o.restart, o.usageInstall = c.Updates, c.AutoUpdateSetting, c.Restart, c.UsageReaderInstall
 	return o, o.ch
 }
 

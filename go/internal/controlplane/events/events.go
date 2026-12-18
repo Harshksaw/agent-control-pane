@@ -91,6 +91,16 @@ const (
 	WorkerRestartRequested    Type = "worker.restart_requested"
 	WorkerEndAllRequested     Type = "worker.end_all_requested"
 
+	// Install CodeBurn from the dashboard (D-089). install_requested is
+	// recorded when the owner asks, before the worker answers; payload:
+	// account_id, request_id, and version (the CodeBurn version the worker
+	// installs) when it is known. install_ended is recorded once when the
+	// worker reports the end of an install asked for since the control plane
+	// started; payload: account_id, request_id, outcome ("installed" or
+	// "failed"). Never npm's output or a path.
+	WorkerUsageReaderInstallRequested Type = "worker.usage_reader_install_requested"
+	WorkerUsageReaderInstallEnded     Type = "worker.usage_reader_install_ended"
+
 	// The context slot (D-069). subject: the worker. A file's name is never
 	// recorded, nor anything else about what it was: the rule for terminal
 	// input. file_added's payload is bytes and sha256 only, of the bytes the
