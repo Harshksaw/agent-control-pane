@@ -15,7 +15,7 @@ import (
 	workerv1 "github.com/Harshksaw/agent-control-pane/go/gen/orchestrator/worker/v1"
 )
 
-// reportDoc is `codeburn report -p today --format json` as 0.9.27 writes it,
+// reportDoc is `codeburn report -p today --format json` as 0.9.29 writes it,
 // with the parts that must never leave the machine: project names and paths,
 // model names, activities. The numbers are made up.
 const reportDoc = `{
@@ -105,7 +105,7 @@ func newReader(s *script, mutate ...func(*Config)) *Reader {
 }
 
 func healthy() *script {
-	return &script{version: "0.9.27", reports: map[string]string{"claude": reportDoc, "codex": reportDoc, "opencode": reportDoc}, quota: quotaDoc}
+	return &script{version: "0.9.29", reports: map[string]string{"claude": reportDoc, "codex": reportDoc, "opencode": reportDoc}, quota: quotaDoc}
 }
 
 func agent(t *testing.T, rep *workerv1.UsageReport, name string) *workerv1.UsageReport_AgentUsage {
@@ -121,7 +121,7 @@ func agent(t *testing.T, rep *workerv1.UsageReport, name string) *workerv1.Usage
 
 func TestCollectReadsNumbersOnly(t *testing.T) {
 	rep := newReader(healthy()).Collect(context.Background())
-	if rep.GetStatus() != workerv1.UsageReport_STATUS_OK || rep.GetReader() != "codeburn" || rep.GetReaderVersion() != "0.9.27" {
+	if rep.GetStatus() != workerv1.UsageReport_STATUS_OK || rep.GetReader() != "codeburn" || rep.GetReaderVersion() != "0.9.29" {
 		t.Fatalf("report = %v", rep)
 	}
 	if rep.GetDay() != "2026-10-29" || rep.GetCollectedUnixMs() == 0 {

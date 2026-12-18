@@ -20,7 +20,7 @@ func newStore() *Store {
 
 func okReport() *workerv1.UsageReport {
 	return &workerv1.UsageReport{
-		Status: workerv1.UsageReport_STATUS_OK, Reader: "codeburn", ReaderVersion: "0.9.27",
+		Status: workerv1.UsageReport_STATUS_OK, Reader: "codeburn", ReaderVersion: "0.9.29",
 		CollectedUnixMs: time.Date(2026, 10, 30, 11, 58, 0, 0, time.UTC).UnixMilli(), Day: "2026-10-30",
 		Agents: []*workerv1.UsageReport_AgentUsage{
 			{
@@ -44,7 +44,7 @@ func TestAReportIsKeptAndShown(t *testing.T) {
 	}
 	s.FromWorker(context.Background(), "w1", listed, okReport())
 	v := s.View("w1")
-	if v == nil || v.Status != "ok" || v.Reader != "codeburn" || *v.ReaderVersion != "0.9.27" || *v.Day != "2026-10-30" || v.Detail != nil {
+	if v == nil || v.Status != "ok" || v.Reader != "codeburn" || *v.ReaderVersion != "0.9.29" || *v.Day != "2026-10-30" || v.Detail != nil {
 		t.Fatalf("view = %+v", v)
 	}
 	if len(v.Agents) != 2 || v.Agents[0].AgentType != "claude-code" || v.Agents[1].AgentType != "codex" {

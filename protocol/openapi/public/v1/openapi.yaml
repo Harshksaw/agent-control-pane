@@ -743,6 +743,40 @@ paths:
         "429": { $ref: "#/components/responses/RestartTooSoon" }
         "503": { $ref: "#/components/responses/UpdateWorkerBusy" }
         "504": { $ref: "#/components/responses/UpdateTimeout" }
+  /api/v1/workers/{id}/usage/reader/install:
+    post:
+      operationId: installUsageReader
+      summary: Ask the worker to install CodeBurn, which adds Claude Code's plan windows (D-089).
+      description: |
+        The owner's click is the consent for one install. The worker checks
+        that npm is on its PATH and that the version it reads
+        (usage_reader.offered_version) is not there already, then answers:
+        202 once it has started, 409 refused with its reason when it will not.
+        It runs `npm install --global --prefix ~/.local --ignore-scripts
+        codeburn@<offered_version>` as its own user (at most 3 minutes; it
+        never installs Node), and reports the end in usage_reader.state on
+        GET /api/v1/workers/{id}, then reads usage again at once. npm's
+        output stays in the worker's log. The request carries no path,
+        package or version. Recorded in the ledger
+        (worker.usage_reader_install_requested, and
+        worker.usage_reader_install_ended with its outcome).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, pattern: "^worker_[0-9a-z]{26}$" }
+      responses:
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/ForbiddenOrigin" }
+        "202":
+          description: The worker started installing CodeBurn
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RestartAccepted" }
+        "404": { $ref: "#/components/responses/UpdateNotFound" }
+        "409": { $ref: "#/components/responses/UsageReaderConflict" }
+        "503": { $ref: "#/components/responses/UpdateWorkerBusy" }
+        "504": { $ref: "#/components/responses/UpdateTimeout" }
   /api/v1/workers/{id}/terminals/end-all:
     post:
       operationId: endAllTerminals
@@ -1689,6 +1723,12 @@ components:
       content:
         application/problem+json:
           schema: { $ref: "#/components/schemas/Problem" }
+    UsageReaderConflict:
+      description: |
+        code is one of: worker_offline (no live connection, or it went away before answering), not_supported (the worker predates Install CodeBurn, or does not read plan windows with CodeBurn: RO_USAGE=off, RO_USAGE_QUOTA=off or RO_USAGE_READER=native), refused (the worker did not start; detail is its reason, such as "npm is not on this machine's PATH; install Node.js there first", "CodeBurn 0.9.29 is already installed" or "an install is already running").
+      content:
+        application/problem+json:
+          schema: { $ref: "#/components/schemas/Problem" }
     RestartTooSoon:
       description: This worker was asked to restart less than 60 seconds ago (code too_soon)
       headers:
@@ -2034,6 +2074,16 @@ components:
           oneOf:
             - $ref: "#/components/schemas/UpdateInfo"
             - type: "null"
+        usage_reader:
+          description: |
+            Only on GET /api/v1/workers/{id}. Where the worker stands on
+            CodeBurn, for Install CodeBurn (D-089), as the worker reported it:
+            null while the worker is offline, or when its connection cannot
+            install CodeBurn (an older worker, or one that does not read plan
+            windows with it). Held in memory, never stored.
+          oneOf:
+            - $ref: "#/components/schemas/UsageReaderInfo"
+            - type: "null"
         supervised_runs:
           description: |
             On GET /api/v1/workers and GET /api/v1/workers/{id}, when runs are
@@ -2109,6 +2159,21 @@ components:
           description: |
             Some of the day's calls used a model with no known price: their tokens count, their
             cost does not, so cost_usd is low (D-058). Absent from control planes before D-058.
+    UsageReaderInfo:
+      type: object
+      required: [state, installed_version, offered_version, npm_available, reason, reported_at]
+      properties:
+        state:
+          type: string
+          enum: [unknown, idle, installing, installed, failed]
+          description: |
+            unknown until the worker reports; idle with no install running;
+            installed or failed for the last install on this run of ro-worker.
+        installed_version: { type: string, description: "The CodeBurn version the worker finds; empty when none." }
+        offered_version: { type: string, description: "The CodeBurn version this ro-worker installs and reads." }
+        npm_available: { type: boolean, description: "npm is on the worker's PATH, so an install can run. ro-worker never installs Node." }
+        reason: { type: string, description: "For failed: why, in words for the owner (no path, no npm output). Empty otherwise." }
+        reported_at: { type: [string, "null"], format: date-time }
     UpdateInfo:
       type: object
       required: [supported, state, current_version, offered_version, reason, auto_update, auto_update_locked, can_set_auto_update, can_restart, reported_at]

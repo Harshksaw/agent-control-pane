@@ -35,7 +35,7 @@ const today = (over = {}) => ({
 const usage = (over: Partial<WorkerUsage> = {}): WorkerUsage => ({
   status: "ok",
   reader: "codeburn",
-  reader_version: "0.9.27",
+  reader_version: "0.9.29",
   collected_at: "2026-10-30T12:00:00Z",
   day: "2026-10-30",
   detail: null,
@@ -113,7 +113,7 @@ describe("the native reader's figures (D-058)", () => {
   });
 
   it("names the reader in the caption", () => {
-    expect(readerCaption(usage())).toBe("by CodeBurn 0.9.27");
+    expect(readerCaption(usage())).toBe("by CodeBurn 0.9.29");
     expect(readerCaption(usage({ reader: "native", reader_version: "0.6.0" }))).toBe(
       "by the worker itself (ro-worker 0.6.0)",
     );

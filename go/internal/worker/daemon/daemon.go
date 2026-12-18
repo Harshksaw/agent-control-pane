@@ -375,6 +375,7 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 				managedRuns: cfg.Executions != nil, runUser: runsAsRunUser(cfg.Executions), fileBrowser: fileBrowser != nil,
 				updateControl: cfg.Binary != "", restart: canRestart(cfg), home: homeCommands != nil,
 				runDiffs: diffs != nil, contextSlot: contextSlots != nil,
+				usageInstall: usage.CanInstallReader(usageMode(cfg), cfg.UsageOff, cfg.UsageQuotaOff),
 			}),
 			// Every slot counts, the main one included.
 			MaxTerminalSessions: uint32(max(cfg.MaxTerminals, 1)),
@@ -429,18 +430,25 @@ func run(ctx context.Context, cfg Config, log *slog.Logger, newBackend func(sess
 	// AI usage (D-053): every worker can say what it knows, even that CodeBurn
 	// is not installed. The agents are read on every read, so an agent
 	// installed later counts at once.
-	mode, ok := usage.ParseMode(cfg.UsageReader)
-	if !ok {
+	if _, ok := usage.ParseMode(cfg.UsageReader); !ok {
 		log.Warn("RO_USAGE_READER is not auto, native or codeburn; reading usage as auto", slog.String("value", cfg.UsageReader))
 	}
-	connCfg.Usage = usage.NewHook(usage.NewReader(usage.Config{
-		Mode:     mode,
+	reader := usage.NewReader(usage.Config{
+		Mode:     usageMode(cfg),
 		Version:  cfg.Version,
 		Agents:   func() []string { return reportedAgents(cfg.lookPath(), mcfg.Main.Agent, cfg.Shell) },
 		Off:      cfg.UsageOff,
 		QuotaOff: cfg.UsageQuotaOff,
 		Log:      log,
-	}), cfg.UsageFirstRead, cfg.UsageInterval)
+	})
+	usageHook := usage.NewHook(reader, cfg.UsageFirstRead, cfg.UsageInterval)
+	connCfg.Usage = usageHook
+	// Install CodeBurn from the dashboard (D-089), where it would be read.
+	if usage.CanInstallReader(usageMode(cfg), cfg.UsageOff, cfg.UsageQuotaOff) {
+		connCfg.UsageInstall = usage.NewInstaller(usage.InstallConfig{
+			Reader: reader, Refresh: usageHook.ReadNow, Log: log,
+		})
+	}
 	err = connection.Run(ctx, connCfg)
 	if errors.Is(err, connection.ErrCredentialRefused) {
 		stopRuns = executor.StopRevoked
@@ -556,7 +564,7 @@ func contextSlotForbidden(cfg Config) []string {
 // can is what this worker can do beyond its terminals and usage, as its
 // hello lists it.
 type can struct {
-	managedRuns, runUser, fileBrowser, updateControl, restart, home, runDiffs, contextSlot bool
+	managedRuns, runUser, fileBrowser, updateControl, restart, home, runDiffs, contextSlot, usageInstall bool
 }
 
 // runDiffs is the executor's run diffs (plan task A10), or nil without
@@ -575,6 +583,12 @@ func runsAsRunUser(h connection.Hooks) bool {
 	return ok && r.RunUser()
 }
 
+// usageMode is RO_USAGE_READER, auto when it is not one the worker knows.
+func usageMode(cfg Config) usage.Mode {
+	mode, _ := usage.ParseMode(cfg.UsageReader)
+	return mode
+}
+
 // helloFeatures lists what this worker can do. managed_runs is listed only
 // with an executor, so a control plane never sends runs to a worker that
 // cannot run them, isolation_run_user with it once the run user's
@@ -582,8 +596,9 @@ func runsAsRunUser(h connection.Hooks) bool {
 // diff requests (A10), file_browser only with the folders it may show,
 // update_control and auto_update_setting only with a binary it can replace
 // (D-056, D-057), worker_restart only where main can re-exec it (D-057),
-// home_agent only with the Home socket listening (D-046), and usage always:
-// even a worker without CodeBurn says so (D-053).
+// home_agent only with the Home socket listening (D-046), usage always:
+// even a worker without CodeBurn says so (D-053), and usage_reader_install
+// where CodeBurn would be read (D-089).
 func helloFeatures(c can) []string {
 	features := []string{"pty", "tmux", workerws.FeatureParallelTerminals, workerws.FeatureUsage}
 	if c.managedRuns {
@@ -609,6 +624,9 @@ func helloFeatures(c can) []string {
 	}
 	if c.home {
 		features = append(features, workerws.FeatureHomeAgent)
+	}
+	if c.usageInstall {
+		features = append(features, workerws.FeatureUsageReaderInstall)
 	}
 	return features
 }

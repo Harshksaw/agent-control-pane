@@ -459,7 +459,7 @@ weekly) is used. The worker reads these itself (D-058): nothing to install.
   agents, with no restart needed. The worker looks again within five minutes:
 
   ```sh
-  npm install -g codeburn@0.9.27
+  npm install -g codeburn@0.9.29
   ```
 
   `install.sh --yes` does not install it, and the installer never installs
