@@ -534,7 +534,14 @@ Rules:
           Components: `workspace-top`, `worker-dialogs`,
           `remove-worker-dialog` (takes `onConfirm`), `worker-load-states`.
           No behaviour change.
-    - [ ] U11b-2: `terminal-tab.tsx`.
+    - [x] U11b-2: `terminal-tab.tsx` 831 → 320 lines. Hooks
+          `use-context-drop` (drop and paste into the context slot),
+          `use-file-tabs` (open files, `#file=`, pane width),
+          `use-keep-focus`, `use-agent-tab-actions`. Components
+          `sensitive-file-dialog`, `delete-context-dialog`, `agent-dialogs`,
+          `terminal-split`, `explorer-drawer`, `drop-overlay`.
+          `namePastedFiles` and `hasPendingUpload` in `lib/context-slot.ts`,
+          unit-tested. No behaviour change.
     - [ ] U11b-3: `file-explorer.tsx`.
 - [x] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
