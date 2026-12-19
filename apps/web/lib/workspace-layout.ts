@@ -70,6 +70,29 @@ export interface ExplorerView {
   onClose: () => void;
 }
 
+/**
+ * Where the Explorer shows (spec §4.6): a panel from 1024 px when it is
+ * open, a drawer below that when the Files button opened it, and nowhere on
+ * other tabs, in focus mode, or before the width is known.
+ */
+export function explorerMode({
+  terminalTab,
+  inFocus,
+  wide,
+  explorerOpen,
+  drawerOpen,
+}: {
+  terminalTab: boolean;
+  inFocus: boolean;
+  wide: boolean | null;
+  explorerOpen: boolean | null;
+  drawerOpen: boolean;
+}): "panel" | "drawer" | null {
+  if (!terminalTab || inFocus || wide === null) return null;
+  if (wide) return explorerOpen === true ? "panel" : null;
+  return drawerOpen ? "drawer" : null;
+}
+
 export type WorkspaceShortcut = "rail" | "focus";
 
 /** `⌘.` / `Ctrl-.` toggles the rail; `⌘⇧F` / `Ctrl-Shift-F` toggles focus mode. */

@@ -524,6 +524,25 @@ Rules:
   - [ ] U11b: the remaining splits (`workers/[id]/page.tsx`,
         `terminal-tab.tsx`, `file-explorer.tsx`) and `@ro/ui` primitives,
         each with the screen it serves.
+    - [x] U11b-1: `workers/[id]/page.tsx` 812 → 314 lines. Data in
+          `lib/hooks`: `use-worker` (the 5 s poll, save, revoke, remove),
+          `use-agent-commands`, `use-workspace-view` (D-078 restore and
+          save), `use-workspace-layout` (rail, focus, Explorer, shortcuts),
+          `use-file-drop-guard`; the account from `use-signed-in`. Pure
+          `lib/workspace-header.ts` (header activity and agent label) and
+          `explorerMode` in `lib/workspace-layout.ts`, both unit-tested.
+          Components: `workspace-top`, `worker-dialogs`,
+          `remove-worker-dialog` (takes `onConfirm`), `worker-load-states`.
+          No behaviour change.
+    - [x] U11b-2: `terminal-tab.tsx` 831 → 320 lines. Hooks
+          `use-context-drop` (drop and paste into the context slot),
+          `use-file-tabs` (open files, `#file=`, pane width),
+          `use-keep-focus`, `use-agent-tab-actions`. Components
+          `sensitive-file-dialog`, `delete-context-dialog`, `agent-dialogs`,
+          `terminal-split`, `explorer-drawer`, `drop-overlay`.
+          `namePastedFiles` and `hasPendingUpload` in `lib/context-slot.ts`,
+          unit-tested. No behaviour change.
+    - [ ] U11b-3: `file-explorer.tsx`.
 - [x] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
       popover, narrow-screen version. As built: 48 px; `Fleet / my-vps`
