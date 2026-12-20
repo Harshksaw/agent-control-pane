@@ -1,7 +1,7 @@
 "use client";
 
 import type { Worker, WorkerUpdate } from "@ro/api-client";
-import { CollapsibleSection, cn } from "@ro/ui";
+import { CollapsibleSection, KeyValue, KeyValueList, cn } from "@ro/ui";
 
 import type { ActivityLine } from "@/lib/agent-activity";
 import { usePersistedToggle } from "@/lib/hooks/use-persisted-toggle";
@@ -75,38 +75,25 @@ export function WorkspaceRail({
         className={panel}
         bodyClassName="mt-3"
       >
-        <dl className="space-y-2 font-mono">
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500 dark:text-zinc-400">Platform</dt>
-            <dd className="font-medium text-zinc-900 dark:text-zinc-100">
-              {worker.os}/{worker.architecture}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500 dark:text-zinc-400">CPU</dt>
-            <dd className="text-zinc-900 dark:text-zinc-100">
-              {worker.capabilities.cpu_count} CPU
-            </dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500 dark:text-zinc-400">Worker</dt>
-            <dd className="text-zinc-900 dark:text-zinc-100">{worker.worker_version}</dd>
-          </div>
-          <div className="flex justify-between gap-3">
-            <dt className="text-zinc-500 dark:text-zinc-400">Uptime</dt>
-            <dd
-              className={
-                isOnline && worker.session?.started_at
-                  ? "font-semibold text-blue-600 dark:text-blue-400"
-                  : "text-zinc-500 dark:text-zinc-400"
-              }
-            >
-              {isOnline && worker.session?.started_at
-                ? `connected ${formatDuration(Date.parse(worker.session.started_at))}`
-                : "offline"}
-            </dd>
-          </div>
-        </dl>
+        <KeyValueList layout="rows" className="font-mono">
+          <KeyValue label="Platform" className="font-medium">
+            {worker.os}/{worker.architecture}
+          </KeyValue>
+          <KeyValue label="CPU">{worker.capabilities.cpu_count} CPU</KeyValue>
+          <KeyValue label="Worker">{worker.worker_version}</KeyValue>
+          <KeyValue
+            label="Uptime"
+            tone={
+              isOnline && worker.session?.started_at
+                ? "font-semibold text-blue-600 dark:text-blue-400"
+                : "text-zinc-500 dark:text-zinc-400"
+            }
+          >
+            {isOnline && worker.session?.started_at
+              ? `connected ${formatDuration(Date.parse(worker.session.started_at))}`
+              : "offline"}
+          </KeyValue>
+        </KeyValueList>
       </CollapsibleSection>
 
       {worker.update !== undefined && (
