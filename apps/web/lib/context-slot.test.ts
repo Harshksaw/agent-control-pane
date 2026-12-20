@@ -10,9 +10,11 @@ import {
   SLOT_MAX_FILES,
   TIMEOUT_TEXT,
   canRetry,
+  hasPendingUpload,
   insertText,
   isPartFile,
   isSensitiveName,
+  namePastedFiles,
   preflight,
   progressText,
   readUploadAnswer,
@@ -364,5 +366,32 @@ describe("progressText", () => {
     expect(progressText(999, 1000)).toBe("99%");
     expect(progressText(20, 10)).toBe("100%");
     expect(progressText(5, 0)).toBe("");
+  });
+});
+
+describe("namePastedFiles", () => {
+  it("names unnamed screenshots and leaves named files alone", () => {
+    const shot = new File(["a"], "image.png", { type: "image/png" });
+    const blank = new File(["b"], "", { type: "image/png" });
+    const named = new File(["c"], "diagram.png", { type: "image/png" });
+    const text = new File(["d"], "image.png", { type: "text/plain" });
+    expect(namePastedFiles([shot, blank, named, text], 42).map((f) => f.name)).toEqual([
+      "pasted-42.png",
+      "pasted-42-2.png",
+      "diagram.png",
+      "image.png",
+    ]);
+  });
+});
+
+describe("hasPendingUpload", () => {
+  it("counts queued, uploading and asking, not finished ones", () => {
+    expect(hasPendingUpload([])).toBe(false);
+    expect(
+      hasPendingUpload([{ state: "stored" }, { state: "failed" }, { state: "cancelled" }]),
+    ).toBe(false);
+    for (const state of ["queued", "uploading", "confirm"]) {
+      expect(hasPendingUpload([{ state: "stored" }, { state }])).toBe(true);
+    }
   });
 });

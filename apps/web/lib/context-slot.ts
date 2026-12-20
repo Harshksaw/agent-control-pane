@@ -259,6 +259,25 @@ export function insertText(name: string): string {
   return `'${path.replace(/'/g, "'\\''")}'`;
 }
 
+/** Give unnamed clipboard screenshots distinct, recognizable names. */
+export function namePastedFiles(files: File[], now: number = Date.now()): File[] {
+  return files.map((file, index) =>
+    file.type === "image/png" && (!file.name || file.name === "image.png")
+      ? new File([file], `pasted-${now}${index ? `-${index + 1}` : ""}.png`, {
+          type: file.type,
+          lastModified: file.lastModified,
+        })
+      : file,
+  );
+}
+
+/** Whether an upload is waiting, going, or asking: a paste waits for it. */
+export function hasPendingUpload(uploads: readonly { state: string }[]): boolean {
+  return uploads.some(
+    (u) => u.state === "queued" || u.state === "uploading" || u.state === "confirm",
+  );
+}
+
 /** The outcome of one upload, as the page shows it. */
 export type UploadResult =
   | { kind: "stored"; file: ContextFile }
