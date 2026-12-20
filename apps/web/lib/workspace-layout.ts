@@ -2,6 +2,8 @@
 // starts open, how its state is stored, and which keys toggle it and focus
 // mode. Pure functions, so they are tested without a browser.
 
+import type { FileTree } from "./hooks/use-file-tree";
+
 /** Below this width the rail is absent (§5.3). */
 export const RAIL_MIN_WIDTH_PX = 1024;
 /** From this width the rail starts open; between the two it starts closed. */
@@ -56,6 +58,16 @@ export function writeStoredToggle(
 export function isTerminalTarget(target: EventTarget | null): boolean {
   const el = target as { closest?: (selector: string) => unknown } | null;
   return typeof el?.closest === "function" && el.closest(".xterm") !== null;
+}
+
+/** Where the Explorer shows: a panel at 1024 px and up, a drawer below, or not at all. */
+export interface ExplorerView {
+  mode: "panel" | "drawer" | null;
+  tree: FileTree;
+  /** The selected agent's last output: the Explorer refreshes when it goes idle. */
+  lastOutputUnixMs: number | undefined;
+  /** Collapses the panel or closes the drawer. */
+  onClose: () => void;
 }
 
 /**
