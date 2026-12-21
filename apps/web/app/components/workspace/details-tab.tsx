@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { Worker, WorkerUpdate } from "@ro/api-client";
-import { Badge, Button, CollapsibleSection } from "@ro/ui";
+import { Badge, Button, CollapsibleSection, KeyValue, KeyValueList } from "@ro/ui";
 
 import { formatAgentLabel } from "@/lib/agents";
 import { formatEndReason, formatMemoryBytes } from "@/lib/status";
@@ -69,117 +69,81 @@ export function DetailsTab({
         className={panel}
         bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
       >
-        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2 sm:gap-y-4">
-          <div>
-            <dt className="font-mono text-zinc-400">Worker ID</dt>
-            <dd className="mt-1 flex items-center gap-2 font-mono text-zinc-900 dark:text-zinc-100">
-              <span className="truncate">{worker.id}</span>
-              <button
-                type="button"
-                onClick={copyWorkerId}
-                className="shrink-0 text-zinc-400 transition-colors hover:text-zinc-600 dark:hover:text-zinc-200"
-                title="Copy ID"
-              >
-                {copiedId ? "✓" : "Copy"}
-              </button>
-            </dd>
-          </div>
-
-          <div>
-            <dt className="font-mono text-zinc-400">Name</dt>
-            <dd className="mt-1 flex items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
-              <WorkerAvatar icon={iconOf(worker)} size="sm" />
-              <span className="truncate" data-testid="details-worker-name">
-                {worker.display_name}
-              </span>
-              <button
-                type="button"
-                data-testid="details-rename-button"
-                onClick={onRename}
-                className="shrink-0 text-xs font-normal text-zinc-400 underline hover:text-zinc-700 dark:hover:text-zinc-200"
-              >
-                Rename
-              </button>
-            </dd>
-          </div>
-
-          <div>
-            <dt className="font-mono text-zinc-400">Host Name</dt>
-            <dd
-              data-testid="details-host-name"
-              className="mt-1 font-mono text-zinc-900 dark:text-zinc-100"
+        <KeyValueList>
+          <KeyValue label="Worker ID" className="flex items-center gap-2 font-mono">
+            <span className="truncate">{worker.id}</span>
+            <button
+              type="button"
+              onClick={copyWorkerId}
+              className="shrink-0 text-zinc-400 transition-colors hover:text-zinc-600 dark:hover:text-zinc-200"
+              title="Copy ID"
             >
-              {worker.host_name}
-            </dd>
-          </div>
+              {copiedId ? "✓" : "Copy"}
+            </button>
+          </KeyValue>
 
-          <div>
-            <dt className="font-mono text-zinc-400">Operating System / Arch</dt>
-            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {worker.os} / {worker.architecture}
-            </dd>
-          </div>
+          <KeyValue label="Name" className="flex items-center gap-2 font-medium">
+            <WorkerAvatar icon={iconOf(worker)} size="sm" />
+            <span className="truncate" data-testid="details-worker-name">
+              {worker.display_name}
+            </span>
+            <button
+              type="button"
+              data-testid="details-rename-button"
+              onClick={onRename}
+              className="shrink-0 text-xs font-normal text-zinc-400 underline hover:text-zinc-700 dark:hover:text-zinc-200"
+            >
+              Rename
+            </button>
+          </KeyValue>
 
-          <div>
-            <dt className="font-mono text-zinc-400">Worker Version</dt>
-            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {worker.worker_version}
-            </dd>
-          </div>
+          <KeyValue label="Host Name" data-testid="details-host-name" className="font-mono">
+            {worker.host_name}
+          </KeyValue>
 
-          <div>
-            <dt className="font-mono text-zinc-400">CPUs</dt>
-            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {worker.capabilities.cpu_count} cores
-            </dd>
-          </div>
+          <KeyValue label="Operating System / Arch" className="font-mono">
+            {worker.os} / {worker.architecture}
+          </KeyValue>
+
+          <KeyValue label="Worker Version" className="font-mono">
+            {worker.worker_version}
+          </KeyValue>
+
+          <KeyValue label="CPUs" className="font-mono">
+            {worker.capabilities.cpu_count} cores
+          </KeyValue>
 
           {worker.capabilities.memory_bytes > 0 && (
-            <div>
-              <dt className="font-mono text-zinc-400">Memory</dt>
-              <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-                {formatMemoryBytes(worker.capabilities.memory_bytes)}
-              </dd>
-            </div>
+            <KeyValue label="Memory" className="font-mono">
+              {formatMemoryBytes(worker.capabilities.memory_bytes)}
+            </KeyValue>
           )}
 
-          <div>
-            <dt className="font-mono text-zinc-400">Supported Agents</dt>
-            <dd className="mt-1 flex flex-wrap gap-1.5">
-              {worker.capabilities.agents.map((ag) => (
-                <Badge key={ag} variant="secondary" className="px-2 py-0 text-[10px]">
-                  {formatAgentLabel(ag)}
-                </Badge>
-              ))}
-            </dd>
-          </div>
+          <KeyValue label="Supported Agents" className="flex flex-wrap gap-1.5" tone="">
+            {worker.capabilities.agents.map((ag) => (
+              <Badge key={ag} variant="secondary" className="px-2 py-0 text-[10px]">
+                {formatAgentLabel(ag)}
+              </Badge>
+            ))}
+          </KeyValue>
 
           {/* Known only while the worker is online with parallel agents (D-035). */}
           {worker.max_terminal_sessions != null && (
-            <div>
-              <dt className="font-mono text-zinc-400">Agents at Once</dt>
-              <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-                {worker.max_terminal_sessions} at most
-              </dd>
-            </div>
+            <KeyValue label="Agents at Once" className="font-mono">
+              {worker.max_terminal_sessions} at most
+            </KeyValue>
           )}
 
           {worker.projects && (
-            <div>
-              <dt className="font-mono text-zinc-400">Projects Folder</dt>
-              <dd className="mt-1 break-all font-mono text-zinc-900 dark:text-zinc-100">
-                {worker.projects.root}
-              </dd>
-            </div>
+            <KeyValue label="Projects Folder" className="break-all font-mono">
+              {worker.projects.root}
+            </KeyValue>
           )}
 
-          <div>
-            <dt className="font-mono text-zinc-400">First Seen</dt>
-            <dd className="mt-1 font-mono text-zinc-900 dark:text-zinc-100">
-              {formatFullTime(parseTime(worker.first_seen_at))}
-            </dd>
-          </div>
-        </dl>
+          <KeyValue label="First Seen" className="font-mono">
+            {formatFullTime(parseTime(worker.first_seen_at))}
+          </KeyValue>
+        </KeyValueList>
       </CollapsibleSection>
 
       {/* Supervised runs (Run UI §1, D-080): absent from a control plane that does not serve them. */}
@@ -229,40 +193,23 @@ export function DetailsTab({
         bodyClassName="mt-4 border-t border-zinc-100 pt-4 dark:border-zinc-800"
       >
         {worker.session ? (
-          <dl className="grid grid-cols-1 gap-x-6 gap-y-3 font-mono text-xs sm:grid-cols-2 sm:gap-y-4">
-            <div>
-              <dt className="text-zinc-400">Session ID</dt>
-              <dd className="mt-1 truncate text-zinc-900 dark:text-zinc-100">
-                {worker.session.id}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-zinc-400">Protocol Version</dt>
-              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
-                {worker.session.protocol_version}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-zinc-400">Started</dt>
-              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
-                {formatFullTime(parseTime(worker.session.started_at))}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-zinc-400">Last Heartbeat</dt>
-              <dd className="mt-1 text-zinc-900 dark:text-zinc-100">
-                {formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}
-              </dd>
-            </div>
+          <KeyValueList className="font-mono">
+            <KeyValue label="Session ID" className="truncate">
+              {worker.session.id}
+            </KeyValue>
+            <KeyValue label="Protocol Version">{worker.session.protocol_version}</KeyValue>
+            <KeyValue label="Started">
+              {formatFullTime(parseTime(worker.session.started_at))}
+            </KeyValue>
+            <KeyValue label="Last Heartbeat">
+              {formatTimeAgo(new Date(worker.session.last_heartbeat_at).getTime())}
+            </KeyValue>
             {worker.session.end_reason && (
-              <div>
-                <dt className="text-zinc-400">End Reason</dt>
-                <dd className="mt-1 font-sans text-rose-500">
-                  {formatEndReason(worker.session.end_reason)}
-                </dd>
-              </div>
+              <KeyValue label="End Reason" className="font-sans" tone="text-rose-500">
+                {formatEndReason(worker.session.end_reason)}
+              </KeyValue>
             )}
-          </dl>
+          </KeyValueList>
         ) : (
           <p className="text-xs text-zinc-400">No active connection session recorded.</p>
         )}
