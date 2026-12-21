@@ -14,6 +14,7 @@ export {
   DialogTrigger,
   DrawerContent,
 } from "./dialog";
+export { DataTable, type DataTableColumn, type DataTableProps } from "./data-table";
 export { Input, type InputProps } from "./input";
 export {
   Menu,
