@@ -1,6 +1,7 @@
 export { Badge, type BadgeProps } from "./badge";
 export { Button, type ButtonProps } from "./button";
 export { CollapsibleSection, type CollapsibleSectionProps } from "./collapsible";
+export { DataTable, type DataTableColumn, type DataTableProps } from "./data-table";
 export {
   Dialog,
   DialogClose,
