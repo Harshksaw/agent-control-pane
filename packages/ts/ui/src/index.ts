@@ -25,6 +25,7 @@ export {
   type MenuSubProps,
   type MenuTriggerProps,
 } from "./menu";
+export { Panel, type PanelProps } from "./panel";
 export { cn } from "./utils";
 export { StatusIndicator, type StatusTone } from "./status-indicator";
 export {
