@@ -542,7 +542,11 @@ Rules:
           `terminal-split`, `explorer-drawer`, `drop-overlay`.
           `namePastedFiles` and `hasPendingUpload` in `lib/context-slot.ts`,
           unit-tested. No behaviour change.
-    - [ ] U11b-3: `file-explorer.tsx`.
+    - [x] U11b-3: `file-explorer.tsx` 768 → 218 lines. Components
+          `file-tree` (the tree view and its keys), `file-tree-item`,
+          `folder-menu`, `explorer-path-bar`, `explorer-notice`; hook
+          `use-explorer-refresh` (on show, focus and agent idle; no
+          polling). No behaviour change.
 - [x] U12 Top bar (§11.1): breadcrumb, fleet numbers with filter links
       (the fleet page's summary line moves here), service health dot and
       popover, narrow-screen version. As built: 48 px; `Fleet / my-vps`
