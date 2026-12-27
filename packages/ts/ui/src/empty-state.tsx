@@ -12,7 +12,7 @@ export type EmptyStateVariant = "card" | "dashed";
 const BOX: Record<EmptyStateVariant, string> = {
   card: "rounded-2xl border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900",
   dashed:
-    "rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700",
+    "rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-500 dark:border-zinc-700 dark:text-zinc-400",
 };
 
 export interface EmptyStateProps {
