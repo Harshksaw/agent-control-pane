@@ -1,6 +1,7 @@
 export { Badge, type BadgeProps } from "./badge";
 export { Button, type ButtonProps } from "./button";
 export { CollapsibleSection, type CollapsibleSectionProps } from "./collapsible";
+export { DataTable, type DataTableColumn, type DataTableProps } from "./data-table";
 export {
   Dialog,
   DialogClose,
@@ -14,7 +15,15 @@ export {
   DialogTrigger,
   DrawerContent,
 } from "./dialog";
+export { EmptyState, type EmptyStateProps, type EmptyStateVariant } from "./empty-state";
 export { Input, type InputProps } from "./input";
+export {
+  KeyValue,
+  KeyValueList,
+  type KeyValueLayout,
+  type KeyValueListProps,
+  type KeyValueProps,
+} from "./key-value-list";
 export {
   Menu,
   MenuItem,
@@ -28,6 +37,7 @@ export {
 export { Panel, type PanelProps } from "./panel";
 export { cn } from "./utils";
 export { StatusIndicator, type StatusTone } from "./status-indicator";
+export { Tabs, type TabItem, type TabsProps } from "./tabs";
 export {
   Anchor,
   ArrowLeftRight,

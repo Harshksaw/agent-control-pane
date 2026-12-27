@@ -11,6 +11,8 @@ import {
   PanelRightClose,
   PanelRightOpen,
   Pencil,
+  type TabItem,
+  Tabs,
   cn,
 } from "@ro/ui";
 
@@ -62,7 +64,7 @@ export function WorkspaceHeader({
   onEnterFocus,
 }: WorkspaceHeaderProps) {
   const isOnline = worker.status === "online";
-  const tabs: { id: WorkspaceTab; label: string }[] = [
+  const tabs: TabItem<WorkspaceTab>[] = [
     { id: "terminal", label: "Terminal" },
     { id: "activity", label: "Activity" },
     { id: "sessions", label: `Sessions (${sessionCount})` },
@@ -153,28 +155,13 @@ export function WorkspaceHeader({
       </div>
 
       <div className="flex w-full min-w-0 items-center justify-between gap-2 md:w-auto md:justify-end lg:shrink-0">
-        <nav
-          aria-label="Workspace"
-          className="flex min-w-0 items-center gap-1 overflow-x-auto rounded-lg border border-zinc-200 bg-zinc-100 p-1 text-xs font-medium scrollbar-none sm:text-sm dark:border-[var(--ro-border)] dark:bg-[var(--ro-inset)]"
-        >
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              aria-current={activeTab === tab.id ? "page" : undefined}
-              data-testid={`tab-${tab.id}`}
-              onClick={() => onTabChange(tab.id)}
-              className={cn(
-                "min-h-9 sm:min-h-7 shrink-0 whitespace-nowrap rounded-md px-3 py-1 transition-colors cursor-pointer",
-                activeTab === tab.id
-                  ? "bg-white font-semibold text-blue-600 shadow-xs dark:bg-[var(--ro-surface)] dark:text-blue-300"
-                  : "text-zinc-700 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-zinc-50",
-              )}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </nav>
+        <Tabs
+          label="Workspace"
+          items={tabs}
+          value={activeTab}
+          onChange={onTabChange}
+          testIdPrefix="tab-"
+        />
 
         <div className="flex shrink-0 items-center gap-1.5">
           {explorer && (

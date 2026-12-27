@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { TerminalRequest, TerminalSession, Worker } from "@ro/api-client";
+import { DataTable, type DataTableColumn } from "@ro/ui";
 
 import { folderName } from "@/lib/agent-folders";
 import { latestInSlot, startAgainBlock } from "@/lib/agent-tabs";
@@ -99,6 +100,57 @@ export function SessionsTab({
       </p>
     ) : null;
 
+  const columns: DataTableColumn<TerminalSession>[] = [
+    {
+      key: "agent",
+      header: "Agent",
+      cellClassName: "font-sans font-medium text-zinc-900 dark:text-zinc-100",
+      cell: (s) => (s.slot === "home" ? homeLabel(s.agent_type) : formatAgentLabel(s.agent_type)),
+    },
+    {
+      key: "folder",
+      header: "Folder",
+      cellClassName: "text-zinc-600 dark:text-zinc-300",
+      cell: folder,
+    },
+    { key: "tmux", header: "Tmux Name", cellClassName: "text-zinc-500", cell: (s) => s.tmux_name },
+    { key: "started", header: "Started", cellClassName: "text-zinc-500", cell: startedAt },
+    {
+      key: "status",
+      header: "Status / Ended",
+      cell: (s) =>
+        s.status === "running" ? (
+          <Running />
+        ) : (
+          <span className="text-zinc-400">
+            exited {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
+          </span>
+        ),
+    },
+    {
+      key: "duration",
+      header: "Duration",
+      cellClassName: "text-zinc-500",
+      cell: (s) =>
+        formatDuration(
+          new Date(s.started_at).getTime(),
+          s.ended_at ? new Date(s.ended_at).getTime() : undefined,
+        ),
+    },
+    {
+      key: "action",
+      header: "Action",
+      className: "text-right",
+      cellClassName: "font-sans",
+      cell: (s) => (
+        <>
+          {action(s)}
+          {error(s)}
+        </>
+      ),
+    },
+  ];
+
   return (
     <div
       data-testid="sessions-tab-content"
@@ -162,57 +214,14 @@ export function SessionsTab({
           </div>
 
           {/* Table from sm */}
-          <div className="hidden overflow-x-auto sm:block">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-zinc-100 bg-zinc-50 text-xs font-medium text-zinc-600 dark:border-zinc-800 dark:bg-zinc-800/50 dark:text-zinc-300">
-                <tr>
-                  <th className="px-4 py-3">Agent</th>
-                  <th className="px-4 py-3">Folder</th>
-                  <th className="px-4 py-3">Tmux Name</th>
-                  <th className="px-4 py-3">Started</th>
-                  <th className="px-4 py-3">Status / Ended</th>
-                  <th className="px-4 py-3">Duration</th>
-                  <th className="px-4 py-3 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-100 font-mono dark:divide-zinc-800">
-                {sessions.map((s) => (
-                  <tr
-                    key={s.id}
-                    data-testid="session-row"
-                    data-session-id={s.id}
-                    className="hover:bg-zinc-50/50 dark:hover:bg-zinc-800/30"
-                  >
-                    <td className="px-4 py-3 font-sans font-medium text-zinc-900 dark:text-zinc-100">
-                      {s.slot === "home" ? homeLabel(s.agent_type) : formatAgentLabel(s.agent_type)}
-                    </td>
-                    <td className="px-4 py-3 text-zinc-600 dark:text-zinc-300">{folder(s)}</td>
-                    <td className="px-4 py-3 text-zinc-500">{s.tmux_name}</td>
-                    <td className="px-4 py-3 text-zinc-500">{startedAt(s)}</td>
-                    <td className="px-4 py-3">
-                      {s.status === "running" ? (
-                        <Running />
-                      ) : (
-                        <span className="text-zinc-400">
-                          exited {s.ended_at ? formatTimeAgo(new Date(s.ended_at).getTime()) : ""}
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-zinc-500">
-                      {formatDuration(
-                        new Date(s.started_at).getTime(),
-                        s.ended_at ? new Date(s.ended_at).getTime() : undefined,
-                      )}
-                    </td>
-                    <td className="px-4 py-3 text-right font-sans">
-                      {action(s)}
-                      {error(s)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            columns={columns}
+            rows={sessions}
+            rowKey={(s) => s.id}
+            rowData={(s) => ({ "data-testid": "session-row", "data-session-id": s.id })}
+            className="hidden sm:block"
+            bodyClassName="font-mono"
+          />
         </>
       )}
     </div>
