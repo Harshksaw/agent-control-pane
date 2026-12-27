@@ -35,6 +35,7 @@ export {
 } from "./menu";
 export { cn } from "./utils";
 export { StatusIndicator, type StatusTone } from "./status-indicator";
+export { Tabs, type TabItem, type TabsProps } from "./tabs";
 export {
   Anchor,
   ArrowLeftRight,
