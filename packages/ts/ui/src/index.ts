@@ -16,6 +16,13 @@ export {
 } from "./dialog";
 export { Input, type InputProps } from "./input";
 export {
+  KeyValue,
+  KeyValueList,
+  type KeyValueLayout,
+  type KeyValueListProps,
+  type KeyValueProps,
+} from "./key-value-list";
+export {
   Menu,
   MenuItem,
   MenuSeparator,
