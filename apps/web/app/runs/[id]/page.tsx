@@ -12,6 +12,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Panel,
 } from "@ro/ui";
 
 import { api } from "@/lib/api";
@@ -39,16 +40,6 @@ const MAX_PAGES_PER_READ = 20;
 export default function RunReviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   return <RunReview runId={id} />;
-}
-
-function Card({ children, className }: { children: React.ReactNode; className?: string }) {
-  return (
-    <div
-      className={`rounded-xl border border-zinc-200 bg-white p-4 shadow-2xs sm:p-5 dark:border-zinc-800 dark:bg-zinc-900 ${className ?? ""}`}
-    >
-      {children}
-    </div>
-  );
 }
 
 function BackLink() {
@@ -232,7 +223,7 @@ function RunReview({ runId }: { runId: string }) {
       <AppShell account={account}>
         <div className="mx-auto max-w-lg py-12">
           <BackLink />
-          <Card className="mt-4 text-center">
+          <Panel className="mt-4 text-center">
             <h1 className="text-lg font-semibold" data-testid="run-load-error">
               {notFound ? "Run not found" : "Could not load this run"}
             </h1>
@@ -241,7 +232,7 @@ function RunReview({ runId }: { runId: string }) {
                 ? "This run does not exist or is not yours."
                 : "The control plane did not answer. Check your connection and reload."}
             </p>
-          </Card>
+          </Panel>
         </div>
       </AppShell>
     );
@@ -260,7 +251,7 @@ function RunReview({ runId }: { runId: string }) {
       >
         <BackLink />
 
-        <Card>
+        <Panel>
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 flex-1">
               <VerdictLine run={run} workerName={run.worker_name ?? run.worker_id} nowMs={nowMs} />
@@ -277,9 +268,9 @@ function RunReview({ runId }: { runId: string }) {
             )}
           </div>
           <IntegrityNotices run={run} nowMs={nowMs} />
-        </Card>
+        </Panel>
 
-        <Card>
+        <Panel>
           <section aria-labelledby="run-task-h">
             <h2 id="run-task-h" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               What it was asked
@@ -295,13 +286,13 @@ function RunReview({ runId }: { runId: string }) {
               {run.isolation && <> · {run.isolation.label}</>}
             </p>
           </section>
-        </Card>
+        </Panel>
 
-        <Card>
+        <Panel>
           <DiffSection run={run} />
-        </Card>
+        </Panel>
 
-        <Card>
+        <Panel>
           <section aria-labelledby="run-cost-h" data-testid="run-cost">
             <h2 id="run-cost-h" className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               What it cost
@@ -342,20 +333,20 @@ function RunReview({ runId }: { runId: string }) {
               )}
             </dl>
           </section>
-        </Card>
+        </Panel>
 
-        <Card>
+        <Panel>
           <ApprovalsSection
             run={run}
             tooLate={late}
             nowMs={nowMs}
             onAnswered={() => void refresh()}
           />
-        </Card>
+        </Panel>
 
-        <Card>
+        <Panel>
           <TimelineSection items={items} loaded={eventsLoaded} />
-        </Card>
+        </Panel>
       </div>
 
       <Dialog
