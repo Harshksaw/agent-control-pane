@@ -3,7 +3,7 @@
 import { useRouter, useSearchParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import type { Worker, WorkerUpdate } from "@ro/api-client";
-import { Button } from "@ro/ui";
+import { Button, EmptyState } from "@ro/ui";
 
 import { api } from "@/lib/api";
 import { FLEET_FILTERS, filterFromQuery, fleetHref, matchesFilter } from "@/lib/fleet-filter";
@@ -106,26 +106,17 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
   if (loadFailed && workers.length === 0) {
     return (
       <div className="mx-auto max-w-2xl py-8">
-        <div
+        <EmptyState
           data-testid="fleet-load-error"
-          className="rounded-2xl border border-zinc-200 bg-white p-8 text-center shadow-sm dark:border-zinc-800 dark:bg-zinc-900"
+          title="Could not load your machines"
+          actions={
+            <Button type="button" variant="secondary" size="sm" onClick={() => void refresh()}>
+              Retry now
+            </Button>
+          }
         >
-          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-            Could not load your machines
-          </h2>
-          <p className="mt-2 text-sm text-zinc-500 dark:text-zinc-400">
-            The dashboard keeps retrying every few seconds.
-          </p>
-          <Button
-            type="button"
-            variant="secondary"
-            size="sm"
-            onClick={() => void refresh()}
-            className="mt-4"
-          >
-            Retry now
-          </Button>
-        </div>
+          The dashboard keeps retrying every few seconds.
+        </EmptyState>
       </div>
     );
   }
@@ -260,13 +251,10 @@ export function FleetDashboard({ onAddWorker }: FleetDashboardProps) {
 
       {/* Cards grid: as many 300 px columns as fit, no breakpoint list (§11.1) */}
       {filteredWorkers.length === 0 ? (
-        <div
-          data-testid="fleet-filter-empty"
-          className="rounded-xl border border-dashed border-zinc-300 p-8 sm:p-12 text-center text-sm text-zinc-400 dark:border-zinc-700"
-        >
+        <EmptyState variant="dashed" data-testid="fleet-filter-empty">
           No {filter === "all" ? "" : `${filter} `}workers
           {tagFilter === null ? " found" : ` tagged ${tagFilter}`}
-        </div>
+        </EmptyState>
       ) : (
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(300px,100%),1fr))] gap-3 sm:gap-4">
           {filteredWorkers.map((worker) => {

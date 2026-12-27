@@ -15,6 +15,7 @@ export {
   DialogTrigger,
   DrawerContent,
 } from "./dialog";
+export { EmptyState, type EmptyStateProps, type EmptyStateVariant } from "./empty-state";
 export { Input, type InputProps } from "./input";
 export {
   KeyValue,
