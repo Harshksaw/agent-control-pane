@@ -2,8 +2,10 @@
 
 Add tags and notes in the workspace (the rail on a wide screen, Details on a
 phone), see them on the fleet card, filter the fleet by a chip and by the tag
-row with ?tag=, clear both, and see a refused save explained inline. Runs at
-1500x900 (the rail starts open from 1440 px) and 390x844 against a mock API.
+row with ?tag=, clear both, and see a refused save explained inline. A fleet
+that fails to load shows an error card, not the onboarding text, and Retry now
+reads it again at once. Runs at 1500x900 (the rail starts open from 1440 px)
+and 390x844 against a mock API.
 """
 
 import atexit
@@ -60,7 +62,7 @@ INITIAL = [
 ]
 
 lock = threading.Lock()
-state = {"workers": {}, "refuse": False}
+state = {"workers": {}, "refuse": False, "fail_list": False}
 patches = []  # (worker id, body) of every PATCH, in order
 
 
@@ -68,6 +70,7 @@ def reset():
     with lock:
         state["workers"] = {w["id"]: copy.deepcopy(w) for w in INITIAL}
         state["refuse"] = False
+        state["fail_list"] = False
         patches.clear()
 
 
@@ -96,6 +99,8 @@ class Mock(http.server.BaseHTTPRequestHandler):
             if path == "/api/v1/auth/me":
                 return self.send_json(200, {"id": "acct_01", "email": "test@example.com"})
             if path == "/api/v1/workers":
+                if state["fail_list"]:
+                    return self.problem(500, "internal", "")
                 return self.send_json(200, {"workers": list(state["workers"].values())})
             if path == "/api/v1/system/status":
                 return self.send_json(
@@ -357,6 +362,26 @@ def run_checks(browser, width, height):
     assert not page.is_visible("[data-testid=worker-summary-wrk_a]")
     assert not page.is_visible("[data-testid=worker-tags-wrk_a]")
     print(f"  ✓ {tag} clearing sends tags [] and notes null; the card shows neither")
+
+    # 7. A failed load is not an empty fleet: an error card with Retry now, and
+    # no onboarding text. Retry now reads the list at once: the page's own poll
+    # is every 5 s (WORKERS_POLL_MS) from the first load, so cards within 2.5 s
+    # of a click made right after that load can only come from Retry now.
+    with lock:
+        state["fail_list"] = True
+    page.goto(f"{BASE}/")
+    page.wait_for_selector("[data-testid=fleet-load-error]")
+    error = page.locator("[data-testid=fleet-load-error]")
+    assert error.locator("h2").inner_text() == "Could not load your machines"
+    assert not page.is_visible("text=Connect your first machine")
+    assert visible_cards(page) == []
+    no_sideways_scroll(page, f"{tag} fleet load error")
+    with lock:
+        state["fail_list"] = False
+    error.get_by_role("button", name="Retry now").click()
+    wait_for(lambda: len(visible_cards(page)) == 3, "every worker after Retry now", timeout_s=2.5)
+    assert not page.is_visible("[data-testid=fleet-load-error]")
+    print(f"  ✓ {tag} a failed load shows the error card; Retry now loads the fleet at once")
 
     ctx.close()
 
