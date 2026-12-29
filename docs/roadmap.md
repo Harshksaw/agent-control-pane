@@ -59,7 +59,7 @@ flowchart LR
 
     subgraph NEXT["Next"]
         direction TB
-        ui["Dashboard 1.5: U11b, U16, U17<br/>(U12 #208, U13 #213 done)"]
+        ui["Dashboard 1.5: U11b, U16, U17<br/>(U12 #208, U13 #213 done;<br/>U11b-1 to U11b-8 #218–#226)"]
         hard_next["Production Postgres in own<br/>container (infra/deploy/containers.md)"]
         em["Email verification,<br/>password reset"]
         ui --> em
@@ -319,7 +319,7 @@ Next, in order (details in `docs/context/STATUS.md`):
 | 8a | ✅ Host hardening: first-install signature check (D-084, PR #200); ro-build builds production (D-083, PR #201, H11 done 21 Nov) | Claude Code, Owner |
 | 9 | ✅ Tags and notes UI (dashboard spec §13 task N3; PR #202); dashboard Phase 1.5 progress (U14 ✅ #97, U18 ✅ #104, U11a ✅ #203, U15 ✅ #204, terminal footer ✅ #205, U12 ✅ #208, U13 ✅ #213; U11b, U16, U17 left) | Claude Code |
 | 10 | ✅ Run Control brand (D-044, #95) | Claude Code (D-037) |
-| 11 | Next: Dashboard Phase 1.5: U11b, U16, U17 | Claude Code |
+| 11 | Next: Dashboard Phase 1.5: U11b (U11b-1 to U11b-8 merged, #218–#226; `sidebar` next), U16, U17 | Claude Code |
 | 12 | Email verification and password reset, before sign-up is advertised | Claude Code |
 
 Against the four fears in `docs/product.md`:

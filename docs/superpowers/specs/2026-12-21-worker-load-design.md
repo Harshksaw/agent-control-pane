@@ -78,10 +78,12 @@ On a `LoadRequest`, `ro-worker` reads, as its own user:
 
 ## 5. Protocol
 
-Additive, in `orchestrator/worker/v1`. The field numbers are the next free
-ones when PR 1 is built. Today that is `ControlPlaneMessage` 22 and
-`WorkerMessage` 23. D-087's spec proposes `WorkerMessage` 22, which #217
-took for `usage_reader_status`, so whichever is built first takes 23.
+Additive, in `orchestrator/worker/v1`. PR 1 takes the next free field
+numbers on the day it is built; this spec reserves none. Today they are
+`ControlPlaneMessage` 22 and `WorkerMessage` 23. D-087's spec also needs a
+`WorkerMessage` field: it proposed 22, which #217 has since taken for
+`usage_reader_status`. If D-087 is built first, it takes 23 and this design
+takes 24.
 
 ```proto
 LoadRequest load_request = N;   // in ControlPlaneMessage.body
@@ -101,7 +103,7 @@ message LoadReply {
   float load_5 = 7;
   float load_15 = 8;
   uint64 memory_total_bytes = 9;
-  uint64 memory_available_bytes = 10;  // 0 when unknown
+  uint64 memory_available_bytes = 10;  // 0 when unknown (macOS in v1)
   uint64 swap_total_bytes = 11;
   uint64 swap_used_bytes = 12;
   repeated Disk disks = 13;        // at most 2
@@ -157,6 +159,9 @@ Storage  █████████████░░░░░░░  65%   69 
 
 - **Bars** use the plan-window bars' colour rule (`windowTone` in
   `lib/usage.ts`), so "red" means the same thing everywhere.
+- **Storage** has one row per disk the worker reports: `(home)` always,
+  and `(system)` under it when `/` is another device than the home. Each
+  row has its own bar, figures and sparkline.
 - **The small charts on the right (sparklines)** show the readings since
   the section opened, up to 5 minutes (60 points). They're kept in the
   browser only and gone when you leave.
@@ -174,10 +179,15 @@ Storage  █████████████░░░░░░░  65%   69 
     and the next poll tries again.
   - **macOS:** CPU % shows "not on macOS yet", and the load average still
     shows.
+  - **Memory unknown** (`memory_available_bytes` is 0, as on macOS in v1):
+    the Memory row shows the total and swap, with no bar, no percentage and
+    no sparkline, and says "in use: not on macOS yet". A real machine never
+    has 0 bytes available, so 0 can only mean unknown.
 - **At 390 px** each row stacks: label and percentage, then the bar, then
   the detail.
 - **Accessibility:** each bar is a `progressbar` with its value, as the
-  plan-window bars are.
+  plan-window bars are. A row with no bar (an unknown figure) has no
+  `progressbar`.
 
 ## 9. Not in v1
 
