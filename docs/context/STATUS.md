@@ -1,6 +1,6 @@
 # Status
 
-Last updated: 2026-12-27, #220–#226 merged on 26 Dec; `main` went red on #222's stray lockfile entries, made green by #227 (`9fefca0`, live 28 Dec 00:24Z); follow-ups to #225 and #226 open as #228; the machine load spec's three review points fixed on `main`; a stale local `v0.8.0` tag (never pushed) deleted; 2026-12-21, machine load design open as #223 (D-090, proposed); U11b-5 (`DataTable` in `@ro/ui`, Sessions tab) open as #222; #220 and #221 all green; 2026-12-20, U11b-4 (`KeyValueList` in `@ro/ui`) open as #221; #220's Go check passed on the re-run (the flake); #219 merged (U11b-2), `9e5e78a` green; #220 updated from `main` and U11b-3 ticked; its first Go check failed on a flaky e2e test; 2026-12-19, U11b-3 (Explorer split) open as #220; #218 merged (U11b-1, worker page split), `68daa51` green; #219 (U11b-2) conflict with it resolved; 2026-12-18, U11b-2 (Terminal tab split) open as #219; 2026-12-17, #217 merged (Install CodeBurn, D-089, CodeBurn 0.9.29), `33ecd8d` live; local cleanup, the unpushed CodeBurn install branch found and green on `557564f`; 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
+Last updated: 2026-12-29, #228 merged (U11b review follow-ups; `cef3c0c`, live 29 Dec 20:49Z); nothing open; 2026-12-27, #220–#226 merged on 26 Dec; `main` went red on #222's stray lockfile entries, made green by #227 (`9fefca0`, live 28 Dec 00:24Z); follow-ups to #225 and #226 open as #228; the machine load spec's three review points fixed on `main`; a stale local `v0.8.0` tag (never pushed) deleted; 2026-12-21, machine load design open as #223 (D-090, proposed); U11b-5 (`DataTable` in `@ro/ui`, Sessions tab) open as #222; #220 and #221 all green; 2026-12-20, U11b-4 (`KeyValueList` in `@ro/ui`) open as #221; #220's Go check passed on the re-run (the flake); #219 merged (U11b-2), `9e5e78a` green; #220 updated from `main` and U11b-3 ticked; its first Go check failed on a flaky e2e test; 2026-12-19, U11b-3 (Explorer split) open as #220; #218 merged (U11b-1, worker page split), `68daa51` green; #219 (U11b-2) conflict with it resolved; 2026-12-18, U11b-2 (Terminal tab split) open as #219; 2026-12-17, #217 merged (Install CodeBurn, D-089, CodeBurn 0.9.29), `33ecd8d` live; local cleanup, the unpushed CodeBurn install branch found and green on `557564f`; 2026-12-03, #214, #215 and #216 merged, `786fec3` live; 2026-11-27, #212, #208, #207 and #213 merged, no PR open, branches cleaned; 2026-11-24, VS Code extension designed (D-088); 2026-11-22, #210 merged, #209 merged, #208 (U12) open, #207 green; #205 merged, H11 done (`ro-build` builds production) (the full running
 history up to `ce78d19` is in `docs/context/archive/STATUS-to-2026-11-09.md`,
 and day by day in `docs/context/log/`).
 
@@ -9,8 +9,8 @@ goes in the log, reasons in `DECISIONS.md`.
 
 ## Where we are
 
-- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `9fefca0`
-  (#227, with #220–#226; deployed 28 Dec 00:24Z by `ro-build`; every green commit on `main` deploys itself,
+- **Live:** `https://cockpit.harshsaw.ca` runs `main` at `cef3c0c`
+  (#228; deployed 29 Dec 20:49Z by `ro-build`; every green commit on `main` deploys itself,
   D-040). Workers are offered **v0.7.0** (8 Nov). This VPS's own worker is
   v0.7.0; v0.8.0 ready to tag.
 - **CI and releases:** on the VPS (D-036). `ro-ci` posts the five required
@@ -49,7 +49,8 @@ goes in the log, reasons in `DECISIONS.md`.
 - **Merged 28 Nov – 3 Dec:** #214 (second context slot test race: wait for the upload's place after an abort; `2d5db43`, owner), #215 (Hallmark landing "Workbench" and UI polish, larger touch targets; `dfb8f4a`, owner; main went red on it), #216 (makes main green after #215: Prettier on four files, top bar fits at 390 px, 16 px gutter again, the workspace header stays one row from 1024 px so tabs no longer jump, sign-out test through the account menu; `786fec3`).
 - **Merged 17 Dec (owner's word):** #217 (Install CodeBurn from the dashboard, D-089, CodeBurn 0.9.29; `33ecd8d`).
 - **Merged 26 Dec (owner):** #220 (U11b-3 Explorer split), #221 (U11b-4 `KeyValueList`), #222 (U11b-5 `DataTable`), #223 (machine load design, D-090 proposed), #224 (U11b-6 `Tabs`), #225 (U11b-7 `EmptyState`), #226 (U11b-8 `Panel`); `0a70ef6`. #222 went in with its Generated code check red: its `pnpm-lock.yaml` added `@pnpm/exe@12.3.4`, which corepack's pnpm drops, so `main` was red and nothing deployed. **Merged 27 Dec:** #227 restored the lockfile as at `6afc7bb` (`9fefca0`, green, live).
-- **Open:** #228 (review points left open when #225 and #226 merged: `EmptyState`'s dashed text at 4.8:1 on light, a committed test of the fleet's load-error card and Retry now, `Panel`'s docstring).
+- **Merged 29 Dec:** #228 (review points left open when #225 and #226 merged: `EmptyState`'s dashed text at 4.8:1 on light, a committed test of the fleet's load-error card and Retry now, `Panel`'s docstring; `cef3c0c`).
+- **Open:** none.
 - **Better Stack:** alert "App errors above 5 per minute" (id 2988733744)
   on App log → Errors per minute; error, fatal and panic lines, held 2 min,
   email.
@@ -122,7 +123,7 @@ goes in the log, reasons in `DECISIONS.md`.
    U11b-3 (Explorer, #220) and the first `@ro/ui` primitives merged 26 Dec:
    U11b-4 (`KeyValueList`, #221), U11b-5 (`DataTable`, #222), U11b-6
    (`Tabs`, #224), U11b-7 (`EmptyState`, #225), U11b-8 (`Panel`, #226); review
-   follow-ups in #228; next `sidebar`, then U16, U17.
+   follow-ups merged (#228); next `sidebar`, then U16, U17.
 7. Email verification and password reset.
 8. **Worker problem reports** (proposed 22 Nov, D-087): workers tell the
    control plane what is going wrong on them, in fixed words with counts,
